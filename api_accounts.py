@@ -621,8 +621,11 @@ class AccountsApiMixin:
             if matched and (not ref or ref == matched):
                 shared_ref = matched
         if shared_ref:
+            # The profile env lets that account read for itself when the
+            # computer's own login is signed out (usage_probe.account_usage).
             result = usage_probe.account_usage(
-                provider, env=env, ref=shared_ref,
+                provider, env=env or main.ACCOUNT_MANAGER.env_for(provider, shared_ref),
+                ref=shared_ref,
                 account=usage_probe.profile_account(profile), is_current=True)
             result["account_ref"] = shared_ref
             return result

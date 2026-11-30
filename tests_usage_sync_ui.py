@@ -192,6 +192,25 @@ with sync_playwright() as p:
     check("膠囊仍是這個分頁自己帳號的（舊）數字", after["stale"] and "85%" in after["text"], after)
     check("「目前 Session」不標全域", "全域" not in scope_text(page)[0], scope_text(page))
     page.close()
+
+    print("5. 查不到時膠囊的提示寫出原因（例：這台電腦本身的登入已登出）")
+    why = "這台電腦本身的 Claude 登入（不是分頁綁定的帳號）已登出或失效：在終端機執行 claude 重新登入"
+    page, errors = open_page(browser, [{"ai": "claude", "account": DEMO, "five_hr": None, "week": None,
+                                        "stale": False, "error": "no_data", "error_message": why,
+                                        "snapshot": None}],
+                             state(ACC, "global_login"), {"success": True, "providers": {"claude": {}}})
+    page.wait_for_timeout(300)
+    tip = page.evaluate("document.getElementById('usage-brief').title")
+    check("膠囊仍是「用量 查不到」", "查不到" in pill(page)["text"], pill(page))
+    check("提示是那個原因＋點擊重試", tip.startswith(why) and tip.endswith("點擊重試"), tip)
+    page.evaluate("""() => { window.__briefs = [JSON.stringify({ai: 'claude', five_hr: null, week: null,
+        stale: false, error: 'no_data', snapshot: null})]; window.__brief_i = 0; }""")
+    page.evaluate("window.refreshUsageBrief()")
+    page.wait_for_timeout(300)
+    tip = page.evaluate("document.getElementById('usage-brief').title")
+    check("沒有原因時維持原本的「請確認已登入」", "請確認已登入" in tip, tip)
+    check("頁面沒有 JS 錯誤", not errors, errors)
+    page.close()
     browser.close()
 
 print(f"\n{passed} passed, {failed} failed")

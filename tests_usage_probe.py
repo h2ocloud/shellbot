@@ -680,6 +680,23 @@ def test_codex_app_server_surfaces_invalid_auth():
     assert "查不到用量" in out["_error_message"], out
 
 
+def test_global_login_is_read_where_each_os_keeps_it():
+    """這台電腦本身的登入：macOS 在鑰匙圈，Linux／Windows 在 ~/.claude/.credentials.json。"""
+    with tempfile.TemporaryDirectory() as home:
+        os.makedirs(os.path.join(home, ".claude"))
+        with open(os.path.join(home, ".claude", ".credentials.json"), "w", encoding="utf-8") as fh:
+            json.dump({"claudeAiOauth": {"accessToken": "tok-file", "expiresAt": 1}}, fh)
+        empty = types.SimpleNamespace(stdout="")
+        with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}), \
+                mock.patch.object(U.subprocess, "run", return_value=empty) as run:
+            with mock.patch.object(U.sys, "platform", "win32"):
+                assert U._claude_oauth().get("accessToken") == "tok-file"
+            assert not run.called, "Windows／Linux 不該去叫 macOS 的 security"
+            with mock.patch.object(U.sys, "platform", "darwin"):
+                assert U._claude_oauth() == {}, "macOS 只看鑰匙圈，不讀殘留的舊檔案"
+            assert run.called
+
+
 # ────────────────────────── plain runner ──────────────────────────
 
 if __name__ == "__main__":

@@ -5139,8 +5139,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     // cached reading to show.
     if (!hasNums) {
       const who = d.ai || 'AI';
-      _usageBriefPlaceholder(el, t('usageMissingLabel'),
-        t('usageMissingTip').replaceAll('{who}', who));
+      _usageBriefPlaceholder(el, t('usageMissingLabel'), d.error_message
+        ? d.error_message + '\n' + t('usageClickRetry')
+        : t('usageMissingTip').replaceAll('{who}', who));
       _commitUsageRender(prov, false);
       return;
     }

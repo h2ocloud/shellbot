@@ -24,6 +24,7 @@ import queue
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -33,6 +34,7 @@ from datetime import datetime
 
 import sf_lang
 from account_manager import login_changed, token_fingerprint
+from usage_labels import plan_label as _plan_label, profile_account  # noqa: F401
 
 
 def _lang(en, zh): return sf_lang.pick(en, zh)
@@ -265,31 +267,11 @@ def _pace_meta(out, key, reset_epoch=None, window_minutes=None):
         out.setdefault("_window_minutes", {})[key] = int(minutes)
 
 
-_ENTERPRISE_PLANS = {"team", "business", "enterprise", "edu"}
-_PLAN_NICE = {
-    "team": "Team", "business": "Business", "enterprise": "Enterprise",
-    "edu": "Edu", "pro": "Pro", "plus": "Plus", "max": "Max", "free": "Free",
-}
-
-
-def _plan_label(plan, org=None) -> str:
-    """e.g. 'Team（企業·Neux Com）' / 'Pro（個人）'. '' if unknown."""
-    if not plan:
-        return ""
-    low = plan.lower()
-    nice = _PLAN_NICE.get(low, plan.capitalize())
-    if low in _ENTERPRISE_PLANS:
-        tag = _lang(f"Enterprise·{org}", f"企業·{org}") if org else _lang("Enterprise", "企業")
-    else:
-        tag = _lang("Personal", "個人")
-    return _lang(f"{nice} ({tag})", f"{nice}（{tag}）")
-
-
 def _claude_oauth(env=None) -> dict:
-    """Read the Claude Code OAuth blob from the macOS Keychain. {} on failure.
+    """The Claude Code OAuth blob: a profile's own, else this computer's login. {} on failure.
 
-    All claude tabs on this machine share the same ~/.claude credentials, so
-    this reflects whatever account the current claude tab is signed in as.
+    The computer's own login (no CLAUDE_CONFIG_DIR) is in the macOS Keychain,
+    and in ~/.claude/.credentials.json on Linux and Windows.
     """
     if env and env.get("CLAUDE_CODE_OAUTH_TOKEN"):
         return {"accessToken": env["CLAUDE_CODE_OAUTH_TOKEN"]}
@@ -299,6 +281,10 @@ def _claude_oauth(env=None) -> dict:
         from account_manager import read_claude_profile_oauth
         return read_claude_profile_oauth(env["CLAUDE_CONFIG_DIR"])
     try:
+        if sys.platform != "darwin":
+            with open(os.path.join(os.path.expanduser("~"), ".claude", ".credentials.json"),
+                      encoding="utf-8") as fh:
+                return (json.load(fh) or {}).get("claudeAiOauth") or {}
         raw = subprocess.run(
             ["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
             capture_output=True, text=True, timeout=5,
@@ -324,16 +310,6 @@ def _claude_account() -> str:
     plan = _plan_label(sub, org)
     parts = [p for p in (email, plan) if p]
     return " · ".join(parts)
-
-
-def profile_account(profile: dict | None) -> str:
-    """Format the safe account metadata stored by ShellFrame."""
-    if not profile:
-        return ""
-    plan = _plan_label(profile.get("plan"), profile.get("organization"))
-    return " · ".join(
-        p for p in (profile.get("email"), plan or profile.get("label")) if p
-    )
 
 
 def _codex_account(result_plan=None, home=None) -> str:
@@ -505,6 +481,25 @@ def _save_account_cache(key: str, entry):
     _write_cache_file(_mutate)
 
 
+def _global_signed_out(c):
+    """No reading because this computer's own Claude login is signed out or refused."""
+    if c.get("auth_fp") is None:
+        return None
+    return {"_error": "no_data", "_error_message": _lang(
+        "This computer's own Claude sign-in (not an account a tab is linked to) is signed out or expired: run claude in a terminal and sign in again",
+        "這台電腦本身的 Claude 登入（不是分頁綁定的帳號）已登出或失效：在終端機執行 claude 重新登入")}
+
+
+def _global_claude_refused() -> bool:
+    """This computer's own login holds no token (Claude Code leaves an empty stub after a
+    failed refresh; ~/.claude.json still names the account) or this token was refused."""
+    oauth = _claude_oauth()
+    if not oauth.get("accessToken"):
+        return True
+    fp = _claude_cache_state().get("auth_fp")
+    return bool(fp) and fp == token_fingerprint(oauth)
+
+
 def _claude_stale(c):
     """Last good reading, tagged so callers know this refresh didn't land."""
     s = dict(c["data"])
@@ -528,7 +523,7 @@ def _fetch_claude(env=None):
     # Back off between attempts (retry-storm guard); a re-login after an auth failure clears it.
     if now - c["last_try"] < _CLAUDE_RETRY_MIN and not login_changed(
             c, lambda: _claude_oauth(env) if env else _claude_oauth()):
-        return _claude_stale(c) if c["data"] else None
+        return _claude_stale(c) if c["data"] else _global_signed_out(c)
     c["last_try"] = now
     oauth = (_claude_oauth(env) if env else _claude_oauth())
     token = oauth.get("accessToken")
@@ -566,7 +561,7 @@ def _fetch_claude(env=None):
         c["auth_fp"] = ""        # no credential: any later token is a re-login
     if c["data"]:
         return _claude_stale(c)
-    return _fetch_claude_script()
+    return _fetch_claude_script() or _global_signed_out(c)
 
 
 def _claude_profile_expired(env) -> bool:
@@ -1273,8 +1268,9 @@ def account_usage(provider: str, env=None, ref: str = "", account: str = "",
       * `is_current` (this ref is the account the provider is *actually* signed
         in as right now) routes Claude through the shared `_fetch_claude` cache,
         so the top-bar pill and the panel never rate-limit each other on the
-        same token, and lets Codex fall back to the canonical ~/.codex snapshot
-        when the per-profile CODEX_HOME has no rollout yet.
+        same token (unless that login is signed out or refused: then the same
+        account's own profile in `env` reads), and lets Codex fall back to the
+        canonical ~/.codex snapshot when the per-profile CODEX_HOME has none.
       * Never estimate. A stale reading is returned flagged, and an account we
         cannot read reports the reason (expired login, rate limit) instead of a
         number.
@@ -1283,16 +1279,19 @@ def account_usage(provider: str, env=None, ref: str = "", account: str = "",
         return {"ai": None, "error": "not_ai"}
     env = env or {}
     now = time.time()
-    # The signed-in account shares its reading with the pill's own cache path
-    # (_fetch_claude brings its own TTL, backoff and stale handling).
-    if is_current and provider == "claude":
+    # The signed-in account shares the pill's cache (_fetch_claude: TTL, backoff, stale).
+    def stand_in():
+        return (env.get("CLAUDE_CONFIG_DIR") and _global_claude_refused()
+                and _claude_oauth(env).get("accessToken") and not _claude_profile_expired(env))
+    if is_current and provider == "claude" and not stand_in():
         with _fetch_lock("claude:shared"):
             data = _fetch_claude()
-        out = _shape(provider, data, account or _claude_account())
-        shared = _claude_cache_state()
-        if shared.get("ts"):
-            out["checked"] = _fmt_epoch(shared["ts"])
-        return out
+        if not stand_in():
+            out = _shape(provider, data, account or _claude_account())
+            shared = _claude_cache_state()
+            if shared.get("ts"):
+                out["checked"] = _fmt_epoch(shared["ts"])
+            return out
 
     key = f"{provider}:{ref or 'current'}"
     # 同一個帳號一次只有一條真的去查。面板一次開 4 條執行緒，而不同 UI 入口

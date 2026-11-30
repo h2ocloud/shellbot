@@ -386,6 +386,80 @@ try:
 finally:
     done(ctx, world)
 
+# ── 5. 這台電腦的全域登入登出了，但同一個帳號的 profile 還有效 ─────────────────
+# 回報：膠囊「用量 查不到」，但那個帳號其實查得到。鑰匙圈只剩空殼（accessToken ""），
+# ~/.claude.json 還留著帳號 → 仍對到已登記的 profile → 走共用路徑讀全域空 token。
+def signed_out_world(outcomes, profile_token="tok-profile"):
+    world = World()
+    clock = FakeClock()
+    net = TokenAwareUrlopen(outcomes)
+    host, ctx = make(world, clock, net)
+    ref = host._global_login("claude", host._account_config())[0]
+    if profile_token:
+        world.profile_tokens[str(world.am._profile_dir("claude", ref))] = profile_token
+    return world, clock, net, host, ctx, ref
+
+
+print("5. 全域登入只剩空殼：綁那個帳號的分頁用它自己的 profile 讀")
+world, clock, net, host, ctx, ref = signed_out_world({"tok-profile": GOOD_API_PAYLOAD})
+try:
+    check("起點：全域登入對到已登記的 profile", bool(ref), ref)
+    world.token, world.expires = "", 0                # 刷新失敗後的空殼
+    check("空殼仍對到同一個 profile（重現條件）",
+          host._global_login("claude", host._account_config())[0] == ref)
+    host.sessions["s1"].account_refs = {"claude": ref}
+    b = brief(host)
+    check("膠囊有數字（18% / 20%），不是查不到",
+          (b.get("five_hr") or {}).get("pct") == 18 and (b.get("week") or {}).get("pct") == 20
+          and not b.get("error"), b)
+    check("用的是 profile 的 token，沒拿空 token 去打", net.calls == ["tok-profile"], net.calls)
+    n = len(net.calls)
+    row = json.loads(host.account_usage_all(False))["providers"]["claude"][ref]
+    check("面板那一列同一份讀數，沒再打 API",
+          (row.get("five_hr") or {}).get("pct") == 18 and len(net.calls) == n, (row, net.calls))
+    host.sessions["s1"].account_refs = {}
+    b = brief(host)
+    check("沒綁帳號的分頁也一樣（同一個帳號）", (b.get("five_hr") or {}).get("pct") == 18
+          and len(net.calls) == n, (b, net.calls))
+finally:
+    done(ctx, world)
+
+print("5b. 全域 token 還在但被拒（401）：改用 profile，冷卻期內不重打")
+world, clock, net, host, ctx, ref = signed_out_world(
+    {"tok-global": http_error(401), "tok-profile": GOOD_API_PAYLOAD, "tok-new": NEW_PAYLOAD})
+try:
+    host.sessions["s1"].account_refs = {"claude": ref}
+    b = brief(host)
+    check("第一次：全域 401 之後改讀 profile（18%）", (b.get("five_hr") or {}).get("pct") == 18, b)
+    check("各打一次：全域、profile", net.calls == ["tok-global", "tok-profile"], net.calls)
+    clock.now += 10
+    brief(host)
+    check("再查：被拒的全域 token 不再打，profile 用快取", len(net.calls) == 2, net.calls)
+    world.token, world.expires = "tok-new", 9          # 全域重新登入
+    clock.now += 10
+    b = brief(host)
+    check("全域重新登入：回到共用讀數（4% / 92%）", (b.get("five_hr") or {}).get("pct") == 4
+          and (b.get("week") or {}).get("pct") == 92, b)
+    check("只多查一次（新的全域 token）", net.calls[2:] == ["tok-new"], net.calls)
+finally:
+    done(ctx, world)
+
+print("5c. 全域空殼、那個帳號的 profile 也沒有 token：說清楚是這台電腦的登入登出了")
+world, clock, net, host, ctx, ref = signed_out_world({}, profile_token="")
+try:
+    world.token, world.expires = "", 0
+    b = brief(host)
+    check("沒有數字、沒有打 API", not b.get("five_hr") and net.calls == [], (b, net.calls))
+    check("仍是「查不到」那一類（膠囊不顯示錯誤代碼）", b.get("error") == "no_data", b)
+    msg = b.get("error_message") or ""
+    check("原因指向這台電腦本身的 Claude 登入，並說怎麼重新登入", "claude" in msg and (
+        "這台電腦" in msg or "This computer" in msg), msg)
+    clock.now += 10
+    msg2 = brief(host).get("error_message") or ""
+    check("冷卻期內再查，原因照樣說", msg2 == msg, msg2)
+finally:
+    done(ctx, world)
+
 print(f"\n{passed} passed, {failed} failed")
 if failed:
     sys.exit(1)
