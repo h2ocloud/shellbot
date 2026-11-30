@@ -14,6 +14,7 @@ Demo data only. Run: .venv/bin/python tests_api_tasks.py
 """
 import io
 import json
+import re
 import sys
 import types
 from contextlib import redirect_stdout
@@ -162,7 +163,7 @@ check("the sfctl dispatcher sends 'task' here", 'elif cmd == "task":' in remote 
 status = (HERE / "api_status.py").read_text(encoding="utf-8")
 check("the status monitor calls the tick", '"_tasks_tick"' in status)
 main_src = (HERE / "main.py").read_text(encoding="utf-8")
-check("the Api has the mixin", "TasksApiMixin):" in main_src and "from api_tasks import TasksApiMixin" in main_src)
+check("the Api has the mixin", bool(re.search(r"class Api\([^)]*\bTasksApiMixin\b[^)]*\):", main_src)) and "from api_tasks import TasksApiMixin" in main_src)
 import sfctl  # noqa: E402
 sent = {}
 sfctl._rpc = lambda cmd, args=None, timeout=15.0: sent.update(cmd=cmd, args=args) or {"success": True, "message": "ok"}

@@ -140,7 +140,10 @@ def mention_context():
     if not sid:
         return
     try:
-        data = json.load(sys.stdin)
+        # Claude Code writes UTF-8; Python on Windows would read stdin in the console's code page (cp950 for
+        # Traditional Chinese), and a #name in it would never match. Bytes, decoded here.
+        raw = sys.stdin.buffer.read() if hasattr(sys.stdin, "buffer") else sys.stdin.read()
+        data = json.loads(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
     except Exception:
         return
     prompt = data.get("prompt") if isinstance(data, dict) else None
@@ -160,8 +163,8 @@ def mention_context():
         lines.append(line)
         size += len(line) + 1
     if lines:
-        sys.stdout.write(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "UserPromptSubmit", "additionalContext": "\n".join(lines)}}, ensure_ascii=False))
+        sys.stdout.write(json.dumps({"hookSpecificOutput": {      # ASCII (\\u escapes): right in any code page
+            "hookEventName": "UserPromptSubmit", "additionalContext": "\n".join(lines)}}, ensure_ascii=True))
 
 
 def _open_handoff_for(sid: str) -> bool:

@@ -205,15 +205,22 @@ state = home / ".local" / "state" / "shellframe"
 state.mkdir(parents=True)
 
 
+class Ran:
+    def __init__(self, p):
+        self.returncode, self.stdout, self.stderr = p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+
+
 def sub(prompt, sid="s1", raw=None, args=("--mention-context",)):
-    env = {k: v for k, v in os.environ.items() if k != "SF_SID"}
-    env.update(HOME=str(home))
+    """As Claude Code runs it: UTF-8 bytes in, no PYTHONUTF8 (on Windows Python would read the console's code page),
+    the home folder by HOME and by USERPROFILE (what Python's ~ means on Windows)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("SF_SID", "PYTHONUTF8", "PYTHONIOENCODING")}
+    env.update(HOME=str(home), USERPROFILE=str(home))
     if sid:
         env["SF_SID"] = sid
-    return subprocess.run([sys.executable, str(HERE / "sf_agent_hook.py"), *args],
-                          input=raw if raw is not None else json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": prompt,
-                                                                       "session_id": "x", "cwd": "/tmp"}),
-                          capture_output=True, text=True, timeout=15, env=env)
+    data = raw if raw is not None else json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": prompt,
+                                                    "session_id": "x", "cwd": "/tmp"}, ensure_ascii=False)
+    return Ran(subprocess.run([sys.executable, str(HERE / "sf_agent_hook.py"), *args], input=data.encode("utf-8"),
+                              capture_output=True, timeout=15, env=env))
 
 
 p = sub("找 #示範系統")
@@ -224,13 +231,14 @@ check("a broken names file: exit 0, no output", p.returncode == 0 and p.stdout =
 (state / "mention_names.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
 p = sub("…你找#示範系統 規劃 整理進去")
 check("exit 0 and Claude Code's JSON on stdout", p.returncode == 0 and "分頁 s258" in ctx(p.stdout), (p.stdout, p.stderr[-200:]))
+check("…the JSON is plain ASCII (any code page reads it right)", p.stdout.isascii(), p.stdout[:80])
 check("no SF_SID: exit 0, no output", (lambda q: q.returncode == 0 and q.stdout == "")(sub("找 #示範系統", sid=None)))
 check("no '#': exit 0, no output", (lambda q: q.returncode == 0 and q.stdout == "")(sub("沒有")))
 check("stdin that is not JSON: exit 0, no output", (lambda q: q.returncode == 0 and q.stdout == "")(sub("", raw="oops")))
 check("the status entry (no flag) still just records the event and prints nothing",
       (lambda q: q.returncode == 0 and q.stdout == "")(sub("找 #示範系統", args=())))
 importlib_hook = subprocess.run([sys.executable, "-c", "import sf_agent_hook as h; print(h.NAMES_FILE)"], cwd=str(HERE),
-                                capture_output=True, text=True, env=dict(os.environ, HOME=str(home))).stdout.strip()
+                                capture_output=True, text=True, env=dict(os.environ, HOME=str(home), USERPROFILE=str(home))).stdout.strip()
 check("the hook's default path is the app's default state folder (HOME/.local/state/shellframe/mention_names.json)",
       importlib_hook == str(state / mention_names.FILE_NAME), importlib_hook)
 
