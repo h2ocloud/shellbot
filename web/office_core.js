@@ -166,7 +166,7 @@
   /* input:
        botsOn    bots are on (settings.experimental_bots); off = every AI tab is an intern
        roster    bots_state().roster: role → {label, responsibility, bot: {avatar, primary, memory, external}, cli, pin}
-       primary   the primary bot's role
+       primary   the first primary bot's role; primaries: both, first then second (the first alone when absent)
        tabs      this computer's tabs in sidebar order: [{sid, label, kind: bot|temp|terminal, role, dot, cmd, line, loop}]
                  (loop: the tab's status `loop`, a /loop or cron routine it runs, or null)
        tasks     tasks_overview(): {decisions: [...], open: [...], stuck: [...]}
@@ -203,9 +203,11 @@
     const tabOf = {};
     for (const x of tabs) if (x.role && known.has(x.role) && !tabOf[x.role]) tabOf[x.role] = x;
     const order = Object.keys(roster);
+    const prims = (Array.isArray(I.primaries) && I.primaries.length ? I.primaries : I.primary ? [I.primary] : []).slice(0, 2);
+    const prim = role => (prims[0] === role ? true : prims[1] === role ? 2 : false);   // as the config stores it: true the first, 2 the second
     const bots = roles.map(role => {
       const e = roster[role], b = e.bot || {}, tab = tabOf[role];
-      return { id: role, name: String(e.label || role), avatar: avatar(b.avatar, role, kit), primary: role === I.primary,
+      return { id: role, name: String(e.label || role), avatar: avatar(b.avatar, role, kit), primary: prim(role),
                duty: String(e.responsibility || ''), created_at: iso(ROSTER_EPOCH + order.indexOf(role) * 60000),
                state: tab ? tabState(tab.dot) : 'asleep', tab: !!tab, task: taskFor([role], I.tasks, known),
                runs: runsOf(e), memory: b.memory !== false, cli: String((e.cli && e.cli.label) || cliName(e.cmd) || ''),

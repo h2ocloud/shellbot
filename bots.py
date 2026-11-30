@@ -9,7 +9,7 @@ delegate already address roles, so a bot is reachable the moment it exists.
         "avatar":   {"shape": "pill", "color": "red"},
         "skills":   ["some-skill"],
         "memory":   True,      # independent memory (the default for a bot)
-        "primary":  False,     # the card at the top; routes work to the others
+        "primary":  False,     # a card at the top (True first, 2 second); the first routes work to the others
         "external": {"kind": "webhook", "url": "...", "auth": "Bearer ..."},  # lives outside
         "created_by_bots": True,   # deleting it removes the whole role, not just the bot block
     }
@@ -42,6 +42,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import bots_primary
 import sf_lang
 
 # Must match SHAPES / PALETTE in web/bots.js (tests_bots.py checks both ways).
@@ -275,7 +276,7 @@ def normalize_bot(raw, previous=None) -> dict:
         "avatar": normalize_avatar(raw.get("avatar")) or normalize_avatar(prev.get("avatar")),
         "skills": skills[:SKILLS_MAX],
         "memory": raw.get("memory", prev.get("memory", True)) is not False,
-        "primary": bool(raw.get("primary", False)),
+        "primary": bots_primary.encode(bots_primary.rank_of(raw.get("primary", False))),
     }
     if raw.get("external"):
         out["external"] = normalize_external(raw.get("external"), prev.get("external"))
@@ -296,13 +297,16 @@ def is_memory_bot(entry) -> bool:
     return is_bot(entry) and not is_external(entry) and entry["bot"].get("memory", True) is not False
 
 
+def primary_roles(roster) -> list:
+    """The bots on the top cards, first then second (0 to 2): only those explicitly marked primary, so
+    the user can drag one off and leave the slot empty (bots_primary has the storage rules)."""
+    return bots_primary.roles(roster)
+
+
 def primary_role(roster) -> str:
-    """The bot on the top card: only the one explicitly marked primary, so the user
-    can drag it off the card and leave the slot empty."""
-    for role, e in (roster or {}).items():
-        if is_bot(e) and e["bot"].get("primary"):
-            return role
-    return ""
+    """The first primary bot: what Telegram's default, the board's tidy and the phone's single
+    `primary` name mean ('' when there is none)."""
+    return bots_primary.first(roster)
 
 
 def label_of(role, entry) -> str:
@@ -418,6 +422,8 @@ def public_roster(raw_roster) -> dict:
         }
         if is_bot(e):
             b = dict(e["bot"])
+            if bots_primary.rank_of(b.get("primary")):
+                b["primary"] = bots_primary.rank_of(b.get("primary"))      # 1 first, 2 second: the page tells them apart
             ext = b.pop("external", None)
             if isinstance(ext, dict):
                 b["external"] = {"kind": ext.get("kind") or "webhook",

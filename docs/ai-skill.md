@@ -375,16 +375,17 @@ leaving to whom rather than silently covering everything.
 ## 4.6 Bots (memory that survives the tab)
 
 Needs `experimental_bots`. A **bot** is a roster role with a `bot` block: a face
-(shape + colour), skills, its own memory folder, optionally the primary flag, or
+(shape + colour), skills, its own memory folder, optionally the primary flag (up to two primary
+bots, a first and a second: `"primary": true` is the first, `2` the second; a third is refused), or
 `external` when it lives outside ShellFrame (a cloud bot behind a webhook).
 
 ```bash
-sfctl bots                          # ★ primary, awake (which tab: 第 N 個分頁, and its sid), asleep, external
+sfctl bots                          # ★ each primary bot, awake (which tab: 第 N 個分頁, and its sid), asleep, external
 sfctl bots-save 研究 '{"memory": true, "avatar": {"shape": "drop", "color": "blue"}}'   # make a role a bot (ask the user first); fields left out keep their value
 sfctl bots-save 研究 '{"memory": true}' --bind s12   # …and make open tab s12 its tab: the conversation goes on, the tab takes the bot's name
 sfctl bots-delete 研究                 # remove a bot, as Delete in its editor (ask the user first): memory folder kept; a role from before stays as a plain worker;
                                     # refused (code busy) while its tab is writing its memory before it closes: try again when it has
-sfctl tg-send "第 1 到 3 項完成"        # primary bot only: tell the user's phone (20/h; not in quiet hours)
+sfctl tg-send "第 1 到 3 項完成"        # either primary bot only (from its own tab): tell the user's phone (20/h; not in quiet hours)
 sfctl a2a-send 研究 "…"             # a sleeping bot is woken: new tab, its brief, then your message
 ```
 
@@ -538,14 +539,14 @@ sfctl task done N "已寄出"                      # or: drop N "why"
 sfctl task show N                             # the task and everything that happened to it
 sfctl task list [--owner <bot>|user] [--decisions] [--all]
 sfctl task stuck                              # open tasks nothing happened to for too long
-sfctl task tidy [--days N] [--dry-run] [--force]   # ask the primary bot to check tasks idle 3+ days (--days 0: every open task) and close what is resolved
+sfctl task tidy [--days N] [--dry-run] [--force]   # ask the first primary bot to check tasks idle 3+ days (--days 0: every open task) and close what is resolved
 ```
 
-`sfctl task tidy` is what the board's 「整理」 button runs: one message to the primary bot listing the open tasks nothing
+`sfctl task tidy` is what the board's 「整理」 button runs: one message to the first primary bot listing the open tasks nothing
 happened to for 3 days (`--days`; at most 40, longest idle first), which it checks one by one: `done` with the evidence,
 `drop` with the reason, or a `note` when it is still going. It writes nothing on the tasks itself, a second request within
 30 minutes is refused unless `--force`, and `--dry-run` prints who would be asked and the message without sending. A
-resting primary bot is woken. If you get such a message (it starts with 「看板整理」 / "Board tidy"), a decision that waits
+resting first primary bot is woken. If you get such a message (it starts with 「看板整理」 / "Board tidy"), a decision that waits
 for the user is not yours to close: only close it when you find the user's own answer, and quote it.
 
 **When to use it** (if you never do, nobody can follow your work):
@@ -616,7 +617,7 @@ configure there.
 ## 4.10 The office (needs `experimental_office`; the person's view, nothing for you to drive)
 
 With `experimental_office` on (it is on for a new install), the 辦公室 button in the row at the top of the sidebar opens an office floor over
-the window: bots are **staff** (正職) at their desks (the primary bot at the lobby desk), AI tabs
+the window: bots are **staff** (正職) at their desks (the first primary bot at the lobby desk, the second right next to it), AI tabs
 that are not bots are **interns** (實習生) at a long table, a Claude Code tab's subagents are
 **part-timers** (工讀生) standing beside the tab that launched them until they finish, and each
 paired computer is a room of its own. It only shows what ShellBot already knows: a tab's light

@@ -65,7 +65,11 @@ def compact(res: dict) -> dict:
                               "kind": str(t.get("kind") or ""), "name": line(t.get("name"))[:60], "cli": str(t.get("cli") or "")[:24],
                               "activity": act(t), "latest": line(t.get("doing") or t.get("latest")),
                               "blocked": bool(t.get("blocked")), "decision": bool(t.get("decision"))}
-    return {"enabled": bool(res.get("enabled")), "primary": str(res.get("primary") or ""),
+    primary = str(res.get("primary") or "")
+    primaries = [str(r) for r in (res.get("primaries") or []) if r][:2] if isinstance(res.get("primaries"), list) else []
+    if not primaries and primary:                       # an older machine names only its one primary
+        primaries = [primary]
+    return {"enabled": bool(res.get("enabled")), "primary": primary, "primaries": primaries,
             "bots": bots, "tabs": tabs}
 
 

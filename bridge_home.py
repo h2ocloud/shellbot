@@ -497,7 +497,7 @@ def on_turn_end(api, sid: str, read_events=None):
         bridge_telegram._blog(f"[signal] {sid} state=RED (turn end) options={len(options)} → push\n")
     except Exception:
         pass
-    primary = role == api._bots_primary_tab()[0]
+    primary = role in [t[0] for t in api._bots_primary_tabs()]
     head = sf_lang.pick(f"{'⭐' if primary else '🤖'} {slot.label} needs your decision",
                         f"{'⭐' if primary else '🤖'} {slot.label} 需要你決定")
     asks = ""
@@ -603,13 +603,13 @@ def push_decision(bridge, slot, reason: str = ""):
         return
     try:
         role = api._bots_role_of(slot.sid)
-        primary = api._bots_primary_tab()[0]
+        primary = [t[0] for t in api._bots_primary_tabs()]
     except Exception:
         return
     if not role or _recently_pushed(slot.sid):
         return
-    head = sf_lang.pick(f"{'⭐' if role == primary else '🤖'} {slot.label} needs your decision",
-                        f"{'⭐' if role == primary else '🤖'} {slot.label} 需要你決定")
+    head = sf_lang.pick(f"{'⭐' if role in primary else '🤖'} {slot.label} needs your decision",
+                        f"{'⭐' if role in primary else '🤖'} {slot.label} 需要你決定")
     menu = bridge._detect_menu_prompt(slot)
     for chat_id in _chats(bridge):
         try:
@@ -639,17 +639,18 @@ def tell_all(api, text: str) -> int:
 
 
 def tg_send(api, text: str, from_sid: str) -> dict:
-    """`sfctl tg-send`: the primary bot tells the phone (milestones, results)."""
+    """`sfctl tg-send`: a primary bot (either of the two) tells the phone (milestones, results)."""
     bridge = getattr(api, "bridge", None)
     text = (text or "").strip()
     if not text:
         return {"success": False, "message": sf_lang.pick("Nothing to send", "沒有內容")}
     if not bridge or not getattr(bridge, "active", False):
         return {"success": False, "message": sf_lang.pick("Telegram is not connected", "Telegram 沒有連線")}
-    role, sid, label = api._bots_primary_tab()
-    if not role or not from_sid or from_sid != sid:
+    me = next((t for t in api._bots_primary_tabs() if t[1] and t[1] == from_sid), None) if from_sid else None
+    if not me:
         return {"success": False, "message": sf_lang.pick(
-            "Only the primary bot's tab can use tg-send", "只有主要 Bot 的分頁可以用 tg-send")}
+            "Only a primary bot's tab can use tg-send", "只有主要 Bot 的分頁可以用 tg-send")}
+    label = me[2]
     if quiet_now(api):
         return {"success": False, "message": sf_lang.pick(
             "Quiet hours: only decisions go to the phone now; this was not sent",

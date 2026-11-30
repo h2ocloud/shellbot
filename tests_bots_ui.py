@@ -307,10 +307,10 @@ with sync_playwright() as pw:
     print("drag")
     def drag(src, dst):
         a = page.locator(src).bounding_box()
-        b = page.locator(dst).bounding_box()
         page.mouse.move(a["x"] + a["width"] / 2, a["y"] + a["height"] / 2)
         page.mouse.down()
         page.mouse.move(a["x"] + a["width"] / 2, a["y"] + a["height"] / 2 + 15, steps=3)
+        b = page.locator(dst).bounding_box()     # after the drag started: with one primary the card moves aside for the second slot
         page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2, steps=8)
         return b
 
@@ -321,13 +321,13 @@ with sync_playwright() as pw:
     page.mouse.up()
     page.wait_for_timeout(300)
     calls = lambda: [c[1] for c in page.evaluate("window.__calls") if c[0] == "bots_set_primary"]
-    check("a sleeping bot dropped on the card becomes primary", ["日程"] in calls(), calls())
+    check("a sleeping bot dropped on the card becomes primary (on the first card)", ["日程", 1] in calls(), calls())
     drag("#sfb-primary .sfb-card .sfb-card-name", "#sidebar-sessions .sb-item[data-sid='s104']")
     check("dragging the card over the list marks the list", page.evaluate(
         "document.getElementById('sidebar-sessions').classList.contains('sfb-drop-list')"))
     page.mouse.up()
     page.wait_for_timeout(300)
-    check("the card dropped into the list stops being primary", [""] in calls(), calls())
+    check("the card dropped into the list stops being primary", ["", 1] in calls(), calls())
     drag("#sidebar-sessions [data-sid='s106'] .sb-label", "#sfb-primary .sfb-card")
     page.mouse.up()
     page.wait_for_timeout(400)

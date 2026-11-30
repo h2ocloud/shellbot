@@ -142,10 +142,11 @@ def _skills_in(root: Path) -> list:
 
 
 def _bots_of(ctx) -> list:
-    """[(role, label, entry)] of the bots that live on this computer, the primary one first."""
+    """[(role, label, entry)] of the bots that live on this computer, the primary ones first."""
     raw = ctx.roster() or {}
     rows = [(r, bots.label_of(r, e), e) for r, e in raw.items() if bots.is_bot(e) and not bots.is_external(e)]
-    rows.sort(key=lambda x: (not x[2]["bot"].get("primary"),))
+    first = bots.primary_roles(raw)
+    rows.sort(key=lambda x: (first.index(x[0]) if x[0] in first else len(first),))
     return rows
 
 

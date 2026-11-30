@@ -58,9 +58,7 @@
       put(dot, infoOf(keyOfSid(sid)), false);
     });
     doc.querySelectorAll('.sfb-sleeper[data-sfb-role] .sfb-avatar').forEach(av => put(av, infoOf('b:' + av.closest('.sfb-sleeper').dataset.sfbRole), false));
-    const B = Bots(), prim = B && B.state && (B.state() || {}).primary;
-    const card = doc.querySelector('#sfb-primary .sfb-card .sfb-avatar');
-    if (card && prim) put(card, infoOf('b:' + prim), false);
+    doc.querySelectorAll('#sfb-primary .sfb-card[data-role] .sfb-avatar').forEach(av => put(av, infoOf('b:' + av.closest('.sfb-card').dataset.role), false));   // both primary bots' cards
     doc.querySelectorAll('#tabs .tab[data-sid]').forEach(tab => {
       const sid = tab.dataset.sid, i = infoOf(keyOfSid(sid));
       const cur = tab.querySelector(':scope > .sfd-clip');
