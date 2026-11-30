@@ -24,7 +24,7 @@
   // The rules (language, a question and its options, tool summaries, the timeline, preview, safe Markdown) are in
   // web/chat_rules.js (SFChatRules), so a page without this screen can use them; this file re-exports them.
   const RULES = (root && root.SFChatRules) || require('./chat_rules.js');
-  const { isZh, CHAT_PROVIDERS, mapDecision, toolSummary, plainDoing, guessProvider, commandNamed, plainName, pastedLabel, buildTimeline, pendingCall, sameWords, escHtml, inline, md, askContext } = RULES;
+  const { isZh, CHAT_PROVIDERS, mapDecision, toolSummary, plainDoing, guessProvider, commandNamed, plainName, pastedLabel, buildTimeline, pendingCall, sameWords, sentIn, escHtml, inline, md, askContext } = RULES;
   if (typeof module === 'object' && module.exports) module.exports = RULES;
   if (typeof document === 'undefined' || !root) return;
 
@@ -135,17 +135,28 @@
     input = layer.querySelector('#chat-input');
     sendBtn = layer.querySelector('#chat-send');
     noteEl = layer.querySelector('#chat-note');
+    if (root.SFChatImages) {                    // web/chat_images.js: thumbnails, the box's tiles and the lightbox
+      root.SFChatImages.init({ api, T, esc: escHtml, remoteOf, sid: () => shownFor, infoOf, reveal: p => revealPath(p),
+                               settled: () => { const v = shownFor && view(shownFor), sc = layer.querySelector('#chat-scroll'); if (v && sc && (v.atBottom || Date.now() < (v.pinUntil || 0))) sc.scrollTop = sc.scrollHeight; },
+                               files: () => (view(shownFor).files || []),
+                               pending: (uid, i) => { const p = view(shownFor).pending.find(x => x.uid === uid); return p && p.files[i]; } });
+    }
     notice = document.createElement('div');
     notice.id = 'chat-notice';
     notice.hidden = true;
     wrap.appendChild(notice);
 
     const scroller = layer.querySelector('#chat-scroll');
+    ['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach(n => scroller.addEventListener(n, () => { const v = view(activeSid()); v.pinUntil = 0; }, { passive: true }));   // the person scrolls: the view does not
     scroller.addEventListener('scroll', () => {
       const v = view(activeSid());
       v.atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
     });
     layer.addEventListener('click', onClick);
+    layer.addEventListener('keydown', e => {          // a bot's picture is a button too
+      const t = e.target;
+      if ((e.key === 'Enter' || e.key === ' ') && t.classList && t.classList.contains('cm-thumb') && root.SFChatImages) { e.preventDefault(); root.SFChatImages.open(t); }
+    });
     notice.addEventListener('click', onClick);
     // Files dropped on the view go through the page's own drop path (index.html), which
     // hands each one to attach() instead of typing it into the CLI. Pasted ones too:
@@ -631,7 +642,7 @@
     if (v.note && v.note === v.waitNote && sid === activeSid())        // the minutes go on; once it went in, the line goes
       note(v.waitNote = held ? waitWords(held, true, sid) : '');
     v.pending = v.pending.filter(p => p.failed !== undefined ||
-      (now - p.at < (p.queued ? QUEUE_HOLD_MS : HOLD_SENT_MS) && !items.some(it => it.type === 'user' && sameWords(it.text, p.key || p.text))));
+      (now - p.at < (p.queued ? QUEUE_HOLD_MS : HOLD_SENT_MS) && !sentIn(items, p)));
     let html = '';
     if ((data.turns || []).length >= v.limit && v.limit < 400) {
       html += `<button class="cm-earlier" data-act="earlier">${escHtml(T('Show earlier messages', '載入更早的對話'))}</button>`;
@@ -653,7 +664,6 @@
         ` <button class="cm-more-text cm-inline" data-act="to-term">${escHtml(T('Open the terminal', '看終端機'))}</button></div></div>`;
     }
     v.pending.forEach(p => {
-      const att = (p.files || []).length ? `<div class="cm-meta">${escHtml(T('Attached: ', '附件：') + p.files.map(f => baseName(f.path)).join('、'))}</div>` : '';
       const meta = p.failed !== undefined
         ? `<div class="cm-meta cm-failed">${escHtml(p.failed ? T(`Not sent: ${p.failed}`, `沒送出：${p.failed}`) : T('Not sent', '沒送出'))}` +
           ` <button class="cm-more-text cm-inline" data-act="resend" data-key="${escHtml(p.uid)}">${escHtml(T('Send again', '重送'))}</button>` +
@@ -661,15 +671,21 @@
         : `<div class="cm-meta">${escHtml(p.queued ? waitWords(p, false, sid) : T('Sending…', '送出中…'))}</div>` +
           (p.queued && p.id ? `<div class="cm-now"><span>${escHtml(NOW_TIP())}</span>` +
             `<button class="cm-now-btn" data-act="send-now" data-key="${escHtml(p.uid)}">${escHtml(T('Send now', '插隊送出'))}</button></div>` : '');
-      html += `<div class="cm-row cm-user is-pending${p.failed !== undefined ? ' is-failed' : ''}"><div class="cm-bubble">${md(p.text, isZh(lang()))}</div>${att}${meta}</div>`;
+      const pics = root.SFChatImages ? root.SFChatImages.pendingHtml(p) : '';        // its pictures, not the 「附件：」 line
+      const shownFiles = pics ? (p.files || []).filter(f => !root.SFChatImages.isPic(f)) : (p.files || []);
+      const attLine = shownFiles.length ? `<div class="cm-meta">${escHtml(T('Attached: ', '附件：') + shownFiles.map(f => baseName(f.path)).join('、'))}</div>` : '';
+      html += `<div class="cm-row cm-user is-pending${p.failed !== undefined ? ' is-failed' : ''}">${pics}` +
+        (p.words === false && pics ? '' : `<div class="cm-bubble">${md(p.text, isZh(lang()))}</div>`) + `${attLine}${meta}</div>`;
     });
     if (listHtml !== sid + html) {
       const keep = scroller.scrollTop;
       list.innerHTML = html;
       decoratePaths(list);
       listHtml = sid + html;
+      if (root.SFChatImages) root.SFChatImages.hydrate(list);
       if (atBottom) scroller.scrollTop = scroller.scrollHeight;
       else scroller.scrollTop = keep;
+      v.pinUntil = atBottom ? Date.now() + 4000 : 0;       // pictures that grow after this draw (their sizes are not known before they load) keep the bottom in view
     }
   }
   let listHtml = '';
@@ -712,11 +728,13 @@
     if (it.type === 'user') {
       const tag = it.tags.map(t => t.kind === 'telegram' ? T('from Telegram', '來自 Telegram')
         : T(`from ${t.who || 'another agent'}`, `來自 ${t.who || '另一個分頁'}`)).join(' · ');
-      const bubble = it.parts
+      const bubble = !it.text && !it.parts ? ''       // pictures alone: no empty bubble
+        : it.parts
         ? `<div class="cm-bubble">${it.parts.map((p, n) => p.paste !== undefined ? pasteHtml(sid, `${key}:paste${n}`, p.paste)
                                                                                 : md(p.text, isZh(lang()))).join('')}</div>`
         : longText(sid, key, it.text, 'cm-bubble', true);
-      return `<div class="cm-row cm-user">${bubble}` + (tag ? `<div class="cm-meta">${escHtml(tag)}</div>` : '') + '</div>';
+      const pics = root.SFChatImages && it.images ? root.SFChatImages.gridHtml(sid, it) : '';       // above the words, on the right
+      return `<div class="cm-row cm-user">${pics}${bubble}` + (tag ? `<div class="cm-meta">${escHtml(tag)}</div>` : '') + '</div>';
     }
     if (it.type === 'peer') {
       // Another agent: on the left with its own face and name, its words in a bubble of
@@ -761,6 +779,9 @@
         `<span>${escHtml(live ? T('Saving memory…', '正在更新記憶…') : T('Memory updated', '已更新記憶'))}</span></span></div>`;
     }
     if (it.type === 'file') {
+      if (IMG_RE.test(it.path) && !remoteOf(sid) && root.SFChatImages) {         // a picture's own record (no words): drawn as one
+        return `<div class="cm-row cm-user">${root.SFChatImages.gridHtml(sid, { images: [{ n: 0, path: it.path }], ref: '' })}</div>`;
+      }
       return `<div class="cm-row cm-user cm-sent-file"><span class="cm-file" title="${escHtml(it.path)}">${ICON_FILE}` +
         `<span>${escHtml(baseName(it.path))}</span></span></div>`;
     }
@@ -848,9 +869,11 @@
     if (!box) return;
     const files = view(sid).files || [];
     box.hidden = !files.length;
-    box.innerHTML = files.map((f, i) => `<span class="cm-file" title="${escHtml(f.path)}">` +
-      (f.dataUrl ? `<img src="${escHtml(f.dataUrl)}" alt="">` : ICON_FILE) +
+    const pics = root.SFChatImages;
+    const html = files.map((f, i) => pics && pics.isPic(f) ? pics.tileHtml(f, i) : `<span class="cm-file" title="${escHtml(f.path)}">` + ICON_FILE +
       `<span>${escHtml(baseName(f.path))}</span><button data-act="unattach" data-i="${i}" title="${escHtml(T('Remove', '移除'))}">${SFIcons.html('close')}</button></span>`).join('');
+    if (box.dataset.key !== html) { box.innerHTML = html; box.dataset.key = html; }       // the same tiles are not drawn again: a focus or a hover on one stays
+    if (pics) pics.hydrate(box);
   }
   const readDataUrl = blob => new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -1261,7 +1284,7 @@
     renderAttach(sid);
     input.value = '';
     autosize();
-    const r = await sendBody(sid, { text: shown, body, key: text.trim() || baseName(files[0].path), files }, !!clearDraft);
+    const r = await sendBody(sid, { text: shown, body, key: text.trim() || baseName(files[0].path), files, words: !!text.trim() }, !!clearDraft);
     if (!r || !r.success) {                                     // nothing went in: the words stay in the box
       if (!input.value) { input.value = text; autosize(); }
       v.files = files.concat(v.files || []);
@@ -1273,7 +1296,7 @@
   // is followed in chat_view's `queue`: still waiting, or given up → "not sent", resend).
   async function sendBody(sid, msg, clearDraft) {
     const v = view(sid);
-    const item = { text: msg.text, body: msg.body, key: msg.key, files: msg.files || [], at: Date.now(),
+    const item = { text: msg.text, body: msg.body, key: msg.key, files: msg.files || [], words: msg.words, at: Date.now(),
                    queued: false, uid: Math.random().toString(36).slice(2) };
     v.pending.push(item);
     v.draftCard = null;
@@ -1407,31 +1430,34 @@
         if (!row) { row = document.createElement('div'); row.className = 'cm-thumbs'; bubble.appendChild(row); }
         if ([...row.children].some(x => x.dataset.path === p)) return;
         const img = document.createElement('img');
-        Object.assign(img, { className: 'cm-thumb', src: info.data, alt: info.name || '', title: code.title });
+        Object.assign(img, { className: 'cm-thumb', src: info.data, alt: info.name || '', title: code.title, tabIndex: 0 });
+        img.setAttribute('role', 'button');
         img.dataset.path = p;
         row.appendChild(img);
       });
     });
   }
-  async function openPath(p) {
-    const info = IMG_RE.test(p) ? await infoOf(p) : null;
-    if (info && info.kind === 'image') {
-      const ov = document.createElement('div');
-      ov.className = 'cm-lightbox';
-      ov.innerHTML = `<img src="${info.data}" alt="">`;
-      const close = () => { ov.remove(); document.removeEventListener('keydown', onKey, true); };
-      const onKey = ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(); } };
-      ov.addEventListener('click', close);
-      document.addEventListener('keydown', onKey, true);
-      document.body.appendChild(ov);
-      return;
-    }
+  async function revealPath(p) {
     let r = {};
     try { r = JSON.parse(await api().chat_reveal(p)); } catch (_) { /* no backend */ }
     if (!r.success) note(r.code === 'missing' ? T('That file is not there', '找不到這個檔案') : (r.message || ''), true);
+    return !!r.success;
+  }
+  async function openPath(p) {
+    const info = IMG_RE.test(p) ? await infoOf(p) : null;
+    if (info && info.kind === 'image' && root.SFChatImages) {          // the same lightbox as every other picture
+      const thumb = [...list.querySelectorAll('.cm-thumb')].find(x => x.dataset.path === p);
+      const solo = document.createElement('span');
+      solo.dataset.path = p;
+      root.SFChatImages.open(thumb || solo);
+      return;
+    }
+    return revealPath(p);
   }
   function onClick(e) {
-    const pathEl = e.target.closest('.cm-path, .cm-thumb');
+    const pic = e.target.closest('.cm-pic, .cm-tile-open, .cm-thumb');
+    if (pic && root.SFChatImages) { e.preventDefault(); if (!pic.disabled) root.SFChatImages.open(pic); return; }
+    const pathEl = e.target.closest('.cm-path');
     if (pathEl && pathEl.dataset.path) { e.preventDefault(); openPath(pathEl.dataset.path); return; }
     const el = e.target.closest('[data-act], .cm-link');
     if (!el) return;

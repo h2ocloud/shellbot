@@ -25,6 +25,7 @@ from pathlib import Path
 
 import agent_link
 import agent_status
+import chat_images
 import sf_lang
 import tab_delivery
 import tab_login
@@ -188,9 +189,8 @@ class ChatApiMixin:
 
     # A path in a message: a picture is shown (at most this size, read as one data: URL), anything else
     # is shown in Finder or Explorer. Only the one file asked for is read.
-    _PREVIEW_IMG = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
-                    ".webp": "image/webp", ".bmp": "image/bmp"}
-    _PREVIEW_MAX = 12 * 1024 * 1024
+    _PREVIEW_IMG = chat_images.PREVIEW_IMG
+    _PREVIEW_MAX = chat_images.PREVIEW_MAX
 
     @staticmethod
     def _chat_path(path) -> Path:
@@ -209,6 +209,27 @@ class ChatApiMixin:
             return json.dumps({"success": True, "kind": "image", "name": p.name, "data": data}, ensure_ascii=False)
         except OSError as e:
             return json.dumps({"success": False, "code": "error", "message": str(e)}, ensure_ascii=False)
+
+    def chat_image(self, sid: str, ref: str, n: int) -> str:
+        """One picture the person sent, for the chat view: a turn's `images` entry `n` of the record `ref`
+        (chat_images). {"success", "data" (a data: URL), "path" (its file, only while that is still there)};
+        {"success": false, "code": "missing" | "too_large" | "unsupported" | "no_tab"}. Same size cap as chat_file_preview.
+        The tab's transcript is found as the conversation reader finds it (_worker_ctx: a tab bound to an account
+        profile keeps it under that profile)."""
+        s = self.sessions.get(sid)
+        if not s:
+            return json.dumps({"success": False, "code": "no_tab"})
+        kind = agent_status.worker_kind(getattr(s, "cmd", "") or "")
+        if kind not in ("claude", "codex"):
+            return json.dumps({"success": False, "code": "unsupported"})
+        try:
+            n = int(n)
+            path = agent_status.resolve_transcript(self._worker_ctx(sid, s))
+            if not path:
+                return json.dumps({"success": False, "code": "missing"})
+            return json.dumps(chat_images.picture(str(path), kind, str(ref or ""), n, self._PREVIEW_MAX), ensure_ascii=False)
+        except (OSError, TypeError, ValueError) as e:
+            return json.dumps({"success": False, "code": "error", "message": str(e)[:200]}, ensure_ascii=False)
 
     def chat_reveal(self, path: str) -> str:
         """Show a path from a message in Finder (Explorer on Windows), selected."""

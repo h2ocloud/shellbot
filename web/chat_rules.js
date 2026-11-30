@@ -389,6 +389,24 @@
     return chars.length <= limit ? line : chars.slice(0, limit - 1).join('').trimEnd() + '…';
   }
 
+  // The pictures the person sent with a message (a turn's `images`: [{n, path}], api_chat.chat_image) and the marks the CLI
+  // wrote into its text for them: "[Image #n]" and "[Image: source: <path>]". Marks are no words once the pictures are drawn;
+  // a turn that has no `images` (a computer that does not send them yet) keeps its text as it was, marks and all.
+  const pictureList = v => (Array.isArray(v) ? v : []).filter(x => x && Number.isInteger(x.n) && x.n >= 0).map(x => ({ n: x.n, path: String(x.path || '') }));
+  const PIC_MARKS = /\[Image #\d+\]|\[Image: source: [^\]\n]+\]/g;
+  function stripMarks(text) {
+    const raw = String(text || '');
+    const bare = raw.replace(PIC_MARKS, '');
+    return bare === raw ? raw : bare.trim();                // no marks: not touched at all (a paste keeps its spaces)
+  }
+  // Is the message just sent from here (`p`: text, key, words, files, at) in the record yet? By its words; one that was only
+  // pictures has no words, so by a message with pictures that came after it was sent.
+  function sentIn(items, p) {
+    const w = p.key || p.text;
+    return (items || []).some(it => it.type === 'user' && (sameWords(it.text, w) ||
+      (!p.words && (p.files || []).length > 0 && (it.images || []).length > 0 && (it.ts || 0) * 1000 >= (p.at || 0) - 5000)));
+  }
+
   // turns (chat_view) → what the view draws, in order:
   //   {type:'user', text, tags} {type:'bot', text} {type:'tools', calls} {type:'compact', text} {type:'error', text}
   //   {type:'memory'}
@@ -411,10 +429,19 @@
         else out.push({ type: 'tools', calls: [call], ts: t.ts || 0 });
       } else if (kind === 'user_msg') {
         if (isCompaction(t)) { out.push({ type: 'compact', text: String(t.text || ''), ts: t.ts || 0 }); return; }
+        const imgs = pictureList(t.images);
         const pic = String(t.text || '').match(/^\s*\[Image: source: ([^\]\n]+)\]\s*$/);   // Claude's record of an attached picture
-        if (pic) { out.push({ type: 'file', path: pic[1].trim(), ts: t.ts || 0 }); return; }
+        if (pic && !imgs.length) {
+          const prev = out[out.length - 1];       // its message already shows it
+          if (!(prev && prev.type === 'user' && (prev.images || []).some(x => x.path === pic[1].trim()))) out.push({ type: 'file', path: pic[1].trim(), ts: t.ts || 0 });
+          return;
+        }
         const u = userView(t.text);
-        if (!u.text) return;               // Codex's turn-start record carries no words
+        if (imgs.length) {                     // the marks are no words once the pictures are drawn; what is a paste is still read with them in front
+          u.text = stripMarks(u.text, true);
+          if (u.parts) u.parts = u.parts.map(x => (x.text !== undefined ? { text: stripMarks(x.text, true) } : x)).filter(x => x.paste !== undefined || x.text);
+        }
+        if (!u.text && !imgs.length) return;               // Codex's turn-start record carries no words
         if (u.text.startsWith(MEMORY_MARK)) { saving = true; out.push({ type: 'memory', ts: t.ts || 0 }); return; }
         lastUser = u.text;
         // Another agent's message (A2A): its sender, not the person. The server names it
@@ -428,8 +455,10 @@
           out.push(item);
           return;
         }
-        out.push(u.parts ? { type: 'user', text: u.text, tags: u.tags, parts: u.parts, ts: t.ts || 0 }
-                         : { type: 'user', text: u.text, tags: u.tags, ts: t.ts || 0 });
+        const mine = u.parts ? { type: 'user', text: u.text, tags: u.tags, parts: u.parts, ts: t.ts || 0 }
+                             : { type: 'user', text: u.text, tags: u.tags, ts: t.ts || 0 };
+        if (imgs.length) { mine.images = imgs; mine.ref = String(t.ref || ''); }      // where the pictures are (chat_image); never their bytes
+        out.push(mine);
       } else if (kind === 'assistant_text') {
         const raw = String(t.text || '').trim();
         if (!raw || CODEX_CONTEXT.test(raw)) return;           // reasoning, or Codex's own context
@@ -576,7 +605,7 @@
   }
 
   const RULES = { isZh, CHAT_PROVIDERS, guessProvider, commandNamed, plainName, mapOption, mapQuestion, mapDecision, toolKind, toolSummary,
-                  plainDoing, runWords, isCompaction, userView, botView, preview, pastedLabel, buildTimeline, pendingCall, sameWords, askContext,
+                  plainDoing, runWords, isCompaction, userView, botView, preview, pastedLabel, buildTimeline, pendingCall, sameWords, sentIn, stripMarks, askContext,
                   md, inline, escHtml, OPTION_RULES, QUESTION_RULES };
 
   if (typeof module === 'object' && module.exports) module.exports = RULES;

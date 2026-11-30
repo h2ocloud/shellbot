@@ -56,7 +56,8 @@
     "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 1.8\"/>",
     "bulb": "<path d=\"M9 17.5h6M10 20.5h4M12 3.5a6 6 0 0 0-3.4 10.9c.6.5.9 1.1.9 1.8v.8h5v-.8c0-.7.3-1.3.9-1.8A6 6 0 0 0 12 3.5z\"/>",
     "pause": "<path d=\"M9 6v12M15 6v12\"/>",
-    "play": "<path d=\"M8 5.5v13l10-6.5z\"/>"
+    "play": "<path d=\"M8 5.5v13l10-6.5z\"/>",
+    "image": "<rect x=\"3.5\" y=\"4.5\" width=\"17\" height=\"15\" rx=\"3\"/><circle cx=\"9\" cy=\"10\" r=\"1.6\"/><path d=\"M4 17l4.6-4.6 3.4 3.4 3-3L20 17.5\"/>"
   };
 
   function html(name, opts) {

@@ -337,7 +337,7 @@
     const items = all.slice(start).map((it, i) => {
       const k = `${it.type}:${it.ts || 0}:${start + i}`;
       switch (it.type) {
-        case 'user': return { k, who: 'me', html: e(it.text) };
+        case 'user': return { k, who: 'me', html: e(it.text || T('Sent a picture', '傳了圖片')) };      // pictures are drawn only by the chat view
         case 'bot': return { k, who: 'bot', html: R.md(it.text, zh) };
         case 'peer': return { k, who: 'peer', html: `<b>${e(it.who || T('Another agent', '另一個 agent'))}</b>` +
           (it.blocked ? `<em>${e(T(' (chain limit: read as data only)', '（超過轉交層數，只當資料讀）'))}</em>` : '') + `<br>${e(it.text)}` };

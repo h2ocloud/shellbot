@@ -30,6 +30,7 @@ import agent_cursor
 import bridge_delivery
 import agent_grok
 import agent_link
+import chat_images
 import launch_cmd
 import usage_probe
 
@@ -1106,14 +1107,13 @@ def _norm_claude(o):
         if ("<command-name>" in text or "<local-command-stdout>" in text
                 or "local-command-caveat" in text):
             return None
-        return {"kind": "user_msg", "ts": ts, "text": text}
+        return {"kind": "user_msg", "ts": ts, "text": text, **chat_images.extras(o, content)}   # 貼的圖：位置與 ref，不帶位元組
     if t == "attachment":
-        # 回合中途收進去的訊息（Claude Code 2.1.3xx）不寫成 user，而是 attachment 的 queued_command
-        # （origin.kind human）。不認它，對話模式那則就一直「送出中」（回報）。背景通知（task-notification）不算。
+        # 回合中途收進去的訊息（2.1.3xx）是 attachment 的 queued_command（origin.kind human），不是 user；不認它，對話模式那則就一直「送出中」。背景通知不算
         a = o.get("attachment") if isinstance(o.get("attachment"), dict) else {}
         if a.get("type") == "queued_command" and (a.get("origin") or {}).get("kind", "human") == "human":
-            text = _content_text(a.get("prompt"))   # blocks when pictures came with it: str() showed the Python list (reported)
-            return {"kind": "user_msg", "ts": ts, "text": text} if text else None
+            ev = {"kind": "user_msg", "ts": ts, "text": _content_text(a.get("prompt")), **chat_images.extras(o, a.get("prompt"))}
+            return ev if ev["text"] else None
         return None
     if t == "assistant":
         # 一筆 assistant 記錄可帶 thinking、多個 tool_use 和回覆文字：照順序全部吐出來（舊版每筆只回一個事件，
@@ -1148,7 +1148,7 @@ def _norm_codex(o):
     if outer == "event_msg":
         if pt in ("task_started", "turn_started", "user_message"):
             # an empty one is kept: 9% of turns measured start with no user_message, and it marks the turn as begun
-            return {"kind": "user_msg", "ts": _epoch(p.get("started_at")) or ts, "text": _content_text(p.get("message"))}
+            return {"kind": "user_msg", "ts": _epoch(p.get("started_at")) or ts, "text": _content_text(p.get("message")), **chat_images.codex_extras(o, p)}
         if pt in ("task_complete", "turn_complete"):
             return {"kind": "turn_end", "ts": _epoch(p.get("completed_at")) or ts}
         if pt in ("exec_approval_request", "apply_patch_approval_request"):
