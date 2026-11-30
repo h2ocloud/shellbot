@@ -6,6 +6,26 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.67.3 (2026-11-30)
+
+### Fixes
+
+- **The usage pill shows a signed-in account's numbers even when this computer's own Claude login has signed out.**
+  Reported: the pill said "usage unavailable" on a tab whose account could be read fine. This computer's own Claude
+  login had been signed out (a failed refresh leaves an empty token behind, while the account's name stays in
+  Claude Code's settings), so ShellBot still took that account for the computer's login and asked with the empty
+  token. Now, when the computer's own login has no token or its token was refused, the account's own linked
+  credential reads instead (the pill and the accounts panel share that reading), and signing in again goes back to
+  the computer's login. When there is nothing to read with, the pill's tip says that this computer's own Claude
+  login is signed out and to run `claude` in a terminal to sign in again. On Linux and Windows the computer's own
+  login is now read where Claude Code keeps it there (`~/.claude/.credentials.json`).
+
+  **電腦本身的 Claude 登入登出了，用量膠囊照樣顯示有登入帳號的數字。** 回報：分頁的帳號明明查得到，膠囊卻顯示「用量 查不到」。
+  這台電腦本身的 Claude 登入已經登出（刷新失敗會留下空的 token，帳號名稱還留在 Claude Code 的設定裡），ShellBot 仍把那個帳號當成
+  電腦本身的登入，拿空 token 去查。現在電腦本身的登入沒有 token、或 token 被拒時，改用那個帳號自己的憑證查（膠囊和帳號面板共用這份
+  讀數），重新登入後就回到電腦本身的登入。真的沒有東西可查時，膠囊的提示會寫出是這台電腦本身的 Claude 登入已登出，請在終端機執行
+  `claude` 重新登入。Linux 與 Windows 也改從 Claude Code 在那裡存登入的地方（`~/.claude/.credentials.json`）讀電腦本身的登入。
+
 ## v0.67.2 (2026-11-30)
 
 ### Fixes
