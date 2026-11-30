@@ -118,8 +118,6 @@
         "desktop"
       ],
       "since": "0.67.2",
-      "flag": "experimental_bots",
-      "open": "settings:bots",
       "title": {
         "en": "Two primary bots",
         "zh": "兩位主要 Bot"

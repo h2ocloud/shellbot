@@ -1074,6 +1074,7 @@ const M = {
 };
 const byCreated = (a, b) => (a.created - b.created) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const bots = () => [...M.ents.values()].filter(e => e.kind === 'bot');
+const rugX0 = () => (M.primary2Id ? 6.6 : 8.9);      // 兩位主要 bot 時地毯往左加寬，蓋住第二張桌子
 const isPrimId = id => id != null && (id === M.primaryId || id === M.primary2Id);   // 本機的主要 bot（最多兩位）
 const zoneOf = key => M.zones.find(z => z.key === key);
 function overrides() { const o = store.get('seats', {}); return o && typeof o === 'object' ? o : {}; }
@@ -1137,7 +1138,7 @@ function layout() {
   M.LH = LH; M.nT = nT; M.spineX = LW + G / 2;
   setRoom('lobby', { kind: 'lobby', label: tr('Lobby', '大廳'), tx: 0, ty: 0, tw: LW, th: LH, wallH: 66 });
   seat({ key: 'sec', room: 'lobby', lx: 9.4, ly: 1.0, w: 1.05, h: 2.7, face: 'nx', big: true });
-  if (M.primary2Id) seat({ key: 'sec2', room: 'lobby', lx: 10.65, ly: 1.0, w: 1.05, h: 2.7, face: 'nx', big: true });   // 第二位主要 bot：緊鄰秘書長辦公桌（同一塊地毯上），有人坐才有
+  if (M.primary2Id) seat({ key: 'sec2', room: 'lobby', lx: 6.95, ly: 1.0, w: 1.05, h: 2.7, face: 'nx', big: true });   // 第二位主要 bot：秘書長辦公桌左邊同樣一張桌子（椅子在桌子的 +x 側、後面還要站工讀生，所以和第一張隔 1.4：它的椅子坐在兩張桌子中間），地毯跟著往左加寬；有人坐才有
   for (let i = 0; i < nT; i++) { const t = Math.floor(i / TMAX), j = i % TMAX; seat({ key: 't:' + i, room: 'lobby', lx: 1.6 + j * 1.2, ly: 4.8 + t * 2.3, w: 1.2, h: .75, face: 'ny', shared: true }); }
   // 隔壁電腦：每台一間房，排在大廳前面
   let py = LH + 3.6; const ring = ARRG.active(), PL = [];   // ring：整理位置（office_arrange.js）排過，或正在整理；沒有就是原來的直排
@@ -1355,8 +1356,8 @@ function drawRoomShell(x, r, far) {
   if (!far && r.kind !== 'lobby') floorLines(x, r.x, r.y, r.w, r.h, STY.seam);
   if (r.kind === 'lobby') {
     if (!far) floorLines(x, r.x, r.y, r.w, r.h, STY.seam);
-    poly(x, fquad(8.9, .5, 12.6, 4.25, .2), STY.rug[0], STY.rug[1], 1.4);      // 秘書長的地毯
-    if (!far) poly(x, fquad(9.15, .75, 12.35, 4.0, .2), null, STY.rug[2], 1);
+    poly(x, fquad(rugX0(), .5, 12.6, 4.25, .2), STY.rug[0], STY.rug[1], 1.4);      // 秘書長的地毯（兩位主要 bot 時往左加寬到第二張桌子）
+    if (!far) poly(x, fquad(rugX0() + .25, .75, 12.35, 4.0, .2), null, STY.rug[2], 1);
     const tx1 = 1.6 + Math.min(TMAX, M.nT) * 1.2 + .25;                                       // 實習生區的虛線框
     x.setLineDash([6, 5]); poly(x, fquad(1.35, 4.55, tx1, M.LH - .15, .2), alpha(COL.yellow, .05), alpha(COL.yellow, .35), 1.2); x.setLineDash([]);
   }
@@ -4246,7 +4247,7 @@ window.__office = {
     const fp = OBJ.footprints(), fixtures = fp.filter(f => f.given);   // an object that is the room's own piece is not new floor
     for (const f of fp) if (!f.given) floor.push(f);
     const wall = Object.entries(WALL_OBJ).map(([id, o]) => ({ id, x0: o.q[0], x1: o.q[2], z0: o.q[6], z1: o.q[7] }));
-    return { w: r.w, h: r.h, floor, fixtures, wall, rug: { x0: 8.9, x1: 12.6, y0: .5, y1: 4.25 } }; },
+    return { w: r.w, h: r.h, floor, fixtures, wall, rug: { x0: rugX0(), x1: 12.6, y0: .5, y1: 4.25 } }; },
   deskSpots: key => { const s = M.seats.get(key), g = s && geo(s); return g ? { g: { x: g.x, y: g.y, w: g.w, h: g.h, face: g.face, big: !!g.big }, spots: spotsOf(g), mon: monitorGeo(g) } : null; },
   pause: on => { DEMO.paused = !!on; kick(); }, setTheme: id => applyTheme(id), theme: () => STY.id, themes: () => Object.keys(THEMES), statusColours: () => JSON.stringify([COL, SCREEN, ST]), sunSeen: () => SUN_SEEN.slice(), skyAt: (ms, place) => { SKY.fixMs = ms == null ? null : +ms; SKY.fixPlace = place || null; SKY.memo = null; kick(); }, setWeather: w => { SKY.fixWeather = w === undefined ? undefined : w; SKY.memo = null; kick(); }, sky: () => { const s = skyState(); return { phase: s.phase, sun: s.sun, moon: s.moon, kind: s.kind, place: s.place, top: s.top, asked: SKY.asked }; }, follow: key => startFollow(key), unfollow: () => stopFollow(), setMode: (m, i) => setMode(m, i), setArea: (id, i) => setArea(id, i),
   forceIdle: () => { lastInput = performance.now() - IDLE_AFTER - 1; goal = null; }, isActive: () => active(), busy: () => busy(), cam: () => ({ ...cam }), lod: () => lodFar ? 'far' : 'near',

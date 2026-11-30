@@ -3,13 +3,13 @@
 
   - one primary: the secretary's desk only, no second desk drawn (nothing changes)
   - two primaries (the snapshot says primary: true and primary: 2): the first keeps the secretary's desk ('sec'),
-    the second sits at its own desk right next to it in the lobby ('sec2'); everyone else is in a team room as before
+    the second sits at its own, matching desk beside it in the lobby ('sec2', to its left on the same rug); everyone else is in a team room as before
   - both are drawn larger than the others and carry the star / 主要 mark in the person's panel
   - the lobby's floor stays clean with the second desk: no two pieces overlap, the filing cabinet keeps 0.15 from it,
     the desk is on the secretary's rug
   - the first one leaving promotes the second; a third flagged bot does not get a desk
   - office_core.build marks the first `true` and the second `2` from `primaries` (and the first alone from an older `primary`)
-Standalone office.html (demo host), Chromium. Screenshots: qa-shots/two-primary-office.png.
+Standalone office.html (demo host), Chromium. Screenshots: qa-shots/two-primary-office.png (3D) and two-primary-office-flat.png.
 Run: .venv/bin/python tests_two_primary_office_ui.py
 """
 import functools
@@ -100,15 +100,26 @@ with sync_playwright() as pw:
     print("two primaries")
     push(snapshot())
     a = seats()
-    check("the first keeps the secretary's desk, the second sits at its own ('sec2')", a["lead"] == "sec" and a["aide"] == "sec2", a)
+    check("the first keeps the secretary's desk, the second sits at its own desk ('sec2')", a["lead"] == "sec" and a["aide"] == "sec2", a)
     check("…the others stay in their teams' rooms", a["dev"].startswith("z:") and a["res"].startswith("z:"), a)
     L = page.evaluate("__office.lobbyLayout()")
     floor = {f["id"]: f for f in L["floor"]}
     s1, s2 = floor.get("seat:sec"), floor.get("seat:sec2")
-    check("both desks are in the lobby, side by side on one row, the second to the right with a gap",
-          s1 and s2 and abs(s1["y0"] - s2["y0"]) < EPS and abs(s1["y1"] - s2["y1"]) < EPS and 0.05 <= s2["x0"] - s1["x1"] <= 0.5, (s1, s2))
+    check("both desks are in the lobby, on one row, the second to the LEFT of the first, a chair's width and more apart (the second one's chair stands between them)",
+          s1 and s2 and abs(s1["y0"] - s2["y0"]) < EPS and abs(s1["y1"] - s2["y1"]) < EPS and 1.0 <= s1["x0"] - s2["x1"] <= 1.6, (s1, s2))
     rug = L["rug"]
-    check("…both on the secretary's rug", s1["x0"] >= rug["x0"] and s2["x1"] <= rug["x1"] and s1["y0"] >= rug["y0"] and s1["y1"] <= rug["y1"], (rug, s1, s2))
+    check("…both on the secretary's rug (it grows to the left with two)", s2["x0"] >= rug["x0"] and s1["x1"] <= rug["x1"] and s1["y0"] >= rug["y0"] and s1["y1"] <= rug["y1"], (rug, s1, s2))
+    # Where each one sits (office.html geo(): +x of its desk, 0.48 out) and where its part-timers stand (0.66 further): on nobody else's desk.
+    for key in ("sec", "sec2"):
+        g = page.evaluate("k => __office.deskSpots(k)", key)["g"]
+        cx, cy = g["x"] + g["w"] + .48, g["y"] + g["h"] / 2
+        chair = {"x0": cx - .35, "x1": cx + .35, "y0": cy - .35, "y1": cy + .35}
+        helper = {"x0": cx + .46, "x1": cx + .86, "y0": cy - .2, "y1": cy + .2}
+        hit = [(w["id"], n) for n, box in (("person", chair), ("part-timer", helper)) for w in L["floor"] if w["id"] != "seat:" + key and overlap(box, w)]
+        check(f"{key}: its person and its part-timers' spot are on no other piece of the lobby, and inside it and the rug",
+              not hit and cx + .86 <= L["w"] - 0.1 and cx + .35 <= rug["x1"] and cx - .35 >= rug["x0"], (hit, cx, rug))
+    pos = [page.evaluate("k => __office.entScreen(k)", k) for k in ("b:lead", "b:aide")]
+    check("the two people are drawn apart on screen", pos[0] and pos[1] and abs(pos[0]["x"] - pos[1]["x"]) + abs(pos[0]["y"] - pos[1]["y"]) > 30, pos)
     ids = list(floor)
     bad = [(x, y) for i, x in enumerate(ids) for y in ids[i + 1:] if overlap(floor[x], floor[y])]
     check("no two floor pieces in the lobby overlap with the second desk there", not bad, bad)
@@ -138,6 +149,11 @@ with sync_playwright() as pw:
     page.wait_for_function("__office.walking() === 0", timeout=30000)   # the new staff walk in from the door first
     page.wait_for_timeout(800)
     page.screenshot(path=str(SHOTS / "two-primary-office.png"))
+    page.evaluate("__office.setMode('flat')")
+    page.wait_for_timeout(900)
+    page.screenshot(path=str(SHOTS / "two-primary-office-flat.png"))
+    page.evaluate("__office.setMode('iso')")
+    page.wait_for_timeout(600)
 
     print("the first leaves, a third is flagged")
     push(snapshot(drop=("lead",)))

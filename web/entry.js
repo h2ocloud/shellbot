@@ -168,8 +168,8 @@
     if (!any && B.newBot) { B.newBot(); return; }
     // The BOTS section and the primary card, brought into view and lit for a moment.
     const sect = document.querySelector('#sidebar .sfb-section');
-    const prim = document.querySelector('#sfb-primary .sfb-card');
-    [sect, prim].forEach(el => {
+    const prims = [...document.querySelectorAll('#sfb-primary .sfb-card')];
+    [sect, ...prims].forEach(el => {
       if (!el) return;
       el.classList.remove('sfe-flash'); void el.offsetWidth; el.classList.add('sfe-flash');
       setTimeout(() => el.classList.remove('sfe-flash'), 1600);

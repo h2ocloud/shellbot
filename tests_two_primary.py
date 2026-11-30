@@ -17,6 +17,8 @@ import os
 import sys
 import tempfile
 import threading
+import time
+import types
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -36,6 +38,7 @@ import bots  # noqa: E402
 import bots_primary  # noqa: E402
 import bridge_home as bh  # noqa: E402
 import link_bots  # noqa: E402
+import state_store  # noqa: E402
 import main  # noqa: E402
 from main import Api  # noqa: E402
 
@@ -166,15 +169,17 @@ r = api._bots_save_for_sfctl({"role": "demo-c", "data": json.dumps({"responsibil
 check("sfctl bots-save naming other fields keeps the second primary", bots.primary_roles(saved()) == ["demo-b", "demo-c"], r)
 
 # ── what both get ──────────────────────────────────────────────────────────
+# The second primary (demo-a, flagged 2) comes BEFORE the first (demo-c, flagged True) in the roster: a build that
+# only knew "whichever is flagged, first in the roster" would pick the wrong one.
 print("both primaries")
-api = make_api(roster(demo_a=True, demo_b=2), tabs=[("s1", "demo-a"), ("s2", "demo-b"), ("s3", "demo-c")])
+api = make_api(roster(demo_a=2, demo_c=True), tabs=[("s1", "demo-c"), ("s2", "demo-a"), ("s3", "demo-b")])
 r_ = saved()
 briefs = {role: api._bots_brief(role, r_[role], r_, with_ack=False) for role in ("demo-a", "demo-b", "demo-c")}
 check("both primaries' briefs carry the primary playbook, a plain bot's does not",
-      all(bots.PRIMARY_PLAYBOOK["en"][0] in briefs[k] for k in ("demo-a", "demo-b")) and bots.PRIMARY_PLAYBOOK["en"][0] not in briefs["demo-c"])
+      all(bots.PRIMARY_PLAYBOOK["en"][0] in briefs[k] for k in ("demo-a", "demo-c")) and bots.PRIMARY_PLAYBOOK["en"][0] not in briefs["demo-b"])
 tabs = api._bots_primary_tabs()
-check("_bots_primary_tabs lists both, in order, with their tabs", [(t[0], t[1]) for t in tabs] == [("demo-a", "s1"), ("demo-b", "s2")], tabs)
-check("_bots_primary_tab is the first only", api._bots_primary_tab()[:2] == ("demo-a", "s1"))
+check("_bots_primary_tabs lists both, first (True) then second (2), with their tabs", [(t[0], t[1]) for t in tabs] == [("demo-c", "s1"), ("demo-a", "s2")], tabs)
+check("_bots_primary_tab is the first only", api._bots_primary_tab()[:2] == ("demo-c", "s1"))
 
 sent = []
 bridge = MagicMock()
@@ -193,24 +198,28 @@ r3 = bh.tg_send(api, "plain bot speaking", "s3")
 check("tg-send works from the first's tab and the second's, not from another bot's",
       r1["success"] and r2["success"] and not r3["success"], (r1, r2, r3))
 texts = [p["text"] for m, p in sent if m == "sendMessage"]
-check("…each message carries its own bot's name", any("demo-a" in t and "first speaking" in t for t in texts)
-      and any("demo-b" in t and "second speaking" in t for t in texts), texts)
+check("…each message carries its own bot's name", any("demo-c" in t and "first speaking" in t for t in texts)
+      and any("demo-a" in t and "second speaking" in t for t in texts), texts)
 check("a tab that is nobody's is refused", not bh.tg_send(api, "x", "")["success"] and not bh.tg_send(api, "x", "s9")["success"])
 
 # ── what only the first gets ───────────────────────────────────────────────
 print("the first only")
-check("Telegram's default / home is the first primary", bh._primary(bridge)[:2] == ("demo-a", "s1"), bh._primary(bridge))
-check("the board's tidy asks the first (it takes _bots_primary_tab)",
-      "self._bots_primary_tab()" in (HERE / "api_tasks.py").read_text(encoding="utf-8"))
+check("Telegram's default / home is the first primary", bh._primary(bridge)[:2] == ("demo-c", "s1"), bh._primary(bridge))
+check("…and a message from a user who picked no tab lands in the first's tab",
+      bh.primary_slot(types.SimpleNamespace(home_api=api, slots={"s1": 1, "s2": 2})) == "s1")
+state_store.db_path = lambda: TMP / "state.db"
+state_store.add("demo task", actor="demo-c", owner="demo-b", requester="demo-c", status="doing", now=time.time() - 10 * 86400)
+tidy = api._task_tidy(3, True, False)
+check("the board's tidy asks the first primary (and nobody else)", tidy.get("success") and tidy.get("to") == "demo-c" and tidy.get("asleep") is False, tidy)
 body = api._bots_link({})
 check("a phone's `primary` is the first; `primaries` lists both for new peers",
-      body["primary"] == "demo-a" and body["primaries"] == ["demo-a", "demo-b"], (body["primary"], body.get("primaries")))
+      body["primary"] == "demo-c" and body["primaries"] == ["demo-c", "demo-a"], (body["primary"], body.get("primaries")))
 rows = {b["role"]: b for b in body["bots"]}
-check("…a row's `primary` stays the first only (older apps mark one)", rows["demo-a"]["primary"] and not rows["demo-b"]["primary"])
+check("…a row's `primary` stays the first only (older apps mark one)", rows["demo-c"]["primary"] and not rows["demo-a"]["primary"])
 lines = api._bots_list_for_sfctl()["message"].splitlines()
 check("sfctl bots stars both", sum(1 for ln in lines if ln.startswith("★ ")) == 2, lines)
 st = json.loads(api.bots_state())
-check("the page's state has primary (first) and primaries (both)", st["primary"] == "demo-a" and st["primaries"] == ["demo-a", "demo-b"])
+check("the page's state has primary (first) and primaries (both)", st["primary"] == "demo-c" and st["primaries"] == ["demo-c", "demo-a"])
 
 # ── a paired computer's view ───────────────────────────────────────────────
 print("a paired computer")
@@ -229,6 +238,8 @@ r = api._bots_link_primary({"role": "demo-d", "slot": 2})
 check("slot 2 sets the second", r["success"] and bots.primary_roles(saved()) == ["demo-c", "demo-d"])
 r = api._bots_link_primary({"role": "demo-b", "slot": 1})
 check("an app's own bot dropped on the first card swaps, as on the desktop", r["success"] and bots.primary_roles(saved()) == ["demo-b", "demo-d"])
+r = api._execute_sfctl("bots_primary", {"role": "demo-a", "slot": 2, "peer_id": "demo-phone"})
+check("…the route the phone's POST takes (api_remote) passes `slot` through", r["success"] and bots.primary_roles(saved()) == ["demo-b", "demo-a"], r)
 check("an unknown role is refused as before", not api._bots_link_primary({"role": "nobody"})["success"])
 
 print(f"\nResults: {passed} passed, {failed} failed")
