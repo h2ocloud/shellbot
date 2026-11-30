@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "reviewed_for": "0.66",
+  "reviewed_for": "0.67",
   "tours": {
     "first_run": [
       "new-tab",
@@ -30,6 +30,7 @@
   },
   "no_guide": {},
   "added_without_guide": {
+    "0.67.0": "The board's 整理 button lives in the whiteboard's header inside the office or the board window (an iframe the tour cannot point into); the taskboard entry covers the board. Pictures in the chat view are part of the messages themselves, with no new control to point at.",
     "0.65.0": "The office in the phone app is the same office page, opened from the phone app (its own build); nothing new on the desktop's screen.",
     "0.64.3": "A bot looking at its own job once a day is one more switch in the Bots rows of Settings, under the tidy-up one; the bots entry points there and now says it. `sfctl bots-self` is a command for the bots themselves.",
     "0.64.1": "Tidying a nearly full MEMORY.md is one more switch in the Bots rows of Settings, next to the memory-saving one; the bots entry points there and now says it. The memory/ topic files and the bookshelf's tidy-up button live inside the office (an iframe the tour cannot point into); the bookshelf entry says it.",

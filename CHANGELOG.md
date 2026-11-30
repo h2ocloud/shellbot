@@ -6,6 +6,68 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.67.0 (2026-11-30)
+
+### Added
+
+- **The task board's 整理 (tidy) button: the primary bot checks the tasks nobody touched.**
+  Requested: tasks often sit idle for days on the board; one click should hand them back to the main bot to check how
+  each one stands and close the ones already resolved. The board's header (this computer's board) now has 整理. It
+  asks first (who will check, how many tasks), then sends one message to the primary bot listing every open task with
+  no activity for 3 days or more. The bot checks each one cheaply (its history, the owner's recent work, git, files),
+  asks the owner only when it cannot tell, closes what is done or no longer needed with the reason written on the card,
+  adds a line of progress to the rest, and reports once. Tasks waiting for your decision are not closed unless your own
+  answer is found and quoted. The message waits its turn if the bot is busy, and a resting primary bot is woken for it.
+  The header then says when and whom you asked; the button rests for 30 minutes. Bots and scripts can run the same thing
+  with `sfctl task tidy` (`--dry-run` shows the message without sending it). A paired computer's board and the phone
+  app have no 整理 button.
+
+  **看板「整理」：把放著沒動的任務交給主要 bot 逐件確認。** 需求：看板上常有放了好幾天的任務，希望一鍵交回給主要 bot，確認每件的
+  現況，已經解決的就關掉。看板標題列（這台電腦的看板）多了「整理」：先問一次（誰來檢查、幾件），再把 3 天以上沒有動靜的開著的任務
+  列成一則訊息交給主要 bot。主要 bot 會用便宜的方式逐件查證（任務歷程、負責 bot 的近況、git、檔案），真的看不出來才問負責的 bot；
+  做完或已經不需要的就關掉，理由寫在卡片上，還在做的補一句現況，最後回報一次。等你決定的事不會被關掉，除非找到你已經回答的原話並引用。
+  主要 bot 在忙時訊息會排隊，在休息時會先叫醒。送出後標題列會寫幾點請了誰，按鈕休息 30 分鐘。bot 和腳本也能用 `sfctl task tidy`
+  做同一件事（`--dry-run` 只顯示訊息、不送出）。隔壁電腦的看板和手機 App 沒有「整理」。
+
+- **Pictures in the chat view: thumbnails in your messages, full size on a click.**
+  Requested: pictures pasted in the chat view should show the way chat apps show them, and open with a click. The
+  pictures in your messages now appear as thumbnails above your words (one larger, several in a grid of squares),
+  instead of the [Image #n] marks. A click opens a viewer: the arrows (or ← →) step through every picture in the
+  conversation, yours and the bot's, with a count; Esc or a click outside closes it; 在 Finder 中顯示 shows the file when
+  it is still there. Pasted pictures in the message box are square tiles you can open or remove, and a message you just
+  sent shows its pictures at once. Pasted pictures are saved as temporary files that are cleared after an hour, so the
+  thumbnails are read from the conversation's own record and still show later. A conversation on a paired computer
+  shows a small 圖片在另一台電腦 chip instead. The terminal is unchanged.
+
+  **對話介面的圖片：訊息裡顯示縮圖，點了看大圖。** 需求：在對話介面貼的圖片要像聊天 App 那樣呈現，也能點開直接看。你訊息裡的圖片
+  現在顯示成縮圖，放在文字上方（一張大一點，多張排成方格），不再是 [Image #n] 字樣。點縮圖打開看圖視窗：箭頭（或 ← →）在這段對話
+  所有的圖之間切換（你的和 bot 的），有張數；Esc 或點外面關掉；檔案還在時有「在 Finder 中顯示」。輸入框裡貼上的圖片變成方形縮圖，
+  可以點開或移除，剛送出的訊息也立刻帶著圖。貼上的圖片是暫存檔、一小時後會清掉，所以縮圖改從對話本身的紀錄讀，過一陣子也看得到。
+  隔壁電腦上的對話顯示「圖片在另一台電腦」小標籤。終端機畫面不變。
+
+### Fixes
+
+- **Windows: Settings no longer shows the installed Claude skill as missing.**
+  Reported: on Windows, Settings said the Claude skill was not installed although it was. The skill names sfctl by its
+  full path, which on Windows ends in sfctl.BAT, and the check looked for the bare words. It now accepts sfctl with a
+  .bat, .cmd, .exe or .ps1 ending.
+
+  **Windows：設定頁不再把已裝的 Claude skill 顯示成「沒裝」。** 回報：Windows 上設定頁說 Claude skill 沒裝，其實裝了。skill 裡寫的是
+  sfctl 的完整路徑，在 Windows 結尾是 sfctl.BAT，檢查卻找不帶副檔名的字。現在認得 .bat、.cmd、.exe、.ps1 結尾的 sfctl。
+
+### Internal
+
+- `api_tasks.task_tidy` / `sfctl task tidy`: eligible = open tasks idle ≥ `TIDY_IDLE_S` (3 days, `state_store.stuck`
+  with one limit), at most `TIDY_MAX` (40) listed, longest idle first. Asking writes nothing on the tasks (a note would
+  reset their idle time); the last request is kept in memory for the 30-minute cooldown and rides on `tasks_overview`
+  as `tidy`. Delivery is `tab_delivery.deliver` (queued, never `now`); a resting primary bot goes through
+  `delegate_task`. `task_tidy` is a write method for the phone's office API, so the app cannot call it.
+- `chat_images.py`: user turns with pictures carry `images: [{n, path}]` and `ref` (the record's uuid), never the bytes;
+  `chat_image(sid, ref, n)` reads the file if it is still there, else the record's base64 block, searching the
+  transcript from the end, with a 40-picture / 96 MB cache. Turns without pictures are unchanged.
+  `web/chat_images.js` draws the thumbnails, the viewer and the composer tiles.
+- `ai_skill.is_pointer` decides whether a skill file points at `sfctl skill`.
+
 ## v0.66.0 (2026-11-26)
 
 ### Added
