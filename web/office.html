@@ -46,6 +46,7 @@
       4. draw 用 box／poly／ellipse／wq／fquad 畫；s 是位置（格子座標，大小已對齊桌面），
          a 是主人的顏色與狀態（可以讓配件跟著狀態變，例如監控燈）
       5. 存檔、重新整理就生效：自動配會考慮它，配件庫格子會多一格（縮圖用同一個 draw 畫），自動歸到它那個位置的小標題下。
+      5b. manual: true＝只能在配件庫手動擺、不進自動配（加新配件時用它：已在辦公室的人拿到的配件不會因為多了一件而被重排）；tempAlt: true＝實習生有一小部分機會拿到它（另一個雜湊決定，原本的挑法不動）。
       6. 守則：桌上的畫在 s 這一格裡（桌角約 ±9px 寬、20px 高內；前緣、地上、看板照 s 的大小），桌子朝 'ny'、'nx'
          都要好看（有正面的用 itFace(s, a, …) 立一塊朝著人的板子；小東西用 itC(s) 取中心）；立體圖、平面圖都要畫得出來。
          不要畫會被當成狀態的東西：咖啡或冒煙的飲料（咖啡＝閒著）、時鐘／沙漏／計時器（＝卡住）、紅色驚嘆號或紅點、
@@ -1863,6 +1864,57 @@ const ITEMS = [
   { id: 'bowtie', name: { zh: '蝴蝶結領結', en: 'Bow tie' }, slot: 'body', tags: ['業務', '簡報', '客戶', '提案', '行政', '秘書', 'sales', 'client', 'pitch', 'admin'],
     draw(x, s, a) { const r = s.r, c = shade(a.col, -.12), y = -r * .72; x.fillStyle = c; for (const sd of [-1, 1]) { x.beginPath(); x.moveTo(0, y); x.lineTo(sd * r * .62, y - r * .24); x.lineTo(sd * r * .62, y + r * .24); x.closePath(); x.fill(); }
       x.fillStyle = shade(a.col, -.5); x.beginPath(); x.roundRect(-1.2, y - r * .13, 2.4, r * .26, .8); x.fill(); } },
+  // ── 台灣風（只能手動擺：manual 不進自動配，已在辦公室的人拿到的配件不變）──
+  { id: 'boba', name: { zh: '珍珠奶茶', en: 'Bubble tea' }, slot: 'desk', spot: 'side', manual: true, tempAlt: true, tags: ['茶', '奶茶', '珍珠', '飲料', 'tea', 'boba', 'drink'],
+    draw(x, s, a) { const p = itC(s); ellipse(x, p.x, p.y, 5.6, 2.2, 'rgba(0,0,0,.22)');
+      x.strokeStyle = '#e59ab8'; x.lineWidth = 2.2; x.lineCap = 'round'; x.beginPath(); x.moveTo(p.x + 1.2, p.y - 3); x.lineTo(p.x + 3.3, p.y - 22); x.stroke();   // 粗吸管：先畫在杯子裡面
+      const body = (y, w) => [{ x: p.x - w, y: p.y + y }, { x: p.x + w, y: p.y + y }];
+      poly(x, [...body(-16, 5), ...body(-.8, 3.6).reverse()], 'rgba(214,228,242,.24)', 'rgba(205,218,236,.75)', 1);
+      poly(x, [...body(-12.4, 4.68), ...body(-.8, 3.6).reverse()], '#c8a07b'); poly(x, [...body(-12.4, 4.68), ...body(-10.8, 4.5).reverse()], '#d8b896');
+      [[-2.2, -2.3], [0, -2.4], [2.2, -2.3], [-1.1, -4.5], [1.1, -4.5], [-3, -4.4], [3, -4.4], [0, -6.6]].forEach(([dx, dy]) => { ellipse(x, p.x + dx, p.y + dy, 1.15, 1.15, '#2b2019'); ellipse(x, p.x + dx - .3, p.y + dy - .35, .35, .35, '#7a5f48'); });
+      x.fillStyle = 'rgba(255,255,255,.35)'; x.fillRect(p.x - 4, p.y - 14.6, .9, 8);
+      ellipse(x, p.x, p.y - 16, 5.3, 1.7, 'rgba(225,235,246,.5)', 'rgba(205,218,236,.8)', 1);
+      x.beginPath(); x.ellipse(p.x, p.y - 16, 4.4, 3.4, 0, Math.PI, 6.2832); x.fillStyle = 'rgba(225,235,246,.3)'; x.fill(); x.strokeStyle = 'rgba(205,218,236,.8)'; x.lineWidth = 1; x.stroke();
+      x.strokeStyle = '#e59ab8'; x.lineWidth = 2.2; x.beginPath(); x.moveTo(p.x + 3.0, p.y - 18.6); x.lineTo(p.x + 3.4, p.y - 22.2); x.stroke(); x.lineCap = 'butt'; } },
+  { id: 'riceCooker', name: { zh: '電鍋', en: 'Electric cooker' }, slot: 'floor', manual: true, tags: ['飯', '電鍋', '蒸', '廚房', 'rice', 'cooker', 'kitchen', 'cook'],
+    draw(x, s, a) { const p = itC(s, 0); ellipse(x, p.x, p.y, 8.8, 3.2, 'rgba(0,0,0,.25)'); x.fillStyle = '#3b4261'; x.fillRect(p.x - 5.6, p.y - 1.4, 2, 2.2); x.fillRect(p.x + 3.6, p.y - 1.4, 2, 2.2);
+      x.fillStyle = '#4a4f6e'; x.fillRect(p.x - 9, p.y - 12.6, 2.2, 2.6); x.fillRect(p.x + 6.8, p.y - 12.6, 2.2, 2.6);                      // 兩側的把手
+      const g = x.createLinearGradient(p.x - 7.4, 0, p.x + 7.4, 0); g.addColorStop(0, '#efeadb'); g.addColorStop(.55, '#e0dac8'); g.addColorStop(1, '#b9b29c');
+      x.beginPath(); x.moveTo(p.x - 7.4, p.y - 15); x.lineTo(p.x - 7.4, p.y - 2); x.ellipse(p.x, p.y - 2, 7.4, 2.6, 0, Math.PI, 0, true); x.lineTo(p.x + 7.4, p.y - 15); x.closePath(); x.fillStyle = g; x.fill();
+      x.fillStyle = 'rgba(120,128,160,.9)'; x.fillRect(p.x - 7.4, p.y - 7.4, 14.8, 2.6);                                                      // 下緣的不鏽鋼帶
+      x.strokeStyle = '#b5ad95'; x.lineWidth = 1; x.beginPath(); x.moveTo(p.x - 7.4, p.y - 11.2); x.lineTo(p.x + 7.4, p.y - 11.2); x.stroke();
+      [[-4, -9.3], [-1.3, -9.3], [1.4, -9.3], [4.1, -9.3]].forEach(([dx, dy]) => ellipse(x, p.x + dx, p.y + dy, .7, .7, '#a89f86'));
+      x.fillStyle = '#4a4f6e'; x.beginPath(); x.roundRect(p.x + 1, p.y - 6.9, 4, 1.6, .8); x.fill();                                           // 開關
+      ellipse(x, p.x, p.y - 15, 7.4, 2.7, '#f1ecdd'); x.beginPath(); x.ellipse(p.x, p.y - 15, 6.4, 6.6, 0, Math.PI, 6.2832); x.fillStyle = '#ebe6d6'; x.fill(); ellipse(x, p.x - 2.4, p.y - 18.6, 2.4, 1.2, 'rgba(255,255,255,.5)');
+      x.fillStyle = '#5b4a3a'; x.fillRect(p.x - 1.1, p.y - 23, 2.2, 1.8); ellipse(x, p.x, p.y - 23.6, 2, 1.5, '#6b5846'); } },
+  { id: 'toteBag', name: { zh: '紅白藍帆布袋', en: 'Striped canvas tote' }, slot: 'floor', manual: true, tags: ['袋', '帆布', '市場', '購物', 'tote', 'bag', 'canvas', 'market'],
+    draw(x, s, a) { const x0 = s.x + .1, y0 = s.y + .14, w = s.w - .2, h = .14, ZH = 12, cs = ['#b9423f', '#ece8dc', '#3f68b0'];
+      const top = P(x0 + w / 2, y0 + h / 2, ZH); x.strokeStyle = '#d9d3bf'; x.lineWidth = 1.7; x.beginPath(); x.moveTo(top.x - 4.6, top.y + .6); x.quadraticCurveTo(top.x - 4.4, top.y - 8, top.x, top.y - 8); x.quadraticCurveTo(top.x + 4.4, top.y - 8, top.x + 4.6, top.y + .6); x.stroke();
+      box(x, x0, y0, w, h, 0, ZH, { t: '#7d7767', l: '#ece8dc', r: '#cfc9b8' }, 'rgba(0,0,0,.18)');
+      for (let i = 0; i < 6; i++) { const u1 = i / 6, u2 = (i + 1) / 6, c = cs[i % 3]; poly(x, wq(x0, y0 + h, x0 + w, y0 + h, u1, u2, 0, ZH), c); }
+      poly(x, wq(x0 + w, y0, x0 + w, y0 + h, 0, 1, 0, ZH), cs[2]); poly(x, wq(x0 + w, y0, x0 + w, y0 + h, 0, 1, 0, ZH), 'rgba(0,0,0,.28)');
+      if (V.m < .5) for (let i = 0; i < 6; i++) poly(x, fquad(x0 + w * i / 6, y0, x0 + w * (i + 1) / 6, y0 + h, ZH), cs[i % 3]);   // 平面圖只看得到袋口：條紋畫在上面
+      x.strokeStyle = 'rgba(255,255,255,.18)'; x.lineWidth = 1; const a0 = P(x0, y0 + h, ZH - 2), a1 = P(x0 + w, y0 + h, ZH - 2); x.beginPath(); x.moveTo(a0.x, a0.y); x.lineTo(a1.x, a1.y); x.stroke(); } },
+  { id: 'blackBear', name: { zh: '台灣黑熊玩偶', en: 'Formosan black bear plush' }, slot: 'desk', spot: 'side', manual: true, tags: ['熊', '玩偶', '台灣', '公仔', 'bear', 'plush', 'toy', 'taiwan'],
+    draw(x, s, a) { const p = itC(s); ellipse(x, p.x, p.y, 6.6, 2.4, 'rgba(0,0,0,.25)'); const K = '#262730', R = 'rgba(192,202,245,.4)';
+      ellipse(x, p.x - 3.2, p.y - 1.3, 2.3, 1.7, K, R, .8); ellipse(x, p.x + 3.2, p.y - 1.3, 2.3, 1.7, K, R, .8);                          // 腳
+      ellipse(x, p.x, p.y - 6, 5, 5.4, K, R, .9); ellipse(x, p.x - 4.8, p.y - 7, 1.7, 2.6, K, R, .8); ellipse(x, p.x + 4.8, p.y - 7, 1.7, 2.6, K, R, .8);   // 身體、手
+      poly(x, [{ x: p.x - 3.5, y: p.y - 9.6 }, { x: p.x - 1.5, y: p.y - 9.6 }, { x: p.x, y: p.y - 6.6 }, { x: p.x + 1.5, y: p.y - 9.6 }, { x: p.x + 3.5, y: p.y - 9.6 }, { x: p.x, y: p.y - 3.3 }], '#efe9d8');   // 胸前的白色 V
+      ellipse(x, p.x - 3.8, p.y - 17.3, 1.9, 1.9, K, R, .8); ellipse(x, p.x + 3.8, p.y - 17.3, 1.9, 1.9, K, R, .8); ellipse(x, p.x - 3.8, p.y - 17.3, .9, .9, '#6b5a58'); ellipse(x, p.x + 3.8, p.y - 17.3, .9, .9, '#6b5a58');   // 耳朵
+      ellipse(x, p.x, p.y - 13.2, 5, 4.6, K, R, .9); ellipse(x, p.x, p.y - 11.7, 2.4, 1.8, '#9a8a78'); ellipse(x, p.x, p.y - 12.6, 1, .7, '#15161c');
+      ellipse(x, p.x - 2, p.y - 14.8, .75, .75, '#e8e4d6'); ellipse(x, p.x + 2, p.y - 14.8, .75, .75, '#e8e4d6'); } },
+  { id: 'taipei101', name: { zh: '台北101模型', en: 'Taipei 101 model' }, slot: 'desk', spot: 'side', manual: true, tags: ['台北', '101', '高樓', '模型', 'taipei', 'tower', 'model', 'taiwan'],
+    draw(x, s, a) { const p = itC(s); ellipse(x, p.x, p.y, 5.6, 2.2, 'rgba(0,0,0,.22)');
+      const seg = (y0, y1, w0, w1, c1, c2) => { poly(x, [{ x: p.x - w0, y: p.y + y0 }, { x: p.x, y: p.y + y0 }, { x: p.x, y: p.y + y1 }, { x: p.x - w1, y: p.y + y1 }], c1); poly(x, [{ x: p.x, y: p.y + y0 }, { x: p.x + w0, y: p.y + y0 }, { x: p.x + w1, y: p.y + y1 }, { x: p.x, y: p.y + y1 }], c2); };
+      seg(0, -3, 4.4, 4, '#5d7f84', '#496569');                                                                                                // 基座
+      for (let i = 0; i < 8; i++) { const yb = -3 - i * 2, wb = 3 - i * .13; seg(yb, yb - 2, wb, wb + .85, i % 2 ? '#62a699' : '#6fb3a6', i % 2 ? '#417f76' : '#4a8b82'); }   // 八節，一節比一節往外張開
+      seg(-19, -20.6, 1.5, 1.1, '#6fb3a6', '#4a8b82'); x.strokeStyle = '#b9c2e0'; x.lineWidth = 1; x.beginPath(); x.moveTo(p.x, p.y - 20.6); x.lineTo(p.x, p.y - 23.6); x.stroke();
+      x.fillStyle = 'rgba(255,255,255,.22)'; x.fillRect(p.x - 2.2, p.y - 18.5, .8, 14); } },
+  { id: 'templeCharm', name: { zh: '平安符', en: 'Temple charm' }, slot: 'body', manual: true, tags: ['平安', '符', '廟', '祈福', 'charm', 'amulet', 'temple', 'luck'],
+    draw(x, s, a) { const r = s.r, G = '#d6b45c'; x.strokeStyle = G; x.lineWidth = 1; x.beginPath(); x.moveTo(-r * .42, -r * .74); x.lineTo(0, -r * .12); x.lineTo(r * .42, -r * .74); x.stroke();   // 掛繩
+      x.fillStyle = G; x.fillRect(-r * .06, r * .72, r * .12, r * .3); x.fillRect(-r * .2, r * .72, r * .08, r * .22); x.fillRect(r * .12, r * .72, r * .08, r * .22);                         // 流蘇
+      x.fillStyle = '#b8403a'; x.beginPath(); x.roundRect(-r * .31, -r * .14, r * .62, r * .86, 1); x.fill(); x.strokeStyle = G; x.lineWidth = .9; x.beginPath(); x.roundRect(-r * .31, -r * .14, r * .62, r * .86, 1); x.stroke();
+      x.fillStyle = G; x.fillRect(-r * .04, r * .02, r * .08, r * .6); x.fillRect(-r * .18, r * .14, r * .36, r * .07); x.fillRect(-r * .13, r * .4, r * .26, r * .07); } },
 ];
 const ITEM = Object.fromEntries(ITEMS.map(it => [it.id, it]));
 const SLOT_NAME = { side: '桌角', front: '桌面前緣', floor: '桌旁地上', wall: '牆上看板', head: '頭上', body: '身上' };
@@ -1873,11 +1925,15 @@ const isTempEnt = e => e.kind === 'temp' || e.kind === 'peertemp';
 function capacityOf(e) { const s = M.seats.get(e.seatKey); if (!s || s.shared) return { side: 1, front: 0, floor: 0, wall: 0, head: 0, body: 0 }; return { side: s.big ? 3 : 2, front: 1, floor: 1, wall: 1, head: 1, body: 1 }; }
 function itemOverrides() { const o = store.get('items', {}); return o && typeof o === 'object' ? o : {}; }
 function autoItems(e) {  // 自動配：照執掌比對關鍵字；固定種子，同一個人每次都一樣
-  if (isTempEnt(e)) { const pool = ITEMS.filter(it => it.temp); return [pool[Math.floor(hashStr(e.id + '#t') * pool.length)].id]; }
+  if (isTempEnt(e)) {
+    const alt = ITEMS.filter(it => it.tempAlt), g = hashStr(e.id + '#ta');   // 實習生偶爾換成 tempAlt 的小東西（另一個雜湊先決定，下面原本的挑法與 pool 完全不動）
+    if (alt.length && g < .22) return [alt[Math.floor(g / .22 * alt.length)].id];
+    const pool = ITEMS.filter(it => it.temp); return [pool[Math.floor(hashStr(e.id + '#t') * pool.length)].id];
+  }
   const text = [e.who.duty, e.who.name].join(' ').toLowerCase(), cap = capacityOf(e), used = {}, out = [], n = 2 + (hashStr(e.id + '#n') < .5 ? 1 : 0);
   const take = it => { const k = slotKey(it); if ((used[k] || 0) >= cap[k] || out.includes(it.id)) return; used[k] = (used[k] || 0) + 1; out.push(it.id); };
-  ITEMS.filter(it => !it.generic && !it.tempOnly).map(it => ({ it, s: it.tags.reduce((a, k) => a + (text.includes(k.toLowerCase()) ? 1 : 0), 0), r: hashStr(e.id + '|' + it.id) })).filter(q => q.s > 0).sort((a, b) => b.s - a.s || a.r - b.r).forEach(q => { if (out.length < n) take(q.it); });
-  ITEMS.filter(it => it.generic && !it.tempOnly).sort((a, b) => hashStr(e.id + a.id) - hashStr(e.id + b.id)).forEach(it => { if (out.length < 2) take(it); });
+  ITEMS.filter(it => !it.generic && !it.tempOnly && !it.manual).map(it => ({ it, s: it.tags.reduce((a, k) => a + (text.includes(k.toLowerCase()) ? 1 : 0), 0), r: hashStr(e.id + '|' + it.id) })).filter(q => q.s > 0).sort((a, b) => b.s - a.s || a.r - b.r).forEach(q => { if (out.length < n) take(q.it); });
+  ITEMS.filter(it => it.generic && !it.tempOnly && !it.manual).sort((a, b) => hashStr(e.id + a.id) - hashStr(e.id + b.id)).forEach(it => { if (out.length < 2) take(it); });
   return out;
 }
 function itemsOf(e) {
@@ -4257,6 +4313,7 @@ window.__office = {
   ff: sec => { for (let i = 0; i < sec * 20; i++) simStep(.05); kick(); return { simT: +simT.toFixed(1), bots: DB.bots.length }; },
   db: () => JSON.parse(JSON.stringify(DB)), demoLive: () => DEMO.live,
   items: key => { const e = M.ents.get(key); return e ? itemsOf(e) : null; }, allItems: () => Object.fromEntries([...M.ents.values()].map(e => [e.key, itemsOf(e)])), itemIds: () => ITEMS.map(i => i.id),
+  itemFlags: () => ITEMS.map(i => ({ id: i.id, manual: !!i.manual, tempAlt: !!i.tempAlt })), autoFor: list => list.map(s => autoItems({ id: s.id, kind: s.kind, who: { duty: s.duty, name: s.name }, seatKey: s.seat })),   // test hooks: which items are manual-only; the automatic accessories for made-up people
   itemInfo: () => ITEMS.map(i => ({ id: i.id, zh: i.name.zh, en: i.name.en, slot: i.slot, spot: i.spot || null, key: slotKey(i), tags: i.tags.length, generic: !!i.generic, temp: !!i.temp })),
   itemProbe: (id, seatKey, flat, idx = 0) => {                 // 配件畫在一塊空白畫布上（真的位置、真的畫法）：回傳畫到的範圍和那個位子在畫面上的範圍，給測試比對
     const it = ITEM[id], seat = M.seats.get(seatKey), g = seat && geo(seat); if (!it || !g) return null;
