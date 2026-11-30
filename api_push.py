@@ -115,14 +115,14 @@ class PushApiMixin:
         try:
             role = self._bots_role_of(sid) if sid else ""
             raw = (main.load_config().get("agent_roster") or {}).get(role) if role else None
-            primary_role = self._bots_primary_tab()[0]
+            primary_roles = [t[0] for t in self._bots_primary_tabs()]
         except Exception:
-            role, raw, primary_role = "", None, ""
+            role, raw, primary_roles = "", None, []
         s = self.sessions.get(sid) if sid else None
         name = ((bots.label_of(role, raw) if raw else "") or (getattr(s, "_custom_label", None) if s else "")
                 or sid or link.frame_name() or "ShellBot")
         if primary is None:
-            primary = bool(role) and role == primary_role
+            primary = bool(role) and role in primary_roles
         return self._pusher().send(kind, sid=sid, bot=name, role=role, frame_id=link.frame_id(),
                                    frame_name=link.frame_name(), text=text, qid=qid, options=options,
                                    primary=primary, title=title, exclude=exclude, paired=set(link.peers()))

@@ -91,6 +91,9 @@ class Home:
     def _bots_primary_tab(self, cfg=None):
         return self.primary
 
+    def _bots_primary_tabs(self, cfg=None):
+        return [self.primary] if self.primary[0] else []
+
     def _bots_role_of(self, sid, cfg=None):
         return self.roles.get(sid, "")
 

@@ -1,6 +1,6 @@
 """Api mixin — bots (settings.experimental_bots). Rules live in bots.py.
 
-js_api: bots_state, bots_set_avatar, bots_set_primary, bots_bind_tab, bots_save, bots_delete, bots_open,
+js_api: bots_state, bots_set_avatar, bots_bind_tab, bots_save, bots_delete, bots_open,
         bots_close, bots_skill_catalog, bots_open_folder, bots_external_info, bots_external_send,
         bots_rename.
 Hooks main.py and a2a_host call: _bots_first_prompt (delegate opened a bot's tab),
@@ -23,9 +23,11 @@ import time
 
 import agent_model
 import agent_status
+import api_bots_primary
 import bot_memory
 import bot_names
 import bots
+import bots_primary
 import bridge_home
 import sf_lang
 import launch_cmd
@@ -129,19 +131,6 @@ class BotsApiMixin:
         except Exception:
             return False
 
-    def _bots_primary_tab(self, cfg: dict = None):
-        """(role, sid, label) of the primary bot, sid '' while it sleeps; ('', '', '')
-        when bots are off, there is none, or it lives outside ShellBot."""
-        if not self._bots_enabled():
-            return "", "", ""
-        cfg = cfg or _cfg()
-        raw = cfg.get("agent_roster") or {}
-        role = bots.primary_role(raw)
-        if not role or bots.is_external(raw.get(role)):
-            return "", "", ""
-        sid = next((s for s in self._live_sids() if self._bots_role_of(s, cfg) == role), "")
-        return role, sid, bots.label_of(role, raw[role])
-
     def _live_sids(self) -> list:
         """The tabs whose process runs: what the page lists (list_sessions drops the rest), so the sidebar, `sfctl bots`,
         the phone and bots_open agree on which bots are awake."""
@@ -219,6 +208,7 @@ class BotsApiMixin:
             "kinds": {sid: ("temp" if self._tab_cli(s) else "terminal")      # plan A: what a tab is when no bot's
                       for sid, s in list(self.sessions.items())},
             "primary": bots.primary_role(raw),
+            "primaries": bots.primary_roles(raw),
             "memory_root": str(bots.memory_root()),
         }, ensure_ascii=False)
 
@@ -235,7 +225,7 @@ class BotsApiMixin:
             role = self._bots_role_of(sid, cfg)
             if role:
                 awake.setdefault(role, sid)
-        primary = bots.primary_role(raw)
+        primaries = bots.primary_roles(raw)
         rows, lines = [], []
         for role, e in raw.items():
             if not bots.is_bot(e):
@@ -245,10 +235,10 @@ class BotsApiMixin:
             doing, said = self._bots_live(sid) if sid else ("", "")
             pos = order.index(sid) + 1 if sid in order else 0
             rows.append({"role": role, "label": bots.label_of(role, e), "state": where,
-                         "sid": sid, "position": pos, "doing": doing, "latest": said, "primary": role == primary,
+                         "sid": sid, "position": pos, "doing": doing, "latest": said, "primary": role in primaries,
                          "memory": str(bots.bot_dir(role)) if bots.is_memory_bot(e) else "",
                          "responsibility": str(e.get("responsibility") or "")})
-            mark = "★ " if role == primary else "  "
+            mark = "★ " if role in primaries else "  "
             tag = {"external": _("external", "外部"),
                    "awake": _("awake", "醒著") + _(f" · tab #{pos} {sid}", f"・第 {pos} 個分頁 {sid}")
                    + (f"・{doing}" if doing else ""),
@@ -299,7 +289,7 @@ class BotsApiMixin:
             tabs[sid] = t
             if role:
                 awake.setdefault(role, sid)
-        primary = bots.primary_role(raw)
+        primaries = bots.primary_roles(raw)
         name_tabs = self._name_tabs()
         rows = []
         for role, e in raw.items():                      # plan A: every role is a bot; memory says which remember
@@ -313,14 +303,15 @@ class BotsApiMixin:
                          "responsibility": str(e.get("responsibility") or ""), "model": str(e.get("model") or ""),
                          "runs_on": "" if ext else self._link_runs_on(sid, e),
                          "avatar": bots.resolved_avatar((e.get("bot") or {}).get("avatar"), role),
-                         "primary": role == primary, "external": ext,
+                         "primary": role == (primaries[0] if primaries else ""), "external": ext,   # the first only: older apps
                          "state": "external" if ext else ("awake" if sid else "asleep"),
                          "sid": sid, "position": order.index(sid) + 1 if sid in order else 0,
                          **{k: t.get(k, d) for k, d in (("activity", ""), ("doing", ""), ("latest", ""), ("last_at", 0),
                                                         ("blocked", ""), ("closing", ""), ("decision", None))},
                          "memory": bots.is_memory_bot(e), "cli": cli, "coordinator": bool(e.get("coordinator")),
                          "tg": t.get("tg", 0), **self._link_model(e, ext)})
-        body = {"enabled": on, "primary": primary, "bots": rows, "tabs": tabs, "connections": self._connect_compact(),
+        body = {"enabled": on, "primary": primaries[0] if primaries else "", "primaries": primaries, "bots": rows,
+                "tabs": tabs, "connections": self._connect_compact(),
                 "choices": {"shapes": list(bots.SHAPES), "colors": [{"key": c, "hex": bots.PALETTE[c]} for c in bots.COLORS],
                             "custom_color": True,     # what /link/bots/avatar accepts; also any #RRGGBB
                             "clis": _cli_choices(),   # what /link/bots/settings takes as cli
@@ -525,39 +516,12 @@ class BotsApiMixin:
             return {"success": False, "message": _("A model is one word, e.g. sonnet", "模型是一個詞，例如 sonnet")}
         return self._bots_save_for_sfctl({"role": role, "data": json.dumps(data, ensure_ascii=False)})
 
-    def _bots_link_primary(self, args: dict) -> dict:
-        """POST /link/bots/primary {"role"}: put a bot on the top card (bots_set_primary)."""
-        role = str(args.get("role") or "").strip()
-        return self._link_editable(role)[1] or json.loads(self.bots_set_primary(role))
-
     def _bots_link_wake(self, args: dict) -> dict:
         """POST /link/bots/wake: the phone wakes a bot (its tab opens with its memory; an awake one is found)."""
         if not self._bots_enabled():
             return {"success": False, "message": _("Bots are experimental: turn them on in Settings first (experimental_bots)",
                                                   "Bots 是實驗功能，請先在設定裡打開（experimental_bots）")}
         return json.loads(self.bots_open(str(args.get("role") or "").strip()))
-
-    def bots_set_primary(self, role: str) -> str:
-        """Put a bot on the top card (role) or empty the card (''). One primary at a time."""
-        role = (role or "").strip()
-        out = {}
-
-        def _mut(cfg):
-            roster = cfg.get("agent_roster") or {}
-            if role and not bots.is_bot(roster.get(role)):
-                out["err"] = _(f'"{role}" is not a bot', f"「{role}」不是 bot")
-                return
-            for r, e in roster.items():
-                if bots.is_bot(e):
-                    e["bot"]["primary"] = (r == role)
-        _update(_mut)
-        if out.get("err"):
-            return json.dumps({"success": False, "message": out["err"]}, ensure_ascii=False)
-        self._bots_notify_ui()
-        label = bots.label_of(role, (_cfg().get("agent_roster") or {}).get(role)) if role else ""
-        return json.dumps({"success": True, "message": _(f"Primary bot: {label}", f"主要 Bot：{label}") if role
-                           else _("No primary bot now", "已取消主要 Bot")},
-                          ensure_ascii=False)
 
     def bots_skill_catalog(self) -> str:
         try:
@@ -664,6 +628,7 @@ class BotsApiMixin:
 
         def _mut(cfg):
             roster = cfg.setdefault("agent_roster", {})
+            primaries_before = bots.primary_roles(roster)
             entry = roster.get(name)
             created = not isinstance(entry, dict)
             if created:
@@ -683,11 +648,9 @@ class BotsApiMixin:
                     entry["cmd"] = agent_model.apply(str(entry.get("cmd") or cmd), "")
             elif data.get("cmd") and agent_model.provider_of(cmd) != agent_model.provider_of(old_cmd):
                 entry["model"] = ""          # the last CLI's model would not fit this one
-            if entry["bot"].get("primary"):
-                for r, e in roster.items():
-                    if r != name and isinstance(e, dict) and isinstance(e.get("bot"), dict):
-                        e["bot"]["primary"] = False
             roster[name] = entry
+            if bots_primary.after_save(roster, name, bool(entry["bot"].get("primary")), primaries_before):
+                raise ValueError(api_bots_primary.full_message())
             state["label"] = bots.label_of(name, entry)
             state["created"] = created
             if bind_sid:
@@ -1227,7 +1190,7 @@ class BotsApiMixin:
         own, skills = bots.brief_skills(role, (entry.get("bot") or {}).get("skills") or [])
         autosave = bot_memory.settings(_cfg())[0]
         return bots.compose_brief(role, entry, raw_roster, memory=mem, last=last, last_name=last_name,
-                                  skills=skills, own_skills=own, is_primary=bots.primary_role(raw_roster) == role,
+                                  skills=skills, own_skills=own, is_primary=role in bots.primary_roles(raw_roster),
                                   with_ack=with_ack, autosave=autosave, topics=bots.topics_brief(role),
                                   tasks=getattr(self, "_tasks_brief", lambda _r: "")(role))
 

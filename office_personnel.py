@@ -146,12 +146,12 @@ class Personnel(oo.OfficeObject):
             if q and q not in " ".join((label, duty, group, _cli(entry))).casefold():
                 continue
             rows.append((role, entry, label, state, group, duty))
-        primary = bots.primary_role(self._roster(ctx))
+        primary = bots.primary_roles(self._roster(ctx))
         word = {"awake": ctx.t("Awake", "醒著"), "asleep": ctx.t("Asleep", "休息"), "external": ctx.t("External", "外部")}
         items = []
         for role, entry, label, state, group, duty in rows:
             tags = []
-            if role == primary:
+            if role in primary:
                 tags.append({"id": "primary", "label": ctx.t("Primary", "主要"), "tone": "info"})
             if state == "external":
                 tags.append({"id": "external", "label": ctx.t("External", "外部"), "tone": "dim"})
@@ -189,7 +189,7 @@ class Personnel(oo.OfficeObject):
         pin = agent_model.pinned(str(entry.get("cmd") or ""), entry.get("model")) if not ext else {}
         duty = str(entry.get("responsibility") or "").strip()
         chips = []
-        if role == bots.primary_role(roster):
+        if role in bots.primary_roles(roster):
             chips.append({"text": "★ " + ctx.t("Primary", "主要"), "tone": "info"})
         chips.append({"text": {"awake": ctx.t("Awake", "醒著"), "asleep": ctx.t("Asleep", "休息"),
                                "external": ctx.t("External", "外部")}[state], "tone": "ok" if state == "awake" else "dim"})

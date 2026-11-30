@@ -307,8 +307,9 @@ r = json.loads(api.bots_save("bad/name", "{}", ""))
 check("an A2A-unsafe name is refused", not r["success"])
 r = json.loads(api.bots_save("寫手", json.dumps({"primary": True}), ""))
 cfg = json.loads(main.CONFIG_FILE.read_text())
-check("one primary at a time", cfg["agent_roster"]["寫手"]["bot"]["primary"] is True
-      and cfg["agent_roster"]["總管"]["bot"]["primary"] is False)
+check("a second primary joins the first, it does not replace it (tests_two_primary.py has the rest)",
+      cfg["agent_roster"]["寫手"]["bot"]["primary"] == 2 and cfg["agent_roster"]["總管"]["bot"]["primary"] is True
+      and bots.primary_roles(cfg["agent_roster"]) == ["總管", "寫手"])
 api.bots_save("總管", json.dumps({"primary": True, "external": {"kind": "webhook", "url": None, "auth": None}}), "")
 cfg = json.loads(main.CONFIG_FILE.read_text())
 check("saving without the secrets keeps them", cfg["agent_roster"]["總管"]["bot"]["external"]["url"] == HOOK_URL
@@ -325,8 +326,12 @@ check("…and a bot's tab once more", r["success"] and api._bots_role_of("s3") =
 r = json.loads(api.bots_bind_tab("s3", "總管"))
 check("a tab cannot be an external bot", not r["success"])
 r = json.loads(api.bots_set_primary("Coding"))
+check("with two primaries a third is refused, nothing moves", not r["success"]
+      and bots.primary_roles(json.loads(main.CONFIG_FILE.read_text())["agent_roster"]) == ["總管", "寫手"])
+r = json.loads(api.bots_set_primary("Coding", 1))
 cfg = json.loads(main.CONFIG_FILE.read_text())
-check("set_primary moves the card to another bot", r["success"] and bots.primary_role(cfg["agent_roster"]) == "Coding"
+check("set_primary onto a card replaces the bot on it", r["success"]
+      and bots.primary_roles(cfg["agent_roster"]) == ["Coding", "寫手"]
       and cfg["agent_roster"]["總管"]["bot"]["primary"] is False)
 r = json.loads(api.bots_set_primary(""))
 check("set_primary('') empties the card", r["success"] and bots.primary_role(json.loads(main.CONFIG_FILE.read_text())["agent_roster"]) == "")

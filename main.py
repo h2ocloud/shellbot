@@ -86,6 +86,7 @@ from api_update import UpdateApiMixin
 from api_voice import VoiceApiMixin
 from api_tmux import TmuxApiMixin
 from api_bots import BotsApiMixin
+from api_bots_primary import BotsPrimaryApiMixin
 from api_bot_memory import BotMemoryApiMixin
 from api_tab_model import TabModelApiMixin
 from api_chat import ChatApiMixin, ensure_ui_style
@@ -2066,7 +2067,7 @@ def _ends_manifest_hold(fn):
 class Api(HistoryApiMixin, SchedulesApiMixin,
           AccountsApiMixin, BridgesApiMixin, DesktopApiMixin, ExtensionsApiMixin,
           LinkApiMixin, RemoteApiMixin, StatusApiMixin,
-          UpdateApiMixin, VoiceApiMixin, TmuxApiMixin, BotsApiMixin, BotMemoryApiMixin, ChatApiMixin, PushApiMixin,
+          UpdateApiMixin, VoiceApiMixin, TmuxApiMixin, BotsApiMixin, BotsPrimaryApiMixin, BotMemoryApiMixin, ChatApiMixin, PushApiMixin,
           ConnectApiMixin, TabModelApiMixin, GuideApiMixin, OfficeApiMixin, OfficeObjectsApiMixin, OpsApiMixin, DeliverablesApiMixin, TasksApiMixin, MentionsApiMixin):
     """JS <-> Python bridge."""
 
