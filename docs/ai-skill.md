@@ -538,7 +538,7 @@ sfctl task done N "已寄出"                      # or: drop N "why"
 sfctl task show N                             # the task and everything that happened to it
 sfctl task list [--owner <bot>|user] [--decisions] [--all]
 sfctl task stuck                              # open tasks nothing happened to for too long
-sfctl task tidy [--days N] [--dry-run] [--force]   # ask the primary bot to check tasks idle 3+ days and close what is resolved
+sfctl task tidy [--days N] [--dry-run] [--force]   # ask the primary bot to check tasks idle 3+ days (--days 0: every open task) and close what is resolved
 ```
 
 `sfctl task tidy` is what the board's 「整理」 button runs: one message to the primary bot listing the open tasks nothing

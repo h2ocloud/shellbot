@@ -109,14 +109,23 @@ def run(browser, base, engine):
                     pop: document.querySelector('#vTidy .wtpop') ? document.querySelector('#vTidy .wtpop').innerText : null,
                     sub: document.getElementById('vNote').textContent, focus: document.activeElement && (document.activeElement.dataset.act || document.activeElement.id)}; }""")
 
-    print(f"[{engine}] disabled while nothing is old, with the reason")
+    print(f"[{engine}] nothing quiet for 3 days: it still works, and offers every open task (reported: a grey button, no reason)")
     fr = board(NONE)
     s = state(fr)
-    check("this computer's board has a 整理 button in its header, disabled, with an icon", s and s["text"] == "整理" and s["disabled"] and s["svg"], s)
-    check("…the title says why: 沒有 3 天以上沒動的任務", s["title"] == "沒有 3 天以上沒動的任務", s)
-    check("…and clicking it does nothing (no confirm, no call)", (btn(fr).click(force=True), state(fr)["pop"] is None and H.calls(page, "task_tidy") == 0)[1])
+    n_open = fr.evaluate("__office.tidyState().all")
+    check("this computer's board has a 整理 button in its header, enabled, with an icon", s and s["text"] == "整理" and not s["disabled"] and s["svg"], s)
+    check("…its title offers all the open tasks", s["title"].endswith(f"把開著的 {n_open} 件全部檢查一次") and n_open > 0, (s, n_open))
+    btn(fr).click()
+    s = state(fr)
+    check("…the confirm says no task is 3 days quiet, how long the quietest has been (hours under two days), and asks to check them all",
+          s["pop"] and "目前沒有 3 天以上沒動的任務（最久 25 小時沒動）" in s["pop"] and f"開著的 {n_open} 件全部檢查一次" in s["pop"] and "等你決定的不會被關掉" in s["pop"], s["pop"])
+    check("…its button says 全部檢查", fr.evaluate("document.querySelector('#vTidy [data-act=tidyok]').textContent.trim()") == "全部檢查")
     if shoot:
-        page.screenshot(path=str(shot_dir() / "board_tidy_disabled_none.png"))
+        page.screenshot(path=str(shot_dir() / "board_tidy_all.png"))
+    fr.click('#vTidy [data-act="tidyno"]')
+    fr = board({"success": True, "decisions": [], "stuck": [], "open": []})
+    s = state(fr)
+    check("no open task at all: disabled, and the title says so", s is None or (s["disabled"] and s["title"] == "沒有開著的任務"), s)
 
     print(f"[{engine}] enabled with tasks quiet for 3+ days")
     fr = board(AGED)
@@ -169,7 +178,8 @@ def run(browser, base, engine):
     page.wait_for_function("window.__calls.filter(c => c === 'task_tidy').length >= 1", timeout=5000)
     page.wait_for_timeout(500)
     s = state(fr)
-    check("送出 asks the host once (task_tidy, no arguments)", H.calls(page, "task_tidy") == 1 and page.evaluate("window.__args.filter(a => a[0] === 'task_tidy')[0][1].length") == 0)
+    check("送出 asks the host once, for the tasks quiet for 3 days (task_tidy(3))", H.calls(page, "task_tidy") == 1 and page.evaluate("window.__args.filter(a => a[0] === 'task_tidy')[0][1]") == [3],
+          page.evaluate("window.__args.filter(a => a[0] === 'task_tidy')"))
     check("…the confirm closes, the toast says 已請 示範秘書長 整理 3 件", s["pop"] is None and "已請 示範秘書長 整理 3 件" in fr.inner_text("#toast"), fr.inner_text("#toast"))
     check("…the sub-line ends with HH:MM 已請 示範秘書長 整理 3 件 (the time it was asked)", re.search(r"\d\d:\d\d 已請 示範秘書長 整理 3 件$", s["sub"]) is not None
           and re.search(r"(\d\d:\d\d) 已請", s["sub"]).group(1) in (time.strftime("%H:%M"), time.strftime("%H:%M", time.localtime(time.time() - 60))), s["sub"])
@@ -221,6 +231,23 @@ def run(browser, base, engine):
     check("no error from the page or the office", not errors, errors[:5])
     page.close()
 
+    print(f"[{engine}] 全部檢查 sends every open task (days 0)")
+    page = browser.new_page(locale="zh-TW", viewport={"width": 1280, "height": 800})
+    page.add_init_script(H.stub())
+    page.add_init_script(TIDY_STUB)
+    page.goto(base + "/index.html")
+    page.wait_for_selector("#sb-footer-row", timeout=20000)
+    page.wait_for_function("window.SFOffice && window.SFBots && SFBots.enabled()", timeout=20000)
+    fr = board(NONE)
+    fr.click('#vTidy [data-act="tidy"]')
+    fr.click('#vTidy [data-act="tidyok"]')
+    page.wait_for_function("window.__calls.filter(c => c === 'task_tidy').length >= 1", timeout=5000)
+    check("全部檢查 asks the host once, for every open task (task_tidy(0))", page.evaluate("window.__args.filter(a => a[0] === 'task_tidy').map(a => a[1])") == [[0]],
+          page.evaluate("window.__args.filter(a => a[0] === 'task_tidy')"))
+    fr.wait_for_function("document.getElementById('vNote') && !document.getElementById('vNote').hidden", timeout=6000)
+    check("…and the header line says it was asked", "已請" in fr.evaluate("document.getElementById('vNote').textContent"))
+    page.close()
+
 
 def run_demo(browser, base, engine):
     shoot = engine == "chromium"
@@ -248,7 +275,8 @@ def run_demo(browser, base, engine):
     page.evaluate("(b) => __office.setBoard(JSON.parse(b))", json.dumps({"decisions": [], "stuck": [], "open": [dict(YOUNG, owner_key="b:eng", requester_key="b:chief", waiting_key="")]}))
     page.wait_for_timeout(400)
     s = page.evaluate("__office.tidyState()")
-    check("with only a young task it is disabled: 沒有 3 天以上沒動的任務", s["off"] == "none" and page.evaluate("document.querySelector('#vTidy [data-act=tidy]').title") == "沒有 3 天以上沒動的任務", s)
+    check("with only a young task it offers that one: 全部檢查", s["off"] == "" and s["n"] == 0 and s["all"] == 1
+          and page.evaluate("document.querySelector('#vTidy [data-act=tidy]').title").endswith("把開著的 1 件全部檢查一次"), s)
     page.evaluate("(b) => __office.setBoard(JSON.parse(b))", aged())
     page.wait_for_timeout(400)
     s = page.evaluate("__office.tidyState()")

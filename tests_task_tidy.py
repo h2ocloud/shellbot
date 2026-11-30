@@ -121,12 +121,20 @@ check("open tasks quiet for 3+ days: the long-idle, the just-over, the todo, the
 check("…longest idle first", r["ids"] == [T_OLD, T_TODO, T_DEC, T_EDGE], r["ids"])
 check("--days 7: only the ones quiet for a week", set(tidy(app, 7, dry=True)["ids"]) == {T_OLD}, tidy(app, 7, dry=True)["ids"])
 check("--days 30: nothing, said with a code", (lambda x: not x["success"] and x["code"] == "nothing" and "30" in x["message"])(tidy(app, 30, dry=True)))
-for bad in (0, -2, 400, "abc"):
+for bad in (-1, -2, 400, "abc"):
     try:
         tidy(app, bad)
         check(f"--days {bad} is refused", False)
     except ValueError:
         check(f"--days {bad} is refused", True)
+
+r0 = tidy(app, 0, dry=True)
+check("--days 0: every open task (the board offers it when none is 3 days quiet), the closed one not",
+      r0["success"] and set(r0["ids"]) == {T_OLD, T_EDGE, T_TODO, T_DEC, T_NEW}, r0.get("ids"))
+check("…its message says these are all the open tasks (not 'quiet for N days')",
+      "以下是開著的 5 件任務" in r0["text"] and "1 天沒動" in r0["text"] and "天以上沒有動靜" not in r0["text"], r0["text"][:300])
+r_h = app._tidy_text([dict(ss.get(T_NEW, events=False), idle_s=5 * 3600)], 0)
+check("…a task quiet for under a day says hours", "5 小時沒動" in r_h and "0 天沒動" not in r_h, r_h[:200])
 
 print("the message")
 text = r["text"]
@@ -242,7 +250,7 @@ r = json.loads(app.task_tidy())
 check("a second click through the page method: recent", not r["success"] and r["code"] == "recent", r)
 r = json.loads(App(primary=("", "", "")).task_tidy())
 check("…no primary through the page method: no_primary", r["code"] == "no_primary" and r["success"] is False)
-r = json.loads(App().task_tidy(0))
+r = json.loads(App().task_tidy(-1))
 check("…a bad number of days: invalid", r["code"] == "invalid" and r["success"] is False, r)
 
 print("sfctl")
@@ -256,8 +264,10 @@ res = app._tasks_sfctl({"action": "tidy", "from_sid": ""})
 check("again: refused with the code", not res["success"] and res["details"]["code"] == "recent", res)
 res = app._tasks_sfctl({"action": "tidy", "from_sid": "", "force": True})
 check("--force goes", res["success"] and len(app.sent) == 2, res)
+res = app._tasks_sfctl({"action": "tidy", "from_sid": "", "days": -1, "dry_run": True})
+check("--days -1 is refused as a bad argument", not res["success"] and res["details"]["code"] == "invalid", res)
 res = app._tasks_sfctl({"action": "tidy", "from_sid": "", "days": 0, "dry_run": True})
-check("--days 0 is refused as a bad argument", not res["success"] and res["details"]["code"] == "invalid", res)
+check("--days 0 reaches the app: every open task", res["success"] and res["details"]["count"] == 5, res.get("details"))
 
 import sfctl  # noqa: E402
 sent = {}

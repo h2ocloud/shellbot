@@ -2747,21 +2747,30 @@ const tidyInfo = () => { const a = M.board && M.board.tidy, b = vstate.tidy; ret
 function tidyState() {                                // null：這塊白板不給整理（App、隔壁電腦、主頁沒有 board.tidy）
   const h = boardHost();
   if (APP || view !== 'board' || viewPeer() || !h || typeof h.tidy !== 'function') return null;
-  const B = M.board, n = B ? B.all.filter(t => idleOf(t, B) >= TIDY_IDLE).length : 0, pe = M.primaryId ? M.ents.get('b:' + M.primaryId) : null, name = pe && !pe.gone ? pe.who.name : '';
+  const B = M.board, all = B ? B.all.length : 0, n = B ? B.all.filter(t => idleOf(t, B) >= TIDY_IDLE).length : 0, pe = M.primaryId ? M.ents.get('b:' + M.primaryId) : null, name = pe && !pe.gone ? pe.who.name : '';
   const ti = tidyInfo(), cool = !!ti && nowS() - ti.at < TIDY_COOL;
-  return { n, name, ti, off: vstate.tidyBusy ? 'busy' : cool ? 'cool' : !name ? 'nobot' : !n ? 'none' : '' };
+  // n: quiet for 3 days. None of those, but tasks open: the button still works and offers all of them (reported: right after
+  // one tidy every card had a fresh note, nothing was 3 days old, and a grey button said nothing about why).
+  const oldest = B && all ? Math.max(...B.all.map(t => idleOf(t, B))) : 0;
+  return { n, all, oldest, mode: n ? 'quiet' : 'all', name, ti, off: vstate.tidyBusy ? 'busy' : cool ? 'cool' : !name ? 'nobot' : !all ? 'none' : '' };
 }
-const tidySig = () => { const s = tidyState(); if (!s) return ''; if (s.off && vstate.tidyPop) vstate.tidyPop = false; return [s.n, s.name, s.off, s.ti ? s.ti.at : 0, vstate.tidyPop].join(':'); };
+const tidySig = () => { const s = tidyState(); if (!s) return ''; if (s.off && vstate.tidyPop) vstate.tidyPop = false; return [s.n, s.all, s.name, s.off, s.ti ? s.ti.at : 0, vstate.tidyPop].join(':'); };
 function tidyHtml() {
   const s = tidyState(); if (!s) return '';
   const when = s.ti ? hhmm(s.ti.at * 1000) : '', who = (s.ti && s.ti.to) || s.name;
   const title = s.off === 'busy' ? tr('Sending…', '正在送出…') : s.off === 'cool' ? tr(`Asked ${who} at ${when}; no need to ask again for 30 minutes`, `${when} 已請 ${who} 整理，30 分鐘內不用再請`)
-    : s.off === 'nobot' ? tr('There is no primary bot yet', '還沒有主要 bot') : s.off === 'none' ? tr('No task has been quiet for 3 days', '沒有 3 天以上沒動的任務')
+    : s.off === 'nobot' ? tr('There is no primary bot yet', '還沒有主要 bot') : s.off === 'none' ? tr('No open tasks', '沒有開著的任務')
+    : s.mode === 'all' ? tr(`Ask ${s.name} to check all ${s.all} open tasks`, `請 ${s.name} 把開著的 ${s.all} 件全部檢查一次`)
     : tr(`Ask ${s.name} to check the ${s.n} tasks quiet for 3+ days`, `請 ${s.name} 檢查 ${s.n} 件 3 天以上沒動的任務`);
   const label = s.off === 'busy' || s.off === 'cool' ? tr('Tidying', '整理中') : tr('Tidy', '整理');
-  const pop = vstate.tidyPop && !s.off ? `<div class="wtpop" role="dialog" aria-label="${esc(tr('Confirm tidy', '確認整理'))}"><div class="wtmsg">${esc(tr(`Ask ${s.name} to check ${s.n} tasks quiet for 3+ days: close the ones that are done, add progress to the ones still going. Tasks waiting for your decision are not closed.`,
-    `請 ${s.name} 檢查 ${s.n} 件 3 天以上沒動的任務：做完的關掉、還在做的補上進度。等你決定的不會被關掉。`))}</div>` +
-    `<div class="wtact"><button type="button" class="wa ok" data-act="tidyok">${tr('Send', '送出')}</button><button type="button" class="wa" data-act="tidyno">${tr('Cancel', '取消')}</button></div></div>` : '';
+  const quiet = s.oldest >= 2 * 86400 ? tr(`${Math.floor(s.oldest / 86400)} d`, `${Math.floor(s.oldest / 86400)} 天`) : tr(`${Math.max(1, Math.round(s.oldest / 3600))} h`, `${Math.max(1, Math.round(s.oldest / 3600))} 小時`);
+  const msg = s.mode === 'all'
+    ? tr(`No task has been quiet for 3 days (the quietest: ${quiet}). Ask ${s.name} to check all ${s.all} open tasks once: close the ones that are done, add progress to the ones still going. Tasks waiting for your decision are not closed.`,
+         `目前沒有 3 天以上沒動的任務（最久 ${quiet}沒動）。要請 ${s.name} 把開著的 ${s.all} 件全部檢查一次嗎？做完的關掉、還在做的補上進度。等你決定的不會被關掉。`)
+    : tr(`Ask ${s.name} to check ${s.n} tasks quiet for 3+ days: close the ones that are done, add progress to the ones still going. Tasks waiting for your decision are not closed.`,
+         `請 ${s.name} 檢查 ${s.n} 件 3 天以上沒動的任務：做完的關掉、還在做的補上進度。等你決定的不會被關掉。`);
+  const pop = vstate.tidyPop && !s.off ? `<div class="wtpop" role="dialog" aria-label="${esc(tr('Confirm tidy', '確認整理'))}"><div class="wtmsg">${esc(msg)}</div>` +
+    `<div class="wtact"><button type="button" class="wa ok" data-act="tidyok">${s.mode === 'all' ? tr('Check all', '全部檢查') : tr('Send', '送出')}</button><button type="button" class="wa" data-act="tidyno">${tr('Cancel', '取消')}</button></div></div>` : '';
   return `<span class="wtidy"><button type="button" class="wsc wtb" data-act="tidy" title="${esc(title)}" aria-label="${esc(label + '：' + title)}"${s.off ? ' disabled' : ''} aria-haspopup="dialog" aria-expanded="${!!pop}">${SFIcons.html('sparkle')}${label}</button>${pop}</span>`;
 }
 function closeTidyPop(focusBtn) {
@@ -2771,7 +2780,7 @@ function closeTidyPop(focusBtn) {
 async function tidySubmit() {
   const h = boardHost(), s = tidyState(); if (!h || typeof h.tidy !== 'function' || !s || s.off) return;
   vstate.tidyPop = false; vstate.tidyBusy = true; syncHead();
-  let r; try { r = await h.tidy(); } catch (e) { r = { success: false, message: String(e) }; }
+  let r; try { r = await h.tidy(s.mode === 'all' ? 0 : 3); } catch (e) { r = { success: false, message: String(e) }; }   // days: 0 = every open task
   vstate.tidyBusy = false;
   if (r && r.success) { const to = r.to || s.name, n = r.count != null ? r.count : s.n; vstate.tidy = { at: nowS(), to, count: n, seen: nowS() }; toast(tr(`Asked ${to} to tidy ${n}`, `已請 ${to} 整理 ${n} 件`)); }
   else toast((r && r.message) || tr('Could not send the tidy request.', '沒辦法送出整理的請求。'));
@@ -4064,13 +4073,15 @@ const DEMO_BOARD = {
     DB.board = nb; setBoard(nb); kick();
     return { success: true, message: action === 'note' ? '已留言。' : '已標成做好了。', task: t, tell };
   },
-  async tidy() {                                                  // 示範：跟後端 task_tidy 同一套（算幾件、記下請求），沒有 bot 真的收到
+  async tidy(days) {                                              // 示範：跟後端 task_tidy 同一套（算幾件、記下請求），沒有 bot 真的收到
     DEMO_ACT.log.push({ action: 'tidy' }); if (DEMO_ACT.delay) await new Promise(r => setTimeout(r, DEMO_ACT.delay)); if (DEMO_ACT.fail) return { success: false, code: 'send_failed', message: DEMO_ACT.fail };
     const s = tidyState(), name = s && s.name;
     if (!name) return { success: false, code: 'no_primary', message: '還沒有主要 bot，沒有人可以接手整理。先在 bot 清單裡指定一位。' };
-    if (!s.n) return { success: false, code: 'nothing', message: '沒有 3 天以上沒動的任務。' };
-    DB.board = Object.assign({}, DB.board, { tidy: { at: nowS(), to: name, count: s.n } }); setBoard(DB.board); kick();
-    return { success: true, code: 'sent', message: `已請 ${name} 整理 ${s.n} 件。`, count: s.n, to: name };
+    const n = days === 0 ? s.all : s.n;
+    if (!n) return { success: false, code: 'nothing', message: days === 0 ? '沒有開著的任務。' : '沒有 3 天以上沒動的任務。' };
+    DEMO_ACT.log[DEMO_ACT.log.length - 1].days = days;
+    DB.board = Object.assign({}, DB.board, { tidy: { at: nowS(), to: name, count: n } }); setBoard(DB.board); kick();
+    return { success: true, code: 'sent', message: `已請 ${name} 整理 ${n} 件。`, count: n, to: name };
   },
   async detail(id) { const t = findTask(id); if (!t) return { success: false, message: '沒有這件任務。' };
     const at = t.updated_at, ev0 = [...(DEMO_NOTES[id] || []), { ts: at, actor: t.owner, kind: 'note', text: t.next_step || '更新進度' }, { ts: at - 1800, actor: t.owner, kind: 'status', text: 'todo → ' + t.status }, { ts: at - 3 * 3600, actor: t.requester, kind: 'created', text: t.title }];
@@ -4182,7 +4193,7 @@ window.__office = {
   frames: () => frames, busyFrames: () => busyFrames, busyWhy: () => ({ papers: papers.length, rings: rings.length, walking: [...M.ents.values()].filter(e => e.walk).map(e => e.key + ':' + e.walk.dir), cam: camMoving(), morph: V.k < 1, rooms: [...M.rooms.values()].filter(r => r.alpha < 1 || Math.abs(r.tx - r.x) > .01 || Math.abs(r.ty - r.y) > .01 || Math.abs(r.th - r.h) > .01).map(r => r.id) }), counts, highlighted: () => counted().filter(e => hl && matches(hl, e)).length,
   following: () => follow, panelOpen: () => $('#panel').classList.contains('open'),
   notePriority, prio: () => PRIO.slice(1).map(x => x.col), lanes: () => boardLanes(nowS()).map(l => ({ p: l.p, ids: l.items.map(i => i.t.id), why: l.items.map(i => i.r.why) })),
-  tidyState: () => { const s = tidyState(); return s && { n: s.n, name: s.name, off: s.off, ti: s.ti }; }, tidyPop: () => vstate.tidyPop,
+  tidyState: () => { const s = tidyState(); return s && { n: s.n, all: s.all, oldest: s.oldest, mode: s.mode, name: s.name, off: s.off, ti: s.ti }; }, tidyPop: () => vstate.tidyPop,
   said: () => DEMO_SAID.map(x => ({ ...x })), acted: () => DEMO_ACT.log.map(x => ({ ...x })), actOpts: o => Object.assign(DEMO_ACT, o), setBoard: b => { DB.board = b; setBoard(b); kick(); }, snap: () => { update(DB); kick(); },
   view: () => view, openView: k => openView(k), closeView: () => closeView(), board: () => (M.board ? JSON.parse(M.boardJson) : null), notes: () => [...M.notes], loops: () => JSON.parse(M.loopsJson || '[]'),
   wallPoint: k => {                                   // 牆上那件東西可以點的一個點：優先正中間，被桌子、人擋住就找別處

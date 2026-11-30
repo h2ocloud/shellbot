@@ -237,9 +237,9 @@
     },
     // The board's 「整理」 (task_tidy): the primary bot is asked to check the tasks nothing happened to for 3 days and close what is resolved.
     // {success, code, message, count, to}. After a success the next tick asks the store at once, so the header shows it within a second or two.
-    async tidy() {
+    async tidy(days) {                    // days: 3 (the quiet ones, the default) or 0 (every open task)
       try {
-        const r = JSON.parse(await api().task_tidy());
+        const r = JSON.parse(await api().task_tidy(days == null ? 3 : days));
         if (r && r.success) { tasksAt = 0; setTimeout(() => { tick(); }, 250); }
         return r;
       } catch (e) { return { success: false, message: String(e) }; }

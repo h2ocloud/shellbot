@@ -26,6 +26,18 @@
 
 ### Changes
 
+- **整理 on the task board is never a grey button that says nothing.**
+  Reported: right after a tidy the button was grey. The primary bot had written a note on every task, so none had
+  been quiet for 3 days, and the only reason was in a hover tip. Now, while tasks are open, the button works: with
+  tasks quiet for 3 days it asks about those, as before; with none, it says so (how long the quietest has been quiet)
+  and offers to have the primary bot check every open task once (全部檢查). `sfctl task tidy --days 0` does the same.
+  It rests only for 30 minutes after a request, or when there is no primary bot or no open task.
+
+  **看板「整理」不會再變成不說原因的灰色按鈕。** 回報：剛整理完，按鈕就變灰。主要 bot 在每件任務上都補了紀錄，沒有一件是 3 天以上沒動，
+  原因只寫在滑鼠移上去的提示裡。現在只要有開著的任務，按鈕就能按：有 3 天以上沒動的，照舊只問那些；沒有的話，確認框會寫出來（最久的
+  沒動多久），並讓你選請主要 bot 把開著的任務全部檢查一次（全部檢查）。`sfctl task tidy --days 0` 也一樣。只有送出後 30 分鐘內、
+  沒有主要 bot、或沒有開著的任務時才不能按。
+
 - **An agent knows what #name in your message is.**
   Reported: in a new conversation, "#示範系統" (picked with #) was not understood as another conversation; the agent
   went looking through notes and files. A Claude Code tab now gets one line with your message, unseen on screen, for

@@ -295,12 +295,18 @@ class TasksApiMixin:
         rows = []
         for t in shown:
             first, sep, rest = line(dict(t, idle_s=0)).partition("\n")     # line() words the idle time in hours: say days instead
-            rows.append(first + _(f" · quiet {t['idle_s'] // 86400} d", f" · {t['idle_s'] // 86400} 天沒動") + sep + rest)
+            q = t["idle_s"]
+            quiet = _(f" · quiet {q // 86400} d", f" · {q // 86400} 天沒動") if q >= 86400 else \
+                _(f" · quiet {max(1, round(q / 3600))} h", f" · {max(1, round(q / 3600))} 小時沒動")
+            rows.append(first + quiet + sep + rest)
         more = len(tasks) - len(shown)
         tail = (_(f"\n{more} more tasks are not listed; they come with the next request.\n",
                   f"\n另外還有 {more} 件沒有列進來，下一輪再處理。\n") if more else "")
-        return (_(f"(Board tidy) These {len(tasks)} tasks have had no activity for {days}+ days. Please check where each one stands:\n",
-                  f"（看板整理）以下 {len(tasks)} 件任務 {days} 天以上沒有動靜，請逐件確認現況：\n") +
+        head = (_(f"(Board tidy) These are all {len(tasks)} open tasks. Please check where each one stands:\n",
+                  f"（看板整理）以下是開著的 {len(tasks)} 件任務，請逐件確認現況：\n") if not days else
+                _(f"(Board tidy) These {len(tasks)} tasks have had no activity for {days}+ days. Please check where each one stands:\n",
+                  f"（看板整理）以下 {len(tasks)} 件任務 {days} 天以上沒有動靜，請逐件確認現況：\n"))
+        return (head +
                 "\n".join(rows) + "\n" + tail + _(
             "\nHow:\n"
             "1. `sfctl task show N` for the history first, then check cheaply: the owner bot's recent activity (sfctl bots, sfctl state), "
@@ -327,8 +333,8 @@ class TasksApiMixin:
             return {"success": False, "code": code, "message": _(en, zh)}
 
         days = TIDY_IDLE_S // 86400 if days in (None, "") else int(days)
-        if not 1 <= days <= 365:
-            raise ValueError(_("--days: 1 to 365", "--days：1 到 365"))
+        if not 0 <= days <= 365:                 # 0: every open task (the board offers it when none is 3 days quiet)
+            raise ValueError(_("--days: 0 (every open task) to 365", "--days：0（全部開著的）到 365"))
         now = time.time() if now is None else now
         role, sid, label = self._bots_primary_tab()
         if not role:
@@ -337,7 +343,8 @@ class TasksApiMixin:
         lim = days * 86400
         tasks = ss.stuck(now, limits={"todo": lim, "doing": lim, "waiting": lim})
         if not tasks:
-            return refuse("nothing", f"No task has been quiet for {days}+ days.", f"沒有 {days} 天以上沒動的任務。")
+            return (refuse("nothing", "There are no open tasks.", "沒有開著的任務。") if not days else
+                    refuse("nothing", f"No task has been quiet for {days}+ days.", f"沒有 {days} 天以上沒動的任務。"))
         text = self._tidy_text(tasks, days)
         base = {"count": len(tasks), "to": label}
         if dry_run:
