@@ -118,6 +118,8 @@ check("…and Valentine's Day itself is on a day of its own where there is no wi
 console.log('ready');
 check('the table knows nine festivals; two have drawings (Christmas, New Year)', H.list().length === 9 && H.readyList().map(f => f.id).join() === 'newyear,christmas', H.readyList());
 check("a festival with no drawing yet is still answered (so a later batch only flips `ready`) but says ready: false", H.holidayOn(day(2027, 6, 9)).id === 'dragonBoat' && H.holidayOn(day(2027, 6, 9)).ready === false && H.holidayOn(day(2026, 12, 25)).ready === true);
+const Draw = require(path.join(__dirname, 'web/office_holiday_draw.js'));
+check('the festivals marked ready are exactly the ones the drawings know (nothing half-made, nothing orphaned)', H.readyList().map(f => f.id).sort().join() === Object.keys(Draw.SETS).sort().join() && H.list().every(f => f.ready === Draw.has(f.id)), { ready: H.readyList().map(f => f.id), draws: Object.keys(Draw.SETS) });
 check('every festival has a Chinese and an English name and a region', H.list().every(f => /[一-鿿]/.test(f.name.zh) && f.name.en && !/[一-鿿]/.test(f.name.en) && ['tw', 'us', 'shared'].includes(f.region)));
 
 // ---- a calendar day, not an instant ----

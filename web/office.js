@@ -83,7 +83,9 @@
   const tzName = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { return ''; } };
   // The office's prefs as office.json has them. A key set before the office was ever opened would otherwise be saved alone over the
   // person's seats (office_prefs_save writes the whole file): false when they could not be read, and then nothing is written.
-  async function loadPrefs() {
+  let prefsAsk = null;                                 // one read at a time: the style row and the festival row both ask as the settings open
+  function loadPrefs() { return prefs ? Promise.resolve(true) : (prefsAsk = prefsAsk || readPrefs().finally(() => { prefsAsk = null; })); }
+  async function readPrefs() {
     if (prefs) return true;
     if (!source.has('office_prefs')) return false;
     try { const r = await source.call('office_prefs'); if (!r || r.success === false || typeof r.prefs !== 'object') return false; prefs = prefs || r.prefs || {}; return true; } catch (_) { return false; }

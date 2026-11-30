@@ -170,12 +170,45 @@ def standalone(browser, base, shoot):
     rug = lay["rug"]
     check("the tree and its gifts stand clear of every piece of lobby furniture, every seat and the rug", not hit and not (rug["x0"] < tree_fp[1] and rug["x1"] > tree_fp[0] and rug["y0"] < tree_fp[3] and rug["y1"] > tree_fp[2]), (hit, rug))
     walls = lay["wall"]
-    ban = (5.98, 8.14)
+    ban = (6.45, 8.14)
     wreath = (7.76, 8.16)
     clash = [w["id"] for w in walls if w["x0"] < ban[1] and w["x1"] > ban[0] or w["x0"] < wreath[1] and w["x1"] > wreath[0]]
     check("the banner and the lobby wreath hang clear of the whiteboard, the calendar and the TV", not clash, (clash, walls))
     ctx.close()
     return errors
+
+
+def banner_clear(browser, base):
+    print("the banner and the calendar's count badge")
+    ctx, page, errors = new_page(browser, base)
+    day(page, 2026, 12, 31)
+    rows = []
+    for theme in ("night", "wood", "nordic"):
+        for mode in ("iso", "flat"):
+            page.evaluate(f"__office.setTheme('{theme}')")
+            page.evaluate(f"__office.setMode('{mode}')")
+            page.wait_for_timeout(1400)
+            for zoomed in (False, True):
+                if zoomed:
+                    page.evaluate("__office.camTo('b:sec')")
+                else:
+                    page.evaluate("__office.camTo('b:sec')")
+                    page.mouse.move(640, 420)
+                    for _ in range(3):
+                        page.mouse.wheel(0, 200)
+                        page.wait_for_timeout(150)
+                page.wait_for_timeout(900)
+                cal = page.evaluate("__office.wallQuads().cal")
+                ban = page.evaluate("__office.holiday().banner")
+                z = page.evaluate("__office.cam().z")
+                right = max(p["x"] for p in cal)
+                gap = ban["x0"] - right                       # the badge sits on the calendar's top right corner, 10 px (at the plate's scale) in radius
+                rows.append((theme, mode, round(z, 2), round(gap, 1)))
+    bad = [r for r in rows if r[3] < min(1.12, max(.72, r[2] * .95)) * 10 + 3]               # the badge is a 10 px (x the plates' scale) circle on the calendar's corner: its edge plus 3 px
+    print('     gaps (style, view, zoom, px):', rows)
+    check("the banner clears the calendar and its red badge with a gap, in 3D and flat, in all three styles, zoomed in and out", not bad and len(rows) == 12, (bad, rows))
+    check("…no page error", not errors, errors[:3])
+    ctx.close()
 
 
 def twinkle(browser, base):
@@ -382,6 +415,7 @@ def main():
                 errors = standalone(browser, base, engine == "chromium")
                 check("no page error on the standalone page", not errors, errors[:3])
                 twinkle(browser, base)
+                banner_clear(browser, base)
                 with_host(browser, base)
                 main_window(browser, base, engine == "chromium")
                 if engine == "chromium":
