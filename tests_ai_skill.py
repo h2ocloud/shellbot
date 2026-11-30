@@ -73,7 +73,12 @@ def main():
     text = ai_skill.claude_skill_text()
     check("installed skill has name + description frontmatter",
           text.startswith("---\nname: shellframe\ndescription: ") and text.count("---\n") >= 2)
-    check("installed skill points at the live reference", "sfctl skill" in text)
+    check("installed skill points at the live reference", ai_skill.is_pointer(text))
+    check("a Windows path (sfctl.BAT / sfctl.cmd) still counts as pointing at it",
+          ai_skill.is_pointer("```\nC:\\Users\\demo\\.local\\bin\\sfctl.BAT skill\n```")
+          and ai_skill.is_pointer("C:\\demo\\sfctl.cmd skill"))
+    check("a file without the command is not the pointer",
+          not ai_skill.is_pointer("# notes\nrun sfctl list\n") and not ai_skill.is_pointer(""))
     check("installed skill hard-codes no version", not re.search(r"\b0\.\d+\.\d+\b", text))
     check("installed skill is a pointer, not a command list",
           sum(text.count(v) for v in ("sfctl list", "sfctl send", "sfctl peek")) == 0)

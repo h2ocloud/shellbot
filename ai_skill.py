@@ -57,6 +57,16 @@ def sfctl_path() -> str:
     return "sfctl"
 
 
+# The skill's command is the resolved path (sfctl_path), which on Windows ends in .BAT or .cmd: a check
+# for the bare words "sfctl skill" called an installed skill missing there (Settings, reported).
+_POINTER_RE = re.compile(r"sfctl(?:\.(?:bat|cmd|exe|ps1))?\s+skill\b", re.I)
+
+
+def is_pointer(text: str) -> bool:
+    """Whether a skill file's text sends the agent to `sfctl skill`, however sfctl is spelled there."""
+    return bool(_POINTER_RE.search(text or ""))
+
+
 def pointer_body() -> str:
     """The prose both targets share. No version numbers and no command list —
     those live in the doc `sfctl skill` prints, which cannot go out of date."""
@@ -160,7 +170,7 @@ def status() -> dict:
     claude_ok = False
     try:
         claude_ok = (CLAUDE_SKILL.exists()
-                     and "sfctl skill" in CLAUDE_SKILL.read_text(encoding="utf-8"))
+                     and is_pointer(CLAUDE_SKILL.read_text(encoding="utf-8")))
     except Exception:
         pass
     codex_ok = False
