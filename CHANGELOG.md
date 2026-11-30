@@ -6,6 +6,32 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.67.2 (2026-11-30)
+
+### Fixes
+
+- **Windows: Codex's input box no longer shakes while you type or while it works.**
+  Reported: in a Codex tab on Windows, the area around the input box kept shaking while typing and while Codex was
+  working; Claude Code and Grok tabs were fine. Measured on a Windows machine: Codex draws each update as one frame
+  marked "show this all at once" (synchronized output), but Windows' console layer hands the frame over in several
+  pieces a millisecond or two apart (every one of eleven keystroke frames came split), and the terminal drew whatever
+  piece it had, so a half-drawn frame with the cursor away from the input box could show. ShellBot now holds such a
+  frame until its last piece arrives and draws it in one go (at most a tenth of a second); everything else is drawn
+  as before. The same goes for a paired computer's tab seen from here.
+
+  **Windows：Codex 的輸入框打字時、在跑時不再抖。** 回報：Windows 上 Codex 分頁的輸入框附近，打字時和 Codex 在跑時一直抖；
+  Claude Code、Grok 分頁正常。在 Windows 電腦上量到：Codex 每次更新都畫成一格、標明「整格一起顯示」（同步更新），但 Windows 的
+  主控台層會把一格拆成好幾段、相隔一兩毫秒送出（打字時 11 格全被拆開），終端機拿到哪段就畫哪段，所以會出現畫到一半、游標離開輸入框
+  的畫面。ShellBot 現在會等這種畫面的最後一段到了再一次畫上（最多等十分之一秒），其他輸出照舊。從這台看隔壁電腦的分頁也一樣。
+
+### Internal
+
+- `web/sync_gate.js`: synchronized output (DEC 2026) for xterm.js 5.5, which ignores it. An open frame is held from
+  the first opening mark after the last closing one (the mode is a switch: Codex sends on, on, off, off) until it
+  closes, at most 100 ms from when it opened; a possible start of a mark at the end of a push waits about a frame.
+  `_pushOutput` and the paired computer's stream write through it. `tests_sync_gate_ui.py` replays the measured
+  order into the real xterm 5.5: renders inside an open frame 1 → 0 in Chromium and WebKit, same final screen.
+
 ## v0.67.1 (2026-11-30)
 
 ### Changes
