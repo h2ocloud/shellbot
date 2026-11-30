@@ -48,7 +48,7 @@ WORDS = {"off": ("The office is off on this computer.", "這台沒有打開辦�
          "error": ("The call failed.", "呼叫失敗。")}
 # The calls the office page makes that write (or act), named so a refusal says `readonly` and not "no such call".
 WRITE_METHODS = frozenset((
-    "office_prefs_save", "office_object_action", "office_object_view", "office_object_live", "task_user_act",
+    "office_prefs_save", "office_object_action", "office_object_view", "office_object_live", "task_user_act", "task_tidy",
     "schedule_set_enabled", "link_chat", "chat_send", "chat_answer", "chat_view", "link_remote_maintenance",
     "ops_peer", "ops_peer_view", "ops_peer_live", "save_settings", "open_url", "open_local_file", "office_helpers",
     "bots_avatar", "bots_wake", "bots_keep", "bots_rename"))

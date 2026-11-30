@@ -374,7 +374,7 @@ def run(browser, base, engine):
     fr.evaluate("__office.openView('board')")
     page.wait_for_timeout(1500)
     check("…nor while the board is the view", calls(page, "schedules_list") == n_closed)
-    check("…and the board has no calendar head", fr.evaluate("document.getElementById('vHeadX').innerHTML") == "")
+    check("…and the board has no calendar head", fr.evaluate("document.querySelectorAll('#vHeadX [data-act=cmode], #vHeadX [data-act=cnav]').length") == 0)   # (the 整理 button is there: tests_board_tidy_ui.py)
     fr.evaluate("__office.closeView()")
     fr.evaluate("__office.openView('cal')")
     page.wait_for_timeout(500)

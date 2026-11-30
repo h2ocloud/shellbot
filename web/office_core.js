@@ -115,6 +115,11 @@
     const open = take(T.open || [], {});
     return { decisions, stuck, open, all: decisions.concat(stuck, open) };
   }
+  // The last 「整理」 request (tasks_overview's `tidy`: {at (s), to (the bot's name), count}) or null: the board's header says it.
+  function tidyOf(x) {
+    const o = x && typeof x === 'object' ? x : null, at = o ? Number(o.at) : 0;
+    return at > 0 ? { at, to: clip(o.to, 60), count: Math.max(0, Number(o.count) || 0) } : null;
+  }
   // The computer's own schedules (api_schedules.schedules_list) as the office lists them: a title, when, on or off, and
   // what the calendar needs to place and change them: `slots` (sched_view's numbers: an interval, calendar entries; bounded),
   // `owner` (the bot that looks after it, from schedules.json), `toggle` (false: no on/off switch for this one). The
@@ -256,7 +261,7 @@
     for (const tab of tabs) if (tab.loop && !tab.role && tab.kind !== 'temp') loopOn(tab, '', String(tab.label || tab.sid));   // a tab no one sits at
     const who = whoOf(roles, roster, tabs);
     for (const b of bots) { delete b.sid; }
-    return { bots, temps, peers, helpers, handoffs: [], board: boardOf(I.tasks, who, now), loops };
+    return { bots, temps, peers, helpers, handoffs: [], board: Object.assign(boardOf(I.tasks, who, now), { tidy: tidyOf(I.tasks && I.tasks.tidy) }), loops };
   }
 
   // What happened, as the office's panel lists it: each person's state changes this page has seen
