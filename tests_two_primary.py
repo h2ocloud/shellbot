@@ -177,6 +177,10 @@ r_ = saved()
 briefs = {role: api._bots_brief(role, r_[role], r_, with_ack=False) for role in ("demo-a", "demo-b", "demo-c")}
 check("both primaries' briefs carry the primary playbook, a plain bot's does not",
       all(bots.PRIMARY_PLAYBOOK["en"][0] in briefs[k] for k in ("demo-a", "demo-c")) and bots.PRIMARY_PLAYBOOK["en"][0] not in briefs["demo-b"])
+other = {k: [l for l in briefs[k].split("\n") if l.startswith("There is another primary bot")] for k in briefs}
+check("each primary is told who the other one is (so they split the stock-taking), a plain bot is not",
+      len(other["demo-a"]) == 1 and "demo-c" in other["demo-a"][0] and len(other["demo-c"]) == 1 and "demo-a" in other["demo-c"][0]
+      and not other["demo-b"], other)
 tabs = api._bots_primary_tabs()
 check("_bots_primary_tabs lists both, first (True) then second (2), with their tabs", [(t[0], t[1]) for t in tabs] == [("demo-c", "s1"), ("demo-a", "s2")], tabs)
 check("_bots_primary_tab is the first only", api._bots_primary_tab()[:2] == ("demo-c", "s1"))

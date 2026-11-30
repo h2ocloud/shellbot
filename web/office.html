@@ -2144,7 +2144,7 @@ function toggleItem(e, id) {
 const whoChip = key => { if (!key) return '<span style="color:var(--mute)">—</span>'; if (key === 'user') return `<span class="who you">${tr('You', '你')}</span>`; const e = M.ents.get(key); if (!e) return esc(String(key).replace(/^[bp]:/, '')); return `<span class="who"><img src="${avatarURL(e.who, 40)}" alt="">${esc(e.who.name)}</span>`; };
 const fmtAge = ms => ms >= 86400e3 ? tr(`${Math.round(ms / 86400e3)} days`, `${Math.round(ms / 86400e3)} 天`) : tr(`${Math.max(1, Math.round(ms / 3600e3))} hours`, `${Math.max(1, Math.round(ms / 3600e3))} 小時`);
 const CLOCK_SVG = '<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.6v3.6l2.4 1.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>';
-function seatLabel(e) { const s = M.seats.get(e.seatKey), r = s && M.rooms.get(s.room); if (!r) return ''; if (s.key === 'sec') return '大廳 · 秘書長辦公桌'; if (s.key === 'sec2') return tr('Lobby · second primary bot', '大廳 · 第二位主要 bot 的辦公桌'); if (r.kind === 'zone') return `${r.label} · 第 ${s.slot + 1} 位`; if (r.kind === 'lobby') return '大廳 · 實習生長桌'; return r.label; }
+function seatLabel(e) { const s = M.seats.get(e.seatKey), r = s && M.rooms.get(s.room); if (!r) return ''; if (s.key === 'sec') return tr("Lobby · secretary's desk", '大廳 · 秘書長辦公桌'); if (s.key === 'sec2') return tr('Lobby · second primary bot', '大廳 · 第二位主要 bot 的辦公桌'); if (r.kind === 'zone') return `${r.label} · 第 ${s.slot + 1} 位`; if (r.kind === 'lobby') return '大廳 · 實習生長桌'; return r.label; }
 const fmtDur = ms => ms < 60e3 ? tr('under 1 min', '不到 1 分鐘') : ms < 3600e3 ? tr(`${Math.round(ms / 60e3)} min`, `${Math.round(ms / 60e3)} 分鐘`) : tr(`${(ms / 3600e3).toFixed(1)} hr`, `${(ms / 3600e3).toFixed(1)} 小時`);
 function renderHelperPanel(e, force) {
   const w = e.who, now = Date.now(), last = e.events[e.events.length - 1];
@@ -3481,7 +3481,7 @@ let lastDrawMs = 0, roomsDrawn = 0, itemsDrawn = 0;
 const HOL = { mode: store.get('holiday', 'auto') === 'off' ? 'off' : 'auto', preview: null, nowMs: null, memo: null, memoAt: -1 };
 let HOLC = null, HDc = null;                                  // HOLC：這一幀的節慶（{id, name, year}）或 null
 const HD = () => HDc || (HDc = SFOfficeHolidayDraw.make({ P, poly, ellipse, box, wq, fquad, hash2, V, RM, FONT, T: () => T }));
-const HOL_TREE = { x: 6.6, y: 2.9 };                          // 大廳的聖誕樹：沙發和秘書長地毯中間的空地（不在走道上，也不在長桌前）
+const HOL_TREE = { x: 4.6, y: 2.9 };                          // 大廳的聖誕樹：沙發和秘書長地毯中間的空地（不在長桌前；兩位主要 bot 時地毯往左加寬到 6.6，樹也不碰第二張桌子）
 function holidayActive() {
   if (BOARD_ONLY || !window.SFOfficeHolidays || !window.SFOfficeHolidayDraw) return null;
   const tick = HOL.nowMs == null ? Math.floor(Date.now() / 5000) : HOL.nowMs;
@@ -3489,7 +3489,7 @@ function holidayActive() {
   HOL.memoAt = tick; HOL.memoKey = HOL.mode + '|' + HOL.preview;
   const now = HOL.nowMs == null ? new Date() : new Date(HOL.nowMs);
   let h = null;
-  if (HOL.preview && SFOfficeHolidayDraw.has(HOL.preview) && SFOfficeHolidays.byId(HOL.preview)) { const f = SFOfficeHolidays.byId(HOL.preview); h = { id: f.id, name: f.name, year: now.getFullYear() + 1, preview: true }; }
+  if (HOL.preview && SFOfficeHolidayDraw.has(HOL.preview) && SFOfficeHolidays.byId(HOL.preview)) { const f = SFOfficeHolidays.byId(HOL.preview); h = { id: f.id, name: f.name, year: now.getMonth() === 0 ? now.getFullYear() : now.getFullYear() + 1, preview: true }; }
   else if (HOL.mode !== 'off') { const d = SFOfficeHolidays.holidayOn(now); if (d && d.ready && SFOfficeHolidayDraw.has(d.id)) h = d; }
   return (HOL.memo = h);
 }

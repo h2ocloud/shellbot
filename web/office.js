@@ -695,7 +695,7 @@
     }
     row.querySelector('.sx-label').textContent = t('Festival decorations', '節慶裝飾');
     row.querySelector('.sx-hint').textContent = t(
-      'On the days of a festival the office wears its decorations: Christmas (Dec 1–26) and New Year (Dec 31 – Jan 1) so far, more to come. Hats go over the heads and nobody\'s own accessories change. Auto follows the date; Off turns them off. The second list shows a festival right now, for trying it out (not saved).',
+      'On the days of a festival the office wears its decorations: Christmas (Dec 1–26) and New Year (Dec 31 – Jan 1) so far, more to come. Hats go over the heads and nobody\'s own accessories change. Auto follows the date; Off turns them off. The second list shows a festival right now, for trying it out (not saved).',
       '節慶那幾天，辦公室會換上應景的裝飾：目前有聖誕節（12/1–12/26）和新年（12/31–1/1），之後會陸續增加。帽子是戴在頭上，大家自己的配件不會被換掉。「自動」依日期，「關閉」就都不放。第二個選單可以立刻看某個節慶的樣子，試完不會存起來。');
     const mode = row.querySelector('#setting-office-holiday'), pv = row.querySelector('#setting-office-holiday-preview');
     mode.innerHTML = `<option value="auto">${t('Auto (by date)', '自動（依日期）')}</option><option value="off">${t('Off', '關閉')}</option>`;

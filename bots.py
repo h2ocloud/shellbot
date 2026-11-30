@@ -850,6 +850,8 @@ _BRIEF = {
                   "sfctl a2a-handoff (or a2a-send) <machine>/<name>, written as it is."),
         "rule4_auto": "4. ShellBot will ask you to write this conversation into your memory: before this tab closes, "
                       "and also when it has gone quiet for a while after real work.",
+        "other_primary": "There is another primary bot, {name}: agree with it (sfctl a2a-send) who takes stock and who "
+                         "hands out which work, so the two of you never report or hand out the same thing twice.",
         "ack_primary": "Once you have read this, take stock once (sfctl bots, sfctl state --all), report the "
                        "things that need the user as described above, then wait for instructions.",
         "ack": "Once you have read this, reply with one line, \"{label} is ready\", then wait for instructions.",
@@ -884,6 +886,7 @@ _BRIEF = {
                   "（用 sfctl bots 查，sfctl a2a-send <名稱> \"…\" 找它）；#<機器>/<名稱> 是配對的另一台電腦上的 bot："
                   "照原樣用 sfctl a2a-handoff（或 a2a-send）<機器>/<名稱> 找它。"),
         "rule4_auto": "4. ShellBot 會請你把這次對話寫進記憶：這個分頁關閉前，以及做完實質的事、安靜了一陣子之後。",
+        "other_primary": "另一位主要 Bot 是 {name}：先跟它講好（sfctl a2a-send）誰盤點、哪些工作誰派，兩位不要重複回報或重複派同一件事。",
         "ack_primary": "讀完先盤點一次（sfctl bots、sfctl state --all），照上面的方式回報需要使用者處理的事，然後等待指示。",
         "ack": "讀完只回一行：「{label} 已就緒」，然後等待指示。",
     },
@@ -979,6 +982,9 @@ def compose_brief(role, entry, roster, *, memory="", last="", last_name="", skil
     lines = [T["head"].format(label=label), T["job"].format(resp=resp or T["no_job"])]
     if is_primary:
         lines.extend(PRIMARY_PLAYBOOK[lang])
+        other = [r for r in primary_roles(roster) if r != role]
+        if other:                     # two primaries: split the stock-taking and the handing out, never both do it
+            lines.append(T["other_primary"].format(name=label_of(other[0], (roster or {}).get(other[0]))))
     for head, rows in ((T["own_skills"].format(dir=skills_dir(role)), own_skills), (T["skills"], skills)):
         if rows:                      # its own first: where a name is in both, brief_skills left the shared one out
             lines.append(head)

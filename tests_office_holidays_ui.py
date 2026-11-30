@@ -165,7 +165,7 @@ def standalone(browser, base, shoot):
     page.evaluate("__office.camTo('b:sec')")
     page.wait_for_timeout(600)
     lay = page.evaluate("__office.lobbyLayout()")
-    tree_fp = (5.9, 7.3, 2.45, 3.95)      # the tree's trunk and the gifts' floor (x0, x1, y0, y1), world units
+    tree_fp = (3.9, 5.3, 2.45, 3.95)      # the tree's trunk and the gifts' floor (x0, x1, y0, y1), world units
     hit = [f["id"] for f in lay["floor"] if f["x0"] < tree_fp[1] and f["x1"] > tree_fp[0] and f["y0"] < tree_fp[3] and f["y1"] > tree_fp[2]]
     rug = lay["rug"]
     check("the tree and its gifts stand clear of every piece of lobby furniture, every seat and the rug", not hit and not (rug["x0"] < tree_fp[1] and rug["x1"] > tree_fp[0] and rug["y0"] < tree_fp[3] and rug["y1"] > tree_fp[2]), (hit, rug))

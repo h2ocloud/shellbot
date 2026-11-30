@@ -160,6 +160,17 @@ with sync_playwright() as pw:
     a = seats()
     check("the second is the only primary left: it takes the secretary's desk when the first is gone for good (held seat stays 1 h)",
           a["aide"] in ("sec", "sec2"), a)
+    push(snapshot())
+    page.evaluate("__office.setNow(new Date(2026, 11, 25, 12).getTime())")
+    page.wait_for_timeout(650)
+    h = page.evaluate("__office.holiday()")
+    L = page.evaluate("__office.lobbyLayout()")
+    tree = {"x0": 3.9, "x1": 5.3, "y0": 2.45, "y1": 3.95}      # the tree's trunk and the gifts' floor
+    hit = [f["id"] for f in L["floor"] if overlap(tree, f)]
+    rug = L["rug"]
+    check("Christmas with two primaries: the tree and its gifts stand clear of both desks, every piece and the wider rug",
+          h["id"] == "christmas" and h["stats"].get("tree") == 1 and not hit and not overlap(tree, rug), (h.get("id"), hit, rug))
+    page.evaluate("__office.setNow(null)")
     push(snapshot(first=False, second=2))
     a = seats()
     check("only a 2 flagged (no first): that bot is the first and sits at the secretary's desk", a["aide"] == "sec" and not any(v == "sec2" for v in a.values()), a)
