@@ -6,6 +6,50 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.68.0 (2026-12-01)
+
+### Added
+
+- **Up to two primary bots.**
+  Requested: a second primary bot, for quick access and with the primary bot's extra powers. The top of the sidebar
+  now holds two cards side by side (with one primary bot, its card stays as it was, and while you drag a bot the
+  space beside it takes a second one). Both get the primary bot's playbook (taking stock, handing work out, following
+  up), may send to your phone with `sfctl tg-send`, are starred, and sit at the secretary's desk and the one beside it
+  in the office. What only one bot can receive stays with the first (the left card; drag one card onto the other to
+  swap): Telegram's default when no tab is picked, `/home`, and the board's 整理. `sfctl bots` stars both; a paired
+  computer and the phone see both (older apps see the first).
+
+  **主要 Bot 可以有兩位。** 需求：多一位主要 bot，點起來快，權限也比較大。側欄最上面現在可以並排兩張卡（只有一位時，卡片維持原樣；
+  拖一個 bot 過來時，旁邊的空位就是第二位）。兩位都拿主要 bot 的派工說明（盤點、交辦、追進度），都能用 `sfctl tg-send` 通知你的手機，
+  都有星號，辦公室裡坐秘書長桌和旁邊那張。只能交給一位的事仍交給第一位（左邊那張；把一張卡拖到另一張上可以對調）：Telegram 沒選分頁時的
+  預設對象、`/home`、看板的「整理」。`sfctl bots` 兩位都標星；配對的電腦和手機也看得到兩位（舊版 App 看到第一位）。
+
+- **Festival decorations in the office, and Taiwanese accessories.**
+  Requested: a bubble-tea ornament, Taiwanese touches, and different decorations for each festival, Taiwan's and
+  the US's. The office now decorates itself by date: for Christmas (Dec 1–26) a lit tree with presents in the lobby,
+  wreaths and strings of lights on the walls and Santa hats; for New Year (Dec 31–Jan 1) party hats, confetti and a
+  banner. The hats are drawn over everyone's own accessories, which stay as they were. Settings → Office →
+  節慶裝飾 turns them off or previews one now. The dates of Lunar New Year, Valentine's Day, the Dragon Boat and
+  Mid-Autumn festivals, Halloween, Thanksgiving and the Fourth of July are in already (2026–2035); their
+  decorations come in later batches. New accessories in the library: bubble tea, an electric rice cooker, a
+  red-white-blue striped tote, a Formosan black bear plush, a Taipei 101 model and a temple charm. Everyone keeps the
+  accessories they had; add the new ones from a person's panel (an intern may get the bubble tea).
+
+  **辦公室有節慶裝飾，也多了台灣小物。** 需求：珍珠奶茶擺飾、台灣元素，以及每個節日（台灣與美國）不同的裝飾。辦公室現在依日期自己換裝：
+  聖誕節（12/1–12/26）大廳有點燈的聖誕樹和禮物，牆上有花圈和燈串，大家戴聖誕帽；跨年（12/31–1/1）換成派對帽、彩帶和新年橫幅。
+  帽子是畫在每個人自己的配件上，配件本身不變。設定 → 辦公室 → 節慶裝飾可以關掉，也可以立刻預覽某個節日。春節、情人節、端午、中秋、
+  萬聖節、感恩節、美國國慶的日期已經放進去（2026–2035 年），裝飾之後分批加。配件庫新增：珍珠奶茶、電鍋、紅白藍帆布袋、台灣黑熊玩偶、
+  台北 101 模型、平安符。每個人原本的配件不變；新的從個人面板加（實習生有機會拿到珍珠奶茶）。
+
+### Fixes
+
+- **The office style is remembered after a restart.**
+  The style chosen in Settings → Office (night blue, warm wood, nordic light) was dropped when ShellBot restarted:
+  the office's saved preferences did not keep it. It is kept now, together with the festival setting.
+
+  **辦公室風格重開後還在。** 設定 → 辦公室選的風格（夜藍、暖木、北歐淺色），ShellBot 一重開就不見了：辦公室存的偏好沒有留這一項。
+  現在會留著，節慶裝飾的設定也一起存。
+
 ## v0.67.3 (2026-11-30)
 
 ### Fixes
