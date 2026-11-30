@@ -22,7 +22,8 @@
  *     The lobby's task board and calendar views ask SFOffice.host.board for what they open: task_detail
  *     (a task's history, only when its card is opened), task_user_act (the person's 「我做好了」 / 「留言」 on that card)
  *     and schedules_list (this computer's schedules, only while the calendar view is showing, at most once a minute:
- *     office.html paces it). The office writes little itself: task_user_act, and setEnabled (schedule_set_enabled)
+ *     office.html paces it). The office writes little itself: task_user_act, tidy (task_tidy: the board's 「整理」, a message to the
+ *     primary bot), and setEnabled (schedule_set_enabled)
  *     switching one of this computer's schedules on or off; every other schedule change is a message to the schedule's
  *     owner agent (board.request, the chat panel's send).
  *   - gives the panel of the person being followed their conversation and a message box
@@ -234,6 +235,15 @@
         return r;
       } catch (e) { return { success: false, message: String(e) }; }
     },
+    // The board's 「整理」 (task_tidy): the primary bot is asked to check the tasks nothing happened to for 3 days and close what is resolved.
+    // {success, code, message, count, to}. After a success the next tick asks the store at once, so the header shows it within a second or two.
+    async tidy() {
+      try {
+        const r = JSON.parse(await api().task_tidy());
+        if (r && r.success) { tasksAt = 0; setTimeout(() => { tick(); }, 250); }
+        return r;
+      } catch (e) { return { success: false, message: String(e) }; }
+    },
     // The line a decision's answer (or a done / note) sends to the bot that asked: office.html's reply box and the pending list's
     // (web/pending.js) both use it, so the two read the same to that bot. mode: 'reply' | 'done' | 'note'.
     lineOf(mode, id, title, text) {
@@ -437,7 +447,7 @@
       tasksAt = Date.now();
       try {
         const r = await source.call('tasks_overview');
-        if (r && r.success) { tasks = { open: r.open || [], stuck: r.stuck || [], decisions: r.decisions || [] }; if (root.SFBoard) { root.SFBoard.note(tasks.decisions.length, tasks.decisions); if (root.SFBoard.noteDeliv) root.SFBoard.noteDeliv(r.deliverables); } noteDeliv(r.deliverables); }
+        if (r && r.success) { tasks = { open: r.open || [], stuck: r.stuck || [], decisions: r.decisions || [], tidy: r.tidy || null }; if (root.SFBoard) { root.SFBoard.note(tasks.decisions.length, tasks.decisions); if (root.SFBoard.noteDeliv) root.SFBoard.noteDeliv(r.deliverables); } noteDeliv(r.deliverables); }
       } catch (_) {}
     }
     // The paired computers' boards (the calls an older app does not have are skipped: no peer boards, no error). Same cadence

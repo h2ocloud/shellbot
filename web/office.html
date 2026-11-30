@@ -396,6 +396,17 @@ button.who:hover{background:rgba(122,162,247,.28)}
 .wsc:hover{border-color:#1f4aa8;color:#1f4aa8}
 .wsc[aria-pressed=true]{background:#1f4aa8;border-color:#1f4aa8;color:#fff}
 .wsc:focus-visible{outline:2px solid #1f4aa8;outline-offset:2px}
+/* 「整理」 on the board's header: hands the tasks nothing happened to for 3 days to the primary bot; the confirm sits under the button */
+#wall[data-view=board] .vhead .vhx{justify-content:flex-end;align-items:flex-start;gap:10px}
+.wtidy{position:relative;flex:none}
+.wtb{display:inline-flex;align-items:center;gap:5px}
+.wtb svg{width:15px;height:15px;flex:none}
+.wtb:disabled{opacity:.55;cursor:default}
+.wtb:disabled:hover{border-color:#a9b1c4;color:#46506f}
+.wtpop{position:absolute;top:calc(100% + 8px);right:0;z-index:6;width:min(340px,72vw);box-sizing:border-box;background:#fff;border:1.5px solid rgba(31,36,51,.5);border-radius:12px;box-shadow:0 12px 30px rgba(0,0,0,.28);padding:12px 14px;color:#1f2433;font:15px/1.55 var(--font);text-align:left}
+.wtpop .wtmsg{margin:0 0 10px;white-space:normal;overflow-wrap:anywhere}
+.wtpop .wtact{display:flex;gap:8px;justify-content:flex-end}
+.wtpop .wa{padding:6px 14px;font-size:14.5px}
 /* 只有白板（SFOffice.openBoard）：不畫辦公室，底下的 ShellBot 畫面透過暗掉的蓋板看得到 */
 :root.bo{color-scheme:normal}
 :root.bo,html.bo body{background:transparent}
@@ -2467,12 +2478,14 @@ const OPS = OfficeOps.create({
 });
 const NOTE_MAX = 7;   // 牆上的便利貼：一件一張，最多 7 張，顏色與順序跟「任務看板」的四欄一樣（PRIO、boardLanes 在看板那一節）
 const SCHED = { data: null, at: 0, busy: false, ver: 0, every: 60000, calls: 0, json: '' };
-const vstate = { open: new Set(), detail: new Map(), ver: 0, sig: '', dsig: '', tick: 0, act: null };   // act：卡裡正在填的「我做好了」「留言」表單 {id, mode, text, tell, busy, msg, bad}
+const vstate = { open: new Set(), detail: new Map(), ver: 0, sig: '', dsig: '', tick: 0, act: null, tidy: null, tidyPop: false, tidyBusy: false };   // tidy：這一頁剛送出的整理請求 {at, to, count, seen}，等主頁問到任務庫的那份就換掉；tidyPop：確認小窗開著；tidyBusy：正在送   // act：卡裡正在填的「我做好了」「留言」表單 {id, mode, text, tell, busy, msg, bad}
 const boardHost = () => (HOST ? (HOST.board || null) : (typeof DEMO_BOARD !== 'undefined' ? DEMO_BOARD : null));
 const listOf = v => (Array.isArray(v) ? v.filter(x => x && x.id != null) : []);
 function setBoard(b) {
-  const nb = { decisions: listOf(b && b.decisions), stuck: listOf(b && b.stuck), open: listOf(b && b.open) };
+  const ti = b && b.tidy && Number(b.tidy.at) > 0 ? { at: Number(b.tidy.at), to: String(b.tidy.to || ''), count: Number(b.tidy.count) || 0 } : null;   // 最近一次「整理」（tasks_overview.tidy）
+  const nb = { decisions: listOf(b && b.decisions), stuck: listOf(b && b.stuck), open: listOf(b && b.open), tidy: ti };
   nb.all = nb.decisions.concat(nb.stuck, nb.open);
+  if (vstate.tidy && ((ti && ti.at >= vstate.tidy.at - 5) || nowS() - vstate.tidy.seen > 8)) vstate.tidy = null;       // 任務庫的答案到了（或等太久了）：以它為準
   const j = JSON.stringify(nb); if (j === M.boardJson) return;
   M.boardJson = j; M.board = nb; M.boardVer++; M.boardAt = nb.at = Date.now() / 1000;
   setNotes();
@@ -2716,7 +2729,54 @@ function boardHtml() {
 function boardSub() {
   const B = viewBoard(), pe = viewPeer(); if (pe && pe.boardState !== 'ok' && !(B && B.all.length)) return peerNotice(pe);
   if (!B || !B.all.length) return tr('No tasks yet', '還沒有任務');
-  return boardLanes(nowS()).map(l => `${prioLabel(l.p)} ${l.items.length}`).join(' · ');
+  const base = boardLanes(nowS()).map(l => `${prioLabel(l.p)} ${l.items.length}`).join(' · '), ti = pe ? null : tidyInfo();
+  if (!ti) return base;
+  const ms = ti.at * 1000, when = new Date(ms).toDateString() === new Date().toDateString() ? hhmm(ms) : mdhm(ms);
+  return base + ' · ' + tr(`${when} asked ${ti.to} to tidy ${ti.count}`, `${when} 已請 ${ti.to} 整理 ${ti.count} 件`);
+}
+// ── 一鍵整理：把 3 天以上沒動的任務交給主要 bot 逐件確認，做完的關掉（只有這台電腦的白板；手機 App 唯讀、隔壁電腦的唯讀）──
+const TIDY_IDLE = 3 * 86400, TIDY_COOL = 1800;       // 跟後端 api_tasks 的 TIDY_IDLE_S、TIDY_COOLDOWN_S 同一個數
+const tidyInfo = () => { const a = M.board && M.board.tidy, b = vstate.tidy; return b && (!a || b.at > a.at) ? b : a || null; };
+function tidyState() {                                // null：這塊白板不給整理（App、隔壁電腦、主頁沒有 board.tidy）
+  const h = boardHost();
+  if (APP || view !== 'board' || viewPeer() || !h || typeof h.tidy !== 'function') return null;
+  const B = M.board, n = B ? B.all.filter(t => idleOf(t, B) >= TIDY_IDLE).length : 0, pe = M.primaryId ? M.ents.get('b:' + M.primaryId) : null, name = pe && !pe.gone ? pe.who.name : '';
+  const ti = tidyInfo(), cool = !!ti && nowS() - ti.at < TIDY_COOL;
+  return { n, name, ti, off: vstate.tidyBusy ? 'busy' : cool ? 'cool' : !name ? 'nobot' : !n ? 'none' : '' };
+}
+const tidySig = () => { const s = tidyState(); if (!s) return ''; if (s.off && vstate.tidyPop) vstate.tidyPop = false; return [s.n, s.name, s.off, s.ti ? s.ti.at : 0, vstate.tidyPop].join(':'); };
+function tidyHtml() {
+  const s = tidyState(); if (!s) return '';
+  const when = s.ti ? hhmm(s.ti.at * 1000) : '', who = (s.ti && s.ti.to) || s.name;
+  const title = s.off === 'busy' ? tr('Sending…', '正在送出…') : s.off === 'cool' ? tr(`Asked ${who} at ${when}; no need to ask again for 30 minutes`, `${when} 已請 ${who} 整理，30 分鐘內不用再請`)
+    : s.off === 'nobot' ? tr('There is no primary bot yet', '還沒有主要 bot') : s.off === 'none' ? tr('No task has been quiet for 3 days', '沒有 3 天以上沒動的任務')
+    : tr(`Ask ${s.name} to check the ${s.n} tasks quiet for 3+ days`, `請 ${s.name} 檢查 ${s.n} 件 3 天以上沒動的任務`);
+  const label = s.off === 'busy' || s.off === 'cool' ? tr('Tidying', '整理中') : tr('Tidy', '整理');
+  const pop = vstate.tidyPop && !s.off ? `<div class="wtpop" role="dialog" aria-label="${esc(tr('Confirm tidy', '確認整理'))}"><div class="wtmsg">${esc(tr(`Ask ${s.name} to check ${s.n} tasks quiet for 3+ days: close the ones that are done, add progress to the ones still going. Tasks waiting for your decision are not closed.`,
+    `請 ${s.name} 檢查 ${s.n} 件 3 天以上沒動的任務：做完的關掉、還在做的補上進度。等你決定的不會被關掉。`))}</div>` +
+    `<div class="wtact"><button type="button" class="wa ok" data-act="tidyok">${tr('Send', '送出')}</button><button type="button" class="wa" data-act="tidyno">${tr('Cancel', '取消')}</button></div></div>` : '';
+  return `<span class="wtidy"><button type="button" class="wsc wtb" data-act="tidy" title="${esc(title)}" aria-label="${esc(label + '：' + title)}"${s.off ? ' disabled' : ''} aria-haspopup="dialog" aria-expanded="${!!pop}">${SFIcons.html('sparkle')}${label}</button>${pop}</span>`;
+}
+function closeTidyPop(focusBtn) {
+  if (!vstate.tidyPop) return; vstate.tidyPop = false; syncHead();
+  if (focusBtn) { const b = $('#vHeadX [data-act="tidy"]'); try { (b && !b.disabled ? b : $('#vClose')).focus({ preventScroll: true }); } catch (e) {} }
+}
+async function tidySubmit() {
+  const h = boardHost(), s = tidyState(); if (!h || typeof h.tidy !== 'function' || !s || s.off) return;
+  vstate.tidyPop = false; vstate.tidyBusy = true; syncHead();
+  let r; try { r = await h.tidy(); } catch (e) { r = { success: false, message: String(e) }; }
+  vstate.tidyBusy = false;
+  if (r && r.success) { const to = r.to || s.name, n = r.count != null ? r.count : s.n; vstate.tidy = { at: nowS(), to, count: n, seen: nowS() }; toast(tr(`Asked ${to} to tidy ${n}`, `已請 ${to} 整理 ${n} 件`)); }
+  else toast((r && r.message) || tr('Could not send the tidy request.', '沒辦法送出整理的請求。'));
+  if (view === 'board') { syncHead(); $('#vSub').textContent = viewSub(); const b = $('#vHeadX [data-act="tidy"]'); try { (b && !b.disabled ? b : $('#vClose')).focus({ preventScroll: true }); } catch (e) {} }
+}
+function tidyClick(act) {
+  if (act === 'tidy') {
+    const s = tidyState(); if (!s || s.off) return;
+    if (vstate.tidyPop) { closeTidyPop(true); return; }
+    vstate.tidyPop = true; syncHead(); const ok = $('#vHeadX [data-act="tidyok"]'); try { ok.focus({ preventScroll: true }); } catch (e) {}
+  } else if (act === 'tidyno') closeTidyPop(true);
+  else if (act === 'tidyok') tidySubmit();
 }
 // 點開一張：便利貼「浮」到白板正中央，變成大張的卡（標題全文、負責／交辦自／在等／下一步／期限／動靜、歷程）。卡在 #vOver，不在 #vBody 裡：看板捲到哪裡，它都在蓋板正中間
 function peerTail(pe) {                              // 隔壁電腦的任務只能看：要改，請那台的主要 bot 處理（有辦法跟它說話就給一顆「跟 … 說」）
@@ -3210,6 +3270,14 @@ function scopeBar() {
   return `<div class="wscope" role="group" aria-label="${esc(tr('Whose board to look at', '看哪一台電腦的白板'))}">${b('', tr('This computer', '這台'))}${ps.map(pe => b(pe.id, tr('Next door: ', '隔壁：') + pe.name)).join('')}</div>`;
 }
 function switchScope(id) { if ((vscope || '') === id) return; openView(id ? 'board:' + id : 'board'); }
+function syncHead() {                                  // 蓋板右上角：日曆的控制列，或白板的「這台／隔壁」切換加上「整理」；簽章沒變就不碰（開著的小窗、焦點才不會掉）
+  if (!view) return;
+  const hs = view === 'cal' ? [CAL.mode, CAL.anchor, dayAt(calNow())].join('#') : ['sw', vscope || '', scopeSig(), tidySig()].join('#');
+  if (hs === CAL.headSig) return; CAL.headSig = hs;
+  const hx = $('#vHeadX'), act = document.activeElement, was = view === 'board' && hx.contains(act) && act.dataset ? act.dataset.act : '';
+  hx.innerHTML = view === 'cal' ? calHead() : scopeBar() + tidyHtml();
+  if (was) { const t = hx.querySelector(`[data-act="${was}"]`) || hx.querySelector('[data-act="tidyok"], [data-act="tidy"]'); if (t && !t.disabled) { try { t.focus({ preventScroll: true }); } catch (e) {} } }
+}
 function renderView(force) {
   if (!view) return;
   if (view === 'board' && vscope && !(viewPeer() && viewPeer().boardState)) { if (BOARD_ONLY) { openView('board'); } else closeView(true); return; }   // 那台電腦不在了（或不再有白板）：看板收起來（只有白板時退回這台的）
@@ -3217,14 +3285,14 @@ function renderView(force) {
   // 放了，檢視每 3 秒整個重建，點到一半的按鈕、選起來的字、焦點都會掉。時間字（幾分鐘沒動、倒數）由 viewStep 原地改字。
   // 看板另加「各張現在落在哪一欄」（逾期、24 小時內到期是時間算出來的，資料沒變也會換欄）；打開的卡自己有簽章（renderDetail），開卡不重畫整塊白板。
   const people = peopleSig();
-  const sig = view === 'board' ? ['b', vscope || '', viewVer(), laneSig(boardLanes(nowS()), nowS()), people, scopeSig()].join('#') : calSig(people);
+  const sig = view === 'board' ? ['b', vscope || '', viewVer(), laneSig(boardLanes(nowS()), nowS()), people, scopeSig(), tidySig()].join('#') : calSig(people);
   if (view === 'board') renderDetail(force);
   if (!force && sig === vstate.sig) return; vstate.sig = sig;
   $('#vIcon').innerHTML = VIEW_ICON[view]; $('#vTitle').textContent = viewTitle(); $('#vSub').textContent = viewSub();
   const body = $('#vBody'), top = body.scrollTop;
   body.innerHTML = `<div class="vz">${view === 'board' ? boardHtml() : calHtml()}</div>`; body.scrollTop = top; body.dataset.view = view;
   $('#wall').dataset.view = view;
-  const hs = view === 'cal' ? [CAL.mode, CAL.anchor, dayAt(calNow())].join('#') : BOARD_ONLY ? 'sw#' + (vscope || '') + '#' + scopeSig() : ''; if (hs !== CAL.headSig) { CAL.headSig = hs; $('#vHeadX').innerHTML = view === 'cal' ? calHead() : scopeBar(); }
+  syncHead();
   if (view === 'cal') { calAfter(); calPopSync(); } else calPopSync();
 }
 function openView(key) {                                 // key：'board'、'cal'，或 'board:<電腦 id>'（那台電腦的白板）；'obj:<id>'：牆邊的家具（共用蓋板）
@@ -3246,7 +3314,7 @@ function openView(key) {                                 // key：'board'、'cal
   kick();
 }
 function closeView(silent) {
-  if (!view) return; view = null; vscope = null; vstate.open.clear(); vstate.detail.clear(); vstate.sig = ''; CAL.pop = null; CAL.msg = ''; CAL.headSig = ''; $('#vHeadX').innerHTML = ''; calPopSync();
+  if (!view) return; view = null; vscope = null; vstate.open.clear(); vstate.detail.clear(); vstate.sig = ''; CAL.pop = null; CAL.msg = ''; CAL.headSig = ''; vstate.tidyPop = false; $('#vHeadX').innerHTML = ''; calPopSync();
   const w = $('#wall'); w.hidden = true; delete w.dataset.view; $('#vBody').innerHTML = ''; renderDetail(true); document.body.classList.remove('walling');
   if (BOARD_ONLY && HOST && HOST.close) { HOST.close(); return; }   // 只有白板的時候，白板關了就是整個蓋板關了
   kick();
@@ -3296,7 +3364,8 @@ $('#vOver').addEventListener('keydown', ev => {            // 表單裡：Esc �
 $('#vBody').addEventListener('click', ev => { if (view === 'cal') calClick(ev); });
 $('#vHeadX').addEventListener('click', ev => {
   if (view === 'cal') { calClick(ev); return; }
-  const b = view === 'board' && ev.target.closest('[data-act="scope"]'); if (b) switchScope(b.dataset.scope);
+  const b = view === 'board' && ev.target.closest('[data-act="scope"]'); if (b) { switchScope(b.dataset.scope); return; }
+  const t = view === 'board' && ev.target.closest('[data-act^="tidy"]'); if (t && !t.disabled) tidyClick(t.dataset.act);
 });
 $('#calPop').addEventListener('click', calClick); $('#calPop').addEventListener('input', calInput); $('#calPop').addEventListener('change', calInput);
 $('#vClose').onclick = () => closeView();
@@ -3645,6 +3714,7 @@ addEventListener('pointerdown', () => kick(), true);   // 任何地方的點按�
 addEventListener('keydown', e => {
   kick();
   if (HOST && HOST.isBoardKey && HOST.isBoardKey(e)) { e.preventDefault(); e.stopPropagation(); if (BOARD_ONLY) HOST.close(); else openView('board'); return; }   // 看板快捷鍵：焦點在這個框裡時主頁收不到
+  if (e.key === 'Escape' && view === 'board' && vstate.tidyPop) { e.preventDefault(); closeTidyPop(true); return; }   // 白板：Esc 先收「整理」的確認小窗（只收它，不關白板、不關辦公室）
   if (e.key === 'Escape' && view === 'cal' && CAL.pop) { e.preventDefault(); calClosePop(); return; }   // 日曆：Esc 先關細節卡（焦點在卡裡的選單、時間欄也算），再關檢視
   if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) { if (e.key === 'Escape' && e.target.tagName === 'SELECT') e.target.blur(); else return; }   // 選完區域後焦點留在選單上：Esc 照樣能退出
   if (e.key === 'Escape') { if (ARRG.esc()) return; if (drag && drag.mode === 'seat') { drag = null; return; } if (OBJ.esc() || OPS.esc()) return; if (view) { if (vstate.open.size) closeDetail(); else closeView(); } else if (follow) stopFollow(); else if (hl) setHl(hl); else if (HOST && HOST.close) HOST.close(); return; }
@@ -3987,6 +4057,14 @@ const DEMO_BOARD = {
     DB.board = nb; setBoard(nb); kick();
     return { success: true, message: action === 'note' ? '已留言。' : '已標成做好了。', task: t, tell };
   },
+  async tidy() {                                                  // 示範：跟後端 task_tidy 同一套（算幾件、記下請求），沒有 bot 真的收到
+    DEMO_ACT.log.push({ action: 'tidy' }); if (DEMO_ACT.delay) await new Promise(r => setTimeout(r, DEMO_ACT.delay)); if (DEMO_ACT.fail) return { success: false, code: 'send_failed', message: DEMO_ACT.fail };
+    const s = tidyState(), name = s && s.name;
+    if (!name) return { success: false, code: 'no_primary', message: '還沒有主要 bot，沒有人可以接手整理。先在 bot 清單裡指定一位。' };
+    if (!s.n) return { success: false, code: 'nothing', message: '沒有 3 天以上沒動的任務。' };
+    DB.board = Object.assign({}, DB.board, { tidy: { at: nowS(), to: name, count: s.n } }); setBoard(DB.board); kick();
+    return { success: true, code: 'sent', message: `已請 ${name} 整理 ${s.n} 件。`, count: s.n, to: name };
+  },
   async detail(id) { const t = findTask(id); if (!t) return { success: false, message: '沒有這件任務。' };
     const at = t.updated_at, ev0 = [...(DEMO_NOTES[id] || []), { ts: at, actor: t.owner, kind: 'note', text: t.next_step || '更新進度' }, { ts: at - 1800, actor: t.owner, kind: 'status', text: 'todo → ' + t.status }, { ts: at - 3 * 3600, actor: t.requester, kind: 'created', text: t.title }];
     return { success: true, task: { id, events: ev0 } }; },
@@ -4097,6 +4175,7 @@ window.__office = {
   frames: () => frames, busyFrames: () => busyFrames, busyWhy: () => ({ papers: papers.length, rings: rings.length, walking: [...M.ents.values()].filter(e => e.walk).map(e => e.key + ':' + e.walk.dir), cam: camMoving(), morph: V.k < 1, rooms: [...M.rooms.values()].filter(r => r.alpha < 1 || Math.abs(r.tx - r.x) > .01 || Math.abs(r.ty - r.y) > .01 || Math.abs(r.th - r.h) > .01).map(r => r.id) }), counts, highlighted: () => counted().filter(e => hl && matches(hl, e)).length,
   following: () => follow, panelOpen: () => $('#panel').classList.contains('open'),
   notePriority, prio: () => PRIO.slice(1).map(x => x.col), lanes: () => boardLanes(nowS()).map(l => ({ p: l.p, ids: l.items.map(i => i.t.id), why: l.items.map(i => i.r.why) })),
+  tidyState: () => { const s = tidyState(); return s && { n: s.n, name: s.name, off: s.off, ti: s.ti }; }, tidyPop: () => vstate.tidyPop,
   said: () => DEMO_SAID.map(x => ({ ...x })), acted: () => DEMO_ACT.log.map(x => ({ ...x })), actOpts: o => Object.assign(DEMO_ACT, o), setBoard: b => { DB.board = b; setBoard(b); kick(); }, snap: () => { update(DB); kick(); },
   view: () => view, openView: k => openView(k), closeView: () => closeView(), board: () => (M.board ? JSON.parse(M.boardJson) : null), notes: () => [...M.notes], loops: () => JSON.parse(M.loopsJson || '[]'),
   wallPoint: k => {                                   // 牆上那件東西可以點的一個點：優先正中間，被桌子、人擋住就找別處

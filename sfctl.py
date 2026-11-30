@@ -794,7 +794,7 @@ def _cmd_task(args) -> int:
                "owner": args.owner, "decision": args.decision, "due": args.due, "next": args.next,
                "parent": args.parent, "after": args.after, "status": args.status, "waiting_on": args.waiting_on,
                "title": args.title, "all": args.all, "closed": args.closed, "decisions": args.decisions,
-               "limit": args.limit}
+               "limit": args.limit, "days": args.days, "dry_run": args.dry_run, "force": args.force}
     if args.action == "add":
         payload["title"] = " ".join(words)
     elif args.action in ("show", "update", "note", "done", "drop"):
@@ -913,8 +913,9 @@ def main():
     p_call.add_argument("--args", dest="call_args", default="", help="The tool's arguments as one JSON object")
     p_call.add_argument("--list", dest="call_list", action="store_true", help="List the tools that can be called")
     p_task = sub.add_parser("task", help="Tasks kept across sessions and bots (state.db): add \"title\"; list; mine; show N; "
-                                          "update N; note N \"text\"; done N [\"result\"]; drop N [\"why\"]; stuck")
-    p_task.add_argument("action", choices=["add", "list", "mine", "show", "update", "note", "done", "drop", "stuck"])
+                                          "update N; note N \"text\"; done N [\"result\"]; drop N [\"why\"]; stuck; "
+                                          "tidy [--days N] [--dry-run] [--force]")
+    p_task.add_argument("action", choices=["add", "list", "mine", "show", "update", "note", "done", "drop", "stuck", "tidy"])
     p_task.add_argument("words", nargs="*", help="add: the title; show/update/note/done/drop: the task number, then the text")
     p_task.add_argument("--owner", default=None, help="Who does it: a bot's name, me, or user (the person). add: default me")
     p_task.add_argument("--decision", action="store_true", help="add: a decision for the person (owner user)")
@@ -929,6 +930,9 @@ def main():
     p_task.add_argument("--closed", action="store_true", help="list: only closed ones")
     p_task.add_argument("--decisions", action="store_true", help="list: the decisions waiting for the person")
     p_task.add_argument("--limit", type=int, default=50)
+    p_task.add_argument("--days", type=int, default=None, help="tidy: how many idle days make a task worth a look (default 3)")
+    p_task.add_argument("--dry-run", dest="dry_run", action="store_true", help="tidy: show who would be asked and the message, send nothing")
+    p_task.add_argument("--force", action="store_true", help="tidy: ask again within 30 minutes of the last request")
     p_task.add_argument("--json", action="store_true", help="Print the answer as JSON")
     p_dl = sub.add_parser("deliver", help="Hand the person a file or a link: add <path-or-url> --title \"…\" [--note \"…\"] [--task N] puts it on your desk; "
                                            "list [--state new|kept|taken|candidate] [--owner NAME]; show N")

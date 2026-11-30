@@ -11,11 +11,17 @@ the next session, another bot or the person can see it without reading a convers
   sfctl task note N "text"     something happened, nothing changed
   sfctl task done N ["result"] / drop N ["why"]
   sfctl task stuck             open tasks nothing has happened to for too long
+  sfctl task tidy [--days N] [--dry-run] [--force]   ask the primary bot to check the idle ones and close what is resolved
 
 Who acts is the calling tab (SF_SID), never an argument: its bot's roster name, else the tab's
 title, else the sid (the rule A2A uses). An owner given by name is matched to a bot by any of
 its names (bot_names); `user` is the person. The status monitor calls `_tasks_tick` on every
 pass; once a day a thread backs the store up and drops tasks closed a year ago.
+
+Tidy (the board's 「整理」 button, `sfctl task tidy`): open tasks nothing happened to for TIDY_IDLE_S are handed in one
+message to the primary bot, which checks each and closes what is already resolved. Asking writes nothing on the tasks
+(a note would reset their idle time and hide them); the last request is kept in memory (`_tidy_last`) so a second one
+within TIDY_COOLDOWN_S is refused unless forced, and `tasks_overview` carries it for the board's header.
 """
 
 import hashlib
@@ -26,7 +32,8 @@ from datetime import datetime
 
 import sf_lang
 import state_store as ss
-from sf_log import _swallow
+import tab_delivery
+from sf_log import _dlog, _swallow
 
 _ = sf_lang.pick
 FIRST_TICK_S = 300
@@ -34,6 +41,9 @@ STATUS_WORDS = {"todo": ("to do", "待辦"), "doing": ("doing", "進行中"), "w
                 "done": ("done", "完成"), "dropped": ("dropped", "放棄")}
 USER_WORDS = ("the user", "使用者")
 USER_NAMES = {"user", "me-user", "使用者", "主人", "老闆"}
+TIDY_IDLE_S = 3 * 86400         # a task nothing happened to for this long is worth a look
+TIDY_COOLDOWN_S = 30 * 60       # a second request inside this is refused unless forced
+TIDY_MAX = 40                   # tasks in one request, longest idle first
 
 
 def _when(ts) -> str:
@@ -200,6 +210,11 @@ class TasksApiMixin:
             t = ss.update(tid(), actor=actor, **changes)
             return ok(_("Updated ", "已更新 ") + line(t), task=t)
 
+        if action == "tidy":
+            r = self._task_tidy(a.get("days"), bool(a.get("dry_run")), bool(a.get("force")))
+            return {"success": r["success"], "message": r["message"],
+                    "details": {k: v for k, v in r.items() if k not in ("success", "message")}}
+
         if action == "note":
             t = ss.note(tid(), str(a.get("text") or ""), actor=actor)
             return ok(_("Noted on ", "已記在 ") + line(t), task=t)
@@ -261,6 +276,122 @@ class TasksApiMixin:
             return {"success": True, "message": _("Marked done on your side; the owner carries on.", "已標成做好了，交回負責人繼續。"),
                     "task": t, "tell": other(t["owner"])}
         return refuse("not_waiting", "This task is not waiting on you.", "這件不是在等你")
+
+    # ── tidy: hand the idle tasks to the primary bot to check ─────────────────
+    def task_tidy(self, days=3) -> str:
+        """The board's 「整理」: ask the primary bot to check every open task nothing happened to for `days` days
+        and close the ones already resolved. JSON {success, code, message, count, to}; code is "sent" / "queued"
+        / "waking" on success, else why not: no_primary, nothing, recent, send_failed, invalid."""
+        try:
+            r = self._task_tidy(days, False, False)
+        except (ValueError, TypeError) as e:
+            r = {"success": False, "code": "invalid", "message": _(f"Not accepted: {e}", f"不接受：{e}")}
+        except ss.Unavailable as e:
+            r = {"success": False, "code": e.code, "message": _(e.en, e.zh)}
+        return json.dumps({k: r.get(k) for k in ("success", "code", "message", "count", "to")}, ensure_ascii=False)
+
+    def _tidy_text(self, tasks: list, days: int) -> str:
+        shown = tasks[:TIDY_MAX]
+        rows = []
+        for t in shown:
+            first, sep, rest = line(dict(t, idle_s=0)).partition("\n")     # line() words the idle time in hours: say days instead
+            rows.append(first + _(f" · quiet {t['idle_s'] // 86400} d", f" · {t['idle_s'] // 86400} 天沒動") + sep + rest)
+        more = len(tasks) - len(shown)
+        tail = (_(f"\n{more} more tasks are not listed; they come with the next request.\n",
+                  f"\n另外還有 {more} 件沒有列進來，下一輪再處理。\n") if more else "")
+        return (_(f"(Board tidy) These {len(tasks)} tasks have had no activity for {days}+ days. Please check where each one stands:\n",
+                  f"（看板整理）以下 {len(tasks)} 件任務 {days} 天以上沒有動靜，請逐件確認現況：\n") +
+                "\n".join(rows) + "\n" + tail + _(
+            "\nHow:\n"
+            "1. `sfctl task show N` for the history first, then check cheaply: the owner bot's recent activity (sfctl bots, sfctl state), "
+            "git log, files, deliverables. Only if you truly cannot tell, ask the owner with `sfctl a2a-send <owner> --for-task N`; "
+            "do not wake a resting bot for this, note it as \"to confirm\" instead.\n"
+            "2. Already done: `sfctl task done N \"Tidy: <evidence>\"`.\n"
+            "3. No longer needed (replaced, direction changed): `sfctl task drop N \"Tidy: <reason>\"`.\n"
+            "4. Still in progress or waiting: `sfctl task note N \"Tidy: <where it stands>\"`; if the next step changed, "
+            "`sfctl task update N --next \"…\"`.\n"
+            "5. Waiting for the user to decide, or owned by the user: do not close it unless you find the user's own answer "
+            "(quote it in your result); leave it open and put it in your report.\n"
+            "6. When all are checked, report once: which you closed (one sentence of reason each), which you updated, and what still needs the user.\n",
+            "\n做法：\n"
+            "1. 先 `sfctl task show N` 看歷程，再用便宜的方式查證：負責 bot 的近況（sfctl bots、sfctl state）、git log、檔案、交付物。"
+            "真的判斷不出來，才用 `sfctl a2a-send <負責人> --for-task N` 問負責的 bot；在休息的 bot 不要為這件事叫醒，記成「待確認」。\n"
+            "2. 已經做完：`sfctl task done N \"整理：<證據>\"`。\n"
+            "3. 已經不需要（被別件取代、方向改了）：`sfctl task drop N \"整理：<原因>\"`。\n"
+            "4. 還在做或還在等：`sfctl task note N \"整理：<現況>\"`；下一步變了就 `sfctl task update N --next \"…\"`。\n"
+            "5. 等使用者決定的、或負責人是使用者的：除非找到使用者已經回答的原話（引用在結果裡），否則不要關，留著寫進回報。\n"
+            "6. 全部看完回報一則：關了哪些（各一句理由）、更新了哪些、還需要使用者處理的。\n"))
+
+    def _task_tidy(self, days, dry_run: bool, force: bool, now: float = None) -> dict:
+        def refuse(code, en, zh):
+            return {"success": False, "code": code, "message": _(en, zh)}
+
+        days = TIDY_IDLE_S // 86400 if days in (None, "") else int(days)
+        if not 1 <= days <= 365:
+            raise ValueError(_("--days: 1 to 365", "--days：1 到 365"))
+        now = time.time() if now is None else now
+        role, sid, label = self._bots_primary_tab()
+        if not role:
+            return refuse("no_primary", "There is no primary bot to hand them to. Make one in the bots list first.",
+                          "還沒有主要 bot，沒有人可以接手整理。先在 bot 清單裡指定一位。")
+        lim = days * 86400
+        tasks = ss.stuck(now, limits={"todo": lim, "doing": lim, "waiting": lim})
+        if not tasks:
+            return refuse("nothing", f"No task has been quiet for {days}+ days.", f"沒有 {days} 天以上沒動的任務。")
+        text = self._tidy_text(tasks, days)
+        base = {"count": len(tasks), "to": label}
+        if dry_run:
+            return dict(base, success=True, code="dry_run", text=text, asleep=not sid, ids=[t["id"] for t in tasks[:TIDY_MAX]],
+                        message=_(f"Would ask {label} to check {len(tasks)} tasks ({'it is resting: it would be woken' if not sid else 'queued in its tab'}):\n\n",
+                                  f"會請 {label} 檢查 {len(tasks)} 件（{'它在休息，會先叫醒' if not sid else '排進它的分頁'}）：\n\n") + text)
+        last = getattr(self, "_tidy_last", None)
+        if last and not force and now - last["at"] < TIDY_COOLDOWN_S:
+            return dict(base, **refuse("recent", f"Already asked {last['label']} at {_when(last['at'])[-5:]}; wait {int((TIDY_COOLDOWN_S - (now - last['at'])) // 60) + 1} min, or use --force.",
+                                       f"{_when(last['at'])[-5:]} 已經請 {last['label']} 整理過了，再等 {int((TIDY_COOLDOWN_S - (now - last['at'])) // 60) + 1} 分鐘，或加 --force。"))
+        mark = {"at": now, "role": role, "label": label, "ids": [t["id"] for t in tasks]}
+        if not sid:             # resting: woken the way A2A wakes one, and the message goes in with its brief
+            self._tidy_last = mark
+            self._tidy_spawn(lambda: self._tidy_wake_send(role, label, text, mark))
+            return dict(base, success=True, code="waking", message=_(
+                f"Asked {label} to check {len(tasks)} tasks. It was resting; waking it now, it will see the request when it is up.",
+                f"已請 {label} 整理 {len(tasks)} 件。它在休息，正在叫醒，醒來就會看到。"))
+        res = self._tidy_send(sid, label, text)
+        if not res.get("success"):
+            return dict(base, **refuse("send_failed", f"Could not reach {label}: {res.get('message') or 'unknown'}",
+                                       f"送不進 {label} 的分頁：{res.get('message') or '原因不明'}"))
+        self._tidy_last = mark
+        queued = bool(res.get("queued"))
+        return dict(base, success=True, code="queued" if queued else "sent", message=_(
+            f"Asked {label} to check {len(tasks)} tasks" + (" (it is busy: the request goes in when its turn ends)." if queued else "."),
+            f"已請 {label} 整理 {len(tasks)} 件" + ("（它正在忙，做完手上的就會看到）。" if queued else "。")))
+
+    def _tidy_send(self, sid: str, label: str, text: str) -> dict:
+        """Into the primary bot's tab the way an agent's message goes: waits (up to the queue's limit) while the tab is
+        busy, never typed into a turn (no `now`)."""
+        return tab_delivery.deliver(self, sid, text, label=label, what="tidy")
+
+    @staticmethod
+    def _tidy_spawn(fn) -> None:
+        threading.Thread(target=fn, daemon=True, name="tasks-tidy-wake").start()
+
+    def _tidy_wake_send(self, role: str, label: str, text: str, mark: dict) -> None:
+        """A resting primary bot: delegate_task (what an A2A message to a sleeping bot uses) opens its tab, waits until the CLI
+        is ready and sends its brief and the request as one message. Failing, the request is forgotten, so the board
+        offers the button again."""
+        err = ""
+        try:
+            for sid in list(self.sessions):         # a tab bound to it whose process is gone would take the message and lose it
+                if self._bots_role_of(sid) == role and self._bots_tab_gone(sid):
+                    self.close_session(sid, reason="bot-dead")
+            res = self.delegate_task(role, text)
+            if not (res or {}).get("success"):
+                err = str((res or {}).get("message") or "")
+        except Exception as e:
+            err = str(e)
+        if err:
+            _dlog("tasks", f"tidy: could not wake {label}: {err}")
+            if getattr(self, "_tidy_last", None) is mark:
+                self._tidy_last = None
 
     # ── hand-offs tied to a task (a2a_host calls these; none of them may break A2A) ──
     def _tasks_link_check(self, task_id):
@@ -373,6 +504,8 @@ class TasksApiMixin:
         """The person's three lists: waiting for their decision, stuck, open. JSON."""
         try:
             out = {"success": True, **self._tasks_lists()}
+            last = getattr(self, "_tidy_last", None)        # the board's header: when, whom and how many (not the peer's: _tasks_lists)
+            out["tidy"] = {"at": last["at"], "to": last["label"], "count": len(last["ids"])} if last else None
             deliv = self._deliv_overview() if hasattr(self, "_deliv_overview") else None
             if deliv is not None:                   # the deliverables' counts and list ride on this read (api_deliverables)
                 out["deliverables"] = deliv
