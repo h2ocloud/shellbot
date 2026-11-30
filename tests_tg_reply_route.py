@@ -102,6 +102,10 @@ class Home:
     def _bots_primary_tab(self, cfg=None):
         return "", "", ""
 
+    def _bots_primary_tabs(self, cfg=None):        # every primary (up to two): here the one the test sets
+        t = self._bots_primary_tab(cfg)
+        return [t] if t[0] else []
+
     def _bots_role_of(self, sid, cfg=None):
         return self.roles.get(sid, "")
 
