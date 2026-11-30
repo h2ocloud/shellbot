@@ -101,13 +101,13 @@ def run(browser, base, engine):
         return fr
 
     def btn(fr):
-        return fr.locator('#vHeadX [data-act="tidy"]')
+        return fr.locator('#vTidy [data-act="tidy"]')
 
     def state(fr):
-        return fr.evaluate("""() => { const b = document.querySelector('#vHeadX [data-act="tidy"]'); if (!b) return null;
+        return fr.evaluate("""() => { const b = document.querySelector('#vTidy [data-act="tidy"]'); if (!b) return null;
             return {text: b.textContent.trim(), title: b.title, disabled: b.disabled, svg: !!b.querySelector('svg'),
-                    pop: document.querySelector('#vHeadX .wtpop') ? document.querySelector('#vHeadX .wtpop').innerText : null,
-                    sub: document.getElementById('vSub').textContent, focus: document.activeElement && (document.activeElement.dataset.act || document.activeElement.id)}; }""")
+                    pop: document.querySelector('#vTidy .wtpop') ? document.querySelector('#vTidy .wtpop').innerText : null,
+                    sub: document.getElementById('vNote').textContent, focus: document.activeElement && (document.activeElement.dataset.act || document.activeElement.id)}; }""")
 
     print(f"[{engine}] disabled while nothing is old, with the reason")
     fr = board(NONE)
@@ -133,14 +133,14 @@ def run(browser, base, engine):
     s = state(fr)
     check("a click opens a small confirm with the bot's name, the number and what happens",
           s["pop"] is not None and BLURB in s["pop"].replace("\n", ""), s["pop"])
-    check("…with 送出 and 取消", fr.evaluate("[...document.querySelectorAll('#vHeadX .wtpop button')].map(b => b.textContent.trim())") == ["送出", "取消"])
-    check("…it sits under the button, inside the sheet (not clipped)", fr.evaluate("""() => { const b = document.querySelector('#vHeadX [data-act=tidy]').getBoundingClientRect(),
-        p = document.querySelector('#vHeadX .wtpop').getBoundingClientRect(), w = document.getElementById('wBox').getBoundingClientRect();
+    check("…with 送出 and 取消", fr.evaluate("[...document.querySelectorAll('#vTidy .wtpop button')].map(b => b.textContent.trim())") == ["送出", "取消"])
+    check("…it sits under the button, inside the sheet (not clipped)", fr.evaluate("""() => { const b = document.querySelector('#vTidy [data-act=tidy]').getBoundingClientRect(),
+        p = document.querySelector('#vTidy .wtpop').getBoundingClientRect(), w = document.getElementById('wBox').getBoundingClientRect();
         return p.top >= b.bottom && p.right <= w.right + 1 && p.left >= w.left && p.bottom <= w.bottom; }"""))
-    check("…the text wraps in full (the header's one-line ellipsis rule does not reach it)", fr.evaluate("""() => { const m = document.querySelector('#vHeadX .wtmsg'), c = getComputedStyle(m);
+    check("…the text wraps in full (the header's one-line ellipsis rule does not reach it)", fr.evaluate("""() => { const m = document.querySelector('#vTidy .wtmsg'), c = getComputedStyle(m);
         return c.whiteSpace === 'normal' && m.scrollHeight <= m.clientHeight + 1 && m.getBoundingClientRect().height > 40; }"""))
     check("…and focus is on 送出", s["focus"] == "tidyok", s["focus"])
-    check("…the button says it has a popup open", fr.evaluate("document.querySelector('#vHeadX [data-act=tidy]').getAttribute('aria-expanded')") == "true")
+    check("…the button says it has a popup open", fr.evaluate("document.querySelector('#vTidy [data-act=tidy]').getAttribute('aria-expanded')") == "true")
     if shoot:
         page.screenshot(path=str(shot_dir() / "board_tidy_popover.png"))
     page.keyboard.press("Escape")
@@ -150,7 +150,7 @@ def run(browser, base, engine):
           and page.evaluate("SFOffice.isOpen()"), s)
     check("…focus is back on the button, and nothing was asked", s["focus"] == "tidy" and H.calls(page, "task_tidy") == 0, s)
     btn(fr).click()
-    fr.click('#vHeadX [data-act="tidyno"]')
+    fr.click('#vTidy [data-act="tidyno"]')
     page.wait_for_timeout(200)
     check("取消 closes it too, nothing asked", state(fr)["pop"] is None and H.calls(page, "task_tidy") == 0 and fr.evaluate("__office.view()") == "board")
     btn(fr).click()
@@ -165,7 +165,7 @@ def run(browser, base, engine):
     print(f"[{engine}] 送出")
     fr = board(AGED)
     btn(fr).click()
-    fr.click('#vHeadX [data-act="tidyok"]')
+    fr.click('#vTidy [data-act="tidyok"]')
     page.wait_for_function("window.__calls.filter(c => c === 'task_tidy').length >= 1", timeout=5000)
     page.wait_for_timeout(500)
     s = state(fr)
@@ -179,7 +179,12 @@ def run(browser, base, engine):
     s2 = state(fr)
     check("…after the store's own answer arrives (tasks_overview.tidy) it is all still there", "已請 示範秘書長 整理 3 件" in s2["sub"] and s2["disabled"]
           and fr.evaluate("__office.board().tidy && __office.board().tidy.count") == 3, (s2, fr.evaluate("__office.board().tidy")))
-    check("…and the lane counts are still in the sub-line", s2["sub"].startswith("緊急"), s2["sub"])
+    counts = fr.evaluate("document.getElementById('vSub').textContent")
+    check("…the board's close button stays at the head's right edge", fr.evaluate("""() => { const x = document.getElementById('vClose').getBoundingClientRect(),
+        h = document.querySelector('#wall .vhead').getBoundingClientRect(), sub = document.getElementById('vSub').getBoundingClientRect();
+        return h.right - x.right < 40 && x.left > sub.right + 100; }"""))
+    check("…the lane counts keep the sub-line to themselves (the tidy line is its own, under it)",
+          counts.startswith("緊急") and "已請" not in counts and fr.evaluate("!document.getElementById('vNote').hidden"), (counts, s2["sub"]))
     if shoot:
         page.screenshot(path=str(shot_dir() / "board_tidy_sent.png"))
     fr.evaluate("__office.closeView()")
@@ -198,7 +203,7 @@ def run(browser, base, engine):
     page.evaluate("window.__tidyReply = {success: false, code: 'send_failed', message: '送不進 示範秘書長 的分頁：示範原因'}")
     fr = board(AGED)
     btn(fr).click()
-    fr.click('#vHeadX [data-act="tidyok"]')
+    fr.click('#vTidy [data-act="tidyok"]')
     page.wait_for_timeout(700)
     s = state(fr)
     check("the toast shows the backend's own words", "送不進 示範秘書長 的分頁：示範原因" in fr.inner_text("#toast"), fr.inner_text("#toast"))
@@ -237,37 +242,37 @@ def run_demo(browser, base, engine):
     page = new_page("zh-TW")
     page.evaluate("__office.openView('board')")
     page.wait_for_selector("#vBody .wb", timeout=5000)
-    s = page.evaluate("""() => { const b = document.querySelector('#vHeadX [data-act=tidy]'); return b && {disabled: b.disabled, title: b.title, text: b.textContent.trim()}; }""")
+    s = page.evaluate("""() => { const b = document.querySelector('#vTidy [data-act=tidy]'); return b && {disabled: b.disabled, title: b.title, text: b.textContent.trim()}; }""")
     check("the demo board has the button; two of its demo tasks are 3+ days old, so it is enabled",
           s and not s["disabled"] and s["title"].endswith("檢查 2 件 3 天以上沒動的任務"), s)
     page.evaluate("(b) => __office.setBoard(JSON.parse(b))", json.dumps({"decisions": [], "stuck": [], "open": [dict(YOUNG, owner_key="b:eng", requester_key="b:chief", waiting_key="")]}))
     page.wait_for_timeout(400)
     s = page.evaluate("__office.tidyState()")
-    check("with only a young task it is disabled: 沒有 3 天以上沒動的任務", s["off"] == "none" and page.evaluate("document.querySelector('#vHeadX [data-act=tidy]').title") == "沒有 3 天以上沒動的任務", s)
+    check("with only a young task it is disabled: 沒有 3 天以上沒動的任務", s["off"] == "none" and page.evaluate("document.querySelector('#vTidy [data-act=tidy]').title") == "沒有 3 天以上沒動的任務", s)
     page.evaluate("(b) => __office.setBoard(JSON.parse(b))", aged())
     page.wait_for_timeout(400)
     s = page.evaluate("__office.tidyState()")
     check("with two tasks quiet for 3+ days it counts two, and the demo's primary bot is the one asked", s and s["n"] == 2 and s["name"] and not s["off"], s)
     name = s["name"]
-    page.click('#vHeadX [data-act="tidy"]')
-    page.click('#vHeadX [data-act="tidyok"]')
+    page.click('#vTidy [data-act="tidy"]')
+    page.click('#vTidy [data-act="tidyok"]')
     page.wait_for_timeout(500)
     check("送出 reaches the demo host once", page.evaluate("__office.acted().filter(a => a.action === 'tidy').length") == 1)
-    sub = page.evaluate("document.getElementById('vSub').textContent")
+    sub = page.evaluate("document.getElementById('vNote').textContent")
     check("…the toast and the sub-line say who was asked and how many", f"已請 {name} 整理 2 件" in page.inner_text("#toast") and f"已請 {name} 整理 2 件" in sub, (sub, page.inner_text("#toast")))
-    check("…the button is 整理中", page.evaluate("document.querySelector('#vHeadX [data-act=tidy]').disabled") and page.inner_text('#vHeadX [data-act="tidy"]').strip() == "整理中")
+    check("…the button is 整理中", page.evaluate("document.querySelector('#vTidy [data-act=tidy]').disabled") and page.inner_text('#vTidy [data-act="tidy"]').strip() == "整理中")
     page.evaluate("__office.closeView()")
     page.evaluate("__office.openView('board:peer1')")
     page.wait_for_selector("#vBody .wb", timeout=5000)
     check("a paired computer's board has no 整理 button (read only)", page.evaluate("__office.view()") == "board" and page.evaluate("__office.viewScope()") == "peer1"
-          and page.evaluate("document.querySelectorAll('#vHeadX [data-act^=tidy]').length") == 0)
+          and page.evaluate("document.querySelectorAll('#vTidy [data-act^=tidy]').length") == 0)
     page.evaluate("__office.closeView()")
     page.evaluate("__office.openView('cal')")
-    check("the calendar view has none either", page.evaluate("document.querySelectorAll('#vHeadX [data-act^=tidy]').length") == 0)
+    check("the calendar view has none either", page.evaluate("document.querySelectorAll('#vTidy [data-act^=tidy]').length") == 0)
     page.evaluate("__office.closeView()")
     page.evaluate("__office.openView('board')")
     page.wait_for_selector("#vBody .wb", timeout=5000)
-    check("back on this computer's board the button is there (and still 整理中)", page.evaluate("document.querySelectorAll('#vHeadX [data-act=tidy]').length") == 1)
+    check("back on this computer's board the button is there (and still 整理中)", page.evaluate("document.querySelectorAll('#vTidy [data-act=tidy]').length") == 1)
     page.close()
 
     page = new_page("en-US")
@@ -277,16 +282,16 @@ def run_demo(browser, base, engine):
     page.wait_for_timeout(400)
     st = page.evaluate("__office.tidyState()")
     check("English: the button reads Tidy, with a title in English",
-          page.inner_text('#vHeadX [data-act="tidy"]').strip() == "Tidy" and page.evaluate("document.querySelector('#vHeadX [data-act=tidy]').title") == f"Ask {st['name']} to check the 2 tasks quiet for 3+ days", st)
-    page.click('#vHeadX [data-act="tidy"]')
-    pop = page.inner_text("#vHeadX .wtpop").replace("\n", " ")
+          page.inner_text('#vTidy [data-act="tidy"]').strip() == "Tidy" and page.evaluate("document.querySelector('#vTidy [data-act=tidy]').title") == f"Ask {st['name']} to check the 2 tasks quiet for 3+ days", st)
+    page.click('#vTidy [data-act="tidy"]')
+    pop = page.inner_text("#vTidy .wtpop").replace("\n", " ")
     check("…the confirm is in English too, with Send / Cancel", pop.startswith(f"Ask {st['name']} to check 2 tasks quiet for 3+ days: close the ones that are done")
           and "Tasks waiting for your decision are not closed." in pop and pop.rstrip().endswith("Send Cancel"), pop)
     page.keyboard.press("Escape")
-    page.click('#vHeadX [data-act="tidy"]')
-    page.click('#vHeadX [data-act="tidyok"]')
+    page.click('#vTidy [data-act="tidy"]')
+    page.click('#vTidy [data-act="tidyok"]')
     page.wait_for_timeout(400)
-    check("…and its toast and header line", f"Asked {st['name']} to tidy 2" in page.inner_text("#toast") and f"asked {st['name']} to tidy 2" in page.evaluate("document.getElementById('vSub').textContent"))
+    check("…and its toast and header line", f"Asked {st['name']} to tidy 2" in page.inner_text("#toast") and f"asked {st['name']} to tidy 2" in page.evaluate("document.getElementById('vNote').textContent"))
     check("no page error", not errors, errors[:5])
     page.close()
 

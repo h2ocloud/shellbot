@@ -387,23 +387,27 @@ button.who:hover{background:rgba(122,162,247,.28)}
 #wall[data-view=board] .vhead .vhx{flex:1 1 0;min-width:0}
 #wall[data-view=board] .vhead h2{font:700 32px/1.15 var(--marker);color:#1f4aa8;letter-spacing:.04em;transform:rotate(-.8deg);transform-origin:left}
 #wall[data-view=board] .vhead p{font:600 17px var(--marker);color:var(--wsub)}
-#wall[data-view=board] .vhead .vx{background:rgba(255,255,255,.75);border-color:#a9b1c4;color:#46506f}
+#wall[data-view=board] .vhead .vx{background:rgba(255,255,255,.75);border-color:#a9b1c4;color:#46506f;margin-left:auto}   /* always at the right edge, with or without a switcher beside it */
 #wall[data-view=board] .vhead .vx:hover{color:#1f4aa8;border-color:#1f4aa8}
 #wall[data-view=board] .vbody{overflow-x:hidden}
 #wall[data-view=board] .vz{padding:4px 22px 26px}
-.wscope{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.wscope{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex:1 1 auto;min-width:0}   /* takes the room it has and wraps there (beside a fixed-width item it used to shrink to one chip a line, reported) */
 .wsc{font:600 14px var(--font);padding:3px 12px;border-radius:999px;border:1px solid #a9b1c4;background:rgba(255,255,255,.7);color:#46506f;line-height:1.5}
 .wsc:hover{border-color:#1f4aa8;color:#1f4aa8}
 .wsc[aria-pressed=true]{background:#1f4aa8;border-color:#1f4aa8;color:#fff}
 .wsc:focus-visible{outline:2px solid #1f4aa8;outline-offset:2px}
 /* 「整理」 on the board's header: hands the tasks nothing happened to for 3 days to the primary bot; the confirm sits under the button */
 #wall[data-view=board] .vhead .vhx{justify-content:flex-end;align-items:flex-start;gap:10px}
+.vtr{display:flex;align-items:center;gap:14px}
+.vtidy{flex:none;display:inline-flex}
+.vtidy:empty{display:none}
+#wall[data-view=board] .vhead p.vnote{font:600 14px var(--marker);color:var(--wsub);opacity:.85;margin-top:1px}
 .wtidy{position:relative;flex:none}
 .wtb{display:inline-flex;align-items:center;gap:5px}
 .wtb svg{width:15px;height:15px;flex:none}
 .wtb:disabled{opacity:.55;cursor:default}
 .wtb:disabled:hover{border-color:#a9b1c4;color:#46506f}
-.wtpop{position:absolute;top:calc(100% + 8px);right:0;z-index:6;width:min(340px,72vw);box-sizing:border-box;background:#fff;border:1.5px solid rgba(31,36,51,.5);border-radius:12px;box-shadow:0 12px 30px rgba(0,0,0,.28);padding:12px 14px;color:#1f2433;font:15px/1.55 var(--font);text-align:left}
+.wtpop{position:absolute;top:calc(100% + 8px);left:0;z-index:6;width:min(340px,72vw);box-sizing:border-box;background:#fff;border:1.5px solid rgba(31,36,51,.5);border-radius:12px;box-shadow:0 12px 30px rgba(0,0,0,.28);padding:12px 14px;color:#1f2433;font:15px/1.55 var(--font);text-align:left}
 .wtpop .wtmsg{margin:0 0 10px;white-space:normal;overflow-wrap:anywhere}
 .wtpop .wtact{display:flex;gap:8px;justify-content:flex-end}
 .wtpop .wa{padding:6px 14px;font-size:14.5px}
@@ -818,7 +822,7 @@ body.app .cpst.on{color:var(--green)}
 </aside>
 <div id="wall" hidden role="dialog" aria-modal="true" aria-labelledby="vTitle">
   <section class="wbox" id="wBox">
-    <div class="vhead"><span class="vic" id="vIcon" aria-hidden="true"></span><div class="vt"><h2 id="vTitle"></h2><p id="vSub"></p></div><span class="vhx" id="vHeadX"></span><button class="vx" id="vClose" type="button" title="關起來（Esc）" aria-label="關起來"><i data-sfi="close"></i></button></div>
+    <div class="vhead"><span class="vic" id="vIcon" aria-hidden="true"></span><div class="vt"><div class="vtr"><h2 id="vTitle"></h2><span class="vtidy" id="vTidy"></span></div><p id="vSub"></p><p class="vnote" id="vNote" hidden></p></div><span class="vhx" id="vHeadX"></span><button class="vx" id="vClose" type="button" title="關起來（Esc）" aria-label="關起來"><i data-sfi="close"></i></button></div>
     <div class="vbody" id="vBody"></div>
     <div class="wover" id="vOver" hidden></div>
     <div class="wtray" id="wTray" aria-hidden="true"><svg viewBox="0 0 330 34" xmlns="http://www.w3.org/2000/svg"><g transform="translate(2 17) rotate(-3)"><rect width="92" height="14" rx="6" fill="#f4f5f7" stroke="#8d93a0" stroke-width="1"/><rect x="0" width="26" height="14" rx="6" fill="#1f4aa8"/><rect x="74" y="2" width="18" height="10" rx="4" fill="#dfe3ea"/><rect x="92" y="4" width="6" height="6" rx="2" fill="#1f4aa8"/></g><g transform="translate(112 16) rotate(2)"><rect width="92" height="14" rx="6" fill="#f4f5f7" stroke="#8d93a0" stroke-width="1"/><rect x="0" width="26" height="14" rx="6" fill="#c4283a"/><rect x="74" y="2" width="18" height="10" rx="4" fill="#dfe3ea"/><rect x="92" y="4" width="6" height="6" rx="2" fill="#c4283a"/></g><g transform="translate(222 17) rotate(-1)"><rect width="92" height="14" rx="6" fill="#f4f5f7" stroke="#8d93a0" stroke-width="1"/><rect x="0" width="26" height="14" rx="6" fill="#2b3042"/><rect x="74" y="2" width="18" height="10" rx="4" fill="#dfe3ea"/><rect x="92" y="4" width="6" height="6" rx="2" fill="#2b3042"/></g></svg><svg class="er" viewBox="0 0 80 34" xmlns="http://www.w3.org/2000/svg"><g transform="translate(4 6) rotate(-2)"><rect width="70" height="22" rx="4" fill="#e8e1cc" stroke="#9a937c"/><rect width="70" height="13" rx="4" fill="#4f6a94"/><rect y="9" width="70" height="4" fill="#4f6a94"/></g></svg></div>
@@ -2729,11 +2733,14 @@ function boardHtml() {
 function boardSub() {
   const B = viewBoard(), pe = viewPeer(); if (pe && pe.boardState !== 'ok' && !(B && B.all.length)) return peerNotice(pe);
   if (!B || !B.all.length) return tr('No tasks yet', '還沒有任務');
-  const base = boardLanes(nowS()).map(l => `${prioLabel(l.p)} ${l.items.length}`).join(' · '), ti = pe ? null : tidyInfo();
-  if (!ti) return base;
-  const ms = ti.at * 1000, when = new Date(ms).toDateString() === new Date().toDateString() ? hhmm(ms) : mdhm(ms);
-  return base + ' · ' + tr(`${when} asked ${ti.to} to tidy ${ti.count}`, `${when} 已請 ${ti.to} 整理 ${ti.count} 件`);
+  return boardLanes(nowS()).map(l => `${prioLabel(l.p)} ${l.items.length}`).join(' · ');
 }
+function boardNote() {                               // 「整理」的狀態：標題下另起一行（接在計數後面會把標題撐寬，右上角的電腦切換鈕被擠成一顆一行，回報）
+  const ti = view === 'board' && !viewPeer() && tidyState() ? tidyInfo() : null; if (!ti) return '';
+  const ms = ti.at * 1000, when = new Date(ms).toDateString() === new Date().toDateString() ? hhmm(ms) : mdhm(ms);
+  return tr(`${when} asked ${ti.to} to tidy ${ti.count}`, `${when} 已請 ${ti.to} 整理 ${ti.count} 件`);
+}
+function syncNote() { const n = $('#vNote'), t = boardNote(); if (n.textContent !== t) n.textContent = t; n.hidden = !t; }
 // ── 一鍵整理：把 3 天以上沒動的任務交給主要 bot 逐件確認，做完的關掉（只有這台電腦的白板；手機 App 唯讀、隔壁電腦的唯讀）──
 const TIDY_IDLE = 3 * 86400, TIDY_COOL = 1800;       // 跟後端 api_tasks 的 TIDY_IDLE_S、TIDY_COOLDOWN_S 同一個數
 const tidyInfo = () => { const a = M.board && M.board.tidy, b = vstate.tidy; return b && (!a || b.at > a.at) ? b : a || null; };
@@ -2759,7 +2766,7 @@ function tidyHtml() {
 }
 function closeTidyPop(focusBtn) {
   if (!vstate.tidyPop) return; vstate.tidyPop = false; syncHead();
-  if (focusBtn) { const b = $('#vHeadX [data-act="tidy"]'); try { (b && !b.disabled ? b : $('#vClose')).focus({ preventScroll: true }); } catch (e) {} }
+  if (focusBtn) { const b = $('#vTidy [data-act="tidy"]'); try { (b && !b.disabled ? b : $('#vClose')).focus({ preventScroll: true }); } catch (e) {} }
 }
 async function tidySubmit() {
   const h = boardHost(), s = tidyState(); if (!h || typeof h.tidy !== 'function' || !s || s.off) return;
@@ -2768,13 +2775,13 @@ async function tidySubmit() {
   vstate.tidyBusy = false;
   if (r && r.success) { const to = r.to || s.name, n = r.count != null ? r.count : s.n; vstate.tidy = { at: nowS(), to, count: n, seen: nowS() }; toast(tr(`Asked ${to} to tidy ${n}`, `已請 ${to} 整理 ${n} 件`)); }
   else toast((r && r.message) || tr('Could not send the tidy request.', '沒辦法送出整理的請求。'));
-  if (view === 'board') { syncHead(); $('#vSub').textContent = viewSub(); const b = $('#vHeadX [data-act="tidy"]'); try { (b && !b.disabled ? b : $('#vClose')).focus({ preventScroll: true }); } catch (e) {} }
+  if (view === 'board') { syncHead(); $('#vSub').textContent = viewSub(); syncNote(); const b = $('#vTidy [data-act="tidy"]'); try { (b && !b.disabled ? b : $('#vClose')).focus({ preventScroll: true }); } catch (e) {} }
 }
 function tidyClick(act) {
   if (act === 'tidy') {
     const s = tidyState(); if (!s || s.off) return;
     if (vstate.tidyPop) { closeTidyPop(true); return; }
-    vstate.tidyPop = true; syncHead(); const ok = $('#vHeadX [data-act="tidyok"]'); try { ok.focus({ preventScroll: true }); } catch (e) {}
+    vstate.tidyPop = true; syncHead(); const ok = $('#vTidy [data-act="tidyok"]'); try { ok.focus({ preventScroll: true }); } catch (e) {}
   } else if (act === 'tidyno') closeTidyPop(true);
   else if (act === 'tidyok') tidySubmit();
 }
@@ -3274,9 +3281,9 @@ function syncHead() {                                  // 蓋板右上角：日�
   if (!view) return;
   const hs = view === 'cal' ? [CAL.mode, CAL.anchor, dayAt(calNow())].join('#') : ['sw', vscope || '', scopeSig(), tidySig()].join('#');
   if (hs === CAL.headSig) return; CAL.headSig = hs;
-  const hx = $('#vHeadX'), act = document.activeElement, was = view === 'board' && hx.contains(act) && act.dataset ? act.dataset.act : '';
-  hx.innerHTML = view === 'cal' ? calHead() : scopeBar() + tidyHtml();
-  if (was) { const t = hx.querySelector(`[data-act="${was}"]`) || hx.querySelector('[data-act="tidyok"], [data-act="tidy"]'); if (t && !t.disabled) { try { t.focus({ preventScroll: true }); } catch (e) {} } }
+  const hx = $('#vHeadX'), tx = $('#vTidy'), act = document.activeElement, was = view === 'board' && (hx.contains(act) || tx.contains(act)) && act.dataset ? act.dataset.act : '';
+  hx.innerHTML = view === 'cal' ? calHead() : scopeBar(); tx.innerHTML = view === 'board' ? tidyHtml() : ''; syncNote();
+  if (was) { const t = hx.querySelector(`[data-act="${was}"]`) || tx.querySelector(`[data-act="${was}"]`) || tx.querySelector('[data-act="tidyok"], [data-act="tidy"]'); if (t && !t.disabled) { try { t.focus({ preventScroll: true }); } catch (e) {} } }
 }
 function renderView(force) {
   if (!view) return;
@@ -3288,7 +3295,7 @@ function renderView(force) {
   const sig = view === 'board' ? ['b', vscope || '', viewVer(), laneSig(boardLanes(nowS()), nowS()), people, scopeSig(), tidySig()].join('#') : calSig(people);
   if (view === 'board') renderDetail(force);
   if (!force && sig === vstate.sig) return; vstate.sig = sig;
-  $('#vIcon').innerHTML = VIEW_ICON[view]; $('#vTitle').textContent = viewTitle(); $('#vSub').textContent = viewSub();
+  $('#vIcon').innerHTML = VIEW_ICON[view]; $('#vTitle').textContent = viewTitle(); $('#vSub').textContent = viewSub(); syncNote();
   const body = $('#vBody'), top = body.scrollTop;
   body.innerHTML = `<div class="vz">${view === 'board' ? boardHtml() : calHtml()}</div>`; body.scrollTop = top; body.dataset.view = view;
   $('#wall').dataset.view = view;
@@ -3314,7 +3321,7 @@ function openView(key) {                                 // key：'board'、'cal
   kick();
 }
 function closeView(silent) {
-  if (!view) return; view = null; vscope = null; vstate.open.clear(); vstate.detail.clear(); vstate.sig = ''; CAL.pop = null; CAL.msg = ''; CAL.headSig = ''; vstate.tidyPop = false; $('#vHeadX').innerHTML = ''; calPopSync();
+  if (!view) return; view = null; vscope = null; vstate.open.clear(); vstate.detail.clear(); vstate.sig = ''; CAL.pop = null; CAL.msg = ''; CAL.headSig = ''; vstate.tidyPop = false; $('#vHeadX').innerHTML = ''; $('#vTidy').innerHTML = ''; syncNote(); calPopSync();
   const w = $('#wall'); w.hidden = true; delete w.dataset.view; $('#vBody').innerHTML = ''; renderDetail(true); document.body.classList.remove('walling');
   if (BOARD_ONLY && HOST && HOST.close) { HOST.close(); return; }   // 只有白板的時候，白板關了就是整個蓋板關了
   kick();
@@ -3365,8 +3372,8 @@ $('#vBody').addEventListener('click', ev => { if (view === 'cal') calClick(ev); 
 $('#vHeadX').addEventListener('click', ev => {
   if (view === 'cal') { calClick(ev); return; }
   const b = view === 'board' && ev.target.closest('[data-act="scope"]'); if (b) { switchScope(b.dataset.scope); return; }
-  const t = view === 'board' && ev.target.closest('[data-act^="tidy"]'); if (t && !t.disabled) tidyClick(t.dataset.act);
 });
+$('#vTidy').addEventListener('click', ev => { const t = view === 'board' && ev.target.closest('[data-act^="tidy"]'); if (t && !t.disabled) tidyClick(t.dataset.act); });
 $('#calPop').addEventListener('click', calClick); $('#calPop').addEventListener('input', calInput); $('#calPop').addEventListener('change', calInput);
 $('#vClose').onclick = () => closeView();
 $('#wall').addEventListener('click', ev => { if (ev.target === ev.currentTarget) closeView(); });   // 點蓋板外面（暗掉的辦公室）就關

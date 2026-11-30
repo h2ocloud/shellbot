@@ -372,7 +372,10 @@ def run(browser, base, engine):
     check("the switcher: 這台 (pressed) and 隔壁：<電腦> for each paired computer with a board", sw == [["這台", "true"], ["隔壁：示範電腦甲", "false"], ["隔壁：示範電腦乙", "false"]], sw)
     if shoot:
         page.screenshot(path=str(H.SHOTS / "board-anywhere-switcher.png"))
-    # five paired computers with long names (reported: the switcher took the whole head and squeezed 任務看板 into a column)
+    # five paired computers with long names (reported: the switcher took the whole head and squeezed 任務看板 into a column),
+    # with a tidy just asked for (reported: 整理中 and its line squeezed the switcher to one computer a line)
+    page.evaluate("() => { window.__tasks = Object.assign({}, window.__tasks, {tidy: {at: Date.now() / 1000 - 60, to: '示範秘書長', count: 10}}); }")
+    fr.wait_for_function("document.getElementById('vNote') && !document.getElementById('vNote').hidden && document.getElementById('vNote').textContent.includes('已請 示範秘書長 整理 10 件')", timeout=15000)
     fr.evaluate("""() => { const w = document.querySelector('.wscope');
         for (const n of ['示範很長名字的筆電-Air-2', '示範桌機', '示範很長名字的筆電-Pro', '示範雲端主機-a1-01', '示範遊戲筆電']) {
           const b = w.querySelector('.wsc:last-child').cloneNode(true); b.textContent = '隔壁：' + n; b.dataset.scope = 'x-' + n; w.appendChild(b); } }""")
@@ -384,6 +387,12 @@ def run(browser, base, engine):
                 inside: [...document.querySelectorAll('.wscope .wsc')].every(b => r(b).right <= h.right + 1), close: x.right <= h.right + 1 && x.top < s.bottom}; }""")
     check("many paired computers: the title stays one line and the subtitle too, the switcher wraps beside it without covering it, all inside the head",
           lay["titleLines"] < 1.5 and lay["subH"] < 30 and not lay["overlap"] and lay["inside"] and lay["close"], lay)
+    lay2 = fr.evaluate("""() => { const r = e => e.getBoundingClientRect(), tops = new Set([...document.querySelectorAll('.wscope .wsc')].map(b => Math.round(r(b).top))),
+        t = r(document.getElementById('vTitle')), b = document.querySelector('#vTidy [data-act=tidy]'), bb = b && r(b), n = document.getElementById('vNote');
+        return {rows: tops.size, tidyBesideTitle: !!bb && bb.top < t.bottom && bb.bottom > t.top && bb.left >= t.right - 1,
+                noteOwnLine: !n.hidden && !document.getElementById('vSub').textContent.includes('已請'), tidyInSwitcher: !!document.querySelector('#vHeadX [data-act^=tidy]')}; }""")
+    check("…with 整理中 and its line: the switcher still wraps in at most two rows, 整理 sits beside the title, its status on its own line",
+          lay2["rows"] <= 2 and lay2["tidyBesideTitle"] and lay2["noteOwnLine"] and not lay2["tidyInSwitcher"], lay2)
     if shoot:
         page.screenshot(path=str(H.SHOTS / "board-anywhere-switcher-many.png"))
     fr.evaluate("() => document.querySelectorAll('.wscope .wsc[data-scope^=\"x-\"]').forEach(b => b.remove())")
