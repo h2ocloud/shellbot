@@ -264,6 +264,21 @@ function world(opts) {
   check('…and the page\'s own prefs (seats) are never written', wst.h.sets.length === 0, wst.h.sets);
   wst.win.SFOfficeApp.active(false);
 
+  console.log('back in the foreground: the desktop\'s festival decorations (Off / auto), read only');
+  let deskPrefs2 = { seats: { main: 3 } };
+  const whl = world({ app: { prefs: { seats: { main: 3 } } }, answers: { office_prefs: () => ({ success: true, prefs: deskPrefs2 }) } });
+  const hols = []; whl.win.Office.setHoliday = o => hols.push(o);
+  whl.h.init(); await flush();
+  whl.win.SFOfficeApp.active(false); await flush(); whl.win.SFOfficeApp.active(true); await flush();
+  check('the desktop kept no choice: the page is handed nothing', hols.length === 0, hols);
+  whl.win.SFOfficeApp.active(false); await flush(); deskPrefs2 = { seats: { main: 3 }, holiday: 'off' }; whl.win.SFOfficeApp.active(true); await flush();
+  check('the desktop turned it off: the page is told off, once', JSON.stringify(hols) === '[{"mode":"off"}]', hols);
+  whl.win.SFOfficeApp.active(false); await flush(); whl.win.SFOfficeApp.active(true); await flush();
+  check('…the same choice again is not handed twice', hols.length === 1, hols);
+  whl.win.SFOfficeApp.active(false); await flush(); deskPrefs2 = { seats: { main: 3 } }; whl.win.SFOfficeApp.active(true); await flush();
+  check('…no key on the desktop is auto again; the app never writes a pref', JSON.stringify(hols) === '[{"mode":"off"},{"mode":"auto"}]' && whl.h.sets.length === 0, { hols, sets: whl.h.sets });
+  whl.win.SFOfficeApp.active(false);
+
   console.log('a failed round keeps the last snapshot; offline backs off');
   const wf = world({ bridge: m => (wf && wf.down ? { success: false, code: 'offline' } : undefined) });
   wf.h.init(); await flush();

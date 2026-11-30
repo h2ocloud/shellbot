@@ -842,6 +842,8 @@ body.app .cpst.on{color:var(--green)}
 <script src="office_arrange.js"></script>
 <script src="office_ops.js"></script>
 <script src="office_app_host.js"></script>
+<script src="office_holidays.js"></script>
+<script src="office_holiday_draw.js"></script>
 <script>
 (() => {
 'use strict';
@@ -1367,6 +1369,7 @@ function drawRoomShell(x, r, far) {
   } else box(x, r.x - th, r.y, th, r.h, 0, Hh, cols, edge);
   if (far) return;
   poly(x, wq(r.x, r.y, r.x + r.w, r.y, 0, 1, 0, 4), STY.base); poly(x, wq(r.x, r.y, r.x, r.y + r.h, 0, 1, 0, 4), STY.base);
+  if (HOLC) holWalls(x, r);
   if (r.kind === 'lobby') {
     const W = roomWalls(r); wallOf(x, W.back, Hh, r); wallOf(x, W.left, Hh, r);
     drawLobbyBoard(x); drawLobbyCalendar(x); drawLobbyTV(x); OBJ.draw(x, { P, poly, box, ellipse, wq, COL, FONT, TH: STY, hover: hoverObj });                                                       // 白板＋便利貼、日曆（§11.7：都是可以點的）
@@ -1378,6 +1381,7 @@ function drawRoomShell(x, r, far) {
     wallOf(x, roomWalls(r).back, Hh, r);                       // 有白板的房間：中間那扇窗讓給白板；擋到小電視的窗也讓（peerWindowShown）
     if (hasB) drawPeerBoard(x, r, pe);
     if (pe) drawPeerTV(x, r, pe); }
+  if (HOLC) holWallsLate(x, r);
 }
 
 /* ══════════ 7. 家具與人物（近景）══════════ */
@@ -1633,6 +1637,7 @@ function drawPerson(x, g, e, its, ia) {
   const eye = st === 'decision' ? { x: 0, y: .7 } : st === 'idle' || st === 'done' ? { x: fsv.x * .4, y: .35 } : { x: fsv.x, y: fsv.y };
   drawHead(x, who, temp ? 7.6 : 8.8, eye, st === 'stuck' ? 'stuck' : 'ok');
   if (its) for (const q of its) if (q.k === 'head') q.it.draw(x, { r: temp ? 7.6 : 8.8 }, ia);
+  holHat(x, temp ? 7.6 : 8.8, e);
   x.restore();
 }
 function drawWalker(x, e, far) {
@@ -1646,6 +1651,7 @@ function drawWalker(x, e, far) {
   x.translate(0, -9 - Math.abs(step) * .8); x.fillStyle = who.shape ? shade(who.color, -.5) : '#414868'; x.beginPath(); x.roundRect(-6, -14, 12, 14.5, [6, 6, 3, 3]); x.fill();
   if (!who.shape) { x.fillStyle = '#e6e9f5'; x.fillRect(-1.6, -9, 3.2, 4); x.fillStyle = who.cap; x.fillRect(-1.6, -9, 3.2, 1.2); }
   x.translate(0, -21); drawHead(x, who, who.shape ? 8.4 : 7.6, { x: faceX * .8, y: .2 }, 'ok');
+  holHat(x, who.shape ? 8.4 : 7.6, e);
   x.restore();
 }
 // 工讀生站著：比較小、戴橘色毛線帽；在忙手上拿一張單子，卡住就垂著手（頭上的黃色警示由第 12 節的文字層畫）
@@ -3459,8 +3465,50 @@ function onScreen(b, m = 60) { return b.x1 >= -m && b.x0 <= W + m && b.y1 >= -m 
 function roomScreenBox(r) { let a = 1e9, b = 1e9, cc = -1e9, d = -1e9; for (const [x, y] of [[r.x - .3, r.y - .3], [r.x + r.w, r.y - .3], [r.x + r.w, r.y + r.h], [r.x - .3, r.y + r.h]]) for (const z of [-SLAB, r.wallH + 50]) { const p = t2s(x, y, z); a = Math.min(a, p.x); b = Math.min(b, p.y); cc = Math.max(cc, p.x); d = Math.max(d, p.y); } return { x0: a, y0: b, x1: cc, y1: d }; }
 const inRoom = (r, p) => p.x >= r.x - .25 && p.x <= r.x + r.w && p.y >= r.y - .25 && p.y <= r.y + r.h;
 let lastDrawMs = 0, roomsDrawn = 0, itemsDrawn = 0;
+/* ══════════ 12.5 節慶裝飾 ══════════
+   日曆在 web/office_holidays.js（holidayOn：哪一天是哪個節慶，純函式），畫法在 web/office_holiday_draw.js（只有它列在 SETS 的節慶才畫，
+   日曆多出來的節慶什麼都不畫）。這裡只決定「現在穿哪一套」和「各部件掛在哪裡」：樹和禮物跟大廳的家具一起照深度畫、牆上的燈串和花圈跟
+   房間的牆一起畫（drawRoomShell）、帽子畫在頭上（drawPerson／drawWalker，不碰配件）、橫幅在大廳後牆、紙花在地上。遠景只畫樹。
+   模式：HOL.mode 'auto'（依日期）／'off'（設定 → 辦公室 → 節慶裝飾，office.json 的 holiday；auto＝沒有這個 key）；HOL.preview＝設定頁挑的
+   「現在就看看」（只存在記憶體裡，不寫檔）；HOL.nowMs＝測試用的假日期（__office.setNow）。手機 App 唯讀：只讀桌面的設定，這頁從不寫它。 */
+const HOL = { mode: store.get('holiday', 'auto') === 'off' ? 'off' : 'auto', preview: null, nowMs: null, memo: null, memoAt: -1 };
+let HOLC = null, HDc = null;                                  // HOLC：這一幀的節慶（{id, name, year}）或 null
+const HD = () => HDc || (HDc = SFOfficeHolidayDraw.make({ P, poly, ellipse, box, wq, fquad, hash2, V, RM, FONT, T: () => T }));
+const HOL_TREE = { x: 6.6, y: 2.9 };                          // 大廳的聖誕樹：沙發和秘書長地毯中間的空地（不在走道上，也不在長桌前）
+function holidayActive() {
+  if (BOARD_ONLY || !window.SFOfficeHolidays || !window.SFOfficeHolidayDraw) return null;
+  const tick = HOL.nowMs == null ? Math.floor(Date.now() / 5000) : HOL.nowMs;
+  if (HOL.memoAt === tick && HOL.memoKey === HOL.mode + '|' + HOL.preview) return HOL.memo;
+  HOL.memoAt = tick; HOL.memoKey = HOL.mode + '|' + HOL.preview;
+  const now = HOL.nowMs == null ? new Date() : new Date(HOL.nowMs);
+  let h = null;
+  if (HOL.preview && SFOfficeHolidayDraw.has(HOL.preview) && SFOfficeHolidays.byId(HOL.preview)) { const f = SFOfficeHolidays.byId(HOL.preview); h = { id: f.id, name: f.name, year: now.getFullYear() + 1, preview: true }; }
+  else if (HOL.mode !== 'off') { const d = SFOfficeHolidays.holidayOn(now); if (d && d.ready && SFOfficeHolidayDraw.has(d.id)) h = d; }
+  return (HOL.memo = h);
+}
+function holDecor(R, far) {     // 大廳：樹、禮物、紙花（照深度排進大廳的家具裡）
+  const hd = HD(), id = HOLC.id;
+  if (id === 'christmas') { R.items.push([P(HOL_TREE.x, HOL_TREE.y).y + .02, () => hd.tree(c, HOL_TREE, far)]); if (!far) R.items.push([P(HOL_TREE.x, HOL_TREE.y + .5).y, () => hd.gifts(c, HOL_TREE)]); }
+  if (id === 'newyear' && !far) R.items.push([-1e9, () => hd.confetti(c, { x0: 1.2, x1: 13.3, y0: .7, y1: M.LH - .5 }, 46)]);
+}
+function holWalls(x, r) {       // 一間房的牆：聖誕節是燈串和花圈（掛在兩扇窗中間的牆上），新年只在大廳後牆掛橫幅
+  const hd = HD(), W = roomWalls(r), id = HOLC.id;
+  if (id === 'christmas') {
+    const hang = [];
+    if (r.kind === 'lobby') { hang.push({ wx: 7.96, wy: r.y, dx: 1, dy: 0, z: 40, rz: 7 }); hang.push({ wx: r.x, wy: r.y + 3.78, dx: 0, dy: 1, z: 39 }); }
+    else if (r.kind === 'zone') for (let i = 1; i <= 3; i++) hang.push({ wx: r.x + r.w * i / 4, wy: r.y, dx: 1, dy: 0, z: Math.round(r.wallH * .58) });
+    hd.walls(x, r, W, hang);
+  }
+}
+function holWallsLate(x, r) {   // 新年的橫幅：掛在大廳後牆兩件牆上物件中間（蓋在窗上），所以等牆和窗都畫完再畫
+  if (HOLC.id === 'newyear' && r.kind === 'lobby') HD().banner(x, { x0: 5.98, y0: r.y, x1: 8.14, y1: r.y }, 32, 65, HOLC.year, '新年快樂', 'Happy New Year');
+}
+function holHat(x, r, e) { if (HOLC) HD().hat(x, HOLC.id, r, Math.floor((e.seed || 0) * 997)); }
+const holTreeBox = () => { const p = t2s(HOL_TREE.x, HOL_TREE.y, 0), k = cam.z; return { x0: p.x - 19 * k, x1: p.x + 19 * k, y0: p.y - 64 * k, y1: p.y + 7 * k }; };
+
 function draw() {
   const t0 = performance.now(), far = lod(); itemsDrawn = 0; PILES.clear();
+  HOLC = holidayActive(); if (HDc) HDc.reset();
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
   const bg = c.createRadialGradient(W / 2, H * .5, 40, W / 2, H * .55, Math.max(W, H) * .8);
   bg.addColorStop(0, STY.bg[0]); bg.addColorStop(1, STY.bg[1]); c.fillStyle = bg; c.fillRect(0, 0, W, H);
@@ -3479,6 +3527,7 @@ function draw() {
     const r = L.room.r; if (!onScreen(roomScreenBox(r))) continue; roomsDrawn++;
     c.globalAlpha = r.alpha; drawRoomShell(c, r, far); c.globalAlpha = 1;
     if (!far) for (const d of decorOf(r)) L.room.items.push([P(d.x + d.w, d.y + d.h).y, () => drawDecor(c, d)]);
+    if (HOLC && r.kind === 'lobby') holDecor(L.room, far);
     if (!far && r.kind === 'lobby') L.room.items.push([P(LOBBY_SHELF.x + LOBBY_SHELF.w, LOBBY_SHELF.y + LOBBY_SHELF.h).y + .01,   // the objects that are the room's own pieces: their number and outline, over the piece
       () => OBJ.draw(c, { P, poly, box, ellipse, wq, COL, FONT, TH: STY, hover: hoverObj, given: true })]);
     L.room.items.sort((a, b) => a[0] - b[0]); for (const it of L.room.items) it[1]();
@@ -4039,6 +4088,10 @@ function showBoardOnly() { if (BOARD_ONLY && !boardShown) { boardShown = true; o
 window.Office = { update(snap) { goLive(); applyScale(); const r = update(snap); showBoardOnly(); return r; },
                   board(f) { if (f && (f.task != null || f.peer)) applyFocus(f); else if (!BOARD_ONLY) openView('board'); },
                   setTheme(id) { return BOARD_ONLY ? STY.id : applyTheme(id); } };   // 設定頁換風格時，開著的辦公室立刻換   // 看板快捷鍵：辦公室開著時開關大廳的白板   // 真資料一進來，示範就停，示範按鈕也收起來
+// 設定頁（辦公室開著時）和手機 App 回到前景時呼叫：mode 'auto'／'off'（存在 office.json），preview 節慶 id 或 null（只在記憶體）
+window.Office.setHoliday = o => { if (!o) return; if (o.mode === 'auto' || o.mode === 'off') HOL.mode = o.mode; if ('preview' in o) HOL.preview = o.preview || null; HOL.memoAt = -1; kick(); };
+HOL.preview = (() => { try { const v = HOST && HOST.holidayPreview ? HOST.holidayPreview() : null; return typeof v === 'string' ? v : null; } catch (e) { return null; } })();
+
 
 /* ══════════ 16. 示範資料與示範時間軸（全部經過 update）══════════ */
 const ago = m => DEMO_BASE - m * 60000;
@@ -4334,6 +4387,11 @@ window.__office = {
     } finally { V.m = sv.m; V.tp = sv.tp; }
   },
 };
+Object.assign(window.__office, {   // 節慶裝飾的測試掛鉤
+  holiday: () => { const st = HDc ? { ...HDc.stats } : {}; return { id: HOLC ? HOLC.id : null, year: HOLC ? HOLC.year : null, mode: HOL.mode, preview: HOL.preview, stats: st, tree: holTreeBox() }; },
+  setNow: ms => { HOL.nowMs = ms == null ? null : +ms; HOL.memoAt = -1; kick(); }, setHoliday: o => window.Office.setHoliday(o),
+  holidayActive: () => { HOL.memoAt = -1; const h = holidayActive(); return h ? { id: h.id, year: h.year } : null; }, bulbAlpha: (i, t) => SFOfficeHolidayDraw.bulbAlpha(i, t, RM), reducedMotion: () => RM,
+});
 
 /* ══════════ 啟動 ══════════ */
 (function boot() {

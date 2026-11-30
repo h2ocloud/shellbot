@@ -363,6 +363,8 @@
     close: () => close(),
     // True while the overlay is the whiteboard alone (SFOffice.openBoard): office.html draws no floor and no office-only helper is asked.
     boardOnly: () => boardMode,
+    // The festival the settings' preview picker shows right now (memory only; '' = none): office.html asks once as it loads.
+    holidayPreview: () => holidayPreview || '',
     // Whether a key is the board shortcut (web/board.js): office.html asks, as the focus is in its frame while it is open.
     isBoardKey: e => !!(root.SFBoard && root.SFBoard.isKey && root.SFBoard.isKey(e)),
     // Settings' Interface size (small / medium / large: index.html's --ui-scale); the office's words follow it
@@ -569,6 +571,7 @@
     injectShare();       // right under the office switch (the share-off switch belongs to it); the look comes after
     injectTheme();
     injectWeather();
+    injectHoliday();
   }
 
   // ── 辦公室風格 (Settings → Office): office.json's `theme`; the phone app shows the desktop's ─────────────────────────
@@ -654,6 +657,52 @@
     sw.classList.toggle('on', weatherOn());
     sw.setAttribute('aria-checked', String(weatherOn()));
     sw.setAttribute('aria-label', row.querySelector('.sx-label').textContent);
+  }
+
+  // 節慶裝飾 (Settings → Office): office.json's `holiday` is 'off' or no key (auto: by date). The preview picker ("show me now") is only held here
+  // in memory and handed to the office page (never written), so it is gone with the app. The festivals in the list are the ones that have
+  // drawings (SFOfficeHolidays.readyList). The phone app only reads the mode; it never shows this control.
+  let holidayPreview = '';
+  const holidayMode = () => (prefs && prefs.holiday === 'off' ? 'off' : 'auto');
+  const pushHoliday = () => { try { const o = frame && frame.contentWindow && frame.contentWindow.Office; if (o && o.setHoliday) o.setHoliday({ mode: holidayMode(), preview: holidayPreview || null }); } catch (_) {} };
+  async function setHolidayMode(m) {
+    if (m !== 'auto' && m !== 'off') return false;
+    if (!(await loadPrefs())) return false;            // never a lone key over the seats
+    if (m === 'auto') delete prefs.holiday; else prefs.holiday = 'off';
+    savePrefs(true);
+    pushHoliday();
+    return true;
+  }
+  function injectHoliday() {
+    const box = document.getElementById('sx-office');
+    if (!box || !root.SFOfficeHolidays) return;
+    let row = document.getElementById('sfo-holiday');
+    if (!row) {
+      row = document.createElement('div');
+      row.id = 'sfo-holiday';
+      row.className = 'sx-row';
+      row.innerHTML = '<div class="sx-txt"><div class="sx-label"></div><div class="sx-hint"></div></div>' +
+        '<div class="sx-ctl"><select id="setting-office-holiday" class="sx-input" data-guide="office-holidays"></select> ' +
+        '<select id="setting-office-holiday-preview" class="sx-input"></select></div>';
+      box.appendChild(row);
+      row.querySelector('#setting-office-holiday').addEventListener('change', async function () {
+        if (!(await setHolidayMode(this.value))) this.value = holidayMode();
+      });
+      row.querySelector('#setting-office-holiday-preview').addEventListener('change', function () { holidayPreview = this.value; pushHoliday(); });
+      loadPrefs().then(() => { const sel = document.getElementById('setting-office-holiday'); if (sel) sel.value = holidayMode(); });
+    }
+    row.querySelector('.sx-label').textContent = t('Festival decorations', '節慶裝飾');
+    row.querySelector('.sx-hint').textContent = t(
+      'On the days of a festival the office wears its decorations: Christmas (Dec 1–26) and New Year (Dec 31 – Jan 1) so far, more to come. Hats go over the heads and nobody\'s own accessories change. Auto follows the date; Off turns them off. The second list shows a festival right now, for trying it out (not saved).',
+      '節慶那幾天，辦公室會換上應景的裝飾：目前有聖誕節（12/1–12/26）和新年（12/31–1/1），之後會陸續增加。帽子是戴在頭上，大家自己的配件不會被換掉。「自動」依日期，「關閉」就都不放。第二個選單可以立刻看某個節慶的樣子，試完不會存起來。');
+    const mode = row.querySelector('#setting-office-holiday'), pv = row.querySelector('#setting-office-holiday-preview');
+    mode.innerHTML = `<option value="auto">${t('Auto (by date)', '自動（依日期）')}</option><option value="off">${t('Off', '關閉')}</option>`;
+    mode.value = holidayMode();
+    mode.setAttribute('aria-label', t('Festival decorations', '節慶裝飾'));
+    pv.innerHTML = `<option value="">${t('Preview: none', '預覽：不看')}</option>` +
+      root.SFOfficeHolidays.readyList().map(f => `<option value="${f.id}">${t('Preview: ', '預覽：')}${t(f.name.en, f.name.zh)}</option>`).join('');
+    pv.value = holidayPreview;
+    pv.setAttribute('aria-label', t('Preview a festival now', '立刻預覽節慶'));
   }
 
   // 「不分享任務給隔壁電腦」 (settings.link_share_tasks_off, default off = shared as before): a paired computer asking for

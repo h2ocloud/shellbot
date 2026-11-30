@@ -382,9 +382,9 @@ try:
     check("no path: 404", r.status == 404)
     r = ask(b, pa, "GET", "/link/office/asset?path=icons.js&path=secret.txt")
     check("two paths: the first one counts", r.status == 200 and r.body == FILES["icons.js"])
-    check("the table is the thirteen files of the spec", sorted(link_office.ASSETS) == sorted(
+    check("the table is the fifteen files of the spec", sorted(link_office.ASSETS) == sorted(
         ["office.html", "icons.js", "icons.css", "deliv_draw.js", "office_objects.js", "office_objects.css", "office_arrange.js", "office_ops.js",
-         "office_ops.css", "office_core.js", "chat_rules.js", "bots_kit.js", "office_app_host.js"]))
+         "office_ops.css", "office_core.js", "chat_rules.js", "bots_kit.js", "office_app_host.js", "office_holidays.js", "office_holiday_draw.js"]))
 
     print("5. /link/ping")
     p1 = ask(b, pa, "GET", "/link/ping").json()
