@@ -1091,9 +1091,10 @@ class FrameLink:
                     if not saved.get("success"):
                         return self._send(200, saved, sign_for=peer, nonce=nonce)
                     rpath = (saved.get("details") or {}).get("path", "")
-                    link._execute("raw_input", {
-                        "sid": body.get("sid", ""),
-                        "data": " \x1b[200~" + rpath + "\x1b[201~"})
+                    if body.get("sid"):   # no sid: only keep the file (the chat view sends the path itself)
+                        link._execute("raw_input", {
+                            "sid": body.get("sid", ""),
+                            "data": " \x1b[200~" + rpath + "\x1b[201~"})
                     return self._send(200, {"success": True, "path": rpath},
                                       sign_for=peer, nonce=nonce)
                 if path == "/link/login":

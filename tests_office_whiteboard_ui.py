@@ -345,6 +345,20 @@ def run(browser, base, engine):
     page.wait_for_timeout(400)
     check("Ctrl+Enter submits; with the box unticked nobody is told", len(page.evaluate("__office.said()")) == 1 and page.evaluate("__office.acted()")[1]["id"] == 18)
     page.keyboard.press("Escape")
+    open_card(18)
+    page.click('#vOver [data-act="anote"]')
+    page.uncheck("#vOver .wtell input")
+    page.fill("#vOver textarea", "Shift 也能送")
+    hint = page.evaluate("(document.querySelector('#vOver .wform .wk') || {}).textContent || ''")
+    check("the form says the key: Shift + Enter 送出", "Shift + Enter" in hint, hint)
+    page.keyboard.press("Enter")
+    check("a plain Enter is a new line, nothing sent", page.evaluate("document.querySelector('#vOver textarea').value") == "Shift 也能送\n"
+          and len(page.evaluate("__office.acted()")) == 2)
+    page.keyboard.press("Shift+Enter")
+    page.wait_for_function("__office.acted().length === 3", timeout=3000)
+    check("Shift+Enter submits too (no reaching for the mouse)", page.evaluate("__office.acted()")[2] == {"id": 18, "action": "note", "text": "Shift 也能送"},
+          page.evaluate("__office.acted()"))
+    page.keyboard.press("Escape")
 
     # failure: the message is shown, the text is kept, nothing else happens
     open_card(21)
@@ -380,12 +394,12 @@ def run(browser, base, engine):
     w = page.evaluate("""() => ({ta: document.querySelector('#vOver textarea').disabled, ok: document.querySelector('#vOver .wform .ok').disabled, msg: document.querySelector('#vOver .wmsg').textContent,
         lane: [...document.querySelectorAll('#vBody .nt[data-id="19"] .why')].map(x => x.textContent)})""")
     check("…while it is sending the form is locked and the board has not changed (no optimistic edit)", w["ta"] and w["ok"] and "送出中" in w["msg"] and w["lane"] == ["等待中"], w)
-    page.wait_for_function("__office.acted().length === 4", timeout=3000)
+    page.wait_for_function("__office.acted().length === 5", timeout=3000)
     page.wait_for_timeout(1500)
     page.evaluate("__office.actOpts({delay: 0})")
     ln = page.evaluate("__office.lanes()")
     check("…then the owner carries on: waiting cleared, the task is 進行中 and stays on the board; the card stays open",
-          page.evaluate("__office.acted()")[3] == {"id": 19, "action": "done", "text": "資料我補好了"} and ln[2]["ids"].count(19) == 1
+          page.evaluate("__office.acted()")[4] == {"id": 19, "action": "done", "text": "資料我補好了"} and ln[2]["ids"].count(19) == 1
           and "等待中" not in ln[2]["why"] and page.evaluate("!document.getElementById('vOver').hidden"), ln[2])
     check("…the owner was told: 「（看板）#19「…」我做好了：資料我補好了」", page.evaluate("__office.said()")[-1] == {"key": "b:res", "text": "（看板）#19「示範工具選型比較」我做好了：資料我補好了"}, page.evaluate("__office.said()"))
     page.wait_for_function("[...document.querySelectorAll('#vOver .thist li')].some(l => l.innerText.includes('資料我補好了'))", timeout=4000)
@@ -401,7 +415,7 @@ def run(browser, base, engine):
     page.click('#vOver .wform .ok')
     page.wait_for_function("document.getElementById('vOver').hidden", timeout=4000)
     check("a reply to your own decision closes it: it leaves the board, the card closes, the requester is told",
-          page.evaluate("__office.acted()")[4] == {"id": 24, "action": "done", "text": "選方案 A"} and 24 not in sum(([*l["ids"]] for l in page.evaluate("__office.lanes()")), [])
+          page.evaluate("__office.acted()")[5] == {"id": 24, "action": "done", "text": "選方案 A"} and 24 not in sum(([*l["ids"]] for l in page.evaluate("__office.lanes()")), [])
           and page.evaluate("__office.said()")[-1] == {"key": "b:res", "text": "（看板）#24「示範工具選型：方案 A 還是 B？」我的回覆：選方案 A"}, page.evaluate("__office.said()")[-1])
     page.evaluate("__office.closeView()")
 

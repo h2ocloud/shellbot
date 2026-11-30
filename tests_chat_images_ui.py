@@ -96,7 +96,12 @@ window.pywebview = { api: new Proxy({}, { get: (t, prop) => {
       case 'get_active_tab': return R({sid: 's501'});
       case 'read_output': case 'plugin_sidebar_badges': return R('');
       case 'chat_view': return args[2] && args[2] === view().rev ? R({success: true, unchanged: true, rev: args[2]}) : R(view());
-      case 'link_chat': return R(view());
+      case 'link_chat':
+        if (args[2] === 'send') { window.__calls.push({text: JSON.parse(args[3]).text, remote: args.slice(0, 2)}); return R({success: true, queued: false}); }
+        return R(view());
+      case 'link_remote_attach_file':
+        window.__carried = (window.__carried || []).concat([args]);
+        return R(window.__carryFail ? {success: false, message: '對方沒有回應'} : {success: true, path: '/far/framelink-paste/1_' + args[2].split('/').pop()});
       case 'write_input': window.__writes.push(args); return R('');
       case 'chat_image': {
         const [sid, ref, n] = args;
@@ -321,6 +326,24 @@ def run(browser, engine):
     page.evaluate("window.__turns = window.__turns.concat([{kind: 'user_msg', ts: 1794190900, text: '[Image #10]遠端的圖', ref: 'r9', images: [{n: 0, path: '/x/a.png'}]}])")
     page.wait_for_function("document.body.innerText.includes('圖片在另一台電腦')", timeout=6000)
     check("shows a chip, and asks for nothing", len(page.evaluate("window.__imgCalls")) == n and page.locator(f"{LIST} .cm-pic-chip", has_text="圖片在另一台電腦").count() >= 1)
+    # A picture pasted here for a tab over there: this computer's path means nothing there.
+    page.evaluate("window.__carryFail = true")
+    page.evaluate("SFChat.attach('/tmp/demo/clip_far.png', %s)" % json.dumps(PICS["rose"]))
+    page.fill("#chat-input", "放在這")
+    sent = len(page.evaluate("window.__calls"))
+    page.locator("#chat-send").click()
+    page.wait_for_function("document.body.innerText.includes('檔案沒有傳到 隔壁電腦')", timeout=4000)
+    check("if the file cannot get there: nothing is sent, the words and the picture stay in the box",
+          len(page.evaluate("window.__calls")) == sent and page.input_value("#chat-input") == "放在這"
+          and page.locator("#chat-attach .cm-tile").count() == 1, page.evaluate("window.__calls")[sent:])
+    page.evaluate("window.__carryFail = false")
+    page.locator("#chat-send").click()
+    page.wait_for_function("window.__calls.length === %d" % (sent + 1), timeout=4000)
+    last = page.evaluate("window.__calls")[-1]
+    check("the picture goes to that computer first (kept there, not typed into its terminal)",
+          page.evaluate("window.__carried")[-1] == ["p1", "", "/tmp/demo/clip_far.png"], page.evaluate("window.__carried"))
+    check("…and the message carries its path over there, not this computer's",
+          last["remote"] == ["p1", "s9"] and last["text"] == "/far/framelink-paste/1_clip_far.png\n\n放在這" and "/tmp/demo" not in last["text"], last)
     check("no page errors", not errors, errors)
     page.close()
 

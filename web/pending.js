@@ -276,7 +276,7 @@
         (r.next_step ? `<div class="pend-next"><span>${esc(t('Next step', '下一步'))}</span>${esc(r.next_step)}</div>` : '') +
         `<ol class="pend-hist" aria-label="${esc(t('History', '歷程'))}">${histHtml(r.id)}</ol>` +
         `<form class="pend-form" novalidate data-id="${esc(r.id)}"><label for="pend-ans">${esc(t('Your decision or answer (required). Sending it marks this done.', '你的決定或回答（要寫）。送出就把這件標成做好了。'))}</label>` +
-        `<textarea id="pend-ans" rows="3" maxlength="500" aria-required="true" placeholder="${esc(t('Your decision or answer', '你的決定或回答'))}"${dis}>${esc(dr.text)}</textarea>` +
+        `<textarea id="pend-ans" rows="3" maxlength="500" aria-required="true" placeholder="${esc(t('Your decision or answer (Shift + Enter to send)', '你的決定或回答（Shift + Enter 送出）'))}"${dis}>${esc(dr.text)}</textarea>` +
         (a ? `<label class="pend-tell"><input type="checkbox" data-tell${dr.tell ? ' checked' : ''}${dis}> ${esc(t(`Also tell ${a.name}`, `也告訴 ${a.name}`))}</label>`
           : (miss => miss ? `<div class="pend-tell pend-miss" role="note">${esc(t(`Can't tell ${miss.name}: ${miss.why}. The answer stays on the card.`, `沒辦法通知 ${miss.name}：${miss.why}。會記在這張卡上，他看白板才會知道。`))}</div>` : '')(askerMissOf(r))) +
         `<div class="pend-note${form.bad ? ' bad' : ''}" role="status">${esc(form.busy ? t('Sending…', '送出中…') : form.msg)}</div>` +
@@ -458,8 +458,8 @@
     });
     panel.addEventListener('change', e => { const f = e.target.closest('.pend-form'); if (f && e.target.matches('[data-tell]') && drafts[Number(f.dataset.id)]) drafts[Number(f.dataset.id)].tell = e.target.checked; });
     panel.addEventListener('submit', e => { e.preventDefault(); submit(Number(e.target.dataset.id)); });
-    panel.addEventListener('keydown', e => {                          // Cmd/Ctrl+Enter sends; a plain Enter is a new line (and never ends an IME choice)
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.target.tagName === 'TEXTAREA' && !e.isComposing) { e.preventDefault(); const f = e.target.closest('.pend-form'); if (f) submit(Number(f.dataset.id)); }
+    panel.addEventListener('keydown', e => {                          // Shift or Cmd/Ctrl + Enter sends; a plain Enter is a new line (and never ends an IME choice)
+      if (e.key === 'Enter' && (e.shiftKey || e.metaKey || e.ctrlKey) && e.target.tagName === 'TEXTAREA' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); const f = e.target.closest('.pend-form'); if (f) submit(Number(f.dataset.id)); }
     });
     panel.addEventListener('compositionstart', () => { composing = true; });
     panel.addEventListener('compositionend', () => { composing = false; if (dirty) { dirty = false; setTimeout(render, 0); } });

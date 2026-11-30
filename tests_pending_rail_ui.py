@@ -474,10 +474,16 @@ def run(browser, base, engine):
           page.inner_text("#pend-cards .pend-card.open"))
     if shoot:
         page.screenshot(path=str(H.SHOTS / "pending-card-cannot-tell-1920.png"))
+    ph = page.get_attribute("#pend-ans", "placeholder") or ""
+    check("the answer box says the key: Shift + Enter 送出", "Shift + Enter" in ph, ph)
     page.fill("#pend-ans", "選 A")
-    page.keyboard.press("Control+Enter")
+    page.keyboard.press("Enter")
+    check("a plain Enter is a new line, nothing sent", page.input_value("#pend-ans") == "選 A\n"
+          and [a[0] for a in args_of(page, "task_user_act")][-1:] != ["31"], page.input_value("#pend-ans"))
+    page.fill("#pend-ans", "選 A")
+    page.keyboard.press("Shift+Enter")
     page.wait_for_function("SFBoard.count() === 1", timeout=15000)
-    check("Ctrl+Enter sends too; a failing store keeps the card (below)", [a[0] for a in args_of(page, "task_user_act")][-1] == "31")
+    check("Shift+Enter sends (no reaching for the mouse); a failing store keeps the card (below)", [a[0] for a in args_of(page, "task_user_act")][-1] == "31")
     st = page.evaluate("document.querySelector('#pend-panel .pend-status').textContent")
     check("…and the answer says it could not tell 示範研究員: 已回覆 #31，但沒辦法通知 示範研究員", st == "已回覆 #31，但沒辦法通知 示範研究員", st)
     gone = page.evaluate("SFOffice.host.board.askerMiss({id: 99, title: '示範', kind: 'decision', owner: 'user', requester: '示範不在這台', status: 'waiting'})")

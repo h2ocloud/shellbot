@@ -26,6 +26,26 @@
   讀數），重新登入後就回到電腦本身的登入。真的沒有東西可查時，膠囊的提示會寫出是這台電腦本身的 Claude 登入已登出，請在終端機執行
   `claude` 重新登入。Linux 與 Windows 也改從 Claude Code 在那裡存登入的地方（`~/.claude/.credentials.json`）讀電腦本身的登入。
 
+- **A picture sent from the chat view to a tab on another computer gets there.**
+  Reported: a screenshot pasted into the chat view of a tab running on a paired computer arrived as a path on this
+  computer, which the other one cannot open. The chat view now sends each attached file to that computer first (it
+  keeps it, the way a picture pasted into its terminal from here is kept) and the message carries the path there.
+  If the file cannot get there, nothing is sent and the words and the picture stay in the box.
+
+  **從對話介面傳給另一台電腦分頁的圖片，現在真的會傳過去。** 回報：在對話介面裡，對配對電腦上的分頁貼截圖，送過去的是這台電腦的
+  路徑，那台打不開。現在對話介面會先把附加的檔案傳到那台電腦（跟從這裡貼圖到它的終端機一樣，由那台保存），訊息裡帶的是那台的路徑。
+  傳不過去時就不送，文字和圖片都留在輸入框。
+
+### Changes
+
+- **Shift + Enter sends a reply on the task board.**
+  Reported: answering a task meant leaving the keyboard to click the button. On a task card's reply, done and note
+  form, and in the answer box of the decisions panel, Shift + Enter now sends (⌘/Ctrl + Enter still does); a plain
+  Enter is still a new line. The form says so.
+
+  **看板的回覆按 Shift + Enter 就送出。** 回報：回覆任務時，手得離開鍵盤去按按鈕。現在任務卡的回覆、我做好了、留言，以及待決定面板的
+  回答框，按 Shift + Enter 就送出（⌘/Ctrl + Enter 照舊可以）；只按 Enter 仍是換行。表單上也寫出了這個按法。
+
 ## v0.67.2 (2026-11-30)
 
 ### Fixes

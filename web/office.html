@@ -2842,7 +2842,7 @@ function actionsHtml(t) {
     (tl ? `<label class="wtell"><input type="checkbox" data-tell${a.tell ? ' checked' : ''}${dis}> ${tr('Also tell', '也告訴')} ${esc(tl.name)}</label>`
       : miss ? `<div class="wtell wmiss" role="note">${tr(`Could not notify ${esc(miss.name)}: ${esc(miss.why)}. It will be recorded on this card; they will see it on the board.`, `沒辦法通知 ${esc(miss.name)}：${esc(miss.why)}。會記在這張卡上，他看白板才會知道。`)}</div>` : '') +
     `<div class="wmsg${a.bad ? ' bad' : ''}" role="status">${esc(a.busy ? tr('Sending…', '送出中…') : a.msg)}</div>` +
-    `<div class="wrow"><button type="submit" class="wa ok"${dis}>${reply ? tr('Send reply', '送出回覆') : tr('Confirm', '確定')}</button><button type="button" class="wa" data-act="acancel"${dis}>${tr('Cancel', '取消')}</button><span class="wk">${tr('⌘/Ctrl + Enter to send', '⌘/Ctrl + Enter 送出')}</span></div></form></div>`;
+    `<div class="wrow"><button type="submit" class="wa ok"${dis}>${reply ? tr('Send reply', '送出回覆') : tr('Confirm', '確定')}</button><button type="button" class="wa" data-act="acancel"${dis}>${tr('Cancel', '取消')}</button><span class="wk">${tr('Shift + Enter to send', 'Shift + Enter 送出')}</span></div></form></div>`;
 }
 function openAct(id, mode) {
   const t = findTask(id); if (!t) return;
@@ -3372,10 +3372,10 @@ $('#vBody').addEventListener('click', boardClick); $('#vOver').addEventListener(
 $('#vOver').addEventListener('input', ev => { if (vstate.act && ev.target.tagName === 'TEXTAREA') vstate.act.text = ev.target.value; });
 $('#vOver').addEventListener('change', ev => { if (vstate.act && ev.target.matches('[data-tell]')) vstate.act.tell = ev.target.checked; });
 $('#vOver').addEventListener('submit', ev => { ev.preventDefault(); submitAct(); });
-$('#vOver').addEventListener('keydown', ev => {            // 表單裡：Esc 只收表單（不關卡、不關蓋板）；⌘/Ctrl+Enter 送出
+$('#vOver').addEventListener('keydown', ev => {            // 表單裡：Esc 只收表單（不關卡、不關蓋板）；Shift 或 ⌘/Ctrl + Enter 送出（手不用離開鍵盤）
   if (!vstate.act || !ev.target.closest('.wform')) return;
   if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelAct(); }
-  else if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey) && ev.target.tagName === 'TEXTAREA') { ev.preventDefault(); submitAct(); }
+  else if (ev.key === 'Enter' && (ev.shiftKey || ev.metaKey || ev.ctrlKey) && ev.target.tagName === 'TEXTAREA' && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); submitAct(); }
 });
 $('#vBody').addEventListener('click', ev => { if (view === 'cal') calClick(ev); });
 $('#vHeadX').addEventListener('click', ev => {

@@ -51,6 +51,9 @@ def execute(cmd, args):
         return {"success": True, "message": "ok"}
     if cmd == "save_paste":
         return {"success": True, "details": {"path": "/tmp/x.png"}}
+    if cmd == "raw_input":
+        queued.setdefault("typed", []).append(dict(args))
+        return {"success": True}
     return real_exec(cmd, args)
 
 
@@ -69,6 +72,11 @@ try:
     st, body = tf.signed_post(b, peer, "/link/paste", {"sid": "s1", "filename": "b.png", "data_b64": big})
     check("a phone screenshot (4 MB in base64) goes in; before: 'bad signature'", st == 200 and body.get("success"),
           (st, body))
+    check("…its path is typed into that tab", (queued.get("typed") or [{}])[-1].get("sid") == "s1", queued.get("typed"))
+    n = len(queued.get("typed") or [])
+    st, body = tf.signed_post(b, peer, "/link/paste", {"sid": "", "filename": "d.png", "data_b64": small})
+    check("no tab given (the chat view sends the path itself): kept, its path answered, nothing typed",
+          st == 200 and body.get("path") == "/tmp/x.png" and len(queued.get("typed") or []) == n, (st, body, queued.get("typed")))
     huge = "A" * (frame_link.PASTE_MAX_BYTES + 10)
     st, body = tf.signed_post(b, peer, "/link/paste", {"sid": "s1", "filename": "c.png", "data_b64": huge})
     check("past the cap: 413 'too large', not 'bad signature'", st == 413 and "太大" in (body.get("message") or ""),

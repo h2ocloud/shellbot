@@ -1274,8 +1274,13 @@
     const sid = shownFor;
     const text = input.value;
     const v = sid ? view(sid) : null;
-    const files = v ? (v.files || []).slice() : [];
+    const local = v ? (v.files || []).slice() : [];
+    let files = local;
     if (!sid || (!text.trim() && !files.length)) return;
+    if (files.length && remoteOf(sid)) {
+      files = await carryOver(sid, files);
+      if (!files) return;                                       // not there: the box keeps the words and the files
+    }
     // Attached files go in as their paths, ahead of the words: what the terminal types
     // for an attachment, and what a paired phone sends for a photo.
     const body = files.length ? files.map(f => f.path).join('\n') + (text.trim() ? '\n\n' + text : '') : text;
@@ -1287,8 +1292,28 @@
     const r = await sendBody(sid, { text: shown, body, key: text.trim() || baseName(files[0].path), files, words: !!text.trim() }, !!clearDraft);
     if (!r || !r.success) {                                     // nothing went in: the words stay in the box
       if (!input.value) { input.value = text; autosize(); }
-      v.files = files.concat(v.files || []);
+      v.files = local.concat(v.files || []);
       renderAttach(sid);
+    }
+  }
+  // A tab on another computer cannot read a path on this one: each file goes over first (that
+  // computer keeps it, as it does a picture pasted into its terminal from here) and the
+  // message carries the path there. null when one could not be sent.
+  async function carryOver(sid, files) {
+    const s = (sessions() || {})[sid], a = api();
+    note(T(`Sending the file to ${remoteOf(sid)}…`, `把檔案傳到 ${remoteOf(sid)}…`));
+    try {
+      const out = [];
+      for (const f of files) {
+        const r = JSON.parse((await a.link_remote_attach_file(s.peerId, '', f.path)) || '{}');
+        if (!r.success || !r.path) throw new Error(r.message || T('no answer', '沒有回應'));
+        out.push(Object.assign({}, f, { path: String(r.path) }));
+      }
+      note('');
+      return out;
+    } catch (err) {
+      note(T(`The file did not reach ${remoteOf(sid)}: `, `檔案沒有傳到 ${remoteOf(sid)}：`) + (err && err.message || err), true);
+      return null;
     }
   }
   // One send: a pending bubble until the record has it. The server may say the terminal's
