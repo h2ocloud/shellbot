@@ -6,6 +6,33 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.67.1 (2026-11-30)
+
+### Changes
+
+- **Connect sets up OpenCode and Pi itself (GitHub and the other services).**
+  Requested: the GitHub connection should reach Pi and OpenCode too, not stop at 要手動設定. ShellBot now adds its
+  server to OpenCode by writing OpenCode's own settings file (`~/.config/opencode/opencode.json`, only ShellBot's
+  entry under "mcp"; every other setting stays), and to Pi through `pi mcp add`. Both then show 已連結 like Claude
+  Code and Codex, and the same goes for the other services that add a server to the AI programs. Pi has MCP from 1.0:
+  an older Pi shows 要更新 with its version (for example "this one is 0.74.2, 1.0 or newer is needed",
+  `pi update self`) instead of failing, and pressing again after updating it connects. An OpenCode settings file with
+  comments is left untouched and the page shows what to enter by hand. Cursor Agent stays set up by hand.
+
+  **連線頁自己設定 OpenCode 和 Pi（GitHub 和其他服務都是）。** 需求：GitHub 連線也要接到 Pi 和 OpenCode，不要停在「要手動設定」。
+  ShellBot 現在直接寫 OpenCode 自己的設定檔（`~/.config/opencode/opencode.json`，只動 "mcp" 底下 ShellBot 自己那一項，其他設定
+  原樣保留），Pi 則用 `pi mcp add` 加進去。兩者都會跟 Claude Code、Codex 一樣顯示「已連結」，其他會把伺服器加進 AI 的服務也一樣。
+  Pi 從 1.0 起才有 MCP：舊版 Pi 會顯示「要更新」和它的版本（例如「這台是 0.74.2，要 1.0 以上」，`pi update self`），不會變成失敗；
+  更新後再按一次就接上。OpenCode 設定檔裡有註解時不會被改寫，頁面會列出要手動填的內容。Cursor Agent 仍是手動設定。
+
+### Internal
+
+- `connectors/cli_files.py`: OpenCode's `opencode.json` is edited in place (plain JSON only, written through a
+  temporary file, a symlink written through, permissions kept); Pi's `mcp.json` is read for look-ups because
+  `pi mcp list` starts every server and blocks on a dead one. Pi's mode is auto from 1.0 (`pi mcp add/remove`);
+  older or unknown versions answer the new state `outdated`. A connection saved as `manual` for OpenCode or Pi is
+  checked again by the health check and marked connected when the entry is there.
+
 ## v0.67.0 (2026-11-30)
 
 ### Added
