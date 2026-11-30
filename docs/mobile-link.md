@@ -210,7 +210,7 @@ xcodebuild -scheme ShellFrameMobile -destination 'platform=iOS Simulator,name=iP
 
 | 欄位 | 內容 |
 |---|---|
-| `v`, `rev`, `now`, `enabled`, `primary` | 版本（加欄位不升版：維持 1，App 看到大於 1 會把 bot 畫面整個關掉；方案 A 的欄位請用分頁有沒有 `kind` 判斷）、內容的 hash、電腦的時間、bots 有沒有開、主要 Bot |
+| `v`, `rev`, `now`, `enabled`, `primary`, `primaries` | 版本（加欄位不升版：維持 1，App 看到大於 1 會把 bot 畫面整個關掉；方案 A 的欄位請用分頁有沒有 `kind` 判斷）、內容的 hash、電腦的時間、bots 有沒有開、主要 Bot（`primary` 是第一位，舊 App 照舊只認這個；主要 Bot 最多兩位，`primaries` 依序列出兩位的 role，較舊的電腦沒有這個欄位；`bots[].primary` 也只標第一位） |
 | `bots[]` | `role`, `label`, `responsibility`, `model`, `runs_on`, `avatar`, `primary`, `external`, `state`（`awake`／`asleep`／`external`）, `sid`, `position`, `activity`, `doing`, `latest`, `last_at`, `blocked`, `closing`, `decision`；方案 A 加 `memory`（記住的 bot；名冊裡沒開記憶的角色也列出來，`false`）、`cli`（它的 CLI，`choices.clis` 的 key；外部是 `""`）、`coordinator`（只派工與驗收）、`tg`（醒著時分頁的 Telegram `/N`，否則 0）；v0.42.1 加 `model_ok`、`model_code`、`model_suggestion`（見下方〈模型清單〉）；`former_names`（這個 bot 改名前用過的名字，陣列，沒改過名就沒有這個欄位，手機當選填） |
 | `model`, `runs_on` | `model` 是 bot 設定裡填的模型，空的表示用 CLI 的預設，等於桌面 bot 編輯器的「模型」欄；`runs_on` 是它現在實際跑的模型 |
 | `choices` | 方案 A 加 `clis`：`[{"key", "label", "installed", "models"}]`，換 CLI 用；`models` 是能不能在指令上固定模型；v0.42.1 加 `models`：`{cli 的 key: [{"key", "label"}…]}`，每個 CLI 的模型下拉選單（見下方〈模型清單〉）。可以選的頭像：`shapes`（12 種形狀，順序同桌面）、`colors`（`[{"key", "hex"}]`，14 種顏色和它畫出來的色碼，同 `bots.js` 的 `PALETTE`）、`custom_color: true`（也接受 `#RRGGBB`）。手機不用自己寫死一份 |
@@ -267,7 +267,7 @@ bot 名單（`bots[]`，給對話畫面的 `#` 用，放進去的是 A2A 的 `<�
   - 兩個欄位都沒給時，會被拒絕。
 - **`POST /link/bots/keep {"sid", "name"?}`（方案 A）：** 把臨時 bot 記住：用它現在的臉、建記憶資料夾和名冊項目、分頁綁上去並改成這個名字（預設是分頁標題）。成功回 `{"success": true, "role", "message"}`；`message` 除了說記住了，也寫了執掌、CLI、模型、skill 先空著、之後在哪補（App 裡 bot 的設定、電腦上的「編輯」、設定 → Bots），可以直接顯示。記住只給名字、臉和分頁的 CLI；執掌、模型、CLI 用 `POST /link/bots/settings` 補，skill 只能在電腦上補。失敗的 `code`：`bots_off`、`no_tab`、`not_ai`（終端機）、`already_bot`、`plain`（標過不是 bot）、`bad_name`、`name_taken`（附 `suggestion`，例如「查資料 2」）。對應 `bots_keep`／`sfctl bots-keep`。舊版電腦回 404，請顯示「電腦上的 ShellBot 要更新」。
 - **`POST /link/bots/settings` 的方案 A 欄位：** 多收 `cli`（`choices.clis` 的 key，要是裝好的）、`model`（`""` 是 CLI 的預設；`models: false` 的 CLI 只能給 `""`）、`apply`（`next_wake` 預設；`now`）。換 CLI 時沒給 `model`，模型會清回預設。`now`：睡著的 bot 直接用新的叫醒，回 `{"success", "sid"}`；醒著的先寫記憶、關掉再叫醒，回 `{"success", "pending": true}`，之後看 `/link/bots` 的 `closing` 和新的 `sid`。名字、臉、執掌、記憶都留著，對話不會搬到新的 CLI。失敗的 `code`：`no_bot`、`external`、`bad_cli`、`model_fixed`、`bad_model`、`busy`（正在寫記憶）、`nothing`。對應 `bots_switch`／`sfctl bots-set`。
-- **`POST /link/bots/primary {"role"}`：** 指定主要 Bot，對應 `bots_set_primary`。只能指定這台電腦上的 bot，不能指定外部 bot，也不能清空。
+- **`POST /link/bots/primary {"role", "slot"?}`：** 指定主要 Bot，對應 `bots_set_primary`。不給 `slot`（舊 App）就是第一位，`"slot": 2` 是第二位；放上已有人的那一位，原本那位就下來，已在另一位的兩位互換。只能指定這台電腦上的 bot，不能指定外部 bot，也不能清空。
 - **改名（方案 A）：** 一個 bot 只有一個名字。`POST /link/rename` 改的如果是綁了 bot 的分頁，就是幫那個 bot 改名，跟桌面的 `bots_rename`、`sfctl bots-rename` 走同一條路：名冊、綁定、群組、記憶資料夾一起改；舊名字放進這個 bot 的 `former_names`，A2A 用舊名字照樣送得到，別的 bot 也不能拿去用。成功回 `{"success": true, "role", "former", "message"}`；失敗的 `code`：`bots_off`、`no_bot`、`external`、`bad_name`、`name_taken`（附 `suggestion`）、`busy`（正在寫記憶）、`folder_taken`（新名字的資料夾已經有東西）。臨時 bot 和終端機的分頁改名只改標題，回應跟以前一樣。
 - **`POST /link/bots/rename {"role", "name"}`（v0.44.2）：** 以 bot 為單位改名，睡著的 bot 也能改（`/link/rename` 只收分頁，睡著的 bot 沒有分頁）。`role` 是 bot 現在的名字，舊名字（`former_names`）和大小寫不同也認得。跟上面那條、桌面的 `bots_rename`、`sfctl bots-rename` 是同一條路，成功和失敗的回應、`code` 都和上面一樣。醒著的 bot 用這條也可以，分頁標題會跟著改。`/link/rename` 不變，舊版 App 照舊；舊版電腦回 404，請顯示「電腦上的 ShellBot 要更新」。
 

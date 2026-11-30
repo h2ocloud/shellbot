@@ -946,7 +946,7 @@ def main():
     p_dl.add_argument("--limit", type=int, default=50)
     p_dl.add_argument("--json", action="store_true", help="Print the answer as JSON")
     p_tgs = sub.add_parser("tg-send", help="The primary bot tells the user's phone (a milestone, a result); "
-                                           "only from the primary bot's tab, 20 an hour, not during quiet hours")
+                                           "only from a primary bot's tab (either of the two), 20 an hour, not during quiet hours")
     p_tgs.add_argument("text", help="What to send")
     p_tgp = sub.add_parser("tg-push", help="A script's message to the user's Telegram, registered so a Telegram reply to it "
                                            "goes to that schedule's owner bot; exit 1 when it was not sent (see docs/ai-skill.md)")

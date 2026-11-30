@@ -52,7 +52,7 @@
 | Face | Every tab's status light is a small bot: shape + colour are its identity, the expression is its state | `web/bots.js`, `web/bots.css` |
 | Chat-list rows | Name plus the agent's latest line, like a messenger | `web/bots.js` (`afterSidebar`) |
 | Bot | A roster role with a `bot` block: face, skills, its own memory | `bots.py`, `api_bots.py` |
-| Primary bot | The card on top of the sidebar; the first stop for everyday work, routes the rest | `bots.primary_role` |
+| Primary bot | The card on top of the sidebar (up to two, side by side); the first stop for everyday work, routes the rest | `bots.primary_roles`, `bots_primary.py` |
 | Sleeping bots | Bots without a tab; one click wakes them with their memory | `web/bots.js` |
 | External bot | A bot that lives elsewhere (a cloud bot behind a webhook) | `agent_link.deliver`, `api_bots._bots_external_deliver` |
 
@@ -298,9 +298,24 @@ before anything others can see). When it wakes it takes stock first. `sfctl bots
 shows each awake bot's state and latest line, so one command answers "what is
 everyone doing".
 
-The slot is the user's to fill: drag a bot, a sleeping bot or a tab onto the card
+The slots are the user's to fill: drag a bot, a sleeping bot or a tab onto the card
 to make it primary (a plain tab opens the bot editor first), drag the card back into
 the list to empty it. A coordinator role is not primary unless marked.
+
+**Up to two primary bots, a first and a second.** Stored as `bot.primary`: `true` (or `1`) is the first, `2` the
+second, so a config written before there were two loads unchanged and an older build still sees a primary bot
+(`bots_primary.py` has the rules; `bots.primary_roles` lists both, `bots.primary_role` is the first). In the sidebar the
+two cards sit side by side in the card's row, the first on the left, each the card it was; on a narrow sidebar both
+shrink equally. With one primary, dragging a bot shows the free space beside the card as the second slot. Dropping onto
+a card replaces the bot on it (the one that was there leaves), dragging one card onto the other swaps them, the
+editor's **Primary** switch and the popover's **Make primary** take the next free slot and say so when both are taken,
+and when the first leaves the second becomes the first. `POST /link/bots/primary` keeps setting the first and accepts
+`"slot": 2`.
+
+*Both* get the primary playbook, the ⭐ in a decision's header, `sfctl tg-send` and the star in `sfctl bots` and the
+office (the second sits at its own desk beside the secretary's). *Only the first* is what Telegram sends to by default
+(`/home`), what the board's 整理 asks, and the `primary` a phone or an older computer reads (`/link/bots` adds
+`primaries` with both for newer peers, whose sidebar then stars both).
 
 A2A itself is unchanged and keeps its guardrails (roster only, depth 4, 6/min
 per sender, 4000 chars, audit log). A message to a sleeping bot wakes it.
@@ -346,8 +361,8 @@ one-time QR code; `/start <code>` binds that person), send a test, and the switc
   rely on the bridge seeing the line. Once per decision.
 - **Connecting** says so once, quietly, with the tab count and `/home`; the app's own
   restarts and reloads say nothing.
-- **`sfctl tg-send "…"`.** The primary bot's milestones and results, from its own tab
-  only, at most 20 an hour.
+- **`sfctl tg-send "…"`.** A primary bot's milestones and results (either of the two), from its own tab
+  only, at most 20 an hour between them.
 - **Reply to a message.** Telegram's "Reply" on a message the bot sent goes to whoever sent it, not to the
   selected tab: a tab's own message to that tab (a bot that sleeps is woken), a scheduled script's push to
   the bot `owners` in `schedules.json` names, and with nobody known a "who gets this?" keyboard. One line,
