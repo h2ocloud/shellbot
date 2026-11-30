@@ -397,6 +397,23 @@
       }
     },
     {
+      "id": "office-holidays",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.67.3",
+      "flag": "experimental_office",
+      "open": "settings:office",
+      "title": {
+        "en": "Festival decorations",
+        "zh": "節慶裝飾"
+      },
+      "body": {
+        "en": "Settings → Office → Festival decorations: on Christmas (Dec 1–26) and New Year (Dec 31 – Jan 1) the office gets a tree, wreaths, lights, party hats and a banner. Auto follows the date, Off turns it off, and the preview list shows one right now.",
+        "zh": "設定 → 辦公室 → 節慶裝飾：聖誕節（12/1–12/26）和新年（12/31–1/1）時，辦公室會有聖誕樹、花圈、燈串、派對帽和新年橫幅。「自動」依日期，「關閉」就不放，預覽選單可以現在就看一個。"
+      }
+    },
+    {
       "id": "office-personnel",
       "surfaces": [
         "desktop"

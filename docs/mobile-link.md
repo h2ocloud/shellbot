@@ -380,7 +380,7 @@ App 用 WKWebView 開這台的 `web/office.html`，和桌面版的辦公室是�
 - 錯誤：`{"success": false, "code", "message"}`。`no_method`（403，不在表上）、`readonly`（403，寫入類的方法）、`bad_args`（400）、`off`（200，這台的辦公室關著）、`timeout`（8 秒）、`too_big`（答案超過 1 MB）、`error`（錯誤內容不外流）。單向配對裡不能操作這台的一方，由 `_bots_route` 回 403。
 - `bots_state` 拿掉 `memory_root`（本機路徑）；`schedules_list` 只留畫面用到的欄位，排程的成員只給個數，不給指令與 plist。
 
-**`GET /link/office/asset?path=<檔名>`**：頁面要的檔案，只認這張表上的完整檔名（`office.html`、`icons.js`、`icons.css`、`deliv_draw.js`、`bots_kit.js`、`chat_rules.js`、`office_core.js`、`office_objects.js`、`office_objects.css`、`office_arrange.js`、`office_ops.js`、`office_ops.css`、`office_app_host.js`），其他一律 404（含 `..`、子資料夾、大小寫不同）。
+**`GET /link/office/asset?path=<檔名>`**：頁面要的檔案，只認這張表上的完整檔名（`office.html`、`icons.js`、`icons.css`、`deliv_draw.js`、`bots_kit.js`、`chat_rules.js`、`office_core.js`、`office_objects.js`、`office_objects.css`、`office_arrange.js`、`office_ops.js`、`office_ops.css`、`office_app_host.js`、`office_holidays.js`、`office_holiday_draw.js`），其他一律 404（含 `..`、子資料夾、大小寫不同）。
 
 - 簽法和 `/link/outbox/file` 一樣：`X-SF-Body-Sha256` 是檔案的 sha256 hex，`X-SF-Sign` 簽的是這個 hex。另帶 `ETag: "<同一個 hex>"`。
 - 請求帶 `If-None-Match`（有沒有引號、`W/`、清單、`*` 都認）而內容沒變時回 304，沒有 body，但 `ETag`、`X-SF-Body-Sha256`、`X-SF-Sign` 照帶，所以 304 要拿 `X-SF-Body-Sha256` 和自己快取的那份比，不是和空 body 比。

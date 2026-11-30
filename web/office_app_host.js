@@ -371,6 +371,7 @@
     // injects office_prefs only when it opens the office, so this asks it again and hands a new `theme` to the page; the
     // other shared keys stay as injected (they change with the next opening, as before).
     let styleNow = null;
+    let holidayWas = null;                                          // the festival-decorations mode (auto / off) last handed to the page
     function restyle() {
       return api('office_prefs').then(r => {
         const p = r.ok && r.data && isObj(r.data.prefs) ? r.data.prefs : null;
@@ -378,6 +379,9 @@
         const th = typeof p.theme === 'string' ? p.theme : 'night', was = styleNow == null ? (isObj(prefsNow()) && typeof prefsNow().theme === 'string' ? prefsNow().theme : 'night') : styleNow;
         styleNow = th;
         if (th !== was && win.Office && typeof win.Office.setTheme === 'function') { try { win.Office.setTheme(th); } catch (_) { /* an older page */ } }
+        const ho = p.holiday === 'off' ? 'off' : 'auto', hw = holidayWas == null ? (isObj(prefsNow()) && prefsNow().holiday === 'off' ? 'off' : 'auto') : holidayWas;
+        holidayWas = ho;                                            // Settings → Office → Festival decorations on the desktop: Off / auto; read only here
+        if (ho !== hw && win.Office && typeof win.Office.setHoliday === 'function') { try { win.Office.setHoliday({ mode: ho }); } catch (_) { /* an older page */ } }
       });
     }
 

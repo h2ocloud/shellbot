@@ -34,7 +34,8 @@ WEB = Path(__file__).resolve().parent / "web"
 JS, CSS, HTML = "text/javascript; charset=utf-8", "text/css; charset=utf-8", "text/html; charset=utf-8"
 ASSETS = {"office.html": HTML, "icons.js": JS, "icons.css": CSS, "deliv_draw.js": JS, "office_objects.js": JS,
           "office_objects.css": CSS, "office_arrange.js": JS, "office_ops.js": JS, "office_ops.css": CSS,
-          "office_core.js": JS, "chat_rules.js": JS, "bots_kit.js": JS, "office_app_host.js": JS}
+          "office_core.js": JS, "chat_rules.js": JS, "bots_kit.js": JS, "office_app_host.js": JS,
+          "office_holidays.js": JS, "office_holiday_draw.js": JS}
 TIMEOUT_S = 8.0
 MAX_BODY = 1 << 20          # an answer bigger than this is refused (a page asking for the whole world)
 MAX_STR = 4096

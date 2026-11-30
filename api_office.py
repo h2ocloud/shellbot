@@ -30,6 +30,7 @@ from api_host import main
 from sf_log import _swallow
 
 PREF_KEYS = ("seats", "items", "mode", "legendMin", "panelTab",      # panelTab: the panel's Conversation / Details tab
+             "theme", "holiday",                                  # the office style (night is no key); festival decorations: "off" (auto is no key)
              "zoning", "groups",                                    # how staff are zoned; custom groups (role → name)
              "calMode",                                             # the schedule calendar's day / week / month
              "arrange")                                             # where the paired computers' rooms stand: {v: 1, slots: {computer id: [col, row]}}

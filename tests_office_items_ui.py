@@ -185,7 +185,7 @@ def run(browser, base, src, shoot, engine):
     check("every item has a valid slot (and a desk item a spot) and job keywords to be assigned by",
           all(i["slot"] in SLOTS and (i["slot"] != "desk" or i["spot"] in ("side", "front")) and (i["generic"] or i["tags"] >= 3) for i in info), [i for i in info if i["slot"] not in SLOTS or (not i["generic"] and i["tags"] < 3)][:3])
     check("every slot has new items in it", all(any(i["id"] in NEW[k] and i["key"] == k for i in info) for k in ORDER), {k: [i["id"] for i in info if i["key"] == k] for k in ORDER})
-    check("the library has items in every group, about 35 to 45 in all", all(any(i["key"] == k for i in info) for k in ORDER) and 35 <= len(info) <= 45, len(info))
+    check("the library has items in every group, 35 to 80 in all (later batches add more)", all(any(i["key"] == k for i in info) for k in ORDER) and 35 <= len(info) <= 80, len(info))
     bad = [i for i in NEW_IDS if not item_source(src, i) or STATUS_WORDS.search(item_source(src, i))]
     check("no new item draws a status sign (red, warning yellow, steam, smoke, a clock, coffee)", not bad, [(i, STATUS_WORDS.search(item_source(src, i))) for i in bad])
     check("…none of the new names is a status object either", not any(STATUS_WORDS.search(i["zh"] + " " + i["en"]) for i in info if i["id"] in NEW_IDS))
