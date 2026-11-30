@@ -36,7 +36,8 @@
   temporary file, a symlink written through, permissions kept); Pi's `mcp.json` is read for look-ups because
   `pi mcp list` starts every server and blocks on a dead one. Pi's mode is auto from 1.0 (`pi mcp add/remove`);
   older or unknown versions answer the new state `outdated`. A program saved as `manual` that is now set up
-  automatically is finished by the health check (`Engine._finish_manual`): present → connected, missing → added
+  automatically, or one ticked but never recorded (an old Pi used to be skipped), is finished by the health check
+  (`Engine._finish_manual`): present → connected, missing → added
   (unless unticked since), too old or a file with comments → that state and its note; it is never a reason for
   `needs_reconnect`.
 

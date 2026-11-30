@@ -868,14 +868,15 @@ class Engine:
 
     def _lost(self, service, route, rec):
         """The code of what has gone missing from a connected service (an AI program's entry, a key), or ''."""
-        saved = rec.get("clis") or {}
+        saved, ticked = rec.get("clis") or {}, rec.get("options") or {}
         for cli in clis_mod.CLI_IDS:
             if route.get("mcp") and (route.get("clis", {}).get(cli) or {}).get("via") == "mcp":
                 if saved.get(cli) == "connected":
                     if self.clis.check(cli, route["mcp"]["server"], all_homes=self._all(route))["state"] == "absent":
                         return "cli_entry_missing"
-                elif saved.get(cli) == "manual" and clis_mod.mode_for(cli, route["kind"]) == "auto" and self.clis.installed(cli):
-                    self._finish_manual(service, route, cli)
+                elif ((saved.get(cli) == "manual" or (cli not in saved and ticked.get(f"cli_{cli}") is True))
+                      and clis_mod.mode_for(cli, route["kind"]) == "auto" and self.clis.installed(cli)):
+                    self._finish_manual(service, route, cli)     # no record but ticked: an old Pi was skipped without one
         for sid in (rec.get("secrets") or {}):
             try:
                 if not self._secrets(service).has(sid):

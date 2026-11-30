@@ -297,6 +297,20 @@ r.engine.store.update("github", stale)
 out = r.engine.refresh("github", force=True)
 check("a stale 'manual' Pi that is too old is 'outdated' with its note, and the service stays connected",
       out["status"]["state"] == "connected" and out["status"]["clis"]["pi"] == "outdated" and "pi" in out["status"]["cli_notes"], str(out["status"])[:300])
+def no_pi(x):
+    x["state"] = "connected"
+    x["clis"].pop("pi", None)
+    (x.get("cli_notes") or {}).pop("pi", None)
+r.engine.store.update("github", no_pi)
+r.engine.store.update("github", lambda x: x.setdefault("options", {}).update({"cli_pi": True}))
+out = r.engine.refresh("github", force=True)
+check("an old Pi that was skipped with no record but was ticked: 'outdated' with its note (not 'unknown'), still connected",
+      out["status"]["state"] == "connected" and out["status"]["clis"]["pi"] == "outdated" and "pi" in out["status"]["cli_notes"], str(out["status"])[:300])
+r.engine.store.update("github", no_pi)
+r.engine.store.update("github", lambda x: x["options"].pop("cli_pi", None))
+n_before = len(r.runner.calls)
+out = r.engine.refresh("github", force=True)
+check("…one never ticked (no record, no option saved) is left alone", "pi" not in (r.engine.store.get("github").get("clis") or {}), str(r.engine.store.get("github").get("clis")))
 
 r = Rig("only-some", installed=("claude",))
 check("an AI that is not installed is not touched", r.engine._targets(route, {}, "github", "add") == ["claude"], str(r.engine._targets(route, {}, "github", "add")))
