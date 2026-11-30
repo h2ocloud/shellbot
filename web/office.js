@@ -67,7 +67,7 @@
   const source = {
     state() {
       const B = root.SFBots || {}, st = (B.state && B.state()) || {};
-      return { enabled: !!(B.enabled && B.enabled()), roster: st.roster || {}, primary: st.primary || '', peers: (B.peerBots && B.peerBots()) || {} };
+      return { enabled: !!(B.enabled && B.enabled()), roster: st.roster || {}, primary: st.primary || '', primaries: st.primaries || [], peers: (B.peerBots && B.peerBots()) || {} };
     },
     tabs: () => pageTabs(),
     kit() { const B = root.SFBots || {}; return { palette: B.PALETTE || {}, shapes: Object.keys(B.SHAPES || {}), defaultAvatar: B.defaultAvatar }; },
@@ -412,7 +412,7 @@
   function snapshot() {
     const st = source.state();
     const snap = build({
-      botsOn: st.enabled, roster: st.roster, primary: st.primary,
+      botsOn: st.enabled, roster: st.roster, primary: st.primary, primaries: st.primaries,
       tabs: source.tabs(), tasks, peers: st.peers, peerTasks, peerOps, helpers, seen,
       kit: source.kit(),
       now: Date.now(),

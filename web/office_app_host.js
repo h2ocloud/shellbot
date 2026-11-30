@@ -86,7 +86,7 @@
     }
 
     // ── what the polling keeps ────────────────────────────────────────────────
-    let botsState = { enabled: false, roster: {}, primary: '' }, tabsAns = null, peers = {}, peerTasks = {};
+    let botsState = { enabled: false, roster: {}, primary: '', primaries: [] }, tabsAns = null, peers = {}, peerTasks = {};
     let tasks = { open: [], stuck: [], decisions: [] }, objs = [], deliv = null;
     let botsAt = 0, tasksAt = 0, objsAt = 0, failures = 0;
     const seen = {}, mem = {};
@@ -248,7 +248,7 @@
       const tabs = tabsFor(), t = now();
       const on = !!botsState.enabled;
       const snap = core.build({
-        botsOn: on, roster: botsState.roster, primary: botsState.primary, tabs, tasks, peers, peerTasks, peerOps: {},
+        botsOn: on, roster: botsState.roster, primary: botsState.primary, primaries: botsState.primaries, tabs, tasks, peers, peerTasks, peerOps: {},
         helpers: (tabsAns && tabsAns.helpers) || {}, seen, now: t,
         kit: { palette: kit.PALETTE || {}, shapes: Object.keys(kit.SHAPES || {}), defaultAvatar: kit.defaultAvatar },
       });
@@ -323,7 +323,7 @@
       names.forEach((n, i) => { r[n] = got[i]; });
       if (!running) return;
       if (names.some(n => r[n].code === 'off' && (n === 'tabs' || n === 'objs'))) { fail('off'); return; }
-      if (r.bots && r.bots.ok) { botsState = { enabled: !!r.bots.data.enabled, roster: r.bots.data.roster || {}, primary: r.bots.data.primary || '' }; botsAt = t; }
+      if (r.bots && r.bots.ok) { botsState = { enabled: !!r.bots.data.enabled, roster: r.bots.data.roster || {}, primary: r.bots.data.primary || '', primaries: r.bots.data.primaries || [] }; botsAt = t; }
       else if (r.bots) botsAt = t;                                   // asked: ask again in 30 s, not every 3
       if (r.peers && r.peers.ok && isObj(r.peers.data.peers)) peers = r.peers.data.peers;
       if (r.tasks) {

@@ -1068,25 +1068,29 @@ const M = {
   zones: [],            // { key:'工程組#2', team, n }（建立順序）
   assign: new Map(),    // 正職 id → { zone, slot }
   tempSeat: new Map(),  // 實習生 id → 長桌第幾位
-  primaryId: null,
+  primaryId: null,      // 主要 bot 最多兩位：第一位坐大廳的秘書長辦公桌（'sec'），第二位坐它旁邊（'sec2'）
+  primary2Id: null,
   rooms: new Map(), seats: new Map(), LH: 7.4, spineX: LW + G / 2, streetY: [], bounds: { x0: 0, y0: 0, x1: 20, y1: 10 }, plaza: null,
 };
 const byCreated = (a, b) => (a.created - b.created) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const bots = () => [...M.ents.values()].filter(e => e.kind === 'bot');
+const isPrimId = id => id != null && (id === M.primaryId || id === M.primary2Id);   // 本機的主要 bot（最多兩位）
 const zoneOf = key => M.zones.find(z => z.key === key);
 function overrides() { const o = store.get('seats', {}); return o && typeof o === 'object' ? o : {}; }
 let reseating = false;
 function assignSeats() {
   const all = bots(), live = all.filter(e => !e.gone);
-  const prim = live.filter(e => e.who.primary).sort(byCreated)[0];
-  if (prim) M.primaryId = prim.id; else if (!(M.primaryId && M.ents.get('b:' + M.primaryId) && M.ents.get('b:' + M.primaryId).gone)) M.primaryId = null;
+  const rankOf = e => (e.who.primary === 2 ? 2 : 1), prims = live.filter(e => e.who.primary).sort((a, b) => rankOf(a) - rankOf(b) || byCreated(a, b)).slice(0, 2);
+  const keep = id => (id && M.ents.get('b:' + id) && M.ents.get('b:' + id).gone ? id : null);   // 離開的主要 bot 位子留著，沒人接就保留
+  const was = [M.primaryId, M.primary2Id];
+  M.primaryId = prims[0] ? prims[0].id : keep(was[0]); M.primary2Id = prims[1] ? prims[1].id : (prims[0] ? null : keep(was[1]));
   // 換了團隊、或升成主要 bot 的，原位子收回
-  for (const [id, a] of [...M.assign]) { const e = M.ents.get('b:' + id), z = zoneOf(a.zone); if (!e || id === M.primaryId || !z || z.team !== e.who.team || (e.gone && Date.now() - (e.goneAt || 0) > SEAT_HOLD_MS)) M.assign.delete(id); }
+  for (const [id, a] of [...M.assign]) { const e = M.ents.get('b:' + id), z = zoneOf(a.zone); if (!e || isPrimId(id) || !z || z.team !== e.who.team || (e.gone && Date.now() - (e.goneAt || 0) > SEAT_HOLD_MS)) M.assign.delete(id); }
   const taken = key => { const s = new Set(); for (const a of M.assign.values()) if (a.zone === key) s.add(a.slot); return s; };
   const ensureZone = (team, n) => { let z = M.zones.find(q => q.team === team && q.n === n); if (!z) { z = { key: team + '#' + n, team, n }; M.zones.push(z); } return z; };
   // 重新分區時（rezone），離開了但位子還保留著的也照新的區重排，保留期照舊算
   const held = e => e.gone && reseating && Date.now() - (e.goneAt || 0) <= SEAT_HOLD_MS;
-  const order = all.filter(e => e.id !== M.primaryId && !M.assign.has(e.id) && (!e.gone || held(e))).sort(byCreated);
+  const order = all.filter(e => !isPrimId(e.id) && !M.assign.has(e.id) && (!e.gone || held(e))).sort(byCreated);
   // 先套用拖曳換過的位子（嵌在 ShellBot 時存在這台電腦，單獨打開時存在 localStorage）
   const ov = overrides();
   for (const e of order) { const o = ov[e.id]; if (!o || typeof o.zone !== 'string') continue; const [team, n] = o.zone.split('#'); if (team !== e.who.team || !(+n >= 1) || !(o.slot >= 0 && o.slot < ZCAP)) continue; for (let k = 1; k < +n; k++) ensureZone(team, k); const z = ensureZone(team, +n); if (!taken(z.key).has(o.slot)) M.assign.set(e.id, { zone: z.key, slot: o.slot }); }
@@ -1114,7 +1118,7 @@ function assignSeats() {
     for (const e of mine) { if (pe.assign.has(e.key)) continue; const u = new Set(pe.assign.values()); let i = 0; while (u.has(i)) i++; pe.assign.set(e.key, i); } }
   // 每個人的座位代號
   for (const e of M.ents.values()) {
-    if (e.kind === 'bot') { const a = M.assign.get(e.id); e.seatKey = e.id === M.primaryId ? 'sec' : a ? `z:${a.zone}:${a.slot}` : null; }
+    if (e.kind === 'bot') { const a = M.assign.get(e.id); e.seatKey = e.id === M.primaryId ? 'sec' : e.id === M.primary2Id ? 'sec2' : a ? `z:${a.zone}:${a.slot}` : null; }
     else if (e.kind === 'temp') e.seatKey = 't:' + M.tempSeat.get(e.id);
     else if (e.kind === 'helper') e.seatKey = null;   // 工讀生不佔位子：站在派他的人旁邊（helperSpot）
     else { const pe = M.peers.get(e.peerId); e.seatKey = pe ? `p:${pe.id}:${pe.assign.get(e.key)}` : null; }
@@ -1133,6 +1137,7 @@ function layout() {
   M.LH = LH; M.nT = nT; M.spineX = LW + G / 2;
   setRoom('lobby', { kind: 'lobby', label: tr('Lobby', '大廳'), tx: 0, ty: 0, tw: LW, th: LH, wallH: 66 });
   seat({ key: 'sec', room: 'lobby', lx: 9.4, ly: 1.0, w: 1.05, h: 2.7, face: 'nx', big: true });
+  if (M.primary2Id) seat({ key: 'sec2', room: 'lobby', lx: 10.65, ly: 1.0, w: 1.05, h: 2.7, face: 'nx', big: true });   // 第二位主要 bot：緊鄰秘書長辦公桌（同一塊地毯上），有人坐才有
   for (let i = 0; i < nT; i++) { const t = Math.floor(i / TMAX), j = i % TMAX; seat({ key: 't:' + i, room: 'lobby', lx: 1.6 + j * 1.2, ly: 4.8 + t * 2.3, w: 1.2, h: .75, face: 'ny', shared: true }); }
   // 隔壁電腦：每台一間房，排在大廳前面
   let py = LH + 3.6; const ring = ARRG.active(), PL = [];   // ring：整理位置（office_arrange.js）排過，或正在整理；沒有就是原來的直排
@@ -2075,7 +2080,7 @@ function toggleItem(e, id) {
 const whoChip = key => { if (!key) return '<span style="color:var(--mute)">—</span>'; if (key === 'user') return `<span class="who you">${tr('You', '你')}</span>`; const e = M.ents.get(key); if (!e) return esc(String(key).replace(/^[bp]:/, '')); return `<span class="who"><img src="${avatarURL(e.who, 40)}" alt="">${esc(e.who.name)}</span>`; };
 const fmtAge = ms => ms >= 86400e3 ? tr(`${Math.round(ms / 86400e3)} days`, `${Math.round(ms / 86400e3)} 天`) : tr(`${Math.max(1, Math.round(ms / 3600e3))} hours`, `${Math.max(1, Math.round(ms / 3600e3))} 小時`);
 const CLOCK_SVG = '<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.6v3.6l2.4 1.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>';
-function seatLabel(e) { const s = M.seats.get(e.seatKey), r = s && M.rooms.get(s.room); if (!r) return ''; if (s.key === 'sec') return '大廳 · 秘書長辦公桌'; if (r.kind === 'zone') return `${r.label} · 第 ${s.slot + 1} 位`; if (r.kind === 'lobby') return '大廳 · 實習生長桌'; return r.label; }
+function seatLabel(e) { const s = M.seats.get(e.seatKey), r = s && M.rooms.get(s.room); if (!r) return ''; if (s.key === 'sec') return '大廳 · 秘書長辦公桌'; if (s.key === 'sec2') return tr('Lobby · second primary bot', '大廳 · 第二位主要 bot 的辦公桌'); if (r.kind === 'zone') return `${r.label} · 第 ${s.slot + 1} 位`; if (r.kind === 'lobby') return '大廳 · 實習生長桌'; return r.label; }
 const fmtDur = ms => ms < 60e3 ? tr('under 1 min', '不到 1 分鐘') : ms < 3600e3 ? tr(`${Math.round(ms / 60e3)} min`, `${Math.round(ms / 60e3)} 分鐘`) : tr(`${(ms / 3600e3).toFixed(1)} hr`, `${(ms / 3600e3).toFixed(1)} 小時`);
 function renderHelperPanel(e, force) {
   const w = e.who, now = Date.now(), last = e.events[e.events.length - 1];
@@ -2152,9 +2157,9 @@ function renderPanel(force) {
   const last = e.events[e.events.length - 1];
   const sig = [e.key, e.st, e.who.name, e.who.doing, e.seatKey, JSON.stringify(e.task), loopLine(e.loop), e.events.length, last && last.t, e.stale, tagsOf(e).map(t => t.text).join(), itemsOf(e).join(), itemsOpen].join('|');
   if (!force && sig === panelSig) return; panelSig = sig;
-  const w = e.who, stt = ST[e.st] || ST.idle, temp = e.kind === 'temp' || e.kind === 'peertemp', peer = e.kind === 'peer' || e.kind === 'peertemp', movable = e.kind === 'bot' && e.id !== M.primaryId;
+  const w = e.who, stt = ST[e.st] || ST.idle, temp = e.kind === 'temp' || e.kind === 'peertemp', peer = e.kind === 'peer' || e.kind === 'peertemp', movable = e.kind === 'bot' && !isPrimId(e.id);
   $('#pAv').src = avatarURL(w, 100);
-  $('#pName').innerHTML = esc(w.name) + ((e.kind === 'bot' && e.id === M.primaryId) || isPeerMain(e) ? ` <span class="star" title="${tr('Primary bot', '主要 bot')}">${SFIcons.html('star')} ${tr('Primary', '主要')}</span>` : '');
+  $('#pName').innerHTML = esc(w.name) + ((e.kind === 'bot' && isPrimId(e.id)) || isPeerMain(e) ? ` <span class="star" title="${tr('Primary bot', '主要 bot')}">${SFIcons.html('star')} ${tr('Primary', '主要')}</span>` : '');
   $('#pSub').textContent = temp ? `${tr('Intern', '實習生')} · ${w.cli}${peer ? ` · ${tr('other computer', '隔壁')}` : ''}` : peer ? `${tr('Staff', '正職')} · ` + (roomOfEnt(e) || {}).label : `${tr('Staff', '正職')} · ${seatLabel(e)}`;
   const chip = $('#pChip'); chip.textContent = statusLabel(e.st); chip.style.setProperty('--c', stt.c);
   const ll = loopLine(e.loop), pl = $('#pLoop'); pl.hidden = !ll; pl.innerHTML = ll ? `<span>${tr('Schedule:', '排程：')}</span>${esc(ll)}` : '';
@@ -3545,7 +3550,7 @@ function drawOverlay(far) {
   for (const { e, h } of list) {
     const dim = hl && !(!e.gone && matches(hl, e)), on = follow === e.key || (hl && !dim) || hoverKey === e.key || (drag && drag.key === e.key);
     if (dim) continue;
-    const asleep = e.st === 'asleep' || e.gone, helper = e.kind === 'helper', temp = e.kind === 'temp' || e.kind === 'peertemp' || helper, walking = e.walk && e.walk.t >= 0, prim = (e.kind === 'bot' && e.id === M.primaryId) || isPeerMain(e);
+    const asleep = e.st === 'asleep' || e.gone, helper = e.kind === 'helper', temp = e.kind === 'temp' || e.kind === 'peertemp' || helper, walking = e.walk && e.walk.t >= 0, prim = (e.kind === 'bot' && isPrimId(e.id)) || isPeerMain(e);
     if ((showAll && !(temp && cam.z < 1.25)) || on || (prim && cam.z >= .45 && !far) || (helper && e.st === 'stuck' && !far && !walking)) {
       const ly = h.base.y + 15 * bs;
       pill(h.base.x, ly, e.who.name + (e.gone ? '（已離開・位子留到 ' + new Date((e.goneAt || Date.now()) + SEAT_HOLD_MS).toTimeString().slice(0, 5) + '）' : ''), { avoid: placed, dir: 1, suffix: prim ? '主要' : '', sfont: `700 ${Math.round(nfs * .87)}px ${FONT}`, scolor: COL.yellow, clock: !!e.stale && !e.gone, font: `${prim ? 700 : 600} ${Math.round(nfs)}px ${FONT}`, h: Math.round(nfs * 1.75),
@@ -3633,7 +3638,7 @@ function pickSeat(sx, sy) { // 拖曳的目標：各區的座位（有人或空�
   for (const s of M.seats.values()) { if (!s.zone) continue; const g = geo(s); const p = t2s(g.cx, g.cy, 10), d = Math.hypot(sx - p.x, sy - (p.y - 12 * cam.z)); if (d < rad && d < bd) { bd = d; best = s; } }
   return best;
 }
-const canDrag = e => !APP && !ARRG.editing() && e && e.kind === 'bot' && !e.gone && e.id !== M.primaryId && !e.walk && e.seatKey && e.seatKey.startsWith('z:');
+const canDrag = e => !APP && !ARRG.editing() && e && e.kind === 'bot' && !e.gone && !isPrimId(e.id) && !e.walk && e.seatKey && e.seatKey.startsWith('z:');
 const ptrs = new Map(); let drag = null, pinch = null, lpTimer = 0;
 function enterSeatDrag(sx, sy) { drag.mode = 'seat'; drag.x = sx; drag.y = sy; cv.classList.add('seat'); updateSeatTarget(sx, sy); kick(); }
 function updateSeatTarget(sx, sy) { const e = M.ents.get(drag.key), s = pickSeat(sx, sy); drag.target = s && s.key !== e.seatKey ? s : null; drag.ok = !!drag.target && (zoning === 'custom' || M.rooms.get(drag.target.room).team === e.who.team) && !(drag.target.occ && drag.target.occ.walk); }
@@ -3835,7 +3840,7 @@ function toast(text) { const t = $('#toast'), d = document.createElement('div');
        name, avatar: { shape, color },   // shape：tri hex drop star cloud round squircle pill blob tilt ghost
        team,                       // 分區用；沒有就進「其他」
        created_at,                 // ISO 時間；同一區照這個補空位（不看陣列順序）
-       primary,                    // true 坐秘書長辦公桌（有兩個以上時取 created_at 最早的）
+       primary,                    // true 坐秘書長辦公桌、2 坐它旁邊（最多兩位；沒有 2 時取 created_at 最早的兩位）
        duty,                       // 執掌，一句話
        state,                      // working | decision | stuck | idle | done | asleep（由分頁層算好）
        task: { id, title, status, next, waiting_on, from, updated_at, stale },
@@ -3884,7 +3889,7 @@ let seedN = 0;
 function fillEnt(e, r, kind) {
   const av = r.avatar || {};
   if (kind === 'temp' || kind === 'peertemp') { const cli = r.cli || '示範 CLI'; e.who = { name: r.name || '實習生', cli, cap: CLI_CAP[Math.abs([...cli].reduce((a, ch) => a + ch.charCodeAt(0), 0)) % 3], duty: r.duty || '不是 bot 的 AI 分頁：沒有固定身份，關掉就忘了', doing: typeof r.doing === 'string' ? r.doing : '' }; e.created = Date.parse(r.opened_at) || e.created || ++seedN; }
-  else { e.who = { name: String(r.name || r.id), shape: SHAPES.includes(av.shape) ? av.shape : 'round', color: /^#[0-9a-f]{6}$/i.test(av.color || '') ? av.color : NAMED_COL[av.color] || COL.blue, cli: typeof r.cli === 'string' ? r.cli : '', doing: typeof r.doing === 'string' ? r.doing : '', group0: r.team ? String(r.team) : '', duty: r.duty || '', primary: !!r.primary, runs: typeof r.runs === 'string' ? r.runs : null, memory: r.memory }; e.who.team = teamOf(e); e.created = Date.parse(r.created_at) || 0; }
+  else { e.who = { name: String(r.name || r.id), shape: SHAPES.includes(av.shape) ? av.shape : 'round', color: /^#[0-9a-f]{6}$/i.test(av.color || '') ? av.color : NAMED_COL[av.color] || COL.blue, cli: typeof r.cli === 'string' ? r.cli : '', doing: typeof r.doing === 'string' ? r.doing : '', group0: r.team ? String(r.team) : '', duty: r.duty || '', primary: r.primary === 2 ? 2 : !!r.primary, runs: typeof r.runs === 'string' ? r.runs : null, memory: r.memory }; e.who.team = teamOf(e); e.created = Date.parse(r.created_at) || 0; }
   e.st = ST_OK.has(r.state) ? r.state : 'idle';
   e.loop = r.loop && typeof r.loop === 'object' ? normLoop(r.loop) : null;   // 這個人的分頁正在跑 /loop 或 cron（桌後的牆上掛日曆、資料頁一行字）
   const t = r.task; e.task = t ? { id: t.id ?? '—', title: t.title || '', status: t.status || 'doing', next: t.next || '', waitingOn: t.waiting_on ? refKey(t.waiting_on, e) : null, from: t.from ? refKey(t.from, e) : null, updated: Date.parse(t.updated_at) || (typeof t.updated_at === 'number' ? t.updated_at : 0), why: t.why } : null;
