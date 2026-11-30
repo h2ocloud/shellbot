@@ -139,7 +139,26 @@ running underneath with its size unchanged, and everything that types into the t
   (`save_image`, `get_clipboard_files`, `save_file_from_clipboard`); a dropped one goes
   through the page's drop path (`attachFile` hands it to the view). They go in ahead of
   the words as their paths, as a phone sends a photo; Claude Code turns an image path
-  into `[Image #N]` itself (measured), and its record of it shows as a file chip.
+  into `[Image #N]` itself (measured). In the box a picture is a 64px tile (remove button on
+  hover or focus, a click opens it); other files keep their chip. The message just sent shows
+  its pictures from their data URLs (not an 「附件：」 line) until the record has it: by its words,
+  a pictures-only one by the first message with pictures that came after the send.
+- **Pictures** (`chat_images.py`, `web/chat_images.js`): a user turn that has pictures carries
+  `images: [{n, path}]` (`n` = the picture's index among that record's image blocks, `path` the
+  "[Image: source: …]" file that follows it, '' for a message taken in mid-turn) and `ref` (the
+  record's uuid; Codex: `ts:<timestamp>`); never their bytes, since the turn list is polled and
+  goes to phones. `text` is unchanged for every other reader; the view drops the `[Image #n]` and
+  `[Image: source: …]` marks only from a turn that has `images` (`chat_rules.js` `buildTimeline`).
+  The page asks `chat_image(sid, ref, n)` for one picture as it scrolls into view (two at a time):
+  the file at the record's path while it exists (same 12 MB cap as `chat_file_preview`), else the
+  transcript's own base64 copy (the clipboard copies are deleted after an hour), found through
+  `_worker_ctx` + `resolve_transcript` and searched from the end of the file; 40 pictures / 96 MB
+  kept in memory. A picture of another computer's tab is a chip, nothing is asked
+  (`chat_image` is not in `_REMOTE_CHAT`). The person's pictures are thumbnails above their
+  words on the right (one: up to 240px; several: 120px squares); a bot's path pictures use the
+  same style. A click opens the lightbox over every picture of the open conversation (← →, a
+  counter, Esc / ✕ / the backdrop close, 「在 Finder 中顯示」 while the file exists). Its keys are
+  taken at the window, so Esc never reaches the CLI (`termkeys.js` also lists `.cm-lightbox`).
 
 ## 「待你決定」 on the right (`web/pending.js`)
 

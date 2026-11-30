@@ -22,7 +22,7 @@
   // all, which the CLI reads as "interrupt" (reported: Esc on the guide list interrupted the conversation underneath:
   // the list was not in this list, so its Esc was handed to the terminal). Only what is on screen counts.
   // index.html's xterm key handler asks the same (SFTermKeys.covered), for when the terminal itself kept the focus.
-  const OVER = '.modal-overlay.open, .sfb-pop, #sfb-keep, .sf-menu, .scroll-history-overlay, .sfg-help-veil, .sfg-layer, #sfo-overlay, [aria-modal="true"]';
+  const OVER = '.modal-overlay.open, .sfb-pop, #sfb-keep, .sf-menu, .scroll-history-overlay, .sfg-help-veil, .sfg-layer, #sfo-overlay, .cm-lightbox, [aria-modal="true"]';
   function covering() {
     for (const el of doc.querySelectorAll(OVER)) if (el.getClientRects().length) return el;
     return null;
