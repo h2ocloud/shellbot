@@ -113,6 +113,23 @@
       }
     },
     {
+      "id": "primary-bots",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.67.2",
+      "flag": "experimental_bots",
+      "open": "settings:bots",
+      "title": {
+        "en": "Two primary bots",
+        "zh": "兩位主要 Bot"
+      },
+      "body": {
+        "en": "The cards at the top of the sidebar are your primary bots, up to two. Drag a bot beside the card to add a second one; drag one card onto the other to swap; drag a card into the list to take it off. The first also gets Telegram messages by default.",
+        "zh": "側邊欄最上面的卡片是主要 Bot，最多兩位。把 bot 拖到卡片旁邊的空位就多一位；兩張卡互拖就換順序；把卡拖回下面的清單就取消。第一位另外負責 Telegram 預設收訊、看板整理。"
+      }
+    },
+    {
       "id": "chat-view",
       "surfaces": [
         "desktop"

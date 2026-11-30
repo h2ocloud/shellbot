@@ -218,10 +218,23 @@ body.sfb-on #sfb-primary { display: block; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sfb-card.empty { border-style: dashed; background: none; color: #565f89; font-size: 11px; }
 .sfb-card.empty:hover { color: #7aa2f7; border-color: #7aa2f7; }
-/* drag a bot onto the card / the card back into the list */
+/* drag a bot onto a card / a card back into the list */
 .sfb-card { cursor: grab; }
-#sfb-primary.sfb-drop .sfb-card { border: 1.5px dashed #7aa2f7; background: #1f2a44; }
-#sfb-primary.sfb-drop .sfb-card::after { content: attr(data-drop-label); font-size: 10px; color: #7aa2f7; }
+.sfb-drop-on { border: 1.5px dashed #7aa2f7 !important; background: #1f2a44 !important; }
+.sfb-card.sfb-drop-on::after { content: attr(data-drop-label); font-size: 10px; color: #7aa2f7; }
+.sfb-card.sfb-drop-on.sfb-swap::after { content: attr(data-swap-label); }
+
+/* two primary bots: the same card twice, side by side and centred; both shrink equally on a narrow sidebar, never a second row */
+.sfb-pair { display: flex; justify-content: center; align-items: stretch; gap: 8px; }
+.sfb-pair > .sfb-card, .sfb-pair > .sfb-slot2 { flex: 0 1 132px; min-width: 0; max-width: 132px; margin: 0; box-sizing: border-box; }
+.sfb-pair .sfb-card .sfb-card-name, .sfb-pair .sfb-card .sfb-card-sub { max-width: 100%; }
+.sfb-pair .sfb-card .sfb-avatar { max-width: 100%; }
+/* the free space beside the only card: where a bot dropped becomes the second one (shown while dragging) */
+.sfb-slot2 { display: none; align-items: center; justify-content: center; text-align: center; padding: 10px 6px;
+  border-radius: 14px; border: 1.5px dashed #3b4261; color: #565f89; font-size: 10px; }
+#sfb-primary.sfb-adding .sfb-slot2 { display: flex; }
+.sfb-slot2::after { content: attr(data-drop-label); }
+.sfb-slot2.sfb-drop-on { color: #7aa2f7; }
 
 #sidebar-sessions.sfb-drop-list { outline: 1.5px dashed #7aa2f7; outline-offset: -4px; border-radius: 6px; }
 .sfb-ghost { position: fixed; z-index: 700; pointer-events: none; display: flex; align-items: center; gap: 6px;

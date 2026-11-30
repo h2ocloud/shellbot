@@ -85,6 +85,10 @@
   const isExternal = role => !!(isBot(role) && rosterEntry(role).bot.external);
   const memOn = role => isBot(role) && rosterEntry(role).bot.memory !== false && !isExternal(role);
   const botName = role => (rosterEntry(role) && rosterEntry(role).label) || role;
+  // The primary bots, first then second (at most two). `st.primary` is the first, kept for what only the first is.
+  const primaries = () => (Array.isArray(st.primaries) ? st.primaries : (st.primary ? [st.primary] : [])).filter(isBot).slice(0, 2);
+  const isPrimary = role => !!role && primaries().includes(role);
+  const FULL_WORDS = () => t('There are already two primary bots; take one off its card first', '已經有兩個主要 Bot 了，要先拿掉其中一個');
 
   // What a bot runs on, as a person reads it: its CLI, then the model by name ("CLI default" when none is pinned).
   function runsLine(role) {
@@ -170,7 +174,7 @@
       return `<span class="sfb-term" title="${esc(t('Terminal', '終端機'))}">&gt;_</span>`;   // a shell is no bot
     }
     const role = botOf(sid);
-    return faceSvg(avatarFor(sid), { seed: sid, primary: !!role && role === st.primary,
+    return faceSvg(avatarFor(sid), { seed: sid, primary: isPrimary(role),
                                      writing: isClosing(sid) });
   }
 
@@ -207,7 +211,7 @@
       const e = role ? rosterEntry(role) || {} : {};
       if (role) held.add(role);
       out.push({ name: role ? botName(role) : s.label, role, sid, state: role ? 'awake' : 'tab', face: face(sid),
-                 primary: !!role && role === st.primary, also: role ? [role, e.label, ...(e.former_names || [])] : [] });
+                 primary: isPrimary(role), also: role ? [role, e.label, ...(e.former_names || [])] : [] });
     }
     if (!enabled) return out;
     const sleepers = [], outside = [];
@@ -216,7 +220,7 @@
       const e = rosterEntry(role) || {};
       const ext = isExternal(role);
       (ext ? outside : sleepers).push({ name: botName(role), role, sid: '', state: ext ? 'external' : 'asleep',
-        primary: role === st.primary, face: faceSvg((e.bot || {}).avatar, { seed: role, asleep: !ext, primary: role === st.primary }),
+        primary: isPrimary(role), face: faceSvg((e.bot || {}).avatar, { seed: role, asleep: !ext, primary: isPrimary(role) }),
         also: [role, e.label, ...(e.former_names || [])] });
     }
     return out.concat(sleepers, outside, peerMentionables());
@@ -559,7 +563,7 @@
     const now = Date.now() / 1000;
     const rows = [...list.querySelectorAll('.sb-item[data-section="local"][data-sid]')];
     // The primary bot is on its card above the list: its row would say the same thing twice.
-    const prim = st.primary && rosterEntry(st.primary) ? st.primary : '';
+    const prim = new Set(primaries());
     let shown = 0;
     rows.forEach(row => {
       const sid = row.dataset.sid;
@@ -568,7 +572,7 @@
       const ok = (!(view.idle || view.long) || !running(sid)) &&
                  (!view.long || !at || now - at > LONG_IDLE_S) && hits(haystack(sid), words) &&
                  (view.kind !== 'bots' || isBot) && (view.kind !== 'tabs' || !isBot);
-      const dup = !!prim && botOf(sid) === prim;
+      const dup = prim.has(botOf(sid));
       row.classList.toggle('sfb-primary-dup', dup);
       row.classList.toggle('sfb-hide', !ok);
       if (ok && !dup) shown++;
@@ -576,7 +580,7 @@
     list.querySelectorAll('.sfb-sleeper').forEach(row => {
       const role = row.dataset.sfbRole;
       const e = rosterEntry(role) || {};
-      row.classList.toggle('sfb-primary-dup', !!prim && role === prim);
+      row.classList.toggle('sfb-primary-dup', prim.has(role));
       row.classList.toggle('sfb-hide', view.kind === 'tabs' ||
         !hits([role, botName(role), e.responsibility].join(' ').toLowerCase(), words));
     });
@@ -638,9 +642,11 @@
       return `<span class="sfb-term" title="${esc(t('Terminal', '終端機'))}">&gt;_</span>`;
     }
     const av = tb && tb.avatar && tb.avatar.shape ? tb.avatar : defaultAvatar(`${peer || ''}/${label || rsid}`);
-    return faceSvg(av, { seed: `${peer}/${rsid}`, primary: !!(tb && tb.bot && tb.bot === p.primary) });
+    return faceSvg(av, { seed: `${peer}/${rsid}`, primary: !!(tb && tb.bot && peerPrimaries(pid).includes(tb.bot)) });
   }
-  const peerPrimary = (pid, rsid) => { const tb = peerTab(pid, rsid); return !!(tb && tb.bot && tb.bot === (peers[pid] || {}).primary); };
+  // A machine names its primary bots in `primaries` (both); an older one only has `primary` (its one).
+  const peerPrimaries = pid => { const p = peers[pid] || {}; return Array.isArray(p.primaries) && p.primaries.length ? p.primaries : (p.primary ? [p.primary] : []); };
+  const peerPrimary = (pid, rsid) => { const tb = peerTab(pid, rsid); return !!(tb && tb.bot && peerPrimaries(pid).includes(tb.bot)); };
   // The Frame Link zone's rows: a ★ tag on the other machine's primary bot, as the primary card says it here.
   function markPeerRows(container) {
     container.querySelectorAll('.sb-item.sb-remote[data-rsid]').forEach(row => {
@@ -663,12 +669,13 @@
     for (const pid of Object.keys(peers)) {
       const p = peers[pid] || {};
       const machine = p.name || pid.slice(0, 8), addr = p.addr || pid;
-      const rank = b => (b.primary ? 0 : b.state === 'awake' ? 1 : 2);
+      const prims = peerPrimaries(pid), isP = b => prims.includes(b.role) || (!prims.length && !!b.primary);
+      const rank = b => (isP(b) ? 0 : b.state === 'awake' ? 1 : 2);
       (p.bots || []).filter(b => b.state === 'awake' || b.state === 'asleep').sort((a, b) => rank(a) - rank(b)).forEach(b => {
         const label = b.label || b.role;
         out.push({ name: `${label} · ${machine}`, label, role: b.role, sid: '', peer: pid, machine, state: b.state,
-                   primary: !!b.primary, insert: `${addr}/${b.role}`,
-                   face: faceSvg(b.avatar, { seed: `${machine}/${b.role}`, asleep: b.state === 'asleep', primary: !!b.primary }),
+                   primary: isP(b), insert: `${addr}/${b.role}`,
+                   face: faceSvg(b.avatar, { seed: `${machine}/${b.role}`, asleep: b.state === 'asleep', primary: isP(b) }),
                    also: [b.role, label, ...(b.former_names || []), machine, `${addr}/${b.role}`] });
       });
     }
@@ -685,7 +692,7 @@
     const awake = new Set();
     const S = sessionsMap();
     Object.keys(S).forEach(sid => { if (!S[sid].isRemote) { const r = botOf(sid); if (r) awake.add(r); } });
-    const roles = Object.keys(st.roster || {}).filter(r => isBot(r) && r !== st.primary && !awake.has(r));
+    const roles = Object.keys(st.roster || {}).filter(r => isBot(r) && !isPrimary(r) && !awake.has(r));
     const frag = document.createDocumentFragment();
     const head = document.createElement('div');
     head.className = 'sfb-section';
@@ -712,26 +719,10 @@
     container.insertBefore(frag, divider || null);
   }
 
-  function renderPrimary() {
-    const list = document.getElementById('sidebar-sessions');
-    if (!list) return;
-    let el = document.getElementById('sfb-primary');
-    if (!el) {
-      el = document.createElement('div');
-      el.id = 'sfb-primary';
-      list.parentNode.insertBefore(el, list);
-      el.addEventListener('click', onPrimaryClick);
-    }
-    const dropLabel = `data-drop-label="${esc(t('Drop: make it the primary bot', '放開：設為主要 Bot'))}"`;
-    if (!enabled) { el.innerHTML = ''; return; }
-    const role = st.primary;
-    if (!role || !rosterEntry(role)) {
-      el.innerHTML = `<div class="sfb-card empty" data-sfb="new-primary" ${dropLabel} title="${esc(t(
-        'The primary bot is the first stop for everyday work: it takes stock and hands work out',
-        '主要 Bot 是日常任務的第一站，負責盤點與派工'))}">` +
-        `${SFIcons.html('plus')} ${t('Create a primary bot', '建立主要 Bot')}<span class="sfb-card-sub">${t('or drag a bot here', '或把一個 bot 拖上來')}</span></div>`;
-      return;
-    }
+  // One card per primary bot (at most two), side by side in the card row: the first on the left. Each is the
+  // same card: a fixed width that shrinks equally when the sidebar is narrow, never a second row. With one,
+  // the free space beside it is the second slot's drop target while a bot is dragged (.sfb-slot2).
+  function primaryCard(role, slot, n) {
     const e = rosterEntry(role);
     const sid = sidOfBot(role);
     const ext = isExternal(role);
@@ -741,23 +732,54 @@
       : (sid ? previewOf(sid) : t('asleep · click to wake', '休息中 · 點一下叫醒'));
     const active = sid && host() && host().active() === sid;
     const how = ext ? t('talk to it', '和它往來') : t('open its conversation', '打開它的對話');
+    const drop = n === 1 ? t('Drop: make it the primary bot', '放開：設為主要 Bot')
+      : slot === 1 ? t('Drop: make it the first primary bot', '放開：設為第一位主要 Bot')
+        : t('Drop: make it the second primary bot', '放開：設為第二位主要 Bot');
+    const swap = t('Drop: swap the two', '放開：兩張卡換位置');
     const tg = ext ? '' : `<button class="sfb-card-tg" data-sfb="tg" title="${esc(t('Telegram for the primary bot', '主要 Bot 的 Telegram'))}">${SFIcons.html('phone')}</button>`;
     const editBtn = `<button class="sfb-card-edit" data-sfb="edit" title="${esc(t(
       'Edit this bot: name, face, job, CLI, model, skills', '編輯這個 Bot：名字、頭像、執掌、CLI、模型、skill'))}" aria-label="${esc(t('Edit bot', '編輯 Bot'))}">${SFIcons.html('edit')}</button>`;
-    el.innerHTML = `<div class="sfb-card${active ? ' active' : ''}" data-sfb="primary" ${dropLabel} ` +
-      `title="${esc(t(`Click: ${how}. Drag into the list below: no longer primary`, `點一下：${how}。拖到下面的清單：不再當主要 Bot`))}">` +
+    const away = n === 1 ? t('Drag into the list below: no longer primary', '拖到下面的清單：不再當主要 Bot')
+      : t('Drag onto the other card: swap places. Into the list below: no longer primary', '拖到另一張卡：換位置；拖到下面的清單：不再當主要 Bot');
+    return `<div class="sfb-card${active ? ' active' : ''}" data-sfb="primary" data-role="${esc(role)}" data-slot="${slot}" ` +
+      `data-drop-label="${esc(drop)}" data-swap-label="${esc(swap)}" title="${esc(t(`Click: ${how}. ${away}`, `點一下：${how}。${away}`))}">` +
       `<span class="sfb-avatar busy-dot ${cls}" style="--sfb-size:var(--sfb-size-card);cursor:pointer">` +
       `${faceSvg(e.bot.avatar, { seed: role, primary: true, asleep: !sid && !ext, writing: sid && isClosing(sid) })}</span>` +
       `<div class="sfb-card-name">${esc(botName(role))}</div><div class="sfb-card-sub">${esc(sub)}</div>${tg}${editBtn}</div>`;
+  }
+
+  function renderPrimary() {
+    const list = document.getElementById('sidebar-sessions');
+    if (!list) return;
+    let el = document.getElementById('sfb-primary');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'sfb-primary';
+      el.setAttribute('data-guide', 'primary-bots');
+      list.parentNode.insertBefore(el, list);
+      el.addEventListener('click', onPrimaryClick);
+    }
+    if (!enabled) { el.innerHTML = ''; return; }
+    const roles = primaries();
+    el.dataset.count = String(roles.length);
+    if (!roles.length) {
+      el.innerHTML = `<div class="sfb-card empty" data-sfb="new-primary" data-slot="1" data-drop-label="${esc(t('Drop: make it the primary bot', '放開：設為主要 Bot'))}" title="${esc(t(
+        'The primary bot is the first stop for everyday work: it takes stock and hands work out',
+        '主要 Bot 是日常任務的第一站，負責盤點與派工'))}">` +
+        `${SFIcons.html('plus')} ${t('Create a primary bot', '建立主要 Bot')}<span class="sfb-card-sub">${t('or drag a bot here', '或把一個 bot 拖上來')}</span></div>`;
+      return;
+    }
+    el.innerHTML = '<div class="sfb-pair">' + roles.map((r, i) => primaryCard(r, i + 1, roles.length)).join('') +
+      (roles.length === 1 ? `<div class="sfb-slot2" data-slot="2" data-drop-label="${esc(t('Drop: make it the second primary bot', '放開：設為第二位主要 Bot'))}"></div>` : '') + '</div>';
   }
 
   function onPrimaryClick(e) {
     const card = e.target.closest('[data-sfb]');
     if (!card) return;
     if (card.dataset.sfb === 'new-primary') { openEditor(null, { primary: true }); return; }
+    const role = (card.closest('.sfb-card') || {}).dataset ? card.closest('.sfb-card').dataset.role : '';
     if (card.dataset.sfb === 'tg') { e.stopPropagation(); openTelegram(); return; }
-    if (card.dataset.sfb === 'edit') { e.stopPropagation(); if (st.primary) openEditor(st.primary); return; }
-    const role = st.primary;
+    if (card.dataset.sfb === 'edit') { e.stopPropagation(); if (role) openEditor(role); return; }
     if (!role) return;
     if (isExternal(role)) { openExternal(role); return; }
     const sid = sidOfBot(role);
@@ -805,7 +827,7 @@
     if (!enabled || !s) { el.hidden = true; el.innerHTML = ''; el.dataset.key = ''; return; }
     el.hidden = false;
     el.title = t("This conversation's settings: face, name, bot", '這個對話的設定：頭像、名稱、Bot');
-    const key = [sid, JSON.stringify(avatarFor(sid)), botOf(sid), st.primary, isClosing(sid)].join('|');
+    const key = [sid, JSON.stringify(avatarFor(sid)), botOf(sid), primaries().join(','), isClosing(sid)].join('|');
     if (el.dataset.key !== key) {
       el.dataset.key = key;
       el.innerHTML = `<span class="busy-dot ${s._dotClass || ''}">${face(sid)}</span>`;
@@ -827,16 +849,15 @@
     // Who is idle, and who answered last, changes as turns start and end.
     if (sortedView() && Date.now() - aimedAt > AIM_MS) applyView();
     else if (filtering()) applyView({ sort: false });
-    const role = st.primary;
-    const card = document.querySelector('#sfb-primary .sfb-card .busy-dot');
-    if (card && role) {
-      const sid = sidOfBot(role);
+    document.querySelectorAll('#sfb-primary .sfb-card[data-role]').forEach(card => {
+      const sid = sidOfBot(card.dataset.role);
       const s = sid ? sessionsMap()[sid] : null;
+      const dot = card.querySelector('.busy-dot');
       const want = 'sfb-avatar busy-dot ' + (s ? (s._dotClass || '') : '');
-      if (card.className !== want) card.className = want;
-      const sub = document.querySelector('#sfb-primary .sfb-card-sub');
+      if (dot && dot.className !== want) dot.className = want;
+      const sub = card.querySelector('.sfb-card-sub');
       if (sub && sid) { const x = previewOf(sid); if (sub.textContent !== x) sub.textContent = x; }
-    }
+    });
     const convo = document.querySelector('#sfb-convo .busy-dot');
     const aid = host() && host().active();
     if (convo && aid && sessionsMap()[aid]) {
@@ -870,7 +891,7 @@
     if (!remote) {
       if (role) {
         const e = rosterEntry(role);
-        const primary = st.primary === role;
+        const primary = isPrimary(role);
         botPart = `<div class="sfb-botbox"><b>Bot · ${esc(botName(role))}</b>` +
           `<span>${esc(e.responsibility || t('(no job written yet)', '（還沒寫執掌）'))}</span>` +
           `<span class="sfb-runs">${esc(runsLine(role))}${modelBad(role) ? ` <b class="sfb-warn-mark" title="${esc(modelBadWords(role))}">${SFIcons.html('warn')}</b>` : ''}</span>` +
@@ -1011,7 +1032,7 @@
       `<label title="${esc(k.description || '')}"><input type="checkbox" value="${esc(k.name)}"${chosen.has(k.name) ? ' checked' : ''}>${esc(k.name)}</label>`).join('');
     const extra = [...chosen].filter(n => !skills.some(k => k.name === n)).join(', ');
     const ext = bot.external || null;
-    const primaryOn = existing ? (st.primary === role) : !!opts.primary;
+    const primaryOn = existing ? isPrimary(role) : (!!opts.primary && primaries().length < 2);
     const keepMark = t('•••• (set; leave as is to keep)', '••••（已設定，留空不改）');
     const ov = document.createElement('div');
     ov.className = 'modal-overlay open sfb-modal';
@@ -1043,7 +1064,7 @@
         <label>${t('Face', '頭像')}</label><div><div class="sfb-grid" id="sfb-ed-shapes">${shapeBtns()}</div>
           <div class="sfb-grid" id="sfb-ed-colors" style="margin-top:6px">${colorBtns()}</div></div>
         <label>${t('Memory', '記憶')}</label>${toggle('sfb-ed-mem', bot.memory !== false, t('Writes its memory before closing, and after a quiet spell while it is open; brought back when it wakes', '關閉前先寫記憶，開著安靜一陣子也會存；下次叫醒自動帶回'))}
-        <label>${t('Primary', '主要 Bot')}</label>${toggle('sfb-ed-primary', primaryOn, t('On top: the first stop for everyday work; hands work to the other bots', '置頂；日常任務的首選，負責派工給其他 bot'))}
+        <label>${t('Primary', '主要 Bot')}</label>${toggle('sfb-ed-primary', primaryOn, t('On top (up to two): the first stop for everyday work; hands work to the other bots', '置頂（最多兩個）；日常任務的首選，負責派工給其他 bot'))}
         <label>${t('External', '外部')}</label>${toggle('sfb-ed-ext', !!ext, t('Lives outside ShellBot (e.g. Grok Bot), reached through a webhook', '住在 ShellBot 外面（例如 Grok Bot），用 webhook 往來'))}
         <div id="sfb-ed-extbox" style="grid-column:1/-1;display:${ext ? 'grid' : 'none'};grid-template-columns:74px 1fr;gap:8px 10px;align-items:center">
           <label>Webhook</label><input type="text" id="sfb-ed-url" value="${esc(ext && ext.url_set ? keepMark : '')}" placeholder="${esc(t('The webhook URL of the Grok Bot routine', 'Grok Bot routine 的 webhook URL'))}">
@@ -1147,6 +1168,12 @@
       if (b.dataset.shape) { av.shape = b.dataset.shape; repaint(); return; }
       if (b.dataset.color) { av.color = b.dataset.color; repaint(); return; }
       if (b.classList.contains('toggle-switch')) {
+        if (b.id === 'sfb-ed-primary' && !b.classList.contains('on') && primaries().length >= 2 && !(existing && isPrimary(role))) {
+          const m = $('sfb-ed-msg');           // two cards are taken: say so instead of switching on
+          m.style.color = '#e0af68';
+          m.textContent = FULL_WORDS();
+          return;
+        }
         b.classList.toggle('on');
         if (b.id === 'sfb-ed-ext') $('sfb-ed-extbox').style.display = b.classList.contains('on') ? 'grid' : 'none';
         repaint();
@@ -1340,7 +1367,7 @@
     ov.style.zIndex = '450';
     const code = s => `<code>${esc(s)}</code>`;
     ov.innerHTML = `<div class="modal" style="width:480px">
-      <h2><span class="sfb-avatar">${faceSvg(e.bot && e.bot.avatar, { seed: role, primary: role === st.primary })}</span>${esc(botName(role))}<span class="sfb-tag">${t('external', '外部')}</span></h2>
+      <h2><span class="sfb-avatar">${faceSvg(e.bot && e.bot.avatar, { seed: role, primary: isPrimary(role) })}</span>${esc(botName(role))}<span class="sfb-tag">${t('external', '外部')}</span></h2>
       <p class="sfb-note">${t(`This bot is not in ShellBot. When a tab reaches it with ${code(`sfctl a2a-send ${role} "…"`)}, ShellBot POSTs its webhook; to answer or hand work off, it runs ${code(`sfctl a2a-send --as ${role} …`)} on this Mac (local execution).`,
         `這個 bot 不在 ShellBot 裡。分頁用 ${code(`sfctl a2a-send ${role} "…"`)} 找它時，ShellBot 會 POST 到它的 webhook；它要回覆或派工，就在這台 Mac 用「本機執行」跑 ${code(`sfctl a2a-send --as ${role} …`)}。`)}</p>
       <p class="sfb-note">Webhook${t(': ', '：')}${ext.url_set ? `<b style="color:#9ece6a">${t('set', '已設定')}</b> (${esc(ext.url_mask || '')})`
@@ -1540,15 +1567,15 @@
     const awake = new Set();
     const S = sessionsMap();
     Object.keys(S).forEach(sid => { if (!S[sid].isRemote) { const r = botOf(sid); if (r) awake.add(r); } });
-    const roles = Object.keys(st.roster || {}).filter(isBot).sort((a, b) => (b === st.primary) - (a === st.primary));
+    const roles = Object.keys(st.roster || {}).filter(isBot).sort((a, b) => { const ps = primaries(), ra = ps.indexOf(a), rb = ps.indexOf(b); return (ra < 0 ? 9 : ra) - (rb < 0 ? 9 : rb); });
     box.innerHTML = `<div class="sfb-bl-head">${esc(t('Your bots', '你的 Bots'))}${roles.length ? ` · ${roles.length}` : ''}</div>` +
       (roles.length ? roles.map(role => {
         const e = rosterEntry(role), ext = isExternal(role);
         const state = ext ? t('outside ShellBot', '在 ShellBot 外面') : (awake.has(role) ? t('awake', '醒著') : t('asleep', '休息中'));
         return `<div class="sfb-bl-row" data-sfb-role="${esc(role)}">` +
-          `<span class="sfb-avatar">${faceSvg(e.bot.avatar, { seed: role, primary: role === st.primary, asleep: !ext && !awake.has(role) })}</span>` +
+          `<span class="sfb-avatar">${faceSvg(e.bot.avatar, { seed: role, primary: isPrimary(role), asleep: !ext && !awake.has(role) })}</span>` +
           `<span class="sfb-bl-main"><span class="sfb-bl-name">${esc(botName(role))}` +
-          `${role === st.primary ? `<span class="sfb-chip">${SFIcons.html('star')} ${esc(t('Primary bot', '主要 Bot'))}</span>` : ''}` +
+          `${isPrimary(role) ? `<span class="sfb-chip">${SFIcons.html('star')} ${esc(t('Primary bot', '主要 Bot'))}</span>` : ''}` +
           `<span class="sfb-bl-state">${esc(state)}</span></span>` +
           `<span class="sfb-bl-sub">${esc(ext ? t('Reached through a webhook', '用 webhook 往來') : runsLine(role))}` +
           `${e.responsibility ? ' — ' + esc(e.responsibility) : ''}</span>` +
@@ -1744,9 +1771,9 @@
   // Session rows already drag to reorder (index.html). That handler ignores a drop
   // outside the list, so the card can be a second drop target without touching it.
   let drag = null, ghost = null, swallowClickUntil = 0;
-  async function setPrimary(role) {
+  async function setPrimary(role, slot) {
     try {
-      const res = JSON.parse(await api().bots_set_primary(role || ''));
+      const res = JSON.parse(await api().bots_set_primary(role || '', slot || 0));
       toast(res.message || '', !res.success);
     } catch (err) { toast(String(err), true); }
     await refresh(true);
@@ -1755,27 +1782,36 @@
     if (d.role && rosterEntry(d.role)) return faceSvg(rosterEntry(d.role).bot.avatar, { seed: d.role });
     return d.sid ? faceSvg(avatarFor(d.sid), { seed: d.sid }) : '';
   }
+  // Where a drop would land: {kind: 'promote' | 'swap', slot, el} on a card or the free space beside the only
+  // card, {kind: 'demote', slot} on the list (a card dragged into it), else null.
   function dropTarget(x, y) {
     const over = document.elementFromPoint(x, y);
-    if (!over) return '';
-    if (drag.kind !== 'card' && over.closest('#sfb-primary')) return 'promote';
-    if (drag.kind === 'card' && over.closest('#sidebar-sessions')) return 'demote';
-    return '';
+    if (!over || !over.closest) return null;
+    if (drag.kind === 'card') {
+      if (over.closest('#sidebar-sessions')) return { kind: 'demote', slot: drag.slot };
+      const other = over.closest('#sfb-primary .sfb-card[data-role]');
+      return other && other.dataset.role !== drag.role ? { kind: 'swap', slot: +other.dataset.slot, el: other } : null;
+    }
+    const el = over.closest('#sfb-primary .sfb-card[data-slot], #sfb-primary .sfb-slot2');
+    if (!el || (el.dataset.role && el.dataset.role === drag.role)) return null;
+    return { kind: 'promote', slot: +el.dataset.slot, el };
   }
-  function paintDrop(where) {
+  function paintDrop(target) {
     const card = document.getElementById('sfb-primary');
     const list = document.getElementById('sidebar-sessions');
-    if (card) card.classList.toggle('sfb-drop', where === 'promote');
-    if (list) list.classList.toggle('sfb-drop-list', where === 'demote');
+    document.querySelectorAll('#sfb-primary .sfb-drop-on').forEach(x => x.classList.remove('sfb-drop-on', 'sfb-swap'));
+    if (target && target.el) target.el.classList.add('sfb-drop-on', ...(target.kind === 'swap' ? ['sfb-swap'] : []));
+    if (card) card.classList.toggle('sfb-drop', !!(target && target.el));
+    if (list) list.classList.toggle('sfb-drop-list', !!(target && target.kind === 'demote'));
   }
   document.addEventListener('mousedown', e => {
     if (!enabled || e.button !== 0 || !e.target.closest) return;
     // chips, ×, "+ Bot" keep their clicks; a row's face keeps click-to-cycle (the card's face is a handle)
     if (e.target.closest('[data-action], .sfb-add, .sfb-card.empty, #sidebar-sessions .busy-dot')) return;
-    const card = e.target.closest('#sfb-primary .sfb-card');
+    const card = e.target.closest('#sfb-primary .sfb-card[data-role]');
     const sleeper = e.target.closest('.sfb-sleeper');
     const row = e.target.closest('#sidebar-sessions .sb-item[data-section="local"][data-sid]');
-    if (card && st.primary) drag = { kind: 'card', role: st.primary };
+    if (card) drag = { kind: 'card', role: card.dataset.role, slot: +card.dataset.slot };
     else if (sleeper) drag = { kind: 'sleeper', role: sleeper.dataset.sfbRole };
     else if (row) drag = { kind: 'row', sid: row.dataset.sid, role: botOf(row.dataset.sid) };
     else return;
@@ -1792,6 +1828,8 @@
       ghost.innerHTML = `<span class="sfb-avatar">${dragFace(drag)}</span><span>${esc(name)}</span>`;
       document.body.appendChild(ghost);
       document.body.classList.add('sfb-dragging');
+      const bar = document.getElementById('sfb-primary');      // one primary: the free space beside it takes the second
+      if (bar) bar.classList.toggle('sfb-adding', drag.kind !== 'card' && primaries().length === 1);
       try { window.getSelection().removeAllRanges(); } catch (_) {}
     }
     ghost.style.left = (e.clientX + 12) + 'px';
@@ -1805,12 +1843,17 @@
     drag = null;
     if (ghost) { ghost.remove(); ghost = null; }
     document.body.classList.remove('sfb-dragging');
-    paintDrop('');
+    const bar = document.getElementById('sfb-primary');
+    if (bar) bar.classList.remove('sfb-adding');
+    paintDrop(null);
     if (!where) return;
     swallowClickUntil = Date.now() + 400;
-    if (where === 'demote') { setPrimary(''); return; }
-    if (d.role) setPrimary(d.role);
-    else openEditor(null, { fromSid: d.sid, primary: true });   // a plain tab: make it a bot first
+    if (where.kind === 'demote') { setPrimary('', where.slot); return; }
+    if (d.role) setPrimary(d.role, where.slot);
+    else {                                                        // a plain tab: make it a bot first
+      if (primaries().length >= 2) toast(FULL_WORDS(), true);
+      openEditor(null, { fromSid: d.sid, primary: true });
+    }
   }, true);
 
   // Right-click a face anywhere (tab bar or sidebar) → that conversation's settings.
@@ -1819,11 +1862,12 @@
     // The primary card has no tab behind it while its bot sleeps, and a sleeping bot's row has none either:
     // their right-click opens the bot's editor; with the tab open the card shows the conversation's settings.
     const card = e.target.closest && e.target.closest('#sfb-primary .sfb-card[data-sfb="primary"]');
+    const cardRole = card ? card.dataset.role : '';
     const sleeper = !card && e.target.closest && e.target.closest('.sfb-sleeper[data-sfb-role]');
-    if (card && st.primary) {
+    if (card && cardRole) {
       e.preventDefault(); e.stopPropagation();
-      const sid = sidOfBot(st.primary), face = card.querySelector('.busy-dot');
-      if (sid && face) openSettings(sid, face); else openEditor(st.primary);
+      const sid = sidOfBot(cardRole), face = card.querySelector('.busy-dot');
+      if (sid && face) openSettings(sid, face); else openEditor(cardRole);
       return;
     }
     if (sleeper) { e.preventDefault(); e.stopPropagation(); openEditor(sleeper.dataset.sfbRole); return; }
@@ -1878,7 +1922,7 @@
     setTimeout(() => {
       try {
         api().js_debug('bots', `enabled=${enabled} faces=${document.querySelectorAll('svg.sfb').length} ` +
-                               `primary=${st.primary || '-'} bots=${Object.keys(st.roster || {}).filter(isBot).length}`);
+                               `primary=${primaries().join('+') || '-'} bots=${Object.keys(st.roster || {}).filter(isBot).length}`);
       } catch (_) {}
     }, 4000);
     // …and once the status pushes have landed: are the sidebar tools there, and do
