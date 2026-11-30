@@ -643,17 +643,24 @@ class Engine:
                 out.append(note)
         return out
 
-    def _b_cli_add(self, service, route, args) -> dict:
-        mcp = route["mcp"]
+    def _extra_env(self, service, mcp):
+        """(the environment values a server takes from the key store, "") or (None, the state that stops the add)."""
         extra = {}
         for env_name, secret_id in (mcp.get("env_from_secret") or {}).items():
             try:
                 v = self._secrets(service).get(secret_id)
             except secrets.Unsupported:
-                return {"state": "unsupported"}
+                return None, "unsupported"
             if not v:
-                return {"state": "secret_missing"}
+                return None, "secret_missing"
             extra[env_name] = v
+        return extra, ""
+
+    def _b_cli_add(self, service, route, args) -> dict:
+        mcp = route["mcp"]
+        extra, stop = self._extra_env(service, mcp)
+        if stop:
+            return {"state": stop}
         self._apply_config(route, service)
         results = {c: self.clis.add(c, mcp, extra, all_homes=self._all(route)) for c in self._targets(route, args, service, "add")}
         self._record_clis(service, results)
@@ -864,15 +871,11 @@ class Engine:
         saved = rec.get("clis") or {}
         for cli in clis_mod.CLI_IDS:
             if route.get("mcp") and (route.get("clis", {}).get(cli) or {}).get("via") == "mcp":
-                # "manual" was saved for a program ShellBot only described; it sets some up itself now (OpenCode, Pi 1.x),
-                # so such a record is looked at too: a missing entry asks for a reconnect, which adds it.
-                stale = saved.get(cli) == "manual" and clis_mod.mode_for(cli, route["kind"]) == "auto" and self.clis.installed(cli)
-                if saved.get(cli) == "connected" or stale:
-                    got = self.clis.check(cli, route["mcp"]["server"], all_homes=self._all(route))
-                    if got["state"] == "absent":
+                if saved.get(cli) == "connected":
+                    if self.clis.check(cli, route["mcp"]["server"], all_homes=self._all(route))["state"] == "absent":
                         return "cli_entry_missing"
-                    if stale and got["state"] in ("present", "outdated"):
-                        self._record_clis(service, {cli: got if got["state"] == "outdated" else {"state": "added"}})
+                elif saved.get(cli) == "manual" and clis_mod.mode_for(cli, route["kind"]) == "auto" and self.clis.installed(cli):
+                    self._finish_manual(service, route, cli)
         for sid in (rec.get("secrets") or {}):
             try:
                 if not self._secrets(service).has(sid):
@@ -880,6 +883,28 @@ class Engine:
             except secrets.Unsupported:
                 return "secret_store_unsupported"
         return ""
+
+    def _finish_manual(self, service, route, cli) -> None:
+        """A program saved as "manual": ShellBot could only describe it when the person connected, and sets it up itself
+        now (OpenCode, Pi 1.x). The person asked for it then (its box was ticked for the add), so that add is done now,
+        once: already there -> connected; missing -> added, unless they unticked it since; too old, or a settings file it
+        must not rewrite -> that state with its note. It never makes the whole service "needs reconnect" (reported: an
+        update turned a working service into 需要重新連結 because a program had never had the entry)."""
+        mcp = route["mcp"]
+        got = self.clis.check(cli, mcp["server"], all_homes=self._all(route))
+        if got["state"] == "present":
+            self._record_clis(service, {cli: {"state": "added"}})
+            return
+        if got["state"] == "outdated":
+            self._record_clis(service, {cli: got})
+            return
+        opts = (self.store.get(service) or {}).get("options") or {}
+        if opts.get(f"cli_{cli}", True) is False:
+            return
+        extra, stop = self._extra_env(service, mcp)
+        if stop:
+            return
+        self._record_clis(service, {cli: self.clis.add(cli, mcp, extra, all_homes=self._all(route))})
 
     def refresh_all(self, force: bool = False) -> dict:
         """The hourly hook (the status monitor calls it; no thread of its own here): refresh every connected

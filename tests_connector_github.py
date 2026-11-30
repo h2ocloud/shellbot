@@ -273,7 +273,24 @@ r.engine.store.update("github", stale)
 cli_files_mod = __import__("connectors.cli_files", fromlist=["x"])
 cli_files_mod.opencode_drop(r.files.paths["opencode"], "shellbot-gateway")
 out = r.engine.refresh("github", force=True)
-check("one that is not in its file asks for a reconnect (which adds it)", out["status"]["state"] == "needs_reconnect" and (out["status"].get("problem") or {}).get("code") == "cli_entry_missing", str(out["status"])[:300])
+check("one that is not in its file is added now (the person ticked it when connecting); the service stays connected",
+      out["status"]["state"] == "connected" and out["status"]["clis"]["opencode"] == "connected"
+      and cli_files_mod.opencode_has(r.files.paths["opencode"], "shellbot-gateway") == "present", str(out["status"])[:300])
+check("…the next refresh leaves it alone (checked, not added again)", (r.engine.refresh("github", force=True)["status"]["state"] == "connected"))
+r.engine.store.update("github", stale)
+cli_files_mod.opencode_drop(r.files.paths["opencode"], "shellbot-gateway")
+r.engine.store.update("github", lambda x: x.setdefault("options", {}).update({"cli_opencode": False}))
+out = r.engine.refresh("github", force=True)
+check("one the person unticked since is not added, and the service stays connected",
+      out["status"]["state"] == "connected" and cli_files_mod.opencode_has(r.files.paths["opencode"], "shellbot-gateway") == "absent", str(out["status"])[:300])
+r.engine.store.update("github", lambda x: x.setdefault("options", {}).update({"cli_opencode": True}))
+r.engine.store.update("github", stale)
+r.files.paths["opencode"].write_text('{\n  // a comment\n  "model": "x"\n}\n', encoding="utf-8")
+before = r.files.paths["opencode"].read_text(encoding="utf-8")
+out = r.engine.refresh("github", force=True)
+check("a stale OpenCode whose file has comments: not rewritten, 'failed' with its note, the service stays connected",
+      out["status"]["state"] == "connected" and out["status"]["clis"]["opencode"] == "failed" and "opencode" in out["status"]["cli_notes"]
+      and r.files.paths["opencode"].read_text(encoding="utf-8") == before, str(out["status"])[:300])
 r = Rig("stale-old-pi", versions={"pi": "0.74.2"})
 r.engine.start("github"); r.step("done"); r.step("act", action="save", value=TOKEN); r.step("act", action="add")
 r.engine.store.update("github", stale)
