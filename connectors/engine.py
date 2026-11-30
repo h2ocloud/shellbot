@@ -39,7 +39,7 @@ from .adapter import Ctx
 HANDLE_OK = re.compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
 PLACE = re.compile(r"\{([a-z_]{1,20})\}")                 # {plan}, {version}: a value a check or an action came back with
 CLI_STATE = {"added": "connected", "replaced": "connected", "failed": "failed", "missing": "missing",
-             "manual": "manual", "unsupported": "unsupported"}
+             "manual": "manual", "unsupported": "unsupported", "outdated": "outdated"}
 
 
 def stuck_message(service: str, route: str, n, total, step: str, problem: str = "", lang: str = None) -> str:
@@ -328,8 +328,12 @@ class Engine:
             if any(a.get("builtin") == "cli_add" for a in cur.get("actions", [])):
                 if (route.get("mcp") or {}).get("env_from_secret"):
                     step["notes"].append(problems.NOTES["secret_in_cli"])
+                saved_notes = rec.get("cli_notes") or {}
                 step["manual"] = [self.clis.manual_entry(c, route["mcp"]) for c in clis_mod.CLI_IDS
-                                  if (route.get("clis", {}).get(c) or {}).get("via") == "mcp" and clis_mod.mode_for(c, route["kind"]) == "manual"]
+                                  if (route.get("clis", {}).get(c) or {}).get("via") == "mcp"
+                                  and (clis_mod.mode_for(c, route["kind"]) == "manual"
+                                       or (rec.get("clis", {}).get(c) == "failed" and (saved_notes.get(c) or {}).get("code") == "cli_file_not_plain_json"))]
+                step["cli_issues"] = self._cli_issues(route, rec)
             if any(a.get("builtin") == "secret_set" for a in cur.get("actions", [])):
                 step["secrets_saved"] = {s["id"]: bool((rec.get("secrets") or {}).get(s["id"])) for s in route.get("secrets", [])}
         return {"route": {"id": route["id"], "kind": route["kind"], "name": route["name"], "scopes": route.get("scopes", [])},
@@ -596,8 +600,7 @@ class Engine:
             if op in ("remove", "forget"):
                 return list(dict.fromkeys(pool + [c for c in recorded if c in pool]))
             opts = (self.store.get(service) or {}).get("options") or {} if service else {}
-            want = [c for c in pool if self.clis.installed(c) and opts.get(f"cli_{c}", True) is not False
-                    and not (c == "pi" and (self.clis.version("pi") or (9, 9)) < (0, 99))]    # Pi has MCP from 0.99
+            want = [c for c in pool if self.clis.installed(c) and opts.get(f"cli_{c}", True) is not False]
         if not isinstance(want, list):
             first = "claude" if "claude" in pool else (pool[0] if pool else "")
             if route.get("target") == "primary" and service:
@@ -612,11 +615,33 @@ class Engine:
         return [c for c in want if c in pool]
 
     def _record_clis(self, service, results) -> None:
+        """Each program's state, and for one that did not go through (too old, a settings file ShellBot must not
+        rewrite) the plain fields its note is made of (`health.cli_note`): never what a program or file said."""
         def fn(x):
             for cli, r in results.items():
                 if r["state"] in CLI_STATE:
                     x.setdefault("clis", {})[cli] = CLI_STATE[r["state"]]
+                    notes = x.setdefault("cli_notes", {})
+                    note = health.note_fields(r)
+                    if note and r["state"] in ("outdated", "failed"):
+                        notes[cli] = note
+                    else:
+                        notes.pop(cli, None)
         self.store.update(service, fn)
+
+    def _cli_issues(self, route, rec) -> list:
+        """What stops an installed program of this route being set up, said now: a program that is too old (looked up
+        live, the version is remembered a minute), and what the last add found for one that failed (`cli_notes`)."""
+        out = []
+        for c in clis_mod.CLI_IDS:
+            if (route.get("clis", {}).get(c) or {}).get("via") != "mcp" or not self.clis.installed(c):
+                continue
+            old = self.clis.too_old(c)
+            saved = (rec.get("cli_notes") or {}).get(c)
+            note = health.cli_note(c, health.note_fields(old)) if old else health.cli_note(c, saved) if saved and (rec.get("clis") or {}).get(c) == "failed" else None
+            if note:
+                out.append(note)
+        return out
 
     def _b_cli_add(self, service, route, args) -> dict:
         mcp = route["mcp"]
@@ -640,6 +665,8 @@ class Engine:
             code = "replaced" if all(s == "replaced" for s in ok) else "added"
         elif "manual" in states:
             code = "manual"
+        elif "outdated" in states:
+            code = "outdated"
         else:
             code = "no_cli"
         return {"state": code, "clis": {c: r["state"] for c, r in results.items()},
@@ -663,8 +690,9 @@ class Engine:
         results = {c: self.clis.remove(c, route["mcp"]["server"], all_homes=self._all(route)) for c in self._targets(route, args, service, "remove")}
         def fn(x):
             for cli, r in results.items():
-                if r["state"] in ("removed", "absent"):
+                if r["state"] in ("removed", "absent", "outdated"):          # too old: nothing of ours can be there
                     (x.get("clis") or {}).pop(cli, None)
+                    (x.get("cli_notes") or {}).pop(cli, None)
         self.store.update(service, fn)
         return {"state": "removed", "clis": {c: r["state"] for c, r in results.items()}}
 
@@ -835,9 +863,16 @@ class Engine:
         """The code of what has gone missing from a connected service (an AI program's entry, a key), or ''."""
         saved = rec.get("clis") or {}
         for cli in clis_mod.CLI_IDS:
-            if saved.get(cli) == "connected" and route.get("mcp") and (route.get("clis", {}).get(cli) or {}).get("via") == "mcp":
-                if self.clis.check(cli, route["mcp"]["server"], all_homes=self._all(route))["state"] == "absent":
-                    return "cli_entry_missing"
+            if route.get("mcp") and (route.get("clis", {}).get(cli) or {}).get("via") == "mcp":
+                # "manual" was saved for a program ShellBot only described; it sets some up itself now (OpenCode, Pi 1.x),
+                # so such a record is looked at too: a missing entry asks for a reconnect, which adds it.
+                stale = saved.get(cli) == "manual" and clis_mod.mode_for(cli, route["kind"]) == "auto" and self.clis.installed(cli)
+                if saved.get(cli) == "connected" or stale:
+                    got = self.clis.check(cli, route["mcp"]["server"], all_homes=self._all(route))
+                    if got["state"] == "absent":
+                        return "cli_entry_missing"
+                    if stale and got["state"] in ("present", "outdated"):
+                        self._record_clis(service, {cli: got if got["state"] == "outdated" else {"state": "added"}})
         for sid in (rec.get("secrets") or {}):
             try:
                 if not self._secrets(service).has(sid):

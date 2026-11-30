@@ -7,7 +7,8 @@ entries per account folder and runs nothing) and an in-memory key store. No real
     and shellbot_mcp.py, with no environment and no secret in it
   - the token is pasted into a field, goes to the key store, and is in no argument list, environment, state file or answer
   - `cli_add` reaches ~/.claude plus each Claude account folder, ~/.codex plus each Codex one, the single-place programs
-    once, and only shows the manual ones; unticking an AI skips it; Pi older than 0.99 is left out
+    once, OpenCode through its settings file and Pi 1.x through `pi mcp add`, and only shows Cursor Agent's (manual);
+    unticking an AI skips it; a Pi older than 1.0 is "outdated" (nothing run) and says what to do
   - remove and check look in every folder; a folder that lost the entry makes the service need reconnecting
   - "also allow changes" is the only way `connect.github.readonly` becomes false; disconnect puts it back
   - Plaud (no `targets`) is unchanged: one program, one folder, as before
@@ -53,14 +54,15 @@ class Rig:
         self.dir.mkdir(parents=True)
         self.profiles = {"claude": [str(self.dir / "p" / "claude" / "a"), str(self.dir / "p" / "claude" / "b")],
                          "codex": [str(self.dir / "p" / "codex" / "x")]}
-        self.runner = HomeRunner(versions)
+        self.files = fake.files(self.dir / "cli-files")
+        self.runner = HomeRunner(versions, pi_file=self.files.paths["pi"])
         self.backend = secrets.MemoryBackend()
         self.config = []
         self.cfg = cfg or {}
         env = lambda cli="claude": {"HOME": str(self.dir), "CLAUDE_CONFIG_DIR": self.profiles["claude"][0], "CODEX_HOME": self.profiles["codex"][0]}   # noqa: E731
         self.paths = {"python": "/install/.venv/bin/python", "gateway": "/install/shellbot_mcp.py"}
         self.engine = eng_mod.Engine(registry=registry.Registry(dirs=registry_dirs or [SERVICES]), path=str(self.dir / "connectors.json"),
-                                     clis=clis_mod.Clis(runner=self.runner, finder=fake.finder(installed) if installed else fake.finder(), env=env,
+                                     clis=clis_mod.Clis(runner=self.runner, finder=fake.finder(installed) if installed else fake.finder(), env=env, files=self.files,
                                                         profiles=lambda cli: self.profiles.get(cli, []), paths=self.paths),
                                      backend=self.backend, ctx_factory=self.ctx, platform="mac",
                                      config_set=lambda k, v: self.config.append((k, v)))
@@ -129,7 +131,15 @@ def homes(cli): return sorted(c[2] for c in adds if c[0] == cli)
 check("Claude: the default folder plus each account folder", homes("claude") == sorted(["", *r.profiles["claude"]]), str(homes("claude")))
 check("Codex: the default folder plus each account folder", homes("codex") == sorted(["", *r.profiles["codex"]]), str(homes("codex")))
 check("agy and Grok: once, one settings place", len(homes("agy")) == 1 and len(homes("grok")) == 1)
-check("OpenCode, Cursor and Pi are not run (manual: shown, never executed)", not [c for c in r.runner.calls if c[0] in ("opencode", "cursor", "pi") and c[1] in ("add", "remove")])
+check("OpenCode and Cursor are never run (OpenCode: its file is written; Cursor: shown only); Pi runs `pi mcp remove` then `add`",
+      not [c for c in r.runner.calls if c[0] in ("opencode", "cursor")] and [c[1] for c in r.runner.calls if c[0] == "pi"] == ["remove", "add"])
+pi_add = next(c for c in adds if c[0] == "pi")[3]
+check("pi add: the name, then `--`, then the absolute command, and no --env", pi_add[1:] == ["mcp", "add", "shellbot-gateway", "--", "/install/.venv/bin/python", "/install/shellbot_mcp.py"], str(pi_add))
+oc = json.loads(r.files.paths["opencode"].read_text(encoding="utf-8"))
+check("OpenCode's file has our local entry (absolute command, enabled, no environment) and the schema",
+      oc["mcp"] == {"shellbot-gateway": {"type": "local", "command": ["/install/.venv/bin/python", "/install/shellbot_mcp.py"], "enabled": True}}
+      and oc["$schema"] == "https://opencode.ai/config.json", str(oc))
+check("Pi's mcp.json has the server", json.loads(r.files.paths["pi"].read_text(encoding="utf-8"))["mcpServers"]["shellbot-gateway"]["command"] == "/install/.venv/bin/python")
 check("the default folder's call runs without CLAUDE_CONFIG_DIR / CODEX_HOME; a profile's with its own",
       all("CLAUDE_CONFIG_DIR" not in c[4] for c in adds if c[0] == "claude" and c[2] == "")
       and all(c[4].get("CLAUDE_CONFIG_DIR") == c[2] for c in adds if c[0] == "claude" and c[2])
@@ -142,15 +152,16 @@ check("codex add: the same, no --env", codex_add[1:] == ["mcp", "add", "shellbot
 blob = json.dumps(r.runner.calls)
 check("the token is in no argument list and no environment of any program run", TOKEN not in blob and "github_pat" not in blob)
 rec = r.engine.store.get("github")
-check("recorded: connected for the ones ShellBot set up, manual for the rest", rec["clis"].get("claude") == "connected" and rec["clis"].get("codex") == "connected"
-      and rec["clis"].get("opencode") == "manual" and rec["clis"].get("cursor") == "manual" and rec["clis"].get("pi") == "manual", str(rec["clis"]))
+check("recorded: connected for the ones ShellBot set up (OpenCode and Pi too), manual for Cursor Agent", rec["clis"].get("claude") == "connected" and rec["clis"].get("codex") == "connected"
+      and rec["clis"].get("opencode") == "connected" and rec["clis"].get("pi") == "connected" and rec["clis"].get("cursor") == "manual", str(rec["clis"]))
+check("the status shows them as connected, and no note", res["status"]["clis"]["pi"] == "connected" and res["status"]["clis"]["opencode"] == "connected" and not res["status"].get("cli_notes"), str(res["status"]["clis"]))
 check("with writing not ticked, the setting is read-only", r.config and r.config[-1] == ("connect.github.readonly", True), str(r.config))
 
 r2 = Rig("manual")
 r2.engine.start("github"); r2.step("done"); r2.step("act", action="save", value=TOKEN)
 man = {m["cli"]: m for m in r2.engine.view("github")["step"].get("manual", [])}
-check("at the add step the manual AIs are listed with the command to enter, and no secret", set(man) == {"opencode", "cursor", "pi"}
-      and man["cursor"]["command"] == ["/install/.venv/bin/python", "/install/shellbot_mcp.py"] and TOKEN not in json.dumps(man) and man["pi"]["env"] == {}, str(man)[:400])
+check("at the add step the manual AI (Cursor Agent) is listed with the command to enter, and no secret", set(man) == {"cursor"}
+      and man["cursor"]["command"] == ["/install/.venv/bin/python", "/install/shellbot_mcp.py"] and TOKEN not in json.dumps(man) and man["cursor"]["env"] == {}, str(man)[:400])
 
 # ── again: every folder gets replaced, none duplicated ─────────────────────
 r.engine.step("github", "back", {})
@@ -186,10 +197,90 @@ r.engine.start("github"); r.step("done"); r.step("act", action="save", value=TOK
 r.step("act", action="add", options={"cli_codex": False, "cli_grok": False, "github_write": True})
 check("an unticked AI is skipped, the others are done", not r.runner.of("add", "codex") and not r.runner.of("add", "grok") and r.runner.of("add", "claude") and r.runner.of("add", "agy"))
 check("ticking 'also allow changes' is what turns read-only off", r.config[-1] == ("connect.github.readonly", False), str(r.config))
-r = Rig("pi-old", versions={"pi": "pi 0.98.2"})
-check("Pi older than 0.99 is not offered; 0.99 and newer, and a Pi that does not say, are",
-      "pi" not in r.engine._targets(route, {}, "github", "add") and "pi" in Rig("pi-new", versions={"pi": "pi 0.99.0"}).engine._targets(route, {}, "github", "add")
-      and "pi" in Rig("pi-unsure", versions={"pi": "pi dev"}).engine._targets(route, {}, "github", "add"))
+print("== Pi older than 1.0: outdated, nothing run, and it says what to do ==")
+r = Rig("pi-old", versions={"pi": "0.74.2"})
+r.engine.start("github"); r.step("done"); r.step("act", action="save", value=TOKEN)
+issues = r.engine.view("github")["step"]["cli_issues"]
+check("before pressing add, the step already says Pi must be updated (live, the version read as digits)",
+      [i["cli"] for i in issues] == ["pi"] and issues[0]["text"]["en"] == "Update Pi: this one is 0.74.2, 1.0 or newer is needed (pi update self)"
+      and issues[0]["text"]["zh"] == "Pi 要更新：這台是 0.74.2，要 1.0 以上（pi update self）", str(issues))
+res = r.step("act", action="add")
+check("Pi is still a target (it is not dropped silently)", "pi" in r.engine._targets(route, {}, "github", "add"))
+check("an old Pi is not run: no remove, no add, and no entry in its file", not r.runner.of("add", "pi") and not r.runner.of("remove", "pi") and not r.files.paths["pi"].exists())
+check("the others went on: the step moved to the test and Pi is 'outdated' in the status, with its note",
+      res["status"]["clis"]["pi"] == "outdated" and res["status"]["clis"]["claude"] == "connected" and res["status"]["clis"]["opencode"] == "connected"
+      and res["status"]["cli_notes"]["pi"]["text"]["zh"].startswith("Pi 要更新：這台是 0.74.2"), str(res["status"])[:500])
+check("the record keeps the plain fields, never what Pi printed", r.engine.store.get("github")["cli_notes"]["pi"] == {"code": "cli_outdated", "version": "0.74.2", "minimum": "1.0"})
+out = r.engine._b_cli_add("github", r.engine.registry.route("github"), {"clis": ["pi"]})
+check("only an old Pi: the action's result is 'outdated' (a line of its own), not 'no AI found'", out["state"] == "outdated" and out["clis"] == {"pi": "outdated"}, str(out))
+check("check and remove on an old Pi run nothing either", r.engine.clis.check("pi", "shellbot-gateway")["state"] == "outdated" and r.engine.clis.remove("pi", "shellbot-gateway")["state"] == "outdated"
+      and not r.runner.of("remove", "pi"))
+for ver, ok in (("pi 0.99.0", False), ("1.0.0", True), ("pi dev", False), ("1.7.0", True)):
+    rr = Rig("pi-v-" + ver.replace(" ", "-"), versions={"pi": ver})
+    got = rr.engine.clis.too_old("pi")
+    check(f"Pi {ver!r}: {'fine' if ok else 'outdated'}", (got is None) == ok and (ok or (got["state"] == "outdated" and got["minimum"] == "1.0")), str(got))
+check("a version that cannot be read says so (empty version, so the words say 'could not be read')",
+      Rig("pi-unread", versions={"pi": "pi dev"}).engine.clis.too_old("pi")["version"] == "")
+# the version is remembered for a minute (a page view does not run `pi --version` each time), and an add reads it again
+seen = []
+class Spy(HomeRunner):
+    def __call__(self, argv, timeout=40, env=None):
+        if argv[1:] == ["--version"]:
+            seen.append(1)
+        return super().__call__(argv, timeout, env)
+spy = Spy({"pi": "0.74.2"})
+cl = clis_mod.Clis(runner=spy, finder=fake.finder(), files=fake.files(TMP / "spy-files"), clock=lambda: tnow[0])
+tnow = [100.0]
+cl.too_old("pi"); cl.too_old("pi"); cl.check("pi", "shellbot-gateway")
+check("the version is read once for several look-ups in a minute", len(seen) == 1, str(seen))
+spy.versions["pi"] = "1.7.0"
+tnow[0] = 200.0
+check("a minute later it is read again (after `pi update self` it is seen)", cl.too_old("pi") is None and len(seen) == 2)
+spy.versions["pi"] = "0.74.2"
+cl2 = clis_mod.Clis(runner=spy, finder=fake.finder(), files=fake.files(TMP / "spy-files2"), clock=lambda: 0.0)
+cl2.too_old("pi")
+spy.versions["pi"] = "1.7.0"
+check("a fresh read sees the update at once (an add reads fresh: updating, then pressing add, works)", cl2.too_old("pi") is not None and cl2.too_old("pi", fresh=True) is None)
+
+print("== OpenCode's file has comments: left alone, said, and what to enter is listed ==")
+r = Rig("oc-jsonc")
+oc_path = r.files.paths["opencode"]
+oc_path.parent.mkdir(parents=True)
+oc_path.write_text('{\n  // my own notes\n  "theme": "x"\n}\n', encoding="utf-8")
+before = oc_path.read_bytes()
+r.engine.start("github"); r.step("done"); r.step("act", action="save", value=TOKEN)
+res = r.step("act", action="add")
+check("the file was not touched", oc_path.read_bytes() == before)
+check("OpenCode is 'failed' with its own words (not the generic 'press again')", res["status"]["clis"]["opencode"] == "failed"
+      and "comments" in res["status"]["cli_notes"]["opencode"]["text"]["en"], str(res["status"].get("cli_notes")))
+v = r.engine.view("github")["step"]
+check("the step lists OpenCode's entry to add by hand, and a note", "opencode" in [m["cli"] for m in v["manual"]] and [i["cli"] for i in v["cli_issues"]] == ["opencode"]
+      and v["cli_issues"][0]["code"] == "cli_file_not_plain_json", str(v)[:300])
+
+print("== a record saved as 'manual' before ShellBot set these up ==")
+r = Rig("stale-manual")
+r.engine.start("github"); r.step("done"); r.step("act", action="save", value=TOKEN); r.step("act", action="add")
+def stale(x):
+    x["state"] = "connected"
+    x["clis"]["opencode"] = "manual"
+    x["clis"]["pi"] = "manual"
+r.engine.store.update("github", stale)
+check("the page does not keep saying 'set up by hand' for them", r.engine.status("github")["clis"]["opencode"] == "unknown" and r.engine.status("github")["clis"]["pi"] == "unknown")
+r.engine.refresh("github", force=True)
+check("they are looked at: found in the files, so the record becomes connected", r.engine.status("github")["clis"]["opencode"] == "connected" and r.engine.status("github")["clis"]["pi"] == "connected"
+      and r.engine.status("github")["state"] == "connected", str(r.engine.status("github")["clis"]))
+r.engine.store.update("github", stale)
+cli_files_mod = __import__("connectors.cli_files", fromlist=["x"])
+cli_files_mod.opencode_drop(r.files.paths["opencode"], "shellbot-gateway")
+out = r.engine.refresh("github", force=True)
+check("one that is not in its file asks for a reconnect (which adds it)", out["status"]["state"] == "needs_reconnect" and (out["status"].get("problem") or {}).get("code") == "cli_entry_missing", str(out["status"])[:300])
+r = Rig("stale-old-pi", versions={"pi": "0.74.2"})
+r.engine.start("github"); r.step("done"); r.step("act", action="save", value=TOKEN); r.step("act", action="add")
+r.engine.store.update("github", stale)
+out = r.engine.refresh("github", force=True)
+check("a stale 'manual' Pi that is too old is 'outdated' with its note, and the service stays connected",
+      out["status"]["state"] == "connected" and out["status"]["clis"]["pi"] == "outdated" and "pi" in out["status"]["cli_notes"], str(out["status"])[:300])
+
 r = Rig("only-some", installed=("claude",))
 check("an AI that is not installed is not touched", r.engine._targets(route, {}, "github", "add") == ["claude"], str(r.engine._targets(route, {}, "github", "add")))
 

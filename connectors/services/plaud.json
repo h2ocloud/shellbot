@@ -83,8 +83,8 @@
         "opencode": {
           "via": "mcp",
           "note": {
-            "en": "Settings file: opencode.json. Run opencode mcp add and answer its questions: a local server, the command and arguments above, and the two environment lines. Or add it under \"mcp\" in opencode.json.",
-            "zh": "設定檔：opencode.json。 跑 opencode mcp add 回答它的問題：本機伺服器、上面的指令和參數、兩行環境變數。或自己加在 opencode.json 的 \"mcp\" 底下。"
+            "en": "Settings file: ~/.config/opencode/opencode.json. ShellBot writes the entry itself; if the file has comments it is left alone and you add the entry by hand (the command, arguments and environment above).",
+            "zh": "設定檔：~/.config/opencode/opencode.json。 ShellBot 會自己寫進去；檔案有註解的話不會動它，請自己加（上面的指令、參數和環境變數）。"
           }
         },
         "agy": {
@@ -111,8 +111,8 @@
         "pi": {
           "via": "mcp",
           "note": {
-            "en": "Settings file: ~/.pi/agent/mcp.json. MCP is built into Pi from version 0.99; older versions cannot run an MCP server. Check with pi --version, update, then put the server in the settings file.",
-            "zh": "設定檔：~/.pi/agent/mcp.json。 Pi 從 0.99 版起內建 MCP，更舊的版本跑不了 MCP 伺服器。用 pi --version 看版本，更新後把伺服器寫進設定檔。"
+            "en": "Settings file: ~/.pi/agent/mcp.json. ShellBot adds it with pi mcp add, which needs Pi 1.0 or newer; for an older one it says so (update with pi update self).",
+            "zh": "設定檔：~/.pi/agent/mcp.json。 ShellBot 用 pi mcp add 加，要 Pi 1.0 以上；更舊的版本它會告訴你（用 pi update self 更新）。"
           }
         }
       },

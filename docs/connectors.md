@@ -14,7 +14,8 @@ no service by name: `tests_connectors_hygiene.py` fails if a service's name appe
 connectors/registry.py   read and check a service's description; the registry of services; parse_connect_tag
 connectors/problems.py   plain-language errors, each with a next step; the words of the core's own actions
 connectors/secrets.py    the key store (Keychain / Credential Manager), the one mask(), refusing defaults under test
-connectors/clis.py       MCP add / remove / check in claude, codex, agy, grok; manual entries for the rest; the support table
+connectors/clis.py       MCP add / remove / check in claude, codex, agy, grok, Pi 1.x; OpenCode through its own file; manual entries for Cursor Agent; the support table
+connectors/cli_files.py  OpenCode's opencode.json (edited, plain JSON only) and Pi's mcp.json (read, for look-ups)
 connectors/adapter.py    Adapter (what a service's code implements) and Ctx (what the core hands it)
 connectors/engine.py     the steps: start / step / test / disconnect / refresh; connectors.json in the state folder
 connectors/health.py     the one status; its short form for the phone; one sentence for Telegram and sfctl
@@ -52,7 +53,8 @@ connect_tabs.py          a temporary AI tab for an adapter's connection test
 { "service", "name": T, "icon", "kind": <route kind> | "",
   "state": not_started | waiting_user | verifying | connected | failed | needs_reconnect,
   "route": <route id> | "", "step": {"id", "index", "total"} | null,
-  "clis": {"claude": connected | missing | manual | unsupported | failed | unknown, …},
+  "clis": {"claude": connected | missing | manual | unsupported | outdated | failed | unknown, …},
+  "cli_notes": {"pi": {"cli", "code", "tone", "text": T}, …},   # why an `outdated` / `failed` program is not set up
   "scopes": [<scope id>], "connected_at": epoch, "checked_at": epoch,
   "problem": {"code", "text": T, "next": T, "step"} | null, "attention": bool }
 ```
@@ -223,8 +225,15 @@ How a step moves:
   from the check's. `"after": "check"` runs the step's check right after the action; if it passes the step is done.
   The built-ins `cli_add` and `secret_set` finish their step when they work.
 - `cli_add` adds the route's `mcp` to every AI program that has `"via": "mcp"` and that ShellBot can set up. The ones it
-  cannot (`manual`) are listed on the step (`view.step.manual`) with what to enter: the command, the plain env, and
-  only the *names* of values that come from the key store. `cli_remove` and `cli_check` are the other two.
+  cannot (`manual`: Cursor Agent) are listed on the step (`view.step.manual`) with what to enter: the command, the plain env, and
+  only the *names* of values that come from the key store. OpenCode is set up by writing its `opencode.json` (no command);
+  a file with comments (or only an `opencode.jsonc`) is left alone: that add is `failed` (`cli_file_not_plain_json`) and
+  OpenCode is listed under `manual` too. Pi 1.x runs `pi mcp remove` then `pi mcp add <name> --env K=V -- <command>`; an older
+  Pi (no `pi mcp` before 1.0, read from `pi --version`, remembered a minute, read again by every add) answers `outdated`
+  with its version and the minimum, runs nothing, and the step shows `view.step.cli_issues` ("Pi 要更新：這台是 0.74.2，要 1.0
+  以上（pi update self）"). A look-up in OpenCode or Pi reads the file (`mcp list` starts every server); a file that cannot be
+  read is `unknown`, never `absent`. A record saved as `manual` before this is looked at again by the health check: found in the
+  file it becomes connected, missing it asks for a reconnect. `cli_remove` and `cli_check` are the other two.
 - A result may carry `"poll": "<action id>"` (an action of the same step): the action started something the person finishes
   elsewhere (a sign-in in the browser), and the page asks again, quietly every 2.5 s, with the action it names until the
   result stops asking; the step moves by itself when that action's check passes. `registry.validate` checks the id.
@@ -325,7 +334,7 @@ Linux has no key store ShellBot uses, and a token is never kept in a file. `sfct
 from a script in its own process. More services can be mounted on the gateway as `Upstream` classes. Start-up is kept short
 (session 3 s, listing 5 s) so a stuck GitHub shows as `shellbot_status` inside an AI program's own start-up limit; every tool
 result has the token's exact value taken out before it leaves the gateway. The add step only offers the AIs that are installed,
-and lists what to enter for the manual ones (OpenCode, Cursor Agent, Pi).
+and lists what to enter for the manual one (Cursor Agent); an old Pi (before 1.0) is said to need an update.
 
 | id | Name | Way | Other AI programs | Checked |
 |---|---|---|---|---|
@@ -454,7 +463,9 @@ it names. A route that needs a key: `"kind": "api_key"`, `secrets`, `env_from_se
 - The macOS Keychain backend was exercised against a fake `security` program only (the value goes by stdin as hex, never
   in an argument); look at it once on a Mac with a throwaway name. The Windows Credential Manager backend (advapi32) was not
   run on Windows; neither was `cmd /c` for a server's command.
-- Pi, OpenCode and Cursor Agent are `manual`: ShellBot shows what to enter, it writes none of their files.
+- Cursor Agent is `manual`: ShellBot shows what to enter, it writes none of its files. OpenCode's file edit and `pi mcp add`
+  / `remove` (Pi 1.x) were run in a throwaway home / temporary folder (2026-11-30: OpenCode 1.18.30 listed the entry
+  and refused a wrong shape; Pi 1.7.0), never against a real account; ShellBot's tests use stand-ins only.
 - One click: that the window gets the focus when the person comes back from the browser was seen only in a headless
   WebKit (an event the test sends), not in the app's own window on macOS or Windows; the button is there for when it does
   not come. The directory addresses (`claude.ai/directory/<id>`) are the ones Anthropic's connector pages linked to on

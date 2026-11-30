@@ -57,15 +57,16 @@ from _connectors_homes_fake import HomeRunner  # noqa: E402
 
 
 class Api(api_connect.ConnectApiMixin):
-    def __init__(self, installed=None):
+    def __init__(self, installed=None, versions=None):
         self.sessions = {}
         self.home = pathlib.Path(tempfile.mkdtemp(prefix="github-ui-", dir=os.environ.get("SHELLFRAME_TEST_ROOT") or None))
-        self.runner = HomeRunner()
+        self.files = fake.files(self.home / "cli-files")
+        self.runner = HomeRunner(versions, pi_file=self.files.paths["pi"])
         self.backend = secrets.MemoryBackend()
         self.profiles = {"claude": [str(self.home / "p" / "claude" / "work"), str(self.home / "p" / "claude" / "home")], "codex": [str(self.home / "p" / "codex" / "main")]}
         self._connect_engine = eng_mod.Engine(
             registry=registry.Registry(), path=str(self.home / "connectors.json"), backend=self.backend, platform="mac", ctx_factory=self.ctx,
-            clis=clis.Clis(runner=self.runner, finder=fake.finder(installed) if installed else fake.finder(), profiles=lambda cli: self.profiles.get(cli, []),
+            clis=clis.Clis(runner=self.runner, finder=fake.finder(installed) if installed else fake.finder(), files=self.files, profiles=lambda cli: self.profiles.get(cli, []),
                            paths={"python": "/install/.venv/bin/python", "gateway": "/install/shellbot_mcp.py"}),
             config_set=lambda k, v: CONFIG.append((k, v)))
 
@@ -168,26 +169,76 @@ def run(browser):
     page.close()
 
 
-def run_partial(browser):
-    print("3. only some AIs installed: the others are not offered, and the manual one shows what to enter")
-    api = Api(installed=("claude", "opencode"))
-    page, errors = open_page(browser, api)
+def to_add_step(page):
     page.locator('#settings-panel-connect .cg-row[data-service="github"] button').click()
     page.wait_for_selector("#cn-card .cn-how", timeout=5000)
     page.click('#cn-card [data-act="did"]')
     page.wait_for_function("document.querySelector('#cn-card .cn-title').textContent.includes('貼上')", timeout=5000)
-    page.click('#cn-card [data-act="do"]')                       # empty: refused on the page
     page.locator('#cn-card input[data-secret="save"]').fill(TOKEN)
     page.click('#cn-card [data-act="do"]')
     page.wait_for_function("document.querySelector('#cn-card .cn-title').textContent.includes('加進你的 AI')", timeout=5000)
+
+
+def run_partial(browser):
+    print("3. only some AIs installed (Pi too old): the others are not offered; Pi says to update; Cursor shows what to enter")
+    api = Api(installed=("claude", "cursor", "pi"), versions={"pi": "0.74.2"})
+    page, errors = open_page(browser, api)
+    to_add_step(page)
     labels = page.locator("#cn-card .cn-opt").all_inner_texts()
-    check("tick boxes only for the installed AIs, plus 'also allow changes'", [x for x in labels if "加進" in x] == ["加進 Claude Code", "加進 OpenCode"] and any("也允許修改" in x for x in labels), labels)
+    check("tick boxes only for the installed AIs, plus 'also allow changes'", [x for x in labels if "加進" in x] == ["加進 Claude Code", "加進 Cursor Agent", "加進 Pi"] and any("也允許修改" in x for x in labels), labels)
+    issue = page.locator('#cn-card .cn-msg[data-cli="pi"]')
+    check("Pi says it needs an update, with its version and the way (before anything is pressed)",
+          issue.count() == 1 and issue.inner_text().strip() == "Pi 要更新：這台是 0.74.2，要 1.0 以上（pi update self）", issue.inner_text() if issue.count() else "")
     man = page.locator("#cn-card .cn-manual")
-    check("OpenCode (set up by hand) is listed with the command to enter; nothing for the AIs that are not installed",
-          man.count() == 1 and "OpenCode" in man.inner_text() and "/install/.venv/bin/python" in man.inner_text() and "Cursor" not in man.inner_text() and "Pi" not in man.inner_text().replace("Python", ""), man.inner_text() if man.count() else "")
-    page.locator("#cn-card .cn-opt").nth(1).click()                # untick OpenCode
-    check("unticking it takes its entry out of the box", page.locator("#cn-card .cn-manual").count() == 0)
+    check("Cursor Agent (set up by hand) is listed with the command to enter; Pi is not (it is updated, not typed)",
+          man.count() == 1 and "Cursor" in man.inner_text() and "/install/.venv/bin/python" in man.inner_text() and "Pi" not in man.inner_text().replace("Python", ""), man.inner_text() if man.count() else "")
+    page.screenshot(path=str(SHOTS / "connect_pi_opencode_outdated-zh.png"), clip=page.locator("#cn-card").bounding_box())
+    page.locator("#cn-card .cn-opt").nth(2).click()                # untick Pi
+    check("unticking Pi takes its note away", page.locator('#cn-card .cn-msg[data-cli="pi"]').count() == 0)
+    page.locator("#cn-card .cn-opt").nth(1).click()                # untick Cursor
+    check("unticking Cursor Agent takes its entry out of the box", page.locator("#cn-card .cn-manual").count() == 0)
     check("no token on the page, no page errors", TOKEN not in page.content() and not errors, errors)
+    page.close()
+
+
+def run_connected(browser):
+    print("4. OpenCode and Pi are set up by ShellBot: connected rows; an old Pi says to update")
+    api = Api(installed=("claude", "opencode", "pi"))
+    page, errors = open_page(browser, api)
+    to_add_step(page)
+    check("no note and no by-hand box when every installed AI can be set up", page.locator("#cn-card .cn-msg").count() == 0 and page.locator("#cn-card .cn-manual").count() == 0)
+    page.click('#cn-card [data-act="do"]')
+    page.wait_for_function("document.querySelector('#cn-card .cn-title').textContent.includes('測試接通')", timeout=8000)
+    check("OpenCode got its entry in its own file and Pi was told `pi mcp add`", "shellbot-gateway" in api.files.paths["opencode"].read_text(encoding="utf-8")
+          and [c[1] for c in api.runner.calls if c[0] == "pi"] == ["remove", "add"])
+    page.close()
+    api._connect_engine.store.update("github", lambda x: x.update(state="connected"))
+    page, errors = open_page(browser, api)
+    page.locator('#settings-panel-connect .cg-row[data-service="github"] button').click()
+    page.wait_for_selector("#cn-card .cn-kv", timeout=5000)
+    rows = {r.get_attribute("data-cli"): r.get_attribute("data-state") for r in page.locator("#cn-card .cn-kv[data-cli]").all()}
+    check("the per-AI rows: Claude Code, OpenCode and Pi are all 'connected'", rows.get("claude") == rows.get("opencode") == rows.get("pi") == "connected", rows)
+    check("none of the three says 'set up by hand' (Cursor Agent still does)", not any("要手動設定" in page.locator(f'#cn-card .cn-kv[data-cli="{c}"]').inner_text() for c in ("claude", "opencode", "pi"))
+          and "要手動設定" in page.locator('#cn-card .cn-kv[data-cli="cursor"]').inner_text())
+    page.screenshot(path=str(SHOTS / "connect_pi_opencode_connected-zh.png"), clip=page.locator("#cn-card").bounding_box())
+    page.close()
+
+    api = Api(installed=("claude", "opencode", "pi"), versions={"pi": "0.74.2"})
+    page, errors = open_page(browser, api)
+    to_add_step(page)
+    page.click('#cn-card [data-act="do"]')
+    page.wait_for_function("document.querySelector('#cn-card .cn-title').textContent.includes('測試接通')", timeout=8000)
+    api._connect_engine.store.update("github", lambda x: x.update(state="connected"))
+    page.close()
+    page, errors = open_page(browser, api)
+    page.locator('#settings-panel-connect .cg-row[data-service="github"] button').click()
+    page.wait_for_selector("#cn-card .cn-kv", timeout=5000)
+    pi = page.locator('#cn-card .cn-kv[data-cli="pi"]')
+    check("an old Pi: its row says it needs an update, with the version and the way; OpenCode is connected",
+          pi.get_attribute("data-state") == "outdated" and "要更新" in pi.inner_text() and "0.74.2" in pi.inner_text() and "pi update self" in pi.inner_text()
+          and page.locator('#cn-card .cn-kv[data-cli="opencode"]').get_attribute("data-state") == "connected", pi.inner_text())
+    check("the old Pi was not run, and no page errors", not [c for c in api.runner.calls if c[0] == "pi" and c[1] in ("add", "remove")] and not errors, errors)
+    page.screenshot(path=str(SHOTS / "connect_pi_opencode_pi_old-zh.png"), clip=page.locator("#cn-card").bounding_box())
     page.close()
 
 
@@ -196,6 +247,7 @@ with sync_playwright() as p:
     try:
         run(browser)
         run_partial(browser)
+        run_connected(browser)
     finally:
         browser.close()
 

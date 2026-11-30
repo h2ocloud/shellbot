@@ -51,10 +51,48 @@ def _cli_states(desc: dict, route: dict, rec: dict) -> dict:
             out[cli] = "unsupported"
         elif mode == "manual":
             out[cli] = saved.get(cli) or "manual"
+        elif saved.get(cli) == "manual":            # saved before ShellBot set this program up itself: not known until it is looked at
+            out[cli] = "unknown"
         elif mode == "connector":
             out[cli] = "connected" if rec.get("state") == "connected" else "unknown"
         else:
             out[cli] = saved.get(cli) or "unknown"
+    return out
+
+
+def note_fields(r: dict):
+    """The plain fields a program's note is made of, from an add / check answer: {"code", "version", "minimum"} for a
+    program that is too old, {"code"} for a settings file that could not be used, else None. Digits and codes only."""
+    if r.get("state") == "outdated":
+        return {"code": "cli_outdated", "version": str(r.get("version") or ""), "minimum": str(r.get("minimum") or "")}
+    if r.get("code") in ("cli_file_not_plain_json", "cli_file_write_failed"):
+        return {"code": r["code"]}
+    return None
+
+
+def cli_note(cli: str, fields: dict):
+    """{"cli", "code", "tone", "text": {en, zh}} saying why one program is not set up, or None (see `note_fields`)."""
+    code = (fields or {}).get("code")
+    key = "cli_outdated_unread" if code == "cli_outdated" and not fields.get("version") else code
+    words = problems.CLI_NOTES.get(key)
+    if not words:
+        return None
+    spec = clis_mod.SUPPORT.get(cli) or {}
+    vals = {"name": spec.get("label", cli), "version": fields.get("version", ""), "minimum": fields.get("minimum", ""), "update": spec.get("update", "")}
+    text = {}
+    for lang, t in words.items():
+        for k, v in vals.items():
+            t = t.replace("{" + k + "}", v)
+        text[lang] = t
+    return {"cli": cli, "code": code, "tone": "warn", "text": text}
+
+
+def _cli_notes(states: dict, rec: dict) -> dict:
+    out = {}
+    for cli, st in states.items():
+        note = cli_note(cli, (rec.get("cli_notes") or {}).get(cli)) if st in ("outdated", "failed") else None
+        if note:
+            out[cli] = note
     return out
 
 
@@ -124,10 +162,11 @@ def build(desc: dict, rec: dict, route: dict = None, platform: str = None, detec
     elif why and state == "not_started":
         p = problems.explain(why, desc)
         problem = {"code": p["code"], "text": p["text"], "next": p["next"], "step": ""}
+    cli_states = _cli_states(desc, route, rec) if route else {}
     return {
         "service": desc["id"], "name": desc["name"], "icon": desc.get("icon", ""),
         "kind": (route or {}).get("kind", ""), "state": state, "route": (route or {}).get("id", ""),
-        "step": step, "clis": _cli_states(desc, route, rec) if route else {},
+        "step": step, "clis": cli_states, "cli_notes": _cli_notes(cli_states, rec),
         "scopes": list((route or {}).get("scopes") or []),
         "connected_at": int(rec.get("connected_at") or 0), "checked_at": int(rec.get("checked_at") or 0),
         "problem": problem, "attention": state in ATTENTION, "available": not why,

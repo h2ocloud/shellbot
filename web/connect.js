@@ -66,6 +66,7 @@
   const CLI_STATE = {
     connected: ['Connected', '已連結', 'ok'], missing: ['Not added yet', '還沒加入', 'idle'],
     manual: ['Set up by hand', '要手動設定', 'warn'], unsupported: ['Not supported', '不支援', 'idle'], unknown: ['Not known', '不明', 'idle'],
+    outdated: ['Needs an update', '要更新', 'warn'], failed: ['Did not connect', '沒連結成功', 'bad'],
   };
   // The kinds of way (route) a service is reached by, in a few words: what a connected row says it goes through.
   const KIND = {
@@ -508,6 +509,13 @@
       `<code>${esc((m.command || []).join(' '))}</code>${m.note ? `<small>${esc(pick(m.note))}</small>` : ''}</div>`).join('');
     return `<div class="cn-manual"><div class="cn-manual-head">${esc(t('Add these by hand: ShellBot only shows what to enter', '這些要自己加：ShellBot 只列出要填的內容'))}</div>${rows}</div>`;
   }
+  // Why an AI program ShellBot sets up itself could not be (too old, a settings file it must not rewrite): the words come from
+  // the backend (`step.cli_issues`, one {cli, code, tone, text} each), for the programs the person left ticked and has installed.
+  function cliIssuesBox(step) {
+    const list = (step.cli_issues || []).filter(m => S.opts['cli_' + m.cli] !== false && ((L.clis || []).find(x => x && x.cli === m.cli) || {}).installed !== false);
+    if (!list.length) return '';
+    return list.map(m => `<div class="cn-msg ${esc(m.tone || 'warn')}" data-cli="${esc(m.cli)}" data-code="${esc(m.code)}"><span class="cn-dot ${esc(m.tone || 'warn')}"></span><span>${esc(pick(m.text))}</span></div>`).join('');
+  }
   // A remote server added to each AI program (route kind remote_mcp): one line per AI and account folder, as the adapter reported it
   // ("cli|folder|state|label"), and the AIs the service does not let connect, from the description (via "none"), with no button.
   const ROW = {
@@ -681,7 +689,7 @@
     const how = (step.how || []).length ? `<ol class="cn-how">${step.how.map(l => `<li>${esc(pick(l))}</li>`).join('')}</ol>` : '';
     const see = step.see ? `<div class="cn-see"><b>${esc(t('What you should see', '看到這個就對了'))}</b><p>${esc(pick(step.see))}</p></div>` : '';
     const note = step.note ? `<div class="cn-fyi"><b>${esc(t('Good to know', '先知道'))}</b><p>${esc(pick(step.note))}</p></div>` : '';
-    return head + how + actionsBox(step) + resultBox(step) + manualBox(step) + rowsBox(step) + errBox() + see + note;
+    return head + how + actionsBox(step) + resultBox(step) + cliIssuesBox(step) + manualBox(step) + rowsBox(step) + errBox() + see + note;
   }
   function connectedBody() {
     const st = S.status || {};
@@ -689,7 +697,9 @@
     const route = routeOf(S.desc, st.route);
     const clis = Object.keys(st.clis || {}).map(k => {
       const c = CLI_STATE[st.clis[k]] || CLI_STATE.unknown;
-      return `<div class="cn-kv"><span>${esc(cliName(k))}</span><span><i class="cn-dot ${c[2]}"></i>${esc(t(c[0], c[1]))}</span></div>`;
+      const note = (st.cli_notes || {})[k];
+      return `<div class="cn-kv" data-cli="${esc(k)}" data-state="${esc(st.clis[k])}"><span>${esc(cliName(k))}</span><span><i class="cn-dot ${c[2]}"></i>${esc(t(c[0], c[1]))}</span>` +
+        (note ? `<small class="cn-kv-note">${esc(pick(note.text))}</small>` : '') + '</div>';
     }).join('');
     const scopes = (st.scopes || []).map(id => {
       const sc = ((S.desc && S.desc.scopes) || []).find(x => x.id === id);

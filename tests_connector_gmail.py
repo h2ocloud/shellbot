@@ -634,7 +634,7 @@ class Rig(_WorldView):
         self.clock = [2_000_000.0]
         self.world, self.paths = World(), []
         self.state_file = self.home.parent / "connectors.json"
-        cl = clis_mod.Clis(runner=self.runner, finder=fake.finder())
+        cl = clis_mod.Clis(runner=self.runner, finder=fake.finder(), files=fake.files(self.home.parent / "cli-files"))
         self.engine = eng_mod.Engine(registry=registry.Registry(dirs=[SERVICES_DIR]), path=str(self.state_file), clis=cl,
                                      backend=fake.backend(), ctx_factory=self.make_ctx, clock=lambda: self.clock[0])
         self.prof = Path(gmail.profile_dir({"XDG_CONFIG_HOME": str(self.xdg), "HOME": str(self.home)}))
@@ -686,8 +686,8 @@ check("local: the file step is gated: 'I did it' without the file stays", sid_of
 res = r.step("done")
 check("local: with credentials.json in place it moves on to adding the server", sid_of(res) == "b6", str(res["status"]))
 man = {m["cli"]: m for m in res["view"]["step"].get("manual", [])}
-check("local: the AIs that have to be set up by hand are listed with what to enter (Gmail only, no secret)",
-      {"opencode", "cursor"} <= set(man) and all(m["env"].get("GOOGLE_WORKSPACE_SERVICES") == "gmail" and "env_secret_names" in m for m in man.values()), (list(man), list(res["view"]["step"])))
+check("local: the AI that has to be set up by hand (Cursor Agent) is listed with what to enter (Gmail only, no secret)",
+      set(man) == {"cursor"} and all(m["env"].get("GOOGLE_WORKSPACE_SERVICES") == "gmail" and "env_secret_names" in m for m in man.values()), (list(man), list(res["view"]["step"])))
 res = r.step("act", action="cli_add", options={"readonly": True})
 adds = [c for c in r.runner.calls if c[1:3] == ["mcp", "add"] and c[0].endswith("/claude")]
 args_ = adds[0] if adds else []

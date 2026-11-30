@@ -57,7 +57,7 @@ class Rig:
         """(Re)start the engine over the same state file: what a restart does."""
         reg = registry.Registry(dirs=[])
         reg.register(fake.demo(), adapter=self.adapter)
-        cl = clis.Clis(runner=self.runner, finder=fake.finder(self.installed) if self.installed else fake.finder())
+        cl = clis.Clis(runner=self.runner, finder=fake.finder(self.installed) if self.installed else fake.finder(), files=fake.files())
         self.engine = eng_mod.Engine(registry=reg, path=self.path, clis=cl, backend=self.backend, clock=lambda: self.clock[0])
         return self.engine
 
@@ -106,15 +106,15 @@ res = r.engine.start("demo", route="local")
 check("a chosen route is used", res["status"]["route"] == "local" and res["status"]["kind"] == "local_mcp")
 check("the tool check on entering passed, so 'add' is the open step", res["status"]["step"]["id"] == "add")
 v = res["view"]["step"]
-check("the step shows what to enter by hand for the programs ShellBot cannot set up",
-      sorted(m["cli"] for m in v["manual"]) == ["cursor", "opencode", "pi"], str(v.get("manual")))
+check("the step shows what to enter by hand for the programs ShellBot cannot set up (Cursor Agent only: OpenCode and Pi it sets up itself)",
+      sorted(m["cli"] for m in v["manual"]) == ["cursor"], str(v.get("manual")))
 check("a manual entry has the command and the plain env, never a value from the key store",
       all(m["command"] == ["demo-mcp", "--serve"] and m["env"] == {"DEMO_PROFILE": "shellbot"} and m["env_secret_names"] == [] for m in v["manual"]))
 res = r.engine.step("demo", "act", {"action": "add_server", "clis": ALL_AUTO})
 by_cli = {c[0].rsplit("/", 1)[-1]: [x[2] for x in r.runner.calls if x[0] == c[0]] for c in r.runner.calls}
 check("add ran 'remove ours' then 'add ours' for each auto program",
       all(by_cli[c] == ["remove", "add"] for c in ("claude", "codex", "agy", "grok")), str(by_cli))
-check("nothing was run for the programs that are set up by hand", not any(c[0].endswith(("opencode", "cursor", "pi")) for c in r.runner.calls))
+check("nothing was run for the program that is set up by hand, nor for OpenCode (its file is written, no command)", not any(c[0].endswith(("opencode", "cursor")) for c in r.runner.calls))
 check("the add reached every auto program once and only under its own name",
       all(r.runner.entries[c] == {"shellbot-demo"} for c in ("claude", "codex", "agy", "grok")), str(r.runner.entries))
 add_claude = next(c for c in r.runner.calls if c[0].endswith("claude") and c[2] == "add")
@@ -123,7 +123,8 @@ check("claude was told: user scope, stdio, env, then -- and the server's command
 add_codex = next(c for c in r.runner.calls if c[0].endswith("codex") and c[2] == "add")
 check("codex takes --env and then --", add_codex[3:] == ["shellbot-demo", "--env", "DEMO_PROFILE=shellbot", "--", "demo-mcp", "--serve"], str(add_codex))
 check("the action's result is recorded and the step went on", res["view"]["step"]["id"] == "signin" and res["status"]["clis"]["claude"] == "connected")
-check("by-hand programs are said to be manual in the status", res["status"]["clis"]["cursor"] == "manual" and res["status"]["clis"]["pi"] == "manual")
+check("Cursor Agent is said to be manual in the status; Pi and OpenCode were not asked for here, so they are not known",
+      res["status"]["clis"]["cursor"] == "manual" and res["status"]["clis"]["pi"] == "unknown" and res["status"]["clis"]["opencode"] == "unknown")
 r.adapter.found["signed_in"] = "missing"
 res = r.engine.step("demo", "act", {"action": "signin"})
 # (the fake adapter's sign-in sets signed_in ok, like a person finishing it in the browser)

@@ -38,7 +38,7 @@ MCP = {"server": "shellbot-demo", "command": "demo-mcp", "args": ["--serve", "-y
 
 def make(**kw):
     runner = fake.FakeRunner()
-    return clis.Clis(runner=runner, finder=kw.pop("finder", fake.finder()), **kw), runner
+    return clis.Clis(runner=runner, finder=kw.pop("finder", fake.finder()), files=kw.pop("files", fake.files()), **kw), runner
 
 
 # ── argument lists ─────────────────────────────────────────────────────────
@@ -91,7 +91,7 @@ except clis.ForeignEntry:
 check("check refuses a foreign name too", ok and run.calls == [])
 
 # ── what cannot be done is said ────────────────────────────────────────────
-for cli, mode in (("opencode", "manual"), ("cursor", "manual"), ("pi", "manual")):
+for cli, mode in (("cursor", "manual"),):
     r = c.add(cli, MCP)
     check(f"{cli}: ShellBot cannot set it up and says '{mode}', running nothing", r["state"] == mode and run.calls == [], str(r))
 c2, run2 = make(finder=fake.finder(installed=("codex",)))
@@ -106,8 +106,9 @@ check("a program that refuses the add is 'failed'", r["state"] == "failed")
 # ── the support table ──────────────────────────────────────────────────────
 t = {x["cli"]: x for x in c.table("local_mcp")}
 check("the table lists every supported AI program", set(t) == set(clis.CLI_IDS))
-check("local MCP: auto for four, manual for three", sorted(k for k, v in t.items() if v["mode"] == "auto") == ["agy", "claude", "codex", "grok"]
-      and sorted(k for k, v in t.items() if v["mode"] == "manual") == ["cursor", "opencode", "pi"])
+check("local MCP: auto for six (OpenCode through its file, Pi 1.x through `pi mcp add`), manual for Cursor Agent only",
+      sorted(k for k, v in t.items() if v["mode"] == "auto") == ["agy", "claude", "codex", "grok", "opencode", "pi"]
+      and sorted(k for k, v in t.items() if v["mode"] == "manual") == ["cursor"])
 t = {x["cli"]: x for x in c.table("claude_connector")}
 check("a Claude-account connector reaches claude only; the others are listed as unsupported, not hidden",
       t["claude"]["mode"] == "connector" and all(v["mode"] == "unsupported" for k, v in t.items() if k != "claude"))

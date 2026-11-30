@@ -5,6 +5,10 @@ disconnect) runs from this description and this adapter. Also the stand-ins a te
 that records the argument lists and runs no program, a finder, a key store in memory.
 """
 import copy
+import json
+import os
+import tempfile
+from pathlib import Path
 
 from connectors import secrets
 from connectors.adapter import Adapter
@@ -109,6 +113,42 @@ class FakeAdapter(Adapter):
         return {"state": "done"}
 
 
+def files(root=None):
+    """The `files` hook for `clis.Clis`: OpenCode's and Pi's settings files inside a temporary folder, never the real ones.
+    The folder is `files.root`; `files.paths` says which file is which."""
+    root = Path(root or tempfile.mkdtemp(prefix="sf-cli-files-"))
+    paths = {"opencode": root / "config" / "opencode" / "opencode.json", "pi": root / "pi" / "agent" / "mcp.json"}
+
+    def hook(cli):
+        return paths[cli]
+    hook.root, hook.paths = root, paths
+    return hook
+
+
+def pi_apply(path, argv) -> int:
+    """What a Pi 1.x does to its `mcp.json` for `pi mcp add|remove <name> …` (the file's shape as Pi 1.7.0 wrote it in a
+    throwaway home): the exit code it answers with. Used by the runners that stand in for Pi."""
+    path = Path(path)
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    servers = data.setdefault("mcpServers", {})
+    op, name = argv[2], argv[3]
+    if op == "add":
+        cut = argv.index("--")
+        env = {}
+        for i, a in enumerate(argv[4:cut], 4):
+            if a == "--env":
+                k, _, v = argv[i + 1].partition("=")
+                env[k] = v
+        cmd = argv[cut + 1:]
+        servers[name] = {"command": cmd[0], "args": cmd[1:], **({"env": env} if env else {})}
+        rc = 0
+    else:
+        rc = 0 if servers.pop(name, None) is not None else 1
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return rc
+
+
 class FakeRunner:
     """Stands in for every AI program: records each argument list, answers from a table, runs nothing.
     `entries[cli]` is the set of server names that program 'has'. `listing[cli]`, when set, is what that program's
@@ -122,14 +162,22 @@ class FakeRunner:
         self.timeout_get = set()
         self.listing = {}
         self.timeout_list = set()
+        self.versions = {}                 # cli -> what `--version` prints (default: 1.0.0)
+        self.pi_file = None                # a path: a `pi mcp add|remove` writes Pi's mcp.json there, as a real Pi 1.x does
 
     def __call__(self, argv, timeout=40, env=None):
-        self.calls.append(list(argv))
         binary = str(argv[0]).rsplit("/", 1)[-1]
         cli = binary
+        if argv[1:] == ["--version"]:      # not recorded: a version look-up is not an add / remove / look-up
+            return Result(0, self.versions.get(cli, "1.0.0"))
+        self.calls.append(list(argv))
         op = argv[2] if len(argv) > 2 and argv[1] == "mcp" else ""
         have = self.entries.setdefault(cli, set())
         name = next((a for a in argv[3:] if str(a).startswith("shellbot-")), "")
+        if cli == "pi" and self.pi_file and op in ("add", "remove"):
+            if op == "add" and cli in self.fail_add:
+                return Result(1, "error")
+            return Result(pi_apply(self.pi_file, argv), "")
         if op == "add":
             if cli in self.fail_add:
                 return Result(1, "error")

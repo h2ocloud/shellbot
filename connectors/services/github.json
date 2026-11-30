@@ -104,8 +104,8 @@
         "opencode": {
           "via": "mcp",
           "note": {
-            "en": "Its add command asks questions: ShellBot shows the command and arguments to enter, or add it under \"mcp\" in opencode.json.",
-            "zh": "它的 add 指令是一問一答：ShellBot 列出要填的指令和參數，或自己加在 opencode.json 的 \"mcp\" 底下。"
+            "en": "ShellBot adds it for you (settings file: ~/.config/opencode/opencode.json). If that file has comments, ShellBot leaves it alone and shows what to enter.",
+            "zh": "ShellBot 幫你加（設定檔：~/.config/opencode/opencode.json）。檔案有註解的話 ShellBot 不會動它，會列出要填的內容。"
           }
         },
         "cursor": {
@@ -118,8 +118,8 @@
         "pi": {
           "via": "mcp",
           "note": {
-            "en": "MCP is built into Pi from version 0.99; older versions cannot run an MCP server. Put the server in ~/.pi/agent/mcp.json.",
-            "zh": "Pi 從 0.99 版起內建 MCP，更舊的版本跑不了 MCP 伺服器。把伺服器寫進 ~/.pi/agent/mcp.json。"
+            "en": "ShellBot adds it for you with pi mcp add (settings file: ~/.pi/agent/mcp.json). That needs Pi 1.0 or newer; for an older one ShellBot says so (update with pi update self).",
+            "zh": "ShellBot 用 pi mcp add 幫你加（設定檔：~/.pi/agent/mcp.json）。要 Pi 1.0 以上；更舊的版本 ShellBot 會告訴你（用 pi update self 更新）。"
           }
         }
       },
@@ -518,8 +518,8 @@
             }
           ],
           "see": {
-            "en": "Each AI ShellBot can set up shows as connected. For the others (OpenCode, Cursor Agent, Pi) the box lists what to enter.",
-            "zh": "ShellBot 能設定的 AI 都顯示已連結。其他的（OpenCode、Cursor Agent、Pi）會在方框裡列出要填的內容。"
+            "en": "Each AI ShellBot sets up shows as connected. A Pi older than 1.0 says it needs an update. For Cursor Agent the box lists what to enter.",
+            "zh": "ShellBot 設定好的 AI 都顯示已連結。Pi 版本低於 1.0 會說要更新。Cursor Agent 會在方框裡列出要填的內容。"
           },
           "options": [
             {

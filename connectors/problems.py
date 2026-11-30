@@ -97,6 +97,7 @@ RESULTS = {
     "added": ("good", _t("Added to the AI programs.", "已加到 AI 程式裡。")),
     "replaced": ("good", _t("Added to the AI programs (replacing ShellBot's earlier entry).", "已加到 AI 程式裡（換掉 ShellBot 之前加的那一項）。")),
     "failed": ("bad", _t("An AI program refused the change.", "有 AI 程式沒有接受這個設定。")),
+    "outdated": ("warn", _t("An AI program is too old to take it: the lines below say which to update.", "有 AI 程式版本太舊，加不進去：下面說明要更新哪一個。")),
     "no_cli": ("warn", _t("No AI program that ShellBot can set up was found on this computer.", "這台電腦上找不到 ShellBot 能設定的 AI 程式。")),
     "manual": ("warn", _t("Some AI programs have to be set up by hand: see what to enter below.", "有些 AI 程式要自己設定：下面列出要填的內容。")),
     "removed": ("good", _t("Removed ShellBot's entries.", "已移除 ShellBot 加的項目。")),
@@ -107,6 +108,18 @@ RESULTS = {
     "empty": ("bad", _t("Nothing was entered.", "沒有輸入任何東西。")),
     "unsupported": ("bad", _t("This computer has no safe place for a key.", "這台電腦沒有能安全放金鑰的地方。")),
     "secret_missing": ("bad", _t("The key is not in the system's key store.", "金鑰不在系統的金鑰圈裡。")),
+}
+
+# What stopped one AI program being set up, in a line: {name} the program, {version} what it is (digits), {minimum}, {update} how.
+CLI_NOTES = {
+    "cli_outdated": _t("Update {name}: this one is {version}, {minimum} or newer is needed ({update})",
+                       "{name} 要更新：這台是 {version}，要 {minimum} 以上（{update}）"),
+    "cli_outdated_unread": _t("Update {name}: its version could not be read, {minimum} or newer is needed ({update})",
+                              "{name} 要更新：讀不出這台的版本，要 {minimum} 以上（{update}）"),
+    "cli_file_not_plain_json": _t("{name}'s settings file has comments or is not plain JSON, so ShellBot left it alone. Add the entry by hand: the add step lists what to enter",
+                                  "{name} 的設定檔有註解或不是純 JSON，ShellBot 沒有動它。請自己加：「加進你的 AI」那一步會列出要填的內容"),
+    "cli_file_write_failed": _t("ShellBot could not write {name}'s settings file. Check that its folder can be written to, then try again",
+                                "ShellBot 寫不進 {name} 的設定檔。確認它的資料夾可以寫入，再試一次"),
 }
 
 # Notes the engine adds to a step by itself.

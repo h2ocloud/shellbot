@@ -12,24 +12,32 @@ What this module promises:
     returned. A command shown to the person goes through `secrets.mask` first.
   * What a program cannot do is said, not hidden: `table()` lists, per AI program, whether ShellBot can
     set the connection up (`auto`), only describe it (`manual`) or not at all (`unsupported`).
+  * A program that is too old is not asked: Pi needs 1.0 for `pi mcp add`, and an older one answers `outdated`
+    (with the version read, digits only, and the minimum) without a command being run.
 
 The commands below are from each program's own `mcp --help` (looked up 2026-11, run against no real
-account). `claude` and `codex` keep the server in their user settings; `agy` and `grok` the same through
-their `mcp add`. OpenCode's `mcp add` asks questions, Cursor Agent has no add command, and Pi reads a
-settings file: for those ShellBot shows what to enter (`manual_entry`).
+account). `claude` and `codex` keep the server in their user settings; `agy`, `grok` and Pi 1.x the same
+through their `mcp add`. OpenCode's `mcp add` asks questions, so ShellBot writes its global `opencode.json`
+itself (cli_files.py: plain JSON only, a file with comments is left alone). Cursor Agent has no add command:
+for it ShellBot shows what to enter (`manual_entry`). A look-up in OpenCode and Pi reads the file: their `mcp list`
+starts every server and waits on a dead one.
 """
 
 import os
 import re
 import subprocess
 import sys
+import time
 from collections import namedtuple
 from pathlib import Path
 
-from . import secrets
+from . import cli_files, secrets
 
 OWN_PREFIX = "shellbot-"
 TIMEOUT_S = 40.0
+VERSION_TTL_S = 60.0                  # how long a program's version is remembered (an update is seen within a minute)
+MIN_VERSION = {"pi": (1, 0)}          # the oldest version that has the commands ShellBot runs
+FILE_CLIS = ("opencode", "pi")        # looked up by reading the program's settings file
 CLI_IDS = ("claude", "codex", "pi", "opencode", "agy", "grok", "cursor")     # = usage_probe.PROVIDER_SPECS
 
 # The CLI a command runs: its program past `cd … &&`, `env`, `exec`, `VAR=…` and an `sf-` launcher prefix (sf-codex, sf-pi-x).
@@ -75,17 +83,16 @@ SUPPORT = {
             "note": _t("Flags go before the server's name.", "旗標要放在名稱前面。")},
     "grok": {"label": "Grok Build", "mcp": "auto", "connector": False, "where": "~/.grok/config.toml",
              "note": _t("Also reads Claude's settings file, so a server added there may show up in it.", "也會讀 Claude 的設定檔，加在那裡的伺服器它可能也看得到。")},
-    "opencode": {"label": "OpenCode", "mcp": "manual", "connector": False, "where": "opencode.json",
-                 "note": _t("Its `mcp add` asks questions: ShellBot shows what to answer, or put it under \"mcp\" in opencode.json.",
-                            "它的 `mcp add` 是一問一答：ShellBot 列出要填的內容，或自己寫進 opencode.json 的 \"mcp\"。")},
+    "opencode": {"label": "OpenCode", "mcp": "auto", "connector": False, "where": "~/.config/opencode/opencode.json",
+                 "note": _t("ShellBot writes its entry into opencode.json itself. A file with comments (or only opencode.jsonc) is left alone: then add it by hand.",
+                            "ShellBot 會自己把項目寫進 opencode.json。檔案有註解（或只有 opencode.jsonc）就不動它，請自己加。")},
     "cursor": {"label": "Cursor Agent", "mcp": "manual", "connector": False, "where": "~/.cursor/mcp.json",
                "note": _t("No add command: write the server into the file, then run `cursor-agent mcp enable <name>`.",
                           "沒有 add 指令：自己把伺服器寫進設定檔，再跑 `cursor-agent mcp enable <名稱>`。")},
-    # Pi: MCP is a built-in extension from v0.99.0 (the project's release notes, 2026-09-29); `pi mcp add/remove` came
-    # with 1.x. ShellBot still only shows what to enter for it (manual).
-    "pi": {"label": "Pi", "mcp": "manual", "connector": False, "where": "~/.pi/agent/mcp.json",
-           "note": _t("MCP is built in from Pi 0.99; an older Pi cannot run an MCP server. Check with `pi --version`.",
-                      "Pi 從 0.99 版起內建 MCP，更舊的版本跑不了 MCP 伺服器。用 `pi --version` 看版本。")},
+    # Pi: `pi mcp add/remove` came with 1.x; Pi 0.x has no `pi mcp` command, so an older Pi is `outdated`, not manual.
+    "pi": {"label": "Pi", "mcp": "auto", "connector": False, "where": "~/.pi/agent/mcp.json", "update": "pi update self",
+           "note": _t("Needs Pi 1.0 or newer (`pi --version`); an older Pi has no MCP commands. Update it with `pi update self`.",
+                      "要 Pi 1.0 以上（用 `pi --version` 看）；更舊的版本沒有 MCP 指令。用 `pi update self` 更新。")},
 }
 
 
@@ -128,7 +135,7 @@ def default_finder(cli: str):
 
 
 def _env_args(cli: str, env: dict) -> list:
-    flag = "--env" if cli == "codex" else "-e"
+    flag = "--env" if cli in ("codex", "pi") else "-e"
     out = []
     for k, v in env.items():
         out += [flag, f"{k}={v}"]
@@ -155,6 +162,9 @@ def _argv(cli: str, op: str, binary: str, name: str, command=None, env=None) -> 
         return {"add": [binary, "mcp", "add", *_env_args(cli, env), "--scope", "user", name, "--", *(command or [])],
                 "remove": [binary, "mcp", "remove", name, "--scope", "user"],
                 "list": [binary, "mcp", "list"]}[op]
+    if cli == "pi":          # 1.x only; a look-up reads mcp.json (`pi mcp list` starts every server)
+        return {"add": [binary, "mcp", "add", name, *_env_args(cli, env), "--", *(command or [])],
+                "remove": [binary, "mcp", "remove", name]}[op]
     raise KeyError(cli)
 
 
@@ -224,10 +234,11 @@ def mode_for(cli: str, kind: str) -> str:
 class Clis:
     """The AI programs on this computer, reached through `runner(argv, timeout, env) -> Result` and
     `finder(cli) -> path | None` (both replaceable), with `env` as the child environment (a dict, or a
-    function `env(cli) -> dict` so each program runs with its own account folder)."""
+    function `env(cli) -> dict` so each program runs with its own account folder). `files(cli) -> Path` (replaceable)
+    says where OpenCode's `opencode.json` and Pi's `mcp.json` are; `clock` times the version memory."""
 
     def __init__(self, runner=None, finder=None, env=None, win: bool = False, timeout: float = TIMEOUT_S,
-                 profiles=None, paths: dict = None):
+                 profiles=None, paths: dict = None, files=None, clock=time.monotonic):
         self.runner = runner or default_runner
         self.finder = finder or default_finder
         self.env = env
@@ -235,6 +246,9 @@ class Clis:
         self.timeout = timeout
         self.profiles = profiles or profile_dirs        # profiles(cli) -> the account folders of that CLI (replaceable)
         self.paths = paths                              # what `{python}` / `{gateway}` stand for; None: this install's
+        self.files = files or cli_files.default_path
+        self.clock = clock
+        self._versions = {}                             # cli -> (when, version | None): `pi --version` is not run on every page view
 
     def installed(self, cli: str) -> bool:
         return bool(self.finder(cli))
@@ -245,15 +259,35 @@ class Clis:
         return [{"cli": c, "label": SUPPORT[c]["label"], "installed": self.installed(c), "mode": mode_for(c, kind),
                  "where": SUPPORT[c]["where"], "note": SUPPORT[c]["note"]} for c in CLI_IDS]
 
-    def _gate(self, cli: str, server: str, kind: str = "local_mcp"):
-        """None when ShellBot can act on this program, else the result that says why."""
+    def _gate(self, cli: str, server: str, kind: str = "local_mcp", fresh: bool = False):
+        """None when ShellBot can act on this program, else the result that says why. `fresh`: read the version again
+        (an add is the person's own action, usually right after updating the program)."""
         own(server)
         mode = mode_for(cli, kind)
         if mode in ("manual", "unsupported"):
             return {"state": mode, "cli": cli, "server": server}
         if not self.finder(cli):
             return {"state": "missing", "cli": cli, "server": server}
+        old = self.too_old(cli, fresh)
+        if old:
+            return {**old, "server": server}
         return None
+
+    def too_old(self, cli: str, fresh: bool = False):
+        """{"state": "outdated", "cli", "version": "0.74.2" | "" (not readable), "minimum": "1.0"} when this installed
+        program is older than the commands ShellBot runs need, else None. Digits only: nothing the program printed."""
+        need = MIN_VERSION.get(cli)
+        if not need or not self.finder(cli):
+            return None
+        hit = self._versions.get(cli)
+        now = self.clock()
+        if fresh or not hit or now - hit[0] >= VERSION_TTL_S:
+            hit = (now, self.version(cli))
+            self._versions[cli] = hit
+        v = hit[1]
+        if v is not None and tuple(v[:2]) >= need:
+            return None
+        return {"state": "outdated", "cli": cli, "version": ".".join(str(x) for x in v) if v else "", "minimum": ".".join(str(x) for x in need)}
 
     def _run(self, argv, cli=None, home=None):
         """Run a program. `home` (None: the account folder a new tab would use) is "" for the CLI's default folder
@@ -265,6 +299,18 @@ class Clis:
             if home:
                 env[_HOME_ENV[cli]] = home
         return self.runner(argv, self.timeout, env)
+
+    def _file_op(self, cli: str, server: str, fn, unreadable: str = "failed") -> dict:
+        """Run `fn(path)` on the program's settings file. A file that is not plain JSON is `unreadable` (a look-up cannot
+        tell, so it says "unknown"; a change is "failed", with the code that says why) and is left as it was; a file that
+        cannot be written is "failed" too. What the file holds is never returned."""
+        out = {"cli": cli, "server": server, "homes": 1}
+        try:
+            return {"state": fn(self.files(cli)), **out}
+        except cli_files.NotPlainJson as e:
+            return {"state": unreadable, "code": e.code, **out}
+        except OSError:
+            return {"state": unreadable, "code": "cli_file_write_failed", **out}
 
     def homes(self, cli: str) -> list:
         """Every account folder an entry should be in for a CLI: its default one ("") and each account folder ShellBot
@@ -283,11 +329,13 @@ class Clis:
         return tuple(int(x or 0) for x in m.groups()) if m else None
 
     def remove(self, cli: str, server: str, all_homes: bool = False) -> dict:
-        """{"state": "removed" | "absent" | "missing" | "manual" | "unsupported" | "failed"}. With `all_homes`, from
+        """{"state": "removed" | "absent" | "missing" | "manual" | "unsupported" | "outdated" | "failed"}. With `all_homes`, from
         every account folder of the CLI (default one and each profile)."""
         why = self._gate(cli, server)
         if why:
             return why
+        if cli == "opencode":
+            return self._file_op(cli, server, lambda path: cli_files.opencode_drop(path, server))
         states = []
         for home in (self.homes(cli) if all_homes else [None]):
             r = self._run(_argv(cli, "remove", self.finder(cli), server), cli, home)
@@ -298,15 +346,20 @@ class Clis:
     def add(self, cli: str, mcp: dict, extra_env: dict = None, all_homes: bool = False) -> dict:
         """Put ShellBot's server into one program: remove ours, add ours. `extra_env` holds the values that
         come from the key store (a secret lands in that program's own settings: its allowed place).
-        {"state": "added" | "replaced" | "missing" | "manual" | "unsupported" | "failed", "shown": <masked command>}
+        {"state": "added" | "replaced" | "missing" | "manual" | "unsupported" | "outdated" | "failed", "shown": <masked command>}
+        (`outdated`: the program is older than its add command needs, nothing was run; `failed` may carry a `code`)
         With `all_homes`, into every account folder of the CLI (its default one and each profile); one that fails
         makes the whole answer `failed` (running it again is safe), `homes` says how many were done."""
         server = mcp["server"]
-        why = self._gate(cli, server)
+        why = self._gate(cli, server, fresh=True)
         if why:
             return why
         binary = self.finder(cli)
         env = {**(mcp.get("env") or {}), **(extra_env or {})}
+        if cli == "opencode":
+            command = server_command(mcp, self.win, self.paths)
+            shown = secrets.mask(f"opencode.json mcp.{server}: " + " ".join([*command, *(f"{k}={v}" for k, v in env.items())]), known=(extra_env or {}).values())
+            return {**self._file_op(cli, server, lambda path: cli_files.opencode_put(path, server, command, env)), "shown": shown}
         argv = _argv(cli, "add", binary, server, server_command(mcp, self.win, self.paths), env)
         shown = secrets.mask(" ".join(argv), known=(extra_env or {}).values())
         states = []
@@ -318,12 +371,16 @@ class Clis:
         return {"state": state, "cli": cli, "server": server, "shown": shown, "homes": len(states)}
 
     def check(self, cli: str, server: str, all_homes: bool = False) -> dict:
-        """{"state": "present" | "absent" | "unknown" | "missing" | "manual" | "unsupported"}. `unknown`
-        when the program did not answer in time (some start the server to answer): not the same as absent.
+        """{"state": "present" | "absent" | "unknown" | "missing" | "manual" | "unsupported" | "outdated"}. `unknown`
+        when the program did not answer in time (some start the server to answer), or its settings file cannot be read
+        (OpenCode, Pi: looked up by reading it): not the same as absent.
         With `all_homes`: present only when it is in every account folder; absent when it is missing from any."""
         why = self._gate(cli, server)
         if why:
             return why
+        if cli in FILE_CLIS:
+            has = cli_files.opencode_has if cli == "opencode" else cli_files.pi_has
+            return self._file_op(cli, server, lambda path: has(path, server), unreadable="unknown")
         op = _lookup_op(cli)
         states = []
         for home in (self.homes(cli) if all_homes else [None]):
