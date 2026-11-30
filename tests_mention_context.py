@@ -279,7 +279,10 @@ check("the same content is not written again (same file, same time)", mention_na
 d2 = mention_names.build(tabs + [{"sid": "s4", "label": "新分頁", "cli": "", "role": ""}], roster, peers, lang="zh")
 check("a change is written, atomically (a new file replaces it)", mention_names.write(d2, target) is True
       and json.loads(target.read_text(encoding="utf-8")) == d2 and target.stat().st_ino != ino)
-check("a write that cannot happen does not raise", mention_names.write(d, "/proc/nope/x.json") is False)
+blocker = TMP / "a-file"                     # a folder that cannot be made on any system: its parent is a file
+blocker.write_text("x", encoding="utf-8")       # ("/proc/nope" is writable on Windows: it became C:\\proc\\nope there)
+check("a write that cannot happen does not raise", mention_names.write(d, blocker / "nope" / "x.json") is False
+      and blocker.read_text(encoding="utf-8") == "x")
 check("under a test the file goes to the test's own state folder, never the real one",
       str(mention_names.names_path()).startswith(str(main.sf_config.config_dir())) and "/.local/state/" not in str(mention_names.names_path()))
 
