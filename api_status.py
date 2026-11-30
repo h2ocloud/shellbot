@@ -166,9 +166,12 @@ class StatusApiMixin:
             return f'"{exe.replace(chr(92), "/")}" "{hook.replace(chr(92), "/")}"'
         return f'python3 "{hook}"'
 
-    # The one synchronous entry: Stop asks whether an unanswered hand-off should keep
-    # the agent going (sf_agent_hook.py --stop-check, agent_link.stop_check).
+    # The synchronous entries. Stop asks whether an unanswered hand-off should keep the agent going
+    # (sf_agent_hook.py --stop-check, agent_link.stop_check); UserPromptSubmit adds who a `#name` in the
+    # person's message is (--mention-context, mention_names). Each is a group of its own beside the async one.
     _STOP_CHECK = "--stop-check"
+    _MENTION_CONTEXT = "--mention-context"
+    _SYNC_FLAGS = (_STOP_CHECK, _MENTION_CONTEXT)
 
     # A tab started under a ShellFrame account profile reads that profile's
     # settings.json as its *user* settings; ~/.claude/settings.json reaches it only
@@ -210,8 +213,12 @@ class StatusApiMixin:
         return any(q == b or b in q.parents for b in (real / ".claude", real / ".config" / "shellframe"))
 
     def _hook_command_for(self, old: str) -> str:
-        """What one of our hook entries should run now: this program's hook, with the stop check kept."""
-        return f"{self._sf_hook_command()} {self._STOP_CHECK}" if self._STOP_CHECK in old else self._sf_hook_command()
+        """What one of our hook entries should run now: this program's hook, with its flag (stop check, mention context) kept."""
+        flag = next((f for f in self._SYNC_FLAGS if f in old), "")
+        return f"{self._sf_hook_command()} {flag}" if flag else self._sf_hook_command()
+
+    def _has_flag_group(self, groups, flag: str) -> bool:
+        return any(flag in json.dumps(g) for g in (groups or []))
 
     def _hooks_installed_in(self, p: Path) -> bool:
         try:
@@ -230,7 +237,8 @@ class StatusApiMixin:
             return False            # not installed as far as Windows is concerned: _sync_status_hooks_to_profiles rewrites it
         return (all(any("sf_agent_hook.py" in json.dumps(g) for g in (hooks.get(ev) or []))
                     for ev in self._HOOK_EVENTS)
-                and any(self._STOP_CHECK in json.dumps(g) for g in (hooks.get("Stop") or [])))
+                and self._has_flag_group(hooks.get("Stop"), self._STOP_CHECK)
+                and self._has_flag_group(hooks.get("UserPromptSubmit"), self._MENTION_CONTEXT))
 
     def _write_status_hooks(self, p: Path, enabled: bool) -> str:
         """Install/remove the status hook entries in one settings.json. Merge is
@@ -262,17 +270,17 @@ class StatusApiMixin:
                             h["command"] = self._hook_command_for(c)
             for ev in self._HOOK_EVENTS:
                 groups = hooks.setdefault(ev, [])
-                if any("sf_agent_hook.py" in json.dumps(g) and self._STOP_CHECK not in json.dumps(g)
+                if any("sf_agent_hook.py" in json.dumps(g) and not any(f in json.dumps(g) for f in self._SYNC_FLAGS)
                        for g in groups):
                     continue
                 groups.append({"matcher": "", "hooks": [{
                     "type": "command", "command": self._sf_hook_command(),
                     "async": True, "timeout": 10}]})
-            stop = hooks.setdefault("Stop", [])
-            if not any(self._STOP_CHECK in json.dumps(g) for g in stop):
-                stop.append({"matcher": "", "hooks": [{
-                    "type": "command", "command": f"{self._sf_hook_command()} {self._STOP_CHECK}",
-                    "timeout": 5}]})
+            for ev, flag in (("Stop", self._STOP_CHECK), ("UserPromptSubmit", self._MENTION_CONTEXT)):
+                groups = hooks.setdefault(ev, [])
+                if not self._has_flag_group(groups, flag):
+                    groups.append({"matcher": "", "hooks": [{
+                        "type": "command", "command": f"{self._sf_hook_command()} {flag}", "timeout": 5}]})
         else:
             for ev in list(hooks.keys()):
                 kept = []
@@ -471,6 +479,7 @@ class StatusApiMixin:
                     now = time.time()
                     getattr(self, "_connect_tick", lambda _n: None)(now)       # connections: the hourly health check (api_connect)
                     getattr(self, "_tasks_tick", lambda _n: None)(now)         # tasks: the daily backup and clean-up (api_tasks)
+                    getattr(self, "_mention_names_tick", lambda _n: None)(now)  # the names file the mention hook reads (api_mentions)
                     for stale in [k for k in list(cache) if k not in self.sessions]:
                         cache.pop(stale, None)
                     for stale in [k for k in list(self._hook_events) if k not in self.sessions]:

@@ -68,6 +68,15 @@ one in for a bot on a paired machine) names that machine's bot: reach it with
 `sfctl a2a-handoff machine/name "…"` or `a2a-send`, written as it is (`delegate`
 is for this machine's tabs only).
 
+The same goes the other way: when the person's own message has `#name` in it, that is
+another tab or bot on this computer (the chat view's and the terminal's `#` picker puts it
+in), not a note, a file or a topic to search for. Look it up with `sfctl bots` (a plain tab:
+`sfctl list`) and reach it with `sfctl a2a-send name "…"` (`a2a-handoff` when you want its
+report back), or `sfctl state <sid>` to look at it. `#machine/name` is a bot on a paired
+computer, as above. A Claude Code tab is told this automatically: ShellBot's hook adds one
+line of context for each `#name` the message contains (who it is, which tab, awake or
+resting, and the command to reach it); the other CLIs rely on this paragraph.
+
 Each row also carries `agent_state` (working / done / idle), `agent_activity`
 (one line of what it is doing; for a tab that has not answered yet, the message it was sent as its words: a message from another agent leads with its sender, `research: …`, and says `(not passed on)` after the name when the chain limit stopped it; something pasted is `Pasted · N lines`; never the `[[A2A…]]` header) and `runs_on` (which CLI on which model). When
 `agent_blocked` is non-empty the tab is **stopped on a dialog waiting for a
@@ -782,6 +791,7 @@ sfctl deliver show N
 | No new commands: the office opens in the phone app too (read only: who is busy, waiting or stuck, the board, the calendar, the ops board; a person opens their conversation on the app's chat page). A paired phone asks through `POST /link/office/api` (a fixed list of read-only calls) and loads the page from `/link/office/asset`; nothing on the phone writes seats, groups or office.json | 0.65.0 |
 | No new commands: the office has styles (Settings → Office → 辦公室風格: night blue, the default, warm wood, nordic light; kept in office.json as `theme`, the phone follows the desktop) and, in warm wood and nordic light, the real sky outside the windows (sun and moon for the place of this computer's time zone) and its weather (`settings.office_weather`, on: MET Norway, at most every 30 minutes, only while such an office is open; `office_sky` is also one of the phone's read-only office calls). 19 more accessories, the library grouped by place | 0.66.0 |
 | `sfctl task tidy [--days N] [--dry-run] [--force]` (§4.9): what the board's 「整理」 button runs, one message to the primary bot listing the open tasks quiet for 3+ days, to check each and close what is resolved (decisions stay open unless the person's own answer is found). The chat view shows the pictures in the person's messages as thumbnails (a picture viewer on click); nothing changes for the terminal | 0.67.0 |
+| A `#name` in the person's message (another tab or bot here, `#machine/name` on a paired one) is explained to the agent: Claude Code tabs get a context line from a synchronous UserPromptSubmit hook (`sf_agent_hook.py --mention-context`, which reads the names file `mention_names.json` the app keeps in its state folder); every skill pointer and bot brief carries the one-line convention | 0.67.2 |
 
 When a feature is newer than the running build, the command simply does not
 exist and you get `ERR Unknown command`. Report that; do not fall back to

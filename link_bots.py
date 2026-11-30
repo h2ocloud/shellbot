@@ -136,6 +136,22 @@ class PeerBots:
             self._spawn(lambda pid=pid: self.refresh(pid))
         return {"peers": out, "pending": pending}
 
+    def names(self) -> list:
+        """What is kept of each machine's bots, as the # list names them, without asking anyone:
+        [{"addr", "role", "label", "former_names", "state"}], awake and asleep ones."""
+        fl = self._link()
+        if fl is None:
+            return []
+        addr = addresses(fl.peers(), fl.frame_name())
+        out = []
+        with self._lock:
+            for pid, k in self._kept.items():
+                for b in ((k.get("data") or {}).get("bots") or []):
+                    if b.get("state") in ("awake", "asleep") and pid in addr:
+                        out.append({"addr": addr[pid], "role": b["role"], "label": b.get("label") or b["role"],
+                                    "former_names": list(b.get("former_names") or []), "state": b["state"]})
+        return out
+
     def refresh(self, pid: str):
         """Ask one machine now (on the caller's thread) and keep what it says."""
         try:

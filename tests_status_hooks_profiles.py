@@ -101,6 +101,16 @@ check("installing twice adds no duplicate: one status entry and one stop check o
 chk = [h for g in stop for h in g.get("hooks", []) if "--stop-check" in h.get("command", "")][0]
 check("the stop check is synchronous with a short timeout (it may block a stop)",
       not chk.get("async") and chk.get("timeout") == 5, chk)
+ups = load(home)["hooks"]["UserPromptSubmit"]
+check("one status entry and one mention-context entry on UserPromptSubmit, however often it is installed",
+      sum("sf_agent_hook.py" in json.dumps(g) and "--mention-context" not in json.dumps(g) for g in ups) == 1
+      and sum("--mention-context" in json.dumps(g) for g in ups) == 1, ups)
+ment = [h for g in ups for h in g.get("hooks", []) if "--mention-context" in h.get("command", "")][0]
+check("the mention context is synchronous (its text must be in before the agent reads the message), short timeout",
+      not ment.get("async") and ment.get("timeout") == 5 and ment["command"] == api._sf_hook_command() + " --mention-context", ment)
+check("…and in every account profile too", all(
+    any("--mention-context" in json.dumps(g) for g in load(profiles / n / "settings.json")["hooks"]["UserPromptSubmit"])
+    for n in ("claude-a", "claude-b")))
 
 print("an older install gets the stop check")
 for path in (home, profiles / "claude-a" / "settings.json"):
@@ -112,12 +122,26 @@ check("start-up sync adds it to ~/.claude and the profile", api._sync_status_hoo
       and api._hooks_installed_in(home) and api._hooks_installed_in(profiles / "claude-a" / "settings.json"))
 check("…and keeps the user's own Stop hook", any("say done" in json.dumps(g) for g in load(home)["hooks"]["Stop"]))
 
+print("an install without the mention context")
+for path in (home, profiles / "claude-a" / "settings.json"):
+    d = load(path)
+    d["hooks"]["UserPromptSubmit"] = [g for g in d["hooks"]["UserPromptSubmit"] if "--mention-context" not in json.dumps(g)]
+    path.write_text(json.dumps(d), encoding="utf-8")
+check("without it the install counts as incomplete", not api._hooks_installed_in(home)
+      and not api._hooks_installed_in(profiles / "claude-a" / "settings.json"))
+check("start-up sync adds it to ~/.claude and the profile", api._sync_status_hooks_to_profiles() == 2
+      and api._hooks_installed_in(home) and api._hooks_installed_in(profiles / "claude-a" / "settings.json"))
+check("…the status entry stays single", sum("sf_agent_hook.py" in json.dumps(g) and "--mention-context" not in json.dumps(g)
+                                            for g in load(home)["hooks"]["UserPromptSubmit"]) == 1)
+
 print("partial and off")
 api._write_status_hooks(profiles / "claude-b" / "settings.json", False)
 check("one profile missing: partial again", info()["installed_count"] == 2 and info()["installed"] is False)
 api._hook_events["s1"] = {"state": "working", "ts": time.time()}
 r = json.loads(api.set_status_hooks_enabled(False))
 check("switching off removes them everywhere", r["installed_count"] == 0 and not api._hook_events)
+check("…the mention-context entry too", not any("sf_agent_hook.py" in json.dumps(load(p_).get("hooks", {}))
+                                                for _l, p_ in api._status_hook_targets() if p_.exists()))
 check("…and leaves the user's own hooks", any("say done" in json.dumps(g) for g in load(home)["hooks"]["Stop"]))
 check("…and the profile's other settings", "statusLine" in load(profiles / "claude-a" / "settings.json")
       and "hooks" not in load(profiles / "claude-a" / "settings.json"))
@@ -137,15 +161,22 @@ for g in d["hooks"]["Stop"]:
     for hk in g.get("hooks") or []:
         if "--stop-check" in hk.get("command", ""):
             hk["command"] = other + " --stop-check"
+for g in d["hooks"]["UserPromptSubmit"]:
+    for hk in g.get("hooks") or []:
+        if "--mention-context" in hk.get("command", ""):
+            hk["command"] = other + " --mention-context"
 home.write_text(json.dumps(d), encoding="utf-8")
 check("an entry that runs another copy's hook is not installed", not api._hooks_installed_in(home))
 check("start-up sync rewrites it (and only that file changes)", api._sync_status_hooks_to_profiles() == 1)
 cmds = [hk["command"] for gs in load(home)["hooks"].values() for g in gs for hk in (g.get("hooks") or [])
         if "sf_agent_hook.py" in hk.get("command", "")]
 check("every one of our entries now runs this program's hook", cmds and all(
-    c in (api._sf_hook_command(), api._sf_hook_command() + " --stop-check") for c in cmds), cmds)
+    c in (api._sf_hook_command(), api._sf_hook_command() + " --stop-check", api._sf_hook_command() + " --mention-context")
+    for c in cmds), cmds)
 check("…the stop check kept its flag, once", sum("--stop-check" in c for c in cmds) == 1, cmds)
-check("…nothing added twice", len(load(home)["hooks"]["SessionStart"]) == 1)
+check("…the mention context kept its flag, once", sum("--mention-context" in c for c in cmds) == 1, cmds)
+check("…nothing added twice", len(load(home)["hooks"]["SessionStart"]) == 1
+      and len(load(home)["hooks"]["UserPromptSubmit"]) == 2)
 check("…the user's own Stop hook is still there", any("say done" in json.dumps(g) for g in load(home)["hooks"]["Stop"]))
 
 print("a test never writes the real home's settings")

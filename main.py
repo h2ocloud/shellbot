@@ -97,6 +97,7 @@ from api_office import OfficeApiMixin
 from api_office_objects import OfficeObjectsApiMixin
 from api_ops import OpsApiMixin
 from api_deliverables import DeliverablesApiMixin
+from api_mentions import MentionsApiMixin
 import tmux_sessions
 import wake_watch
 import usage_probe
@@ -2066,7 +2067,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
           AccountsApiMixin, BridgesApiMixin, DesktopApiMixin, ExtensionsApiMixin,
           LinkApiMixin, RemoteApiMixin, StatusApiMixin,
           UpdateApiMixin, VoiceApiMixin, TmuxApiMixin, BotsApiMixin, BotMemoryApiMixin, ChatApiMixin, PushApiMixin,
-          ConnectApiMixin, TabModelApiMixin, GuideApiMixin, OfficeApiMixin, OfficeObjectsApiMixin, OpsApiMixin, DeliverablesApiMixin, TasksApiMixin):
+          ConnectApiMixin, TabModelApiMixin, GuideApiMixin, OfficeApiMixin, OfficeObjectsApiMixin, OpsApiMixin, DeliverablesApiMixin, TasksApiMixin, MentionsApiMixin):
     """JS <-> Python bridge."""
 
     def __init__(self):

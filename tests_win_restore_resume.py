@@ -197,12 +197,16 @@ settings = TMP / "settings.json"
 a5._CLAUDE_SETTINGS_PATH = settings
 old = {"hooks": {ev: [{"matcher": "", "hooks": [{"type": "command", "command": 'python3 "C:\\app\\sf_agent_hook.py"'}]}] for ev in a5._HOOK_EVENTS}}
 old["hooks"]["Stop"].append({"matcher": "", "hooks": [{"type": "command", "command": 'python3 "C:\\app\\sf_agent_hook.py" --stop-check'}]})
+old["hooks"]["UserPromptSubmit"].append({"matcher": "", "hooks": [{"type": "command", "command": 'python3 "C:\\app\\sf_agent_hook.py" --mention-context'}]})
 settings.write_text(json.dumps(old), encoding="utf-8")
 check("an old python3 entry is not counted as installed on Windows", a5._hooks_installed_in(settings) is False)
 check("…and the rewrite replaces it, one entry per event, the other hooks kept",
       a5._write_status_hooks(settings, True) == "" and "python3" not in settings.read_text(encoding="utf-8")
-      and all(len(json.loads(settings.read_text())["hooks"][ev]) == (2 if ev == "Stop" else 1) for ev in a5._HOOK_EVENTS)
+      and all(len(json.loads(settings.read_text())["hooks"][ev]) == (2 if ev in ("Stop", "UserPromptSubmit") else 1) for ev in a5._HOOK_EVENTS)
       and a5._hooks_installed_in(settings) is True, settings.read_text()[:300])
+check("…the mention-context entry is in the Windows form too (the console Python, forward slashes)",
+      any(h["command"] == a5._sf_hook_command() + " --mention-context"
+          for g in json.loads(settings.read_text())["hooks"]["UserPromptSubmit"] for h in g["hooks"]))
 main.IS_WIN = False
 api_status._IS_WIN = False
 mac = json.loads(json.dumps(old).replace('python3 \\"C:\\\\app\\\\sf_agent_hook.py\\"', json.dumps(a5._sf_hook_command())[1:-1]))

@@ -24,6 +24,21 @@
   主控台層會把一格拆成好幾段、相隔一兩毫秒送出（打字時 11 格全被拆開），終端機拿到哪段就畫哪段，所以會出現畫到一半、游標離開輸入框
   的畫面。ShellBot 現在會等這種畫面的最後一段到了再一次畫上（最多等十分之一秒），其他輸出照舊。從這台看隔壁電腦的分頁也一樣。
 
+### Changes
+
+- **An agent knows what #name in your message is.**
+  Reported: in a new conversation, "#示範系統" (picked with #) was not understood as another conversation; the agent
+  went looking through notes and files. A Claude Code tab now gets one line with your message, unseen on screen, for
+  each #name that is a tab or bot here (or #computer/name on a paired one): which tab it is, whether it is awake, and
+  the command to look at it or hand it work. Messages without # cost nothing. Codex and the other AIs, and every bot,
+  get the same convention in the instructions ShellBot already gives them. A conversation's own name is not
+  explained to itself.
+
+  **AI 看得懂你訊息裡的 #名稱。** 回報：新的對話常常不知道 tag 的「#示範系統」是指另一個對話，跑去翻筆記和檔案。現在 Claude Code
+  分頁收到你的訊息時，會另外附上一行（畫面上看不到）：訊息裡每個是這台分頁或 bot 的 #名稱（或配對電腦的 #電腦/名稱），是哪個分頁、
+  醒著沒、用什麼指令看它或交辦給它。沒有 # 的訊息不受影響。Codex 等其他 AI 和每個 bot，則在 ShellBot 原本給它們的說明裡多了這條規則。
+  對話不會介紹自己的名字。
+
 ### Internal
 
 - `web/sync_gate.js`: synchronized output (DEC 2026) for xterm.js 5.5, which ignores it. An open frame is held from
@@ -31,6 +46,11 @@
   closes, at most 100 ms from when it opened; a possible start of a mark at the end of a push waits about a frame.
   `_pushOutput` and the paired computer's stream write through it. `tests_sync_gate_ui.py` replays the measured
   order into the real xterm 5.5: renders inside an open frame 1 → 0 in Chromium and WebKit, same final screen.
+- `sf_agent_hook.py --mention-context`: a synchronous UserPromptSubmit hook (installed with the status hooks, every
+  account profile too) that reads `mention_names.json` (written by the app from the status monitor, at most every 5 s,
+  only when it changed: tab labels, roster bots and their other names, paired machines' bots) and answers Claude
+  Code's `additionalContext`. No '#' in the prompt: no file read. Checked end to end with Claude Code (haiku): the
+  answer named the tab it was told about.
 
 ## v0.67.1 (2026-11-30)
 
