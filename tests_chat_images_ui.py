@@ -103,7 +103,7 @@ window.pywebview = { api: new Proxy({}, { get: (t, prop) => {
         window.__imgCalls.push(ref + ':' + n);
         const key = ref + ':' + n;
         const map = {'r1:0': ['wide', '/demo/clip_wide.png'], 'r2:0': ['warm', ''], 'r2:1': ['tall', ''], 'r2:2': ['rose', ''],
-                     'r3:0': ['rose', ''], 'r4:1': ['tall', '']};
+                     'r3:0': ['rose', ''], 'r4:1': ['tall', ''], 'r7:0': ['tall', '']};
         if (!map[key]) return R({success: false, code: 'missing'});
         const v = {success: true, data: window.__pics[map[key][0]], path: map[key][1]};
         return key === 'r2:1' ? later(700, JSON.stringify(v)) : R(v);
@@ -113,7 +113,7 @@ window.pywebview = { api: new Proxy({}, { get: (t, prop) => {
         if (args[0] === '/demo/shot.png') return R({success: true, kind: 'image', name: 'shot.png', data: window.__pics.bot});
         if (args[0].endsWith('p3.png')) return R({success: true, kind: 'image', name: 'p3.png', data: window.__pics.warm});
         return R({success: false, code: 'missing'});
-      case 'chat_reveal': window.__revealed.push(args[0]); return R({success: true});
+      case 'chat_reveal': window.__revealed.push(args[0]); return R(window.__revealGone ? {success: false, code: 'missing'} : {success: true});
       case 'chat_send': window.__calls.push({text: args[1]}); return R({success: true, queued: false});
       case 'save_image': return R('/tmp/demo/clip_' + (window.__prev++) + '.png');
       default: return R('{}');
@@ -121,6 +121,7 @@ window.pywebview = { api: new Proxy({}, { get: (t, prop) => {
   };
 }})};
 """ % tuple(json.dumps(x, ensure_ascii=False) for x in (CFG, SESSIONS, TURNS, PICS))
+PIN = "(() => { const s = document.getElementById('chat-scroll'); return s.scrollHeight - s.scrollTop - s.clientHeight; })()"
 SHOWN = "(() => { const l = document.getElementById('chat-layer'); return l && !l.hidden; })()"
 LIST = "#chat-list"
 
@@ -175,10 +176,14 @@ def run(browser, engine):
     page.wait_for_function("document.querySelectorAll('#chat-list .cm-row').length > 0 && document.body.innerText.includes('收到了')", timeout=6000)
     check("…a redraw asks for none again, and the pictures stay", len(page.evaluate("window.__imgCalls")) == 7 and page.locator(f"{LIST} .cm-pic.is-ready").count() == 6,
           (page.evaluate("window.__imgCalls"), page.locator(f"{LIST} .cm-pic.is-ready").count()))
+    page.wait_for_function("!document.querySelector('#chat-list .cm-pic.is-wait')", timeout=5000)
+    page.wait_for_timeout(200)
+    check("the view stays at the bottom once the pictures have loaded, after the first draw and after a redraw", page.evaluate(PIN) < 4, page.evaluate(PIN))
     if shots:
         page.locator("#chat-layer").screenshot(path=str(HERE / "qa-shots" / "chat_images_bubbles.png"))
 
     print(f"[{engine}] 4. the lightbox")
+    page.evaluate("window.__keys = []; document.addEventListener('keydown', e => window.__keys.push(e.key), true)")      # what a page-level listener (the terminal's) would see
     page.locator(f"{LIST} .cm-pic").first.click()
     lb = page.locator(".cm-lightbox")
     check("a click opens it: a dark dialog over the page", lb.count() == 1 and lb.get_attribute("role") == "dialog" and lb.get_attribute("aria-modal") == "true")
@@ -217,7 +222,12 @@ def run(browser, engine):
     page.keyboard.press("Escape")
     page.wait_for_timeout(150)
     check("Esc closes it", page.locator(".cm-lightbox").count() == 0)
-    check("…and neither Esc nor the arrows reached the terminal", page.evaluate("window.__writes") == [], page.evaluate("window.__writes"))
+    check("…and neither Esc nor the arrows reached the terminal: no listener under the window saw them, nothing was written",
+          page.evaluate("window.__writes") == [] and not any(k == "Escape" or k.startswith("Arrow") for k in page.evaluate("window.__keys")), page.evaluate("window.__keys"))
+    page.locator(f"{LIST} .cm-pic").first.click()
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    check("(the spy works: an Esc with the lightbox shut is seen)", page.evaluate("window.__keys.filter(k => k === 'Escape').length") == 1, page.evaluate("window.__keys"))
     page.locator(f"{LIST} .cm-pic").nth(1).click()
     page.locator(".cm-lb-close").click()
     check("the close button closes it", page.locator(".cm-lightbox").count() == 0)
@@ -230,6 +240,16 @@ def run(browser, engine):
     page.locator(f"{LIST} .cm-thumb").click()
     page.wait_for_selector(".cm-lightbox", timeout=3000)
     check("a bot's picture opens the same lightbox, at its place in the set", page.locator(".cm-lb-count").inner_text() == "2 / 7", page.locator(".cm-lb-count").inner_text())
+    page.evaluate("window.__revealGone = true")
+    page.locator(".cm-lb-reveal").click()
+    page.wait_for_timeout(200)
+    check("a file that went since it was read: the button goes, and the lightbox says so", not page.locator(".cm-lb-reveal").is_visible()
+          and page.locator(".cm-lb-gone").is_visible(), page.locator(".cm-lightbox").inner_text())
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("ArrowRight")
+    page.wait_for_function("!document.querySelector('.cm-lightbox img').hidden", timeout=3000)
+    check("…and it does not come back for that picture", not page.locator(".cm-lb-reveal").is_visible())
+    page.evaluate("window.__revealGone = false")
     page.keyboard.press("Escape")
     check("the bot's picture path keeps its style (rounded like the others)", page.locator(f"{LIST} .cm-thumb").evaluate("e => parseFloat(getComputedStyle(e).borderTopLeftRadius)") >= 10)
 
@@ -275,11 +295,27 @@ def run(browser, engine):
           page.evaluate("window.__calls"))
     if shots:
         page.locator("#chat-layer").screenshot(path=str(HERE / "qa-shots" / "chat_images_pending.png"))
+    check("…and with the message just sent on screen", page.evaluate(PIN) < 4, page.evaluate(PIN))
     page.evaluate("window.__turns = window.__turns.concat([{kind: 'user_msg', ts: Date.now() / 1000 + 1, text: '[Image #9]', ref: 'r3', images: [{n: 0, path: ''}]}])")
     page.wait_for_function("document.querySelectorAll('#chat-list .is-pending').length === 0", timeout=6000)
     check("…and goes when the record has it (a message of pictures, no words to match)", True)
 
-    print(f"[{engine}] 7. a tab on another computer")
+    print(f"[{engine}] 7. a long conversation: pictures far up are asked for when they come near, whatever else redraws")
+    fill = [{"kind": "assistant_text", "ts": 1794191000 + i, "text": f"填充回覆 {i}\n\n第二段，讓它長一點。\n\n第三段。"} for i in range(40)]
+    page.evaluate("window.__turns = %s.concat([{kind: 'user_msg', ts: 1794190990, text: '[Image #20]很早以前的圖', ref: 'r7', images: [{n: 0, path: ''}]}], %s, [{kind: 'user_msg', ts: 1794192000, text: '最後一句'}])"
+                  % (json.dumps([]), json.dumps(fill, ensure_ascii=False)))
+    page.wait_for_function("document.body.innerText.includes('最後一句')", timeout=6000)
+    page.wait_for_timeout(300)
+    check("the picture far above the window is not asked for yet", "r7:0" not in page.evaluate("window.__imgCalls") and page.locator(f"{LIST} .cm-pic[data-ref='r7']").count() == 1)
+    page.evaluate("SFChat.attach('/tmp/demo/clip_9.png', %s)" % json.dumps(PICS["rose"]))
+    page.wait_for_selector("#chat-attach .cm-tile-open.is-ready", timeout=3000)
+    page.evaluate("document.getElementById('chat-scroll').scrollTop = 0")
+    page.wait_for_selector(f"{LIST} .cm-pic[data-ref='r7'].is-ready", timeout=5000)
+    check("…and the box being drawn meanwhile does not leave it a skeleton for good", True)
+    page.locator("#chat-attach .cm-tile-x").click(force=True)
+    page.evaluate("document.getElementById('chat-scroll').scrollTop = document.getElementById('chat-scroll').scrollHeight")
+
+    print(f"[{engine}] 8. a tab on another computer")
     page.evaluate("Object.assign(__sfHost.sessions()['s501'], {isRemote: true, peerId: 'p1', rsid: 's9', peerName: '隔壁電腦'})")
     n = len(page.evaluate("window.__imgCalls"))
     page.evaluate("window.__turns = window.__turns.concat([{kind: 'user_msg', ts: 1794190900, text: '[Image #10]遠端的圖', ref: 'r9', images: [{n: 0, path: '/x/a.png'}]}])")

@@ -99,29 +99,41 @@
   }
 
   // ── filling the placeholders ────────────────────────────────────────────
+  // A picture keeps its waiting box until it has decoded; its size is kept with the result, so a redraw gives the box
+  // its real size at once. Whatever changes the height tells the view (ctx.settled), which stays at the bottom if it was.
   function show(el, res) {
     if (!el.isConnected) return;
-    el.classList.remove('is-wait');
     if (res.ok) {
-      el.classList.add('is-ready');
       const img = document.createElement('img');
-      img.alt = ''; img.draggable = false; img.src = res.data;
-      el.replaceChildren(img);
+      const ready = () => {
+        if (!el.isConnected) return;
+        res.w = img.naturalWidth; res.h = img.naturalHeight;
+        el.classList.remove('is-wait'); el.classList.add('is-ready');
+        el.querySelectorAll('.cm-pic-sk').forEach(x => x.remove());
+        ctx.settled();
+      };
+      img.alt = ''; img.draggable = false;
+      if (res.w && res.h) { img.setAttribute('width', res.w); img.setAttribute('height', res.h); }
+      img.addEventListener('load', ready, { once: true });
+      img.addEventListener('error', () => show(el, { ok: false, code: 'error' }), { once: true });
+      img.src = res.data;
+      el.append(img);
+      if (res.w && res.h) ready();
+      return;
+    }
+    el.classList.remove('is-wait');
+    el.classList.add('is-lost');
+    el.replaceChildren();
+    if (el.classList.contains('cm-pic')) {
+      el.insertAdjacentHTML('beforeend', chip(T('Picture (cannot be read)', '圖片（讀不到）'),
+        res.code === 'too_large' ? T('Too big to show here', '太大了，這裡不顯示') : T('It was moved or deleted, and the record does not keep it', '檔案被移走或刪除了，對話記錄裡也沒有')));
+      el.disabled = true;
     } else {
-      el.classList.add('is-lost');
-      if (el.classList.contains('cm-pic')) {
-        el.replaceChildren();
-        el.insertAdjacentHTML('beforeend', chip(T('Picture (cannot be read)', '圖片（讀不到）'),
-          res.code === 'too_large' ? T('Too big to show here', '太大了，這裡不顯示') : T('It was moved or deleted, and the record does not keep it', '檔案被移走或刪除了，對話記錄裡也沒有')));
-        el.disabled = true;
-      } else {
-        el.replaceChildren();
-        el.insertAdjacentHTML('beforeend', imgIcon());
-      }
+      el.insertAdjacentHTML('beforeend', imgIcon());
     }
   }
-  const queue = [];
-  let running = 0, io = null;
+  const queue = [], observers = new Map();        // the box and the list each have their own observer
+  let running = 0;
   function pump() {
     while (running < PARALLEL && queue.length) {
       const el = queue.shift();
@@ -134,21 +146,24 @@
   function want(el) { if (!queue.includes(el)) queue.push(el); pump(); }
   function hydrate(rootEl) {
     if (!ctx || !rootEl) return;
-    if (io) io.disconnect();
+    const old = observers.get(rootEl);
+    if (old) old.disconnect();
+    observers.delete(rootEl);
     const waiting = [];
     rootEl.querySelectorAll('.cm-pic.is-wait, .cm-tile-open:not(.is-ready):not(.is-lost)').forEach(el => {
       el.classList.add('is-wait');
+      if (el.querySelector('img')) return;                  // on its way: waiting for its decode
       const d = descOf(el);
       const hit = d && (d.data ? { ok: true, data: d.data, path: d.path } : cached(d));
       if (hit) show(el, hit);                // read before: no flicker on a redraw
       else waiting.push(el);
     });
-    queue.length = 0;
     if (!waiting.length) return;
     const scroller = rootEl.closest('#chat-scroll');
     if (!root.IntersectionObserver || !scroller || rootEl.id === 'chat-attach') { waiting.forEach(want); return; }
-    io = new root.IntersectionObserver(entries => entries.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); want(e.target); } }),
-                                       { root: scroller, rootMargin: '300px 0px' });
+    const io = new root.IntersectionObserver(entries => entries.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); want(e.target); } }),
+                                             { root: scroller, rootMargin: '600px 0px' });
+    observers.set(rootEl, io);
     waiting.forEach(el => io.observe(el));
   }
 
@@ -177,19 +192,19 @@
       `<button type="button" class="cm-lb-nav cm-lb-prev" aria-label="${ctx.esc(T('Previous picture', '上一張'))}">${icon('chev-left')}</button>` +
       '<div class="cm-lb-stage"><span class="cm-pic-sk"></span><img alt="" hidden><span class="cm-lb-lost" hidden></span></div>' +
       `<button type="button" class="cm-lb-nav cm-lb-next" aria-label="${ctx.esc(T('Next picture', '下一張'))}">${icon('chev-right')}</button>` +
-      `<div class="cm-lb-bar"><span class="cm-lb-count"></span><button type="button" class="cm-lb-reveal" hidden>${icon('folder')}<span>${ctx.esc(reveal)}</span></button></div>`;
+      `<div class="cm-lb-bar"><span class="cm-lb-count"></span><button type="button" class="cm-lb-reveal" hidden>${icon('folder')}<span>${ctx.esc(reveal)}</span></button><span class="cm-lb-gone" hidden>${ctx.esc(T('That file is not there any more', '那個檔案已經不在了'))}</span></div>`;
     const q = s => ov.querySelector(s);
     const img = q('.cm-lb-stage img'), sk = q('.cm-lb-stage .cm-pic-sk'), lost = q('.cm-lb-lost');
     const many = set.els.length > 1;
     q('.cm-lb-prev').hidden = q('.cm-lb-next').hidden = !many;
     q('.cm-lb-count').hidden = !many;
-    let shownPath = '';
+    let shownPath = '', shownRes = null;
     function go(i) {
       if (i < 0 || i >= set.els.length) return;
       at = i;
       const my = ++serial;
       img.hidden = lost.hidden = true; sk.hidden = false;
-      q('.cm-lb-reveal').hidden = true;
+      q('.cm-lb-reveal').hidden = q('.cm-lb-gone').hidden = true;
       q('.cm-lb-prev').disabled = at === 0;
       q('.cm-lb-next').disabled = at === set.els.length - 1;
       q('.cm-lb-count').textContent = `${at + 1} / ${set.els.length}`;
@@ -197,7 +212,7 @@
       (d ? fetchPic(d) : Promise.resolve({ ok: false })).then(res => {
         if (my !== serial || !ov.isConnected) return;
         sk.hidden = true;
-        if (res.ok) { img.src = res.data; img.hidden = false; shownPath = res.path || ''; q('.cm-lb-reveal').hidden = !shownPath; }
+        if (res.ok) { img.src = res.data; img.hidden = false; shownRes = res; shownPath = res.path || ''; q('.cm-lb-reveal').hidden = !shownPath; }
         else { lost.textContent = T('Picture (cannot be read)', '圖片（讀不到）'); lost.hidden = false; }
       });
     }
@@ -213,7 +228,14 @@
       if (t.closest('.cm-lb-close') || t === ov || t.classList.contains('cm-lb-stage')) return shut();
       if (t.closest('.cm-lb-prev')) return go(at - 1);
       if (t.closest('.cm-lb-next')) return go(at + 1);
-      if (t.closest('.cm-lb-reveal') && shownPath) ctx.reveal(shownPath);
+      if (t.closest('.cm-lb-reveal') && shownPath) {
+        const asked = shownRes;
+        Promise.resolve(ctx.reveal(shownPath)).then(ok => {
+          if (ok !== false) return;                           // it is gone since it was read: no button, and not again for this picture
+          if (asked) asked.path = '';
+          if (shownRes === asked) { shownPath = ''; q('.cm-lb-reveal').hidden = true; q('.cm-lb-gone').hidden = false; }
+        });
+      }
     });
     function shut() { ov.remove(); root.removeEventListener('keydown', onKey, true); if (box && box.ov === ov) box = null; try { if (prevFocus && prevFocus.isConnected) prevFocus.focus({ preventScroll: true }); } catch (_) { /* gone */ } }
     root.addEventListener('keydown', onKey, true);       // the window, before termkeys.js's document listener: Esc is "interrupt" to the CLI

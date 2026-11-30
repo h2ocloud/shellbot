@@ -46,12 +46,23 @@ def image_blocks(content) -> list:
     return out
 
 
+_ABS = re.compile(r"^(?:/|~/|[A-Za-z]:[\\/])")
+
+
 def codex_images(payload) -> list:
-    """[[path, data URL], …] of a Codex `user_message`: its local files first, then the pictures it carries inline."""
+    """[[path, data URL], …] of a Codex `user_message`: its local files first, then the pictures it carries inline.
+    Not checked against a real rollout (the only sample in the repo is a stand-in), so it answers only for a shape it
+    knows whole: every `local_images` entry an absolute picture path and every `images` entry a data: URL. Anything
+    else is [] (no thumbnails, the message as it was) rather than a guess that draws a broken picture."""
     p = payload if isinstance(payload, dict) else {}
-    out = [[x.strip(), ""] for x in (p.get("local_images") or []) if isinstance(x, str) and x.strip()]
-    out += [["", x] for x in (p.get("images") or []) if isinstance(x, str) and x.startswith("data:image/")]
-    return out
+    local, inline = p.get("local_images") or [], p.get("images") or []
+    if not isinstance(local, list) or not isinstance(inline, list):
+        return []
+    if not all(isinstance(x, str) and _ABS.match(x.strip()) and os.path.splitext(x.strip())[1].lower() in PREVIEW_IMG for x in local):
+        return []
+    if not all(isinstance(x, str) and x.startswith("data:image/") for x in inline):
+        return []
+    return [[x.strip(), ""] for x in local] + [["", x] for x in inline]
 
 
 def _ref_of(o: dict) -> str:

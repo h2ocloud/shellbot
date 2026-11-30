@@ -208,6 +208,18 @@ ev = A._norm_codex(cx)
 check("a user_message's local files and inline pictures", ev["images"] == [{"n": 0, "path": str(TMP / "cx.png")}, {"n": 1, "path": ""}] and ev["ref"] == "ts:" + TS, ev)
 check("…its words as before", ev["text"] == "[Image #1]示範" and "data:image" not in json.dumps(ev))
 check("…a message without pictures as before", "images" not in A._norm_codex({"type": "event_msg", "timestamp": TS, "payload": {"type": "user_message", "message": "字"}}))
+def cxev(**payload):
+    return A._norm_codex({"type": "event_msg", "timestamp": TS, "payload": {"type": "user_message", "message": "[Image #1]字", **payload}})
+
+
+check("a shape it does not know whole is no pictures at all (the repo's only sample, local_images [\"image\"], is a stand-in)",
+      "images" not in cxev(local_images=["image"], text_elements=[{}]))
+check("…a relative path, a file that is not a picture, a non-string entry, an inline entry that is not a data URL",
+      all("images" not in cxev(local_images=x) for x in (["pics/a.png"], ["/demo/notes.txt"], [{"path": "/demo/a.png"}], "/demo/a.png"))
+      and "images" not in cxev(images=["https://example.invalid/a.png"]) and "images" not in cxev(local_images=["/demo/a.png"], images=[7]))
+check("…one entry it does not know spoils the whole message, not just that picture", "images" not in cxev(local_images=["/demo/a.png", "b"]))
+check("…and its words are as before", cxev(local_images=["image"])["text"] == "[Image #1]字")
+check("a Windows path is a path", cxev(local_images=["C:\\demo\\a.png"])["images"] == [{"n": 0, "path": "C:\\demo\\a.png"}])
 cxf = TMP / "codex.jsonl"
 cxf.write_text(json.dumps({"type": "session_meta", "payload": {}}) + "\n" + json.dumps(cx) + "\n")
 r = CI.picture(str(cxf), "codex", "ts:" + TS, 1)

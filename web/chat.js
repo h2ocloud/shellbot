@@ -137,6 +137,7 @@
     noteEl = layer.querySelector('#chat-note');
     if (root.SFChatImages) {                    // web/chat_images.js: thumbnails, the box's tiles and the lightbox
       root.SFChatImages.init({ api, T, esc: escHtml, remoteOf, sid: () => shownFor, infoOf, reveal: p => revealPath(p),
+                               settled: () => { const v = shownFor && view(shownFor), sc = layer.querySelector('#chat-scroll'); if (v && sc && (v.atBottom || Date.now() < (v.pinUntil || 0))) sc.scrollTop = sc.scrollHeight; },
                                files: () => (view(shownFor).files || []),
                                pending: (uid, i) => { const p = view(shownFor).pending.find(x => x.uid === uid); return p && p.files[i]; } });
     }
@@ -146,6 +147,7 @@
     wrap.appendChild(notice);
 
     const scroller = layer.querySelector('#chat-scroll');
+    ['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach(n => scroller.addEventListener(n, () => { const v = view(activeSid()); v.pinUntil = 0; }, { passive: true }));   // the person scrolls: the view does not
     scroller.addEventListener('scroll', () => {
       const v = view(activeSid());
       v.atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
@@ -683,6 +685,7 @@
       if (root.SFChatImages) root.SFChatImages.hydrate(list);
       if (atBottom) scroller.scrollTop = scroller.scrollHeight;
       else scroller.scrollTop = keep;
+      v.pinUntil = atBottom ? Date.now() + 4000 : 0;       // pictures that grow after this draw (their sizes are not known before they load) keep the bottom in view
     }
   }
   let listHtml = '';
@@ -1438,6 +1441,7 @@
     let r = {};
     try { r = JSON.parse(await api().chat_reveal(p)); } catch (_) { /* no backend */ }
     if (!r.success) note(r.code === 'missing' ? T('That file is not there', '找不到這個檔案') : (r.message || ''), true);
+    return !!r.success;
   }
   async function openPath(p) {
     const info = IMG_RE.test(p) ? await infoOf(p) : null;
