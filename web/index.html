@@ -1511,6 +1511,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 <script src="i18n.js"></script>
 <script src="dialog.js"></script>
 <script src="quiet.js"></script>
+<script src="sync_gate.js"></script>
 <script src="bots_kit.js"></script>
 <script src="bots.js"></script>
 <script src="chat_rules.js"></script>
@@ -1981,6 +1982,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     window._pushOutput(sid, queued);
   }
 
+  // Each tab's output goes through its own sync gate (sync_gate.js): a frame a program wrapped in
+  // synchronized-output marks reaches xterm in one write, not in the pieces it came in (Windows ConPTY).
+  function syncGateOf(sid, s) {
+    if (!s._syncGate) s._syncGate = window.SFSyncGate
+      ? SFSyncGate.create(text => { const cur = sessions[sid]; if (cur && cur.term) _writeOutput(sid, cur, text); })
+      : { write: text => _writeOutput(sid, s, text), flush() {} };
+    return s._syncGate;
+  }
+
   window._pushOutput = function(sid, data) {
     const s = sessions[sid];
     if (!s) {
@@ -1990,6 +2000,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         : next;
       return;
     }
+    syncGateOf(sid, s).write(data);
+  };
+
+  function _writeOutput(sid, s, data) {
     const now = Date.now();
     s._lastOutputTs = now;
     if (!s._pushTimes) s._pushTimes = [];
@@ -2012,7 +2026,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     } else {
       s.term.write(data);
     }
-  };
+  }
 
   // 螢幕睡醒／視窗重新可見：強制重排、重畫目前分頁。fitTerm 會在一個 frame 把
   // .xterm-screen 藏起來、下一個 frame 才放出來——兩個 frame 中間剛好睡著或被遮住，
@@ -4041,10 +4055,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           // the other side lost our stream (it restarted) or the connection is back: our size may be gone there
           if ((res.reset && s._streamSeq >= 0) || s._connErr) resendRemoteSize(sid);
           if (res.reset) {   // attach 或 buffer 捲走 → 清屏＋重貼 snapshot
+            if (s._syncGate) s._syncGate.flush();
             try { s.term.reset(); } catch (e) {}
             if (res.snapshot) s.term.write(res.snapshot);
           }
-          if (res.data) s.term.write(res.data);
+          if (res.data) syncGateOf(sid, s).write(res.data);
           s._streamSeq = (typeof res.seq === 'number') ? res.seq : s._streamSeq;
           s._connErr = false;
         } else if (!s._connErr) {
