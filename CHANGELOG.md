@@ -33,12 +33,13 @@
 
 ### Added
 
-- **A phone can ask for a smaller copy of a picture, so a big one gets through the relay.** Reported: through the
-  relay, a picture of about 4.4 MB or more failed to load in the phone app's chat. The phone may now ask for a
+- **A phone can ask for a smaller copy of a picture, so a big one gets through the relay.** Through the relay, a
+  picture of about 4.4 MB or more cannot reach the phone app's chat: the answer is base64 twice over and the relay
+  stops a body at 8 MB (worked out from the relay's limit, not yet seen happen). The phone may now ask for a
   longest side (`max_edge`); a Mac shrinks a bigger picture to a JPEG of that size with its built-in tools and says
   how big the original was. A picture already that small, or one on Windows or Linux, comes as it is.
 
-  **手機可以要縮小過的圖，大圖走 relay 也拿得到。** 回報：走 relay 時，大約 4.4 MB 以上的圖在手機 App 的對話裡載不出來。
+  **手機可以要縮小過的圖，大圖走 relay 也拿得到。** 走 relay 時，大約 4.4 MB 以上的圖到不了手機 App 的對話：回應會被 base64 兩次，而 relay 一次最多收 8 MB（這是照 relay 的上限算出來的，還沒有實際遇到）。
   現在手機可以指定長邊（`max_edge`），Mac 會用內建工具把比它大的圖縮成那個大小的 JPEG 再傳，並附上原圖多大。本來就夠小的圖、
   或在 Windows／Linux 上，照原圖傳。
 
