@@ -1150,6 +1150,11 @@ def _norm_codex(o):
         if pt in ("task_started", "turn_started", "user_message"):
             # an empty one is kept: 9% of turns measured start with no user_message, and it marks the turn as begun
             return {"kind": "user_msg", "ts": _epoch(p.get("started_at")) or ts, "text": _content_text(p.get("message")), **chat_images.codex_extras(o, p)}
+        if pt == "item_completed" and isinstance(p.get("item"), dict) and p["item"].get("type") == "UserMessage":
+            # Codex CLI 0.147+ (all of 0.170 / 0.171): the person's message is this item and no user_message is
+            # written, so the chat view showed their turn blank and their pictures nowhere (measured: 77 of them,
+            # each id once; its AgentMessage twin is not read, the response_item answer already is)
+            return {"kind": "user_msg", "ts": ts, "text": _content_text(p["item"].get("content")), **chat_images.codex_extras(o, p)}
         if pt in ("task_complete", "turn_complete"):
             return {"kind": "turn_end", "ts": _epoch(p.get("completed_at")) or ts}
         if pt in ("exec_approval_request", "apply_patch_approval_request"):
@@ -1184,7 +1189,9 @@ def _norm_codex(o):
         if pt in ("function_call_output", "custom_tool_call_output", "tool_search_output"):
             return {"kind": "tool_result", "ts": ts}
         if pt == "message":
-            if p.get("role") == "user":
+            # only the answer: a "developer" message is Codex's own instructions (You are Codex…, the skills list) and
+            # was shown as the AI's reply; a "user" one is the person's words, read from their own event above
+            if p.get("role") != "assistant":
                 return None
             return {"kind": "assistant_text", "ts": ts,
                     "text": _content_text(p.get("content"))}

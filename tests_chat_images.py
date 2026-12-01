@@ -229,5 +229,37 @@ check("the inline one comes from the rollout", r["success"] and r["data"].endswi
 r = CI.picture(str(cxf), "codex", "ts:" + TS, 0)
 check("the local one from its file", r["success"] and r["path"].endswith("cx.png") and r["data"].endswith(PNG_B64), r)
 
+print("6. Codex CLI 0.147+: the person's message is an item_completed UserMessage, no user_message")
+TURN = "demo-turn-1"
+
+
+def um(content, ts=TS, turn=TURN):
+    return {"type": "event_msg", "timestamp": ts, "payload": {"type": "item_completed", "thread_id": "demo-thread", "turn_id": turn,
+            "item": {"type": "UserMessage", "id": "demo-item-" + ts, "content": content}}}
+
+
+def rmsg(role, content, turn=TURN):
+    return {"type": "response_item", "timestamp": TS, "payload": {"type": "message", "role": role, "content": content,
+            "internal_chat_message_metadata_passthrough": {"turn_id": turn}}}
+
+
+ev = A._norm_codex(um([{"type": "local_image", "path": "/demo/pics/one.png"},
+                       {"type": "text", "text": "[Image #1]  示範：看這張", "text_elements": [{"placeholder": "[Image #1]"}]}]))
+check("the UserMessage is the person's turn, with its words", ev["kind"] == "user_msg" and ev["text"] == "[Image #1]  示範：看這張", ev)
+check("…and its picture, named by the record's timestamp", ev.get("images") == [{"n": 0, "path": "/demo/pics/one.png"}] and ev.get("ref") == "ts:" + TS, ev)
+check("…words only: no images", "images" not in A._norm_codex(um([{"type": "text", "text": "字"}])))
+check("…an entry it does not know: no images (the words still come)",
+      all("images" not in A._norm_codex(um(c)) and A._norm_codex(um(c))["text"] == "字" for c in (
+          [{"type": "local_image", "path": "pics/a.png"}, {"type": "text", "text": "字"}],
+          [{"type": "local_image", "path": "/demo/notes.txt"}, {"type": "text", "text": "字"}],
+          [{"type": "mention", "path": "/demo/a.png"}, {"type": "text", "text": "字"}])))
+agent_item = {"type": "event_msg", "timestamp": TS, "payload": {"type": "item_completed", "item": {"type": "AgentMessage", "content": [{"type": "text", "text": "答"}]}}}
+check("its AgentMessage twin is not read (the response_item answer is: no reply twice)", A._norm_codex(agent_item) is None)
+check("Codex's own instructions (a developer message) are not the AI's reply",
+      A._norm_codex(rmsg("developer", [{"type": "input_text", "text": "You are a demo agent."}])) is None)
+check("…nor is a user message (the person's words come from their own event)",
+      A._norm_codex(rmsg("user", [{"type": "input_text", "text": "字"}])) is None)
+check("…the answer still is", A._norm_codex(rmsg("assistant", [{"type": "output_text", "text": "答"}])) == {"kind": "assistant_text", "ts": A._parse_iso(TS), "text": "答"})
+
 print(f"\nResults: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

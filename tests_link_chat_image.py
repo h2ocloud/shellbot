@@ -9,7 +9,7 @@ n, never by path. Checks (chat_images.shared, api_chat._chat_image_shared / _cha
     links resolved first, only when its first bytes are a picture, at most the cap
   - a ref from another transcript, a negative or huge n, a ref that is not one: missing; the answer has no path
   - the "image" action never reaches chat_image (which also serves a file by its path); other tabs, kinds: refused
-  - max_edge (v0.70.0): on a Mac a bigger picture comes back as a JPEG that size (resized, original_bytes), a
+  - max_edge (v0.69.1): on a Mac a bigger picture comes back as a JPEG that size (resized, original_bytes), a
     smaller one as it is; it may be read past the cap only to be shrunk under it
 Temp files only. Run: .venv/bin/python tests_link_chat_image.py
 """
@@ -176,6 +176,46 @@ check("a transcript that vanished: a plain error, with no path of this computer 
 A.resolve_transcript = lambda worker: tr if worker.get("config_dir") == "/demo/profile" else None
 check("ref and n are the only arguments read (a path given is ignored)",
       h._chat_remote({"sid": "s1", "action": "image", "args": {"ref": "u-1", "n": 0, "path": str(AWAY / "real.png")}})["data"].endswith(PNG_B64))
+
+print("4b. Codex CLI 0.147+ (a UserMessage item; the picture's copy is in the turn's user message before it)")
+T2 = "2026-12-01T03:20:00.000Z"
+DEMO = "/demo/codex-paste/one.png"                 # a file that is not there: only the copy can answer
+
+
+def cx_turn(path=DEMO, copy_path=DEMO, turn="demo-turn", copy_turn="demo-turn", extra_before=(), mid=()):
+    tag = {"type": "input_text", "text": f'<image name=[Image #1] path="{copy_path}">'}
+    rmsg = {"type": "response_item", "timestamp": T2, "payload": {
+        "type": "message", "role": "user", "content": [tag, {"type": "input_image", "image_url": "data:image/png;base64," + PNG_B64},
+                                                      {"type": "input_text", "text": "</image>"}, {"type": "input_text", "text": "[Image #1] 示範"}],
+        "internal_chat_message_metadata_passthrough": {"turn_id": copy_turn}}}
+    um = {"type": "event_msg", "timestamp": T2, "payload": {"type": "item_completed", "turn_id": turn, "item": {
+        "type": "UserMessage", "id": "demo-item", "content": [{"type": "local_image", "path": path}, {"type": "text", "text": "[Image #1] 示範"}]}}}
+    start = {"type": "event_msg", "timestamp": T2, "payload": {"type": "task_started", "turn_id": turn}}
+    return transcript("cx2.jsonl", {"type": "session_meta", "payload": {}}, *extra_before, start, rmsg, *mid, um)
+
+
+CI.CACHE = CI.Lru()
+r = CI.shared(cx_turn(), "codex", "ts:" + T2, 0, [str(ROOT)])
+check("the picture comes from the copy Codex sent the model, though its file is gone (no disk read)",
+      r.get("success") and r.get("data") == "data:image/png;base64," + PNG_B64 and "path" not in r, r)
+CI.CACHE = CI.Lru()
+check("…the desktop's own view gets it too, with the file's name kept",
+      CI.picture(cx_turn(), "codex", "ts:" + T2, 0)["data"].endswith(PNG_B64))
+CI.CACHE = CI.Lru()
+check("a copy for another path is not this picture: the file rule decides (here: outside)",
+      CI.shared(cx_turn(copy_path="/demo/codex-paste/other.png"), "codex", "ts:" + T2, 0, [str(ROOT)]) == {"success": False, "code": "outside"})
+CI.CACHE = CI.Lru()
+check("a copy from another turn is not used",
+      CI.shared(cx_turn(copy_turn="demo-other-turn"), "codex", "ts:" + T2, 0, [str(ROOT)])["code"] == "outside")
+CI.CACHE = CI.Lru()
+far = [{"type": "event_msg", "timestamp": T2, "payload": {"type": "token_count"}}] * (CI.COPY_LOOKBACK + 5)
+check("the copy is looked for only so far back (bounded read)",
+      CI.shared(cx_turn(mid=far), "codex", "ts:" + T2, 0, [str(ROOT)])["code"] == "outside")
+CI.CACHE = CI.Lru()
+(ROOT / "cx-new.png").write_bytes(PNG)
+check("no copy at all: a file inside the allowed folders is still served",
+      CI.shared(cx_turn(path=str(ROOT / "cx-new.png"), copy_path="/demo/none.png"), "codex", "ts:" + T2, 0, [str(ROOT)]).get("success"))
+CI.CACHE = CI.Lru()
 
 print("5. a smaller copy (max_edge)")
 import struct  # noqa: E402

@@ -2,7 +2,8 @@
 
 A turn carries only where its pictures are, never their bytes: the turn list is polled every few seconds and also
 goes to paired phones. `extras` is called by agent_status for a Claude `user` record and a `queued_command`
-attachment (and for a Codex `user_message`) and adds {"images": [{"n", "path"}], "ref"}; `n` is the picture's
+attachment (and for a Codex `user_message`, or its UserMessage item from CLI 0.147 on) and adds
+{"images": [{"n", "path"}], "ref"}; `n` is the picture's
 index among that record's image blocks, `ref` the record's uuid. The page asks `chat_image` (api_chat) for one
 picture at a time; it comes from the file named in the record while that still exists, else from the transcript,
 which keeps the picture itself (base64) when the file is gone: the clipboard copies ShellBot saved are deleted
@@ -69,6 +70,37 @@ def codex_images(payload) -> list:
     return [[x.strip(), ""] for x in local] + [["", x] for x in inline]
 
 
+def codex_item_images(item) -> list:
+    """[[path, ""], …] of a Codex UserMessage item (CLI 0.147+: event_msg item_completed): its local_image entries in
+    order. Only for a shape known whole, as codex_images: every entry text or a local_image whose path is an absolute
+    picture path; anything else is []."""
+    content = item.get("content") if isinstance(item, dict) else None
+    if not isinstance(content, list):
+        return []
+    out = []
+    for c in content:
+        t = c.get("type") if isinstance(c, dict) else None
+        if t == "text":
+            continue
+        path = c.get("path") if t == "local_image" else None
+        if not (isinstance(path, str) and _ABS.match(path.strip()) and os.path.splitext(path.strip())[1].lower() in PREVIEW_IMG):
+            return []
+        out.append([path.strip(), ""])
+    return out
+
+
+def _codex_pics(o: dict) -> list:
+    """The pictures of a Codex record that is the person's message (either shape), or None for any other record."""
+    p = o.get("payload") if isinstance(o.get("payload"), dict) else {}
+    if o.get("type") != "event_msg":
+        return None
+    if p.get("type") == "user_message":
+        return codex_images(p)
+    if p.get("type") == "item_completed" and isinstance(p.get("item"), dict) and p["item"].get("type") == "UserMessage":
+        return codex_item_images(p["item"])
+    return None
+
+
 def _ref_of(o: dict) -> str:
     return str(o.get("uuid") or ("ts:" + o["timestamp"] if isinstance(o.get("timestamp"), str) else ""))
 
@@ -85,8 +117,9 @@ def extras(o: dict, content) -> dict:
 
 
 def codex_extras(o: dict, payload) -> dict:
-    """The same for a Codex `user_message` record. It has no uuid: its timestamp names it ("ts:<timestamp>")."""
-    pics = codex_images(payload)
+    """The same for a Codex `user_message` record or UserMessage item. It has no uuid: its timestamp names it
+    ("ts:<timestamp>")."""
+    pics = _codex_pics({"type": "event_msg", "payload": payload}) or []
     if not pics:
         return {}
     out = {"images": [{"n": k, "path": b[0]} for k, b in enumerate(pics)]}
@@ -123,13 +156,51 @@ def _decode(rec: dict) -> dict:
     return {"mime": m.group(1), "b64": m.group(2)} if m else {}
 
 
+COPY_LOOKBACK = 400                 # lines read back from a UserMessage for the picture Codex sent the model
+_IMG_PATH = re.compile(r'path="([^"]+)"')
+
+
+def _codex_copy(lines, path: str, turn_id) -> str:
+    """The data: URL Codex sent the model for the picture at `path`: in the same turn's user message (response_item,
+    role user, written just before the UserMessage) as an input_image after the text `<image … path="<path>">`.
+    Matched by that path, not by place: the turn's AGENTS.md message shares its turn id, a turn can hold two messages,
+    and a picture the model opened itself is not one the person sent. '' when not found within COPY_LOOKBACK lines
+    or before the turn's start."""
+    for k, ln in enumerate(lines):
+        if k >= COPY_LOOKBACK or b'"task_started"' in ln:
+            return ""
+        if b'"input_image"' not in ln:
+            continue
+        try:
+            o = json.loads(ln)
+        except ValueError:
+            continue
+        p = o.get("payload") if isinstance(o, dict) and isinstance(o.get("payload"), dict) else {}
+        if o.get("type") != "response_item" or p.get("type") != "message" or p.get("role") != "user":
+            continue
+        tid = (p.get("internal_chat_message_metadata_passthrough") or {}).get("turn_id") \
+            if isinstance(p.get("internal_chat_message_metadata_passthrough"), dict) else None
+        if tid and turn_id and tid != turn_id:
+            continue
+        content = p.get("content") if isinstance(p.get("content"), list) else []
+        for i, c in enumerate(content):
+            if not (isinstance(c, dict) and c.get("type") == "input_image" and i > 0 and isinstance(content[i - 1], dict)):
+                continue
+            m = _IMG_PATH.search(str(content[i - 1].get("text") or ""))
+            url = c.get("image_url")
+            if m and m.group(1) == path and isinstance(url, str) and url.startswith("data:image/"):
+                return url
+    return ""
+
+
 def find(transcript: str, kind: str, ref: str, n: int):
     """{"path", "mime", "b64"} for picture `n` of the record `ref` in the transcript (`kind`: "claude" or
     "codex"); None when there is no such record or picture. Searched from the end: what the person just sent is there."""
     if not _REF.match(str(ref or "")) or not isinstance(n, int) or n < 0:
         return None
     want = (ref[3:] if ref.startswith("ts:") else ref).encode()       # a timestamp ref is the timestamp itself in the line
-    for ln in _lines_backwards(transcript):
+    lines = _lines_backwards(transcript)
+    for ln in lines:
         if want not in ln:                   # parentUuid / source_uuid mention it too: a line is checked, not trusted
             continue
         try:
@@ -139,13 +210,15 @@ def find(transcript: str, kind: str, ref: str, n: int):
         if not isinstance(o, dict):
             continue
         if kind == "codex":
-            p = o.get("payload") if isinstance(o.get("payload"), dict) else {}
-            if o.get("type") != "event_msg" or p.get("type") != "user_message" or "ts:" + str(o.get("timestamp")) != ref:
+            pics = _codex_pics(o)
+            if pics is None or "ts:" + str(o.get("timestamp")) != ref:
                 continue
-            pics = codex_images(p)
             if n >= len(pics):
                 return None
-            return {"path": pics[n][0], **_decode({"url": pics[n][1]})}
+            url = pics[n][1]
+            if not url and pics[n][0] and o["payload"].get("type") == "item_completed":     # the copy the model got
+                url = _codex_copy(lines, pics[n][0], o["payload"].get("turn_id"))
+            return {"path": pics[n][0], **_decode({"url": url})}
         t = o.get("type")
         if _ref_of(o) != ref or t not in ("user", "attachment"):
             continue
@@ -253,7 +326,7 @@ def inside(real: str, roots) -> bool:
     return False
 
 
-# A phone asks for a picture smaller (args.max_edge, v0.70.0): through the relay the answer is base64 twice over
+# A phone asks for a picture smaller (args.max_edge, v0.69.1): through the relay the answer is base64 twice over
 # and its body stops at 8 MB, so a picture of about 4.4 MB came back 413. The Mac shrinks it with sips (built in)
 # to a JPEG whose longest side is max_edge; a picture already that small, another system, or a sips that fails
 # answer the picture as it is. A picture to be shrunk may be read up to SHRINK_SRC_MAX.
