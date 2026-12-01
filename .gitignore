@@ -23,6 +23,11 @@ medium-draft-*.md
 .handoff_sidebar.md
 .handoff*.md
 
+# An AI agent's own working plans and specs (task lists, local paths, how it reports back):
+# they stay on the machine that wrote them. tests_repo_hygiene.py also fails if one is tracked.
+docs/superpowers/
+.superpowers/
+
 # Secrets / credentials (should never exist here, but just in case)
 .env
 .env.*

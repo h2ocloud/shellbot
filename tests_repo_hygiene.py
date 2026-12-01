@@ -149,6 +149,27 @@ check(f"排程面板的程式與測試（{sched_files} 個檔案）不寫死 Lau
 check("…這條規則認得 label，放過示範名稱",
       bool(LABEL_LITERAL_RE.search("x = 'com.example.job'")) and not LABEL_LITERAL_RE.search("demo.backup demo.punch-in"))
 check(f"規範文件存在（{GUIDE}）", (HERE / GUIDE).exists())
+# AI 代理人（例如 superpowers 這類工作流程）會把自己的工作計畫、規格寫在 docs/superpowers/ 底下：
+# 任務清單、本機路徑、怎麼回報給誰。那是寫它的那台電腦上的筆記，不是文件；.gitignore 擋一般的
+# add，這裡擋 `add -f` 和任何副檔名。
+AGENT_WORK_DIRS = ("docs/superpowers/", ".superpowers/")
+
+
+def agent_work_files(names):
+    return [n for n in names if n.startswith(AGENT_WORK_DIRS)]
+
+
+try:
+    _all = subprocess.run(["git", "ls-files"], cwd=HERE, capture_output=True, text=True,
+                          timeout=20).stdout.splitlines()
+except Exception:
+    _all = []
+work_hits = agent_work_files(_all)
+check("沒有追蹤 AI 代理人的工作計畫（docs/superpowers/、.superpowers/）", not work_hits,
+      "\n".join(work_hits[:12]) + "\n用 git rm --cached 拿掉；推過的話要連歷史一起改寫")
+check("…這條規則認得計畫檔，放過一般文件",
+      agent_work_files(["docs/superpowers/plans/x.md", ".superpowers/a.json", "docs/index.html",
+                        "docs/superpowers-guide.md"]) == ["docs/superpowers/plans/x.md", ".superpowers/a.json"])
 
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else f"{failed} FAILED")
