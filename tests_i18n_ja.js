@@ -31,8 +31,10 @@ const badPrefix = Object.entries(ja).filter(([key, value]) => key !== '日本語
 check('translations do not use the fake 日本語 prefix', badPrefix.length === 0, 'bad=' + badPrefix.length);
 const same = Object.entries(ja).filter(([key, value]) => key !== '日本語' && key !== 'ShellBot' && key !== 'sfctl' && key === value);
 check('translations are not unchanged English', same.length === 0, 'same=' + same.length);
-const noKana = Object.entries(ja).filter(([, value]) => !/[ぁ-んァ-ン一-龯]/.test(String(value)));
-check('every translation contains Japanese script', noKana.length === 0, 'bad=' + noKana.length);
+const punctuation = new Map([[', ', '、'], [': ', '：'], ['; ', '；'], ['?', '？']]);
+const noKana = Object.entries(ja).filter(([key, value]) =>
+  punctuation.has(key) ? value !== punctuation.get(key) : !/[ぁ-んァ-ン一-龯]/.test(value));
+check('translations use Japanese text or the corresponding punctuation', noKana.length === 0, 'bad=' + noKana.length);
 check('catalog consists of one JSON dictionary assignment',
   /^window\.SF_JA\s*=\s*(\{[\s\S]*\});$/.test(source.trim().split('\n').filter(line => !line.startsWith('//')).join('\n'))
   && JSON.stringify(JSON.parse(source.slice(source.indexOf('{'), source.lastIndexOf('}') + 1))) === JSON.stringify(ja));
