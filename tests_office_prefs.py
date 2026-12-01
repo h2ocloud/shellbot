@@ -39,5 +39,8 @@ r, got = roundtrip({"seats": {"b:a": "z:all:1"}})
 check("auto / night blue are no key: saving without them removes them", "holiday" not in got and "theme" not in got and got["seats"], got)
 r, got = roundtrip({"seats": {}, "holiday": "off", "preview": "christmas", "somethingElse": 1})
 check("an unknown key (a preview is memory only, never a pref) is dropped", got == {"seats": {}, "holiday": "off"}, got)
+r, got = roundtrip({"seats": {"b:a": "z:all:1"}, "boardView": "table", "boardDrafts": {"15": "週四", "16": "第二版"}})
+check("the task board's view and the table's unsent answers survive a save (the table's drafts outlive the board's window)",
+      r["success"] and got.get("boardView") == "table" and got.get("boardDrafts") == {"15": "週四", "16": "第二版"} and got["seats"], got)
 print(f"\nResults: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

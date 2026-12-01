@@ -22,6 +22,11 @@ Tidy (the board's 「整理」 button, `sfctl task tidy`): open tasks nothing ha
 message to the primary bot, which checks each and closes what is already resolved. Asking writes nothing on the tasks
 (a note would reset their idle time and hide them); the last request is kept in memory (`_tidy_last`) so a second one
 within TIDY_COOLDOWN_S is refused unless forced, and `tasks_overview` carries it for the board's header.
+
+The board's table view (web/board_table.js, texts in board_table.py): `task_table_data` (what a row does not carry: full text,
+links, notes), `task_answer_all` (a round of answers, each as a single 回覆, then ONE summary to the first primary bot through
+the tidy's send and wake) and `task_related_request` (ONE message asking the primary bot to note related questions, with its
+own cooldown `_related_last`).
 """
 
 import hashlib
@@ -30,6 +35,7 @@ import threading
 import time
 from datetime import datetime
 
+import board_table
 import sf_lang
 import state_store as ss
 import tab_delivery
@@ -372,19 +378,19 @@ class TasksApiMixin:
             f"Asked {label} to check {len(tasks)} tasks" + (" (it is busy: the request goes in when its turn ends)." if queued else "."),
             f"已請 {label} 整理 {len(tasks)} 件" + ("（它正在忙，做完手上的就會看到）。" if queued else "。")))
 
-    def _tidy_send(self, sid: str, label: str, text: str) -> dict:
+    def _tidy_send(self, sid: str, label: str, text: str, what: str = "tidy") -> dict:
         """Into the primary bot's tab the way an agent's message goes: waits (up to the queue's limit) while the tab is
-        busy, never typed into a turn (no `now`)."""
-        return tab_delivery.deliver(self, sid, text, label=label, what="tidy")
+        busy, never typed into a turn (no `now`). `what` names the request in a note about a message that never went in."""
+        return tab_delivery.deliver(self, sid, text, label=label, what=what)
 
     @staticmethod
     def _tidy_spawn(fn) -> None:
         threading.Thread(target=fn, daemon=True, name="tasks-tidy-wake").start()
 
-    def _tidy_wake_send(self, role: str, label: str, text: str, mark: dict) -> None:
+    def _tidy_wake_send(self, role: str, label: str, text: str, mark: dict, last: str = "_tidy_last", what: str = "tidy") -> None:
         """A resting primary bot: delegate_task (what an A2A message to a sleeping bot uses) opens its tab, waits until the CLI
-        is ready and sends its brief and the request as one message. Failing, the request is forgotten, so the board
-        offers the button again."""
+        is ready and sends its brief and the request as one message. Failing, the request is forgotten (`last` is the
+        attribute that remembers it), so the board offers the button again."""
         err = ""
         try:
             for sid in list(self.sessions):         # a tab bound to it whose process is gone would take the message and lose it
@@ -396,9 +402,134 @@ class TasksApiMixin:
         except Exception as e:
             err = str(e)
         if err:
-            _dlog("tasks", f"tidy: could not wake {label}: {err}")
-            if getattr(self, "_tidy_last", None) is mark:
-                self._tidy_last = None
+            _dlog("tasks", f"{what}: could not wake {label}: {err}")
+            if getattr(self, last, None) is mark:
+                setattr(self, last, None)
+
+    # ── the board's table: read the questions, answer them in one go, ask the primary bot to find the coupled ones ──
+    def task_table_data(self, ids_json) -> str:
+        """For the board's table view (web/board_table.js): what a list row does not carry, for each of these tasks (a JSON
+        list of ids): the full text and next step, when it was asked, its parent / children / depends_on, the latest plain
+        notes and the notes that name a related question. {success, tasks: {"<id>": …}, related_last: {at, to, count} | null}."""
+        try:
+            ids = [int(str(i).lstrip("#")) for i in json.loads(ids_json or "[]")][:200]
+            out = {"success": True, "tasks": board_table.table_rows(ss.question_context(ids))}
+            last = getattr(self, "_related_last", None)
+            out["related_last"] = {"at": last["at"], "to": last["label"], "count": len(last["ids"])} if last else None
+            return json.dumps(out, ensure_ascii=False)
+        except ss.Unavailable as e:
+            return json.dumps({"success": False, "code": e.code, "message": _(e.en, e.zh)}, ensure_ascii=False)
+        except (ValueError, TypeError):
+            return json.dumps({"success": False, "code": "invalid", "message": _("a list of task numbers", "要給任務編號的清單")}, ensure_ascii=False)
+
+    def task_answer_all(self, payload_json) -> str:
+        """Send a round of answers from the board's table: {"answers": [{"id": N, "text": "…"}]}. Each one does what a single
+        回覆 does (`task_user_act(id, 'done', text)`: the decision is marked done with the answer, the asker's name comes
+        back as `tell` for the page to tell them); an empty text is not sent. When at least one went through, ONE message
+        summarises the round for the first primary bot (the tidy's delivery and wake path). JSON {success (any sent), sent,
+        failed, skipped, results: [{id, success, code, message, tell}], summary: {success, code, message, to}}."""
+        try:
+            got = json.loads(payload_json or "{}")
+            rows = got.get("answers") if isinstance(got, dict) else got
+            if not isinstance(rows, list):
+                raise ValueError("answers")
+        except (ValueError, TypeError):
+            return json.dumps({"success": False, "code": "invalid", "message": _("Not accepted: answers must be a list.", "不接受：要給一份回答清單。")}, ensure_ascii=False)
+        results, sent, seen = [], [], set()
+        for row in rows[:100]:
+            row = row if isinstance(row, dict) else {}
+            raw, text = row.get("id"), str(row.get("text") or "").strip()
+            try:
+                tid = int(str(raw).lstrip("#"))
+            except ValueError:
+                results.append({"id": raw, "success": False, "code": "invalid", "message": _("a task number, e.g. 12", "要給任務編號，例如 12")})
+                continue
+            if tid in seen:
+                results.append({"id": tid, "success": False, "code": "duplicate", "message": _(f"#{tid} is listed twice.", f"#{tid} 重複了。")})
+                continue
+            seen.add(tid)
+            if not text:
+                results.append({"id": tid, "success": False, "code": "empty", "message": _("Write your answer first.", "要先寫下你的決定或回答。")})
+                continue
+            try:
+                question = ss.get(tid, events=False)["title"]
+            except Exception:
+                question = ""
+            r = json.loads(self.task_user_act(tid, "done", text))
+            results.append({"id": tid, "success": bool(r.get("success")), "code": r.get("code") or ("sent" if r.get("success") else "error"),
+                            "message": r.get("message") or "", "tell": r.get("tell") or ""})
+            if r.get("success"):
+                sent.append((tid, question, text))
+        n_skip = sum(1 for r in results if r["code"] in ("empty", "duplicate"))
+        out = {"success": bool(sent), "sent": len(sent), "failed": len(results) - len(sent) - n_skip, "skipped": n_skip, "results": results,
+               "summary": self._answers_summary(sent) if sent else {"success": False, "code": "none", "message": "", "to": ""}}
+        return json.dumps(out, ensure_ascii=False)
+
+    def _answers_summary(self, sent: list) -> dict:
+        """The one message about a round of answers, to the first primary bot: a tab it has gets it as an agent's message
+        would (queued while busy), a resting one is woken the way the tidy wakes it. Nothing here can fail an answer."""
+        role, sid, label = self._bots_primary_tab()
+        if not role:
+            return {"success": False, "code": "no_primary", "to": "", "message": _(
+                "There is no primary bot, so no summary was sent.", "還沒有主要 bot，所以沒有送摘要。")}
+        text = board_table.answers_text(sent)
+        if not sid:
+            self._tidy_spawn(lambda: self._tidy_wake_send(role, label, text, {"at": time.time()}, last="_batch_last", what="batch answer"))
+            return {"success": True, "code": "waking", "to": label, "message": _(
+                f"{label} was resting; waking it to hear the summary.", f"{label} 在休息，正在叫醒它聽這一輪的摘要。")}
+        res = self._tidy_send(sid, label, text, what="batch answer")
+        if not res.get("success"):
+            return {"success": False, "code": "send_failed", "to": label, "message": _(
+                f"Could not reach {label}: {res.get('message') or 'unknown'}", f"送不進 {label} 的分頁：{res.get('message') or '原因不明'}")}
+        queued = bool(res.get("queued"))
+        return {"success": True, "code": "queued" if queued else "sent", "to": label, "message": _(
+            f"Gave {label} the summary" + (" (it is busy: it goes in when its turn ends)." if queued else "."),
+            f"已把這一輪的摘要交給 {label}" + ("（它正在忙，做完手上的就會看到）。" if queued else "。"))}
+
+    def task_related_request(self, force=False) -> str:
+        """The table's 「請主要 bot 標出相關題目」: ONE message to the first primary bot listing every open question with its
+        full text, asking it to write `sfctl task note N "相關 #M：…"` where questions depend on each other. Cooldown
+        TIDY_COOLDOWN_S unless `force`. JSON {success, code, message, count, to}; code is sent / queued / waking, or
+        why not: no_primary, nothing (fewer than two questions), recent, send_failed."""
+        try:
+            r = self._task_related(bool(force))
+        except ss.Unavailable as e:
+            r = {"success": False, "code": e.code, "message": _(e.en, e.zh)}
+        return json.dumps({k: r.get(k) for k in ("success", "code", "message", "count", "to")}, ensure_ascii=False)
+
+    def _task_related(self, force: bool, now: float = None) -> dict:
+        def refuse(code, en, zh, **more):
+            return dict(more, success=False, code=code, message=_(en, zh))
+
+        now = time.time() if now is None else now
+        role, sid, label = self._bots_primary_tab()
+        if not role:
+            return refuse("no_primary", "There is no primary bot to ask. Make one in the bots list first.", "還沒有主要 bot，沒有人可以幫忙標。先在 bot 清單裡指定一位。")
+        tasks = sorted(ss.listing(owner=ss.USER, kind="decision", limit=200), key=lambda t: t.get("created_at") or 0)
+        if len(tasks) < 2:
+            return refuse("nothing", "Fewer than two questions are waiting; there is nothing to compare.", "等你決定的題目不到兩題，沒有可以比對的。")
+        base = {"count": len(tasks), "to": label}
+        last = getattr(self, "_related_last", None)
+        if last and not force and now - last["at"] < TIDY_COOLDOWN_S:
+            wait = int((TIDY_COOLDOWN_S - (now - last["at"])) // 60) + 1
+            return refuse("recent", f"Already asked {last['label']} at {_when(last['at'])[-5:]}; wait {wait} min.",
+                          f"{_when(last['at'])[-5:]} 已經請 {last['label']} 標過了，再等 {wait} 分鐘。", **base)
+        text = board_table.related_text(tasks)
+        mark = {"at": now, "role": role, "label": label, "ids": [t["id"] for t in tasks]}
+        if not sid:
+            self._related_last = mark
+            self._tidy_spawn(lambda: self._tidy_wake_send(role, label, text, mark, last="_related_last", what="related questions"))
+            return dict(base, success=True, code="waking", message=_(
+                f"Asked {label} to mark the related questions. It was resting; waking it now.", f"已請 {label} 標出相關題目。它在休息，正在叫醒。"))
+        res = self._tidy_send(sid, label, text, what="related questions")
+        if not res.get("success"):
+            return dict(base, **refuse("send_failed", f"Could not reach {label}: {res.get('message') or 'unknown'}",
+                                       f"送不進 {label} 的分頁：{res.get('message') or '原因不明'}"))
+        self._related_last = mark
+        queued = bool(res.get("queued"))
+        return dict(base, success=True, code="queued" if queued else "sent", message=_(
+            f"Asked {label} to mark the related questions" + (" (it is busy: the request goes in when its turn ends)." if queued else "."),
+            f"已請 {label} 標出相關題目" + ("（它正在忙，做完手上的就會看到）。" if queued else "。")))
 
     # ── hand-offs tied to a task (a2a_host calls these; none of them may break A2A) ──
     def _tasks_link_check(self, task_id):

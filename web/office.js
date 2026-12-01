@@ -246,6 +246,24 @@
         return r;
       } catch (e) { return { success: false, message: String(e) }; }
     },
+    // The board's table view (web/board_table.js): what a row does not carry (task_table_data), a round of answers in one call (task_answer_all:
+    // each is a single reply, then one summary to the primary bot; the asker of each is told by the page) and the request to the primary bot to
+    // mark related questions (task_related_request). After a send the next tick asks the store at once.
+    async tableData(ids) {
+      try { return JSON.parse(await api().task_table_data(JSON.stringify(ids || []))); }
+      catch (e) { return { success: false, message: String(e) }; }
+    },
+    async answerAll(items) {
+      try {
+        const r = JSON.parse(await api().task_answer_all(JSON.stringify({ answers: items || [] })));
+        if (r && (r.sent || r.failed)) { tasksAt = 0; setTimeout(() => { tick(); }, 250); }
+        return r;
+      } catch (e) { return { success: false, message: String(e) }; }
+    },
+    async relatedRequest(force) {
+      try { return JSON.parse(await api().task_related_request(!!force)); }
+      catch (e) { return { success: false, message: String(e) }; }
+    },
     // The line a decision's answer (or a done / note) sends to the bot that asked: office.html's reply box and the pending list's
     // (web/pending.js) both use it, so the two read the same to that bot. mode: 'reply' | 'done' | 'note'.
     lineOf(mode, id, title, text) {

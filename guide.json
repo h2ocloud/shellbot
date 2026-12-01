@@ -316,6 +316,21 @@
       }
     },
     {
+      "id": "board-table",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.68.0",
+      "title": {
+        "en": "Board as a table",
+        "zh": "看板的表格看法"
+      },
+      "body": {
+        "en": "In the board's top right, switch Sticky notes to Table: every question waiting on you in one list, with who asked and the related ones. Fill in answers, then send them all with Shift+Enter.",
+        "zh": "看板右上角把「便利貼」切到「表格」：所有等你決定的題目排在同一張表，看得到誰問的、哪幾題互相有關。一題一題填完，按 Shift+Enter 一次全部送出。"
+      }
+    },
+    {
       "id": "pending",
       "surfaces": [
         "desktop"

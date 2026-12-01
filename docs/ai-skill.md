@@ -549,6 +549,15 @@ happened to for 3 days (`--days`; at most 40, longest idle first), which it chec
 resting first primary bot is woken. If you get such a message (it starts with 「看板整理」 / "Board tidy"), a decision that waits
 for the user is not yours to close: only close it when you find the user's own answer, and quote it.
 
+The board's table view lists every decision waiting for the user in one table. Two messages come from it to the first primary bot:
+「看板批次回覆」 / "Board batch reply" is the summary of a round the user answered at once (each answer was already recorded as the
+decision's result and told to whoever asked): look whether the decisions affect each other and adjust or hand out work again. And
+「看板：相關題目」 / "Board: related questions" lists every open decision in full and asks you to find the ones that depend on
+each other: for each pair write one line with `sfctl task note <N> "相關 #<M>：<the reason in one sentence>"` (or `Related #<M>: …`;
+on both tasks if it helps). The table draws a note that starts with 相關 # / Related # as a chip with the reason. Do not answer,
+close or change those decisions, and do not ask the user; say in one line when you are done. Such a request is made at most once
+in 30 minutes.
+
 **When to use it** (if you never do, nobody can follow your work):
 - At the start of a conversation, and after your context was compacted: `sfctl task mine`, and carry on from there. A
   bot's wake-up brief already lists its open tasks and what other bots wait on it.

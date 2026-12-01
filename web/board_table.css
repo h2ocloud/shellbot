@@ -1,0 +1,71 @@
+/* The task board's table view (web/board_table.js). Drawn on the whiteboard: dark ink on the white board, the same chips and
+   buttons as the sticky-note view (.wsc, .wa and .who are office.html's). Plain system font, not the marker font: this is
+   text to read and to answer in. Nothing here clips a question: texts wrap (pre-wrap keeps line breaks, anywhere breaks a
+   long word), and the table never needs to scroll sideways. */
+.wmode{display:flex;gap:6px;flex:none;align-self:flex-end}
+/* the switch sits above the paired computers' switcher, not beside it: five long computer names must still wrap in two rows, so the switcher keeps the whole width */
+#wall[data-view=board] .vhead .vhx:has(.wmode){flex-direction:column;align-items:stretch;gap:6px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.bt{position:relative;min-height:100%;display:flex;flex-direction:column;font:15px/1.55 var(--font);color:#1f2433}
+.bttable{width:100%;border-collapse:separate;border-spacing:0 8px;table-layout:fixed}
+.bttable thead th{font:700 13.5px var(--font);letter-spacing:.06em;text-align:left;color:var(--wsub);padding:0 12px 0}
+.bttable thead th:first-child{width:56%}
+.btg th{text-align:left;padding:6px 4px 0;font-weight:700}
+.btg .by{margin-right:8px;color:var(--wsub);font-size:14px;font-weight:600}
+.btg .cnt{margin-left:10px;display:inline-grid;place-items:center;min-width:24px;height:24px;padding:0 6px;border:2px solid #c4283a;border-radius:50%;color:#c4283a;font:700 14px var(--font)}
+.btr>td{vertical-align:top;background:rgba(255,255,255,.78);padding:10px 14px}
+.btr>td:first-child{border:1.5px solid rgba(31,36,51,.32);border-right:0;border-radius:12px 0 0 12px;border-left:6px solid #ff8a8a}
+.btr>td:last-child{border:1.5px solid rgba(31,36,51,.32);border-left:0;border-radius:0 12px 12px 0}
+.btr.hl>td{background:#fff6cf;transition:background .2s}
+.btr.hl>td:first-child,.btr.hl>td:last-child{border-color:#1f4aa8}
+.btr.sent>td{opacity:.6}
+.bth{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-bottom:4px}
+.bth .nid{font:700 14px var(--mono);color:rgba(31,36,51,.72)}
+.btwait{font-size:13.5px;color:#8a4310;font-weight:700}
+.btdone{font-size:13px;font-weight:700;color:#fff;background:#2f7d3a;border-radius:99px;padding:0 9px}
+.btt{margin:0;font-size:16.5px;font-weight:700;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.btbg{margin-top:8px;font-size:14.5px}
+.btbg summary{cursor:pointer;color:#1f4aa8;font-weight:700;list-style:none;display:inline-flex;align-items:center;gap:5px}
+.btbg summary::-webkit-details-marker{display:none}
+.btbg summary::before{content:"▸";font-size:12px}
+.btbg[open] summary::before{content:"▾"}
+.btbg summary:focus-visible{outline:2px solid #1f4aa8;outline-offset:2px}
+.btbgb{margin-top:6px;padding:8px 10px;background:rgba(31,74,168,.07);border-radius:8px;display:grid;gap:5px}
+.btbgb p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.btnote time{font:12.5px var(--mono);color:rgba(31,36,51,.65)}
+.btrel{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.btchip{font:600 13.5px/1.35 var(--font);padding:2px 10px;border-radius:99px;border:1.5px solid #1f4aa8;background:rgba(31,74,168,.08);color:#1f4aa8;max-width:100%;overflow-wrap:anywhere;text-align:left;cursor:pointer}
+.btchip.why{border-style:dashed}
+.btchip:hover{background:#1f4aa8;color:#fff}
+.btchip:focus-visible{outline:2px solid #1f4aa8;outline-offset:2px}
+.btpicks{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:7px}
+.btpick{font:600 13.5px/1.35 var(--font);padding:2px 10px;border-radius:8px;border:1.5px solid rgba(31,36,51,.45);background:#fff;color:#1f2433;max-width:100%;overflow-wrap:anywhere;text-align:left;cursor:pointer}
+.btpick:hover{border-color:#1f4aa8;color:#1f4aa8}
+.btbox{display:block;width:100%;box-sizing:border-box;resize:vertical;min-height:56px;max-height:240px;font:15px/1.5 var(--font);color:#1f2433;background:#fff;border:1.5px solid rgba(31,36,51,.45);border-radius:8px;padding:8px 10px}
+.btbox:focus-visible{outline:3px solid #1f4aa8;outline-offset:1px}
+.btbox[readonly]{background:rgba(255,255,255,.6)}
+.btmsg{min-height:1.2em;margin-top:5px;font-size:13.5px;color:rgba(31,36,51,.8);overflow-wrap:anywhere}
+.btmsg.bad{color:#a3122a;font-weight:700}
+.btfoot{position:sticky;bottom:0;z-index:2;margin-top:auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;padding:10px 12px;border-radius:12px;
+  background:#f7f9f9;border:1.5px solid rgba(31,36,51,.35);box-shadow:0 -6px 14px -6px rgba(30,40,70,.35)}
+.btfl{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 220px}
+.btcount{font-weight:700}
+.btres,.btoff{font-size:13.5px;color:rgba(31,36,51,.85);overflow-wrap:anywhere}
+.btres:empty,.btoff:empty{display:none}
+.btres.bad{color:#a3122a;font-weight:700}
+.btfr{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.btfr .wa{display:inline-flex;align-items:center;gap:6px}
+.btfr .wa svg{width:15px;height:15px;flex:none}
+.btl1{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px}
+.btkeys{font-size:12.5px;color:rgba(31,36,51,.62)}
+.btempty{min-height:260px}
+@media (max-width:760px){
+  .bttable,.bttable tbody,.bttable tr,.bttable td,.bttable th{display:block}
+  .bttable thead{display:none}
+  .btr>td{border:1.5px solid rgba(31,36,51,.32)!important;border-radius:0!important}
+  .btr>td:first-child{border-bottom:0!important;border-left:6px solid #ff8a8a!important;border-radius:12px 12px 0 0!important}
+  .btr>td:last-child{border-top:0!important;border-radius:0 0 12px 12px!important}
+  .btr{margin-bottom:10px}
+  .btg th{padding:8px 2px 4px}
+}
+@media (prefers-reduced-motion:reduce){.btr.hl>td{transition:none}}
