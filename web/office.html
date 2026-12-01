@@ -206,9 +206,9 @@ html.sty-light #legend .lfoot{border-top-color:#e2dacd}   /* ShellBot's close bu
 .card h3,.events h3{font-size:11.5px;color:var(--dim);font-weight:600;letter-spacing:.06em;display:flex;align-items:center;gap:8px}
 .card h3 em{font-style:normal;font:11px var(--mono);color:var(--mute)}
 .ttl{font-size:14.5px;font-weight:700;margin:6px 0 10px;line-height:1.45}
-.kv{display:grid;grid-template-columns:52px 1fr;gap:7px 10px;font-size:13px;align-items:center}
+.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:7px 10px;font-size:13px;align-items:start}
 .kv dt{color:var(--dim)}
-.kv dd{min-width:0}
+.kv dd{min-width:0;margin:0;overflow-wrap:anywhere;line-height:1.45}
 .who{display:inline-flex;align-items:center;gap:6px;padding:1px 8px 1px 2px;border-radius:99px;background:rgba(59,66,97,.45);white-space:nowrap}
 .who img{width:18px;height:18px;border-radius:6px}
 .who.you{background:rgba(247,118,142,.16);color:var(--red);padding-left:8px;font-weight:600}
@@ -489,9 +489,9 @@ html.bo body>*:not(#wall):not(#toast){display:none!important}
 .wcard .wx:hover{background:#fff;border-color:#1f4aa8;color:#1f4aa8}
 .wcard .wx:focus-visible{outline:3px solid #1f4aa8;outline-offset:2px}
 .wcard .wt{font-size:21px;font-weight:800;line-height:1.4;overflow-wrap:anywhere}
-.wcard .tm{display:grid;grid-template-columns:76px 1fr;gap:6px 10px;font-size:15px;align-items:center}
+.wcard .tm{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 10px;font-size:15px;align-items:start}
 .wcard .tm dt{color:rgba(31,36,51,.65);font-size:14px;white-space:nowrap}
-.wcard .tm dd{min-width:0;overflow-wrap:anywhere}
+.wcard .tm dd{min-width:0;margin:0;overflow-wrap:anywhere;line-height:1.45}
 .wcard .wh{font:700 14px var(--font);color:rgba(31,36,51,.65);margin-top:4px;letter-spacing:.06em}
 .wcard .thist{list-style:none;max-height:190px;overflow:auto;border-top:1.5px dashed rgba(31,36,51,.35);padding:6px 2px 4px;background:rgba(255,255,255,.28);border-radius:0 0 6px 6px}
 .wcard .thist li{display:grid;grid-template-columns:104px 1fr;gap:8px;font-size:14px;line-height:1.5;padding:3px 4px}
