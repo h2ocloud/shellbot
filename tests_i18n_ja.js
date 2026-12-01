@@ -35,6 +35,22 @@ check('object labels use the same contextual lookup', pairPick({ en: 'Keep', zh:
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'web', 'chat_rules.js'), 'utf8'), context);
 check('chat activity passes the desktop locale to paired lookup',
   context.window.SFChatRules.plainDoing({ state: 'working', activity: { tool: 'Edit' } }, 'ja').text === ja.Editing);
+const activity = context.window.SFChatRules.plainDoing;
+check('the chat and sidebar localize thinking and command status without changing the command',
+  activity({ state: 'working' }, 'ja').text === '考え中…' &&
+  activity({ state: 'working', action: 'Running npm test' }, 'ja').text === 'テストを実行中' &&
+  activity({ state: 'working', action: 'Running npm test' }, 'ja').detail === 'npm test');
+const { source: bilingual, fill } = context.window.SFJa;
+const remoteHint = locale => fill(pair(...bilingual('chatComposeRemote'), locale), ['Bot {1}', 'Demo']);
+check('the remote chat hint preserves literal user text and the order in each locale',
+  remoteHint('ja').startsWith('DemoのBot {1}に') && remoteHint('en').startsWith('Message Bot {1} on Demo') &&
+  remoteHint('zh-TW').startsWith('傳訊息給 Demo 上的 Bot {1}'));
+check('office distinguishes a decision from inactivity',
+  pair(...bilingual('officeDecisionCount'), 'ja') === '判断待ち' && pair('Idle', '閒置', 'ja') === '待機中');
+const board = require('./web/board_table.js');
+check('the live table tick localizes each waiting-time unit',
+  [8, 120, 10800, 172800].map(s => board.waitedWords(s, false, (en, zh) => pair(en, zh, 'ja'))).join('/') ===
+  'たった今届いた質問/回答待ち：2分/回答待ち：3時間/回答待ち：2日');
 check('lookup cache is exposed', context.window.SFJa.lookup('Language') === '言語');
 const missing = Object.values(context.window.SF_I18N.en).filter(value => !ja[value] || ja[value] === value);
 check('every SF_I18N.en value has a non-English Japanese value', missing.length === 0, `missing=${missing.length}`);

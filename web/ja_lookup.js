@@ -62,5 +62,7 @@
     return lang.startsWith('zh') ? value.zh || value.en || '' : value.en || value.zh || '';
   }
 
-  root.SFJa = { lookup, pair, pairPick, table };
+  // Pass a named desktop catalog entry to the page's usual bilingual selector.
+  const source = key => [root.SF_I18N.en[key], root.SF_I18N['zh-TW'][key]];
+  root.SFJa = { lookup, pair, pairPick, source, fill, table };
 })(window);

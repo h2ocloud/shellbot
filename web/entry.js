@@ -27,7 +27,7 @@
   const FEATURES = {
     bots: {
       flag: 'experimental_bots', icon: 'bot', pic: 'img/entry-bots.png',
-      name: () => 'Bots',
+      name: () => t(...SFJa.source('navBots')),
       bullets: () => [
         t('Any tab can become a bot with its own name, face, job and memory.', '任何一個分頁都可以變成 bot：有自己的名字、頭像、執掌和記憶。'),
         t('A sleeping bot wakes up with its memory and picks the work back up.', '休息中的 bot 隨時叫醒，帶著上次的記憶接著做。'),

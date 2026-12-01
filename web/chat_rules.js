@@ -179,18 +179,20 @@
     install: ['Installing packages', '正在安裝套件'], git: ['Working with git', '正在處理 git'],
     net: ['Fetching from the network', '正在連網路'], look: ['Looking through files', '正在翻檔案'],
   };
-  function runWords(cmd, zh) {
+  function runWords(cmd, zh, translate = (en, cn) => zh ? cn : en) {
     const c = String(cmd || '').trim();
-    for (const [re, kind] of RUN_KINDS) if (re.test(c)) return RUN_WORDS[kind][zh ? 1 : 0];
-    return zh ? '正在執行指令' : 'Running a command';
+    for (const [re, kind] of RUN_KINDS) if (re.test(c)) return translate(...RUN_WORDS[kind]);
+    return translate('Running a command', '正在執行指令');
   }
   // st: the status monitor's verdict for a tab (index.html's s._serverStatus).
   // {text, detail}: the plain line, and the raw thing it is about (shown dimmer).
   function plainDoing(st, lang) {
     const zh = isZh(lang);
     const v = st || {};
-    if (v.state === 'decision') return { text: zh ? '等你決定' : 'Waiting for you', detail: '' };
-    if (v.state === 'stuck') return { text: zh ? '好像卡住了' : 'Seems stuck', detail: '' };
+    const copy = (en, cn) => root.SFJa ? root.SFJa.pair(en, cn, lang || 'en') : (zh ? cn : en);
+    const t = (en, cn, detail = '') => ({ text: copy(en, cn), detail });
+    if (v.state === 'decision') return t('Waiting for you', '等你決定');
+    if (v.state === 'stuck') return t('Seems stuck', '好像卡住了');
     if (v.state !== 'working') return { text: '', detail: '' };
     const act = v.activity || {};
     let kind = act.tool ? toolKind(act.tool) : '';
@@ -200,20 +202,19 @@
       kind = VERB_KIND[verb] || '';
       target = rest.join(' ');
     }
-    const t = (en, cn) => ({ text: root.SFJa ? root.SFJa.pair(en, cn, lang || 'en') : (zh ? cn : en), detail: target });
     switch (kind) {
-      case 'read': return t('Reading', '正在看');
-      case 'edit': return t('Editing', '正在改');
-      case 'run': return { text: runWords(target, zh), detail: target };
-      case 'search': return t('Searching', '正在搜尋');
-      case 'web': return t('Looking it up online', '正在查網路');
-      case 'agent': return t('Handing off a sub-task', '正在派子任務');
-      case 'plan': return { text: zh ? '正在整理待辦' : 'Updating its plan', detail: '' };
-      case 'ask': return { text: zh ? '正在問你問題' : 'Asking you something', detail: '' };
-      case 'mcp': return t('Using a connected tool', '正在用外部工具');
-      case 'image': return t('Making an image', '正在做圖');
-      case 'other': return { text: zh ? '正在用工具' : 'Using a tool', detail: act.tool || '' };
-      default: return { text: zh ? '正在想…' : 'Thinking…', detail: '' };
+      case 'read': return t('Reading', '正在看', target);
+      case 'edit': return t('Editing', '正在改', target);
+      case 'run': return { text: runWords(target, zh, copy), detail: target };
+      case 'search': return t('Searching', '正在搜尋', target);
+      case 'web': return t('Looking it up online', '正在查網路', target);
+      case 'agent': return t('Handing off a sub-task', '正在派子任務', target);
+      case 'plan': return t('Updating its plan', '正在整理待辦');
+      case 'ask': return t('Asking you something', '正在問你問題');
+      case 'mcp': return t('Using a connected tool', '正在用外部工具', target);
+      case 'image': return t('Making an image', '正在做圖', target);
+      case 'other': return t('Using a tool', '正在用工具', act.tool || '');
+      default: return t('Thinking…', '正在想…');
     }
   }
 

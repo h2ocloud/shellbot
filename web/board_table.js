@@ -94,11 +94,13 @@
     for (const list of out.values()) list.sort((a, b) => a.id - b.id);
     return out;
   }
-  function waitedWords(sec, zh) {
+  function waitedWords(sec, zh, tr = (en, cn) => zh ? cn : en) {
     sec = Math.max(0, Math.round(sec));
     const m = Math.floor(sec / 60), h = Math.floor(sec / 3600), d = Math.floor(sec / 86400);
-    if (zh) return sec < 60 ? '剛剛問的' : sec < 3600 ? `等了 ${m} 分鐘` : sec < 86400 ? `等了 ${h} 小時` : `等了 ${d} 天`;
-    return sec < 60 ? 'just asked' : sec < 3600 ? `waiting ${m} min` : sec < 86400 ? `waiting ${h} h` : `waiting ${d} d`;
+    if (sec < 60) return tr('just asked', '剛剛問的');
+    if (sec < 3600) return tr(`waiting ${m} min`, `等了 ${m} 分鐘`);
+    if (sec < 86400) return tr(`waiting ${h} h`, `等了 ${h} 小時`);
+    return tr(`waiting ${d} d`, `等了 ${d} 天`);
   }
 
   const pure = { parseOptions, groupRows, relationsOf, waitedWords, clip };
@@ -108,14 +110,14 @@
   // ── the table in the page ─────────────────────────────────────────────────────────────────────────────────────
   const DRAFT_MAX = 1000, DRAFT_KEEP = 60, REL_COOL_S = 1800, RETRY_MS = 8000;
   const MODES = ['notes', 'table'];
-  const RELS_ZH = { parent: '上層', child: '子項', needs: '要先做', neededby: '被等著', note: '' };
-  const RELS_EN = { parent: 'parent', child: 'child', needs: 'do first', neededby: 'waited for', note: '' };
+  const REL_KEYS = { parent: 'boardParent', child: 'boardChild', needs: 'boardNeeds', neededby: 'boardNeededBy' };
 
   // env: { tr, esc, nowS, isZh, host(), store, rows() (the open questions, this computer's), all() (every open task), loaded(),
   //        whoBtn(key, raw), primaryName(), tellAsker(row, text) → Promise<{told, name}>, toast(msg), openCard(id), render() (the page redraws),
   //        hhmm(ms), actorName(name) → how the page calls an actor of a note, refreshBoard() (ask the store again now), lang() }
   function create(env) {
     const { tr, esc } = env;
+    const format = (key, ...values) => SFJa.fill(tr(...SFJa.source(key)), values);
     const st = { data: new Map(), fetching: false, tryAt: 0, drafts: null, msgs: new Map(), openBg: new Set(), sent: new Set(), busy: false,
                  result: null, rel: { busy: false, last: null, msg: '', bad: false, until: 0 }, ver: 0, composing: false, compEndAt: 0, hl: 0 };
     const bump = () => { st.ver++; };
@@ -183,7 +185,7 @@
     // ── the markup ──
     const ago = r => { const d = dataOf(r.id); return Math.max(0, env.nowS() - askedAt(r, d)); };
     function chipHtml(c) {
-      const zh = env.isZh(), rels = c.rels.map(x => (zh ? RELS_ZH : RELS_EN)[x]).filter(Boolean).join(zh ? '／' : ' / ');
+      const zh = env.isZh(), rels = c.rels.map(x => REL_KEYS[x] ? tr(...SFJa.source(REL_KEYS[x])) : '').filter(Boolean).join(zh ? '／' : ' / ');
       const label = tr('Related', '相關') + ' #' + c.id + (rels ? (zh ? `（${rels}）` : ` (${rels})`) : '');
       const tip = `#${c.id} ${c.title}` + (c.why ? '\n' + c.why : '');
       return `<button type="button" class="btchip${c.why ? ' why' : ''}" data-act="btgo" data-id="${c.id}" data-row="${c.isRow ? 1 : 0}" tabindex="-1" title="${esc(tip)}" aria-label="${esc(label + (c.why ? '：' + c.why : ''))}">${esc(label)}</button>`;
@@ -199,30 +201,30 @@
         opts.map((o, i) => `<button type="button" class="btpick" data-act="btpick" data-id="${r.id}" data-i="${i}" tabindex="-1" title="${esc(o.insert)}">${esc(o.label + (o.text ? ' ' + clip(o.text, 14) : ''))}</button>`).join('') + '</div>' : '';
       const dis = st.busy || sent ? ' readonly' : '';
       return `<tr class="btr${sent ? ' sent' : ''}" id="bt-row-${r.id}" data-id="${r.id}">` +
-        `<td class="btq"><div class="bth"><span class="nid">#${r.id}</span><span class="btwait" data-id="${r.id}">${esc(waitedWords(ago(r), env.isZh()))}</span>${sent ? `<span class="btdone">${esc(tr('Sent', '已送出'))}</span>` : ''}</div>` +
+        `<td class="btq"><div class="bth"><span class="nid">#${r.id}</span><span class="btwait" data-id="${r.id}">${esc(waitedWords(ago(r), env.isZh(), tr))}</span>${sent ? `<span class="btdone">${esc(tr('Sent', '已送出'))}</span>` : ''}</div>` +
         `<p class="btt">${esc(q)}</p>${bg}` +
         (chips.length ? `<div class="btrel" role="group" aria-label="${esc(tr('Related questions', '相關的題目'))}">${chips.map(chipHtml).join('')}</div>` +
           chips.filter(c => c.why).map(c => `<p class="btwhy"><b>#${c.id}</b> ${esc(c.why)}</p>`).join('') : '') + '</td>' +
-        `<td class="bta">${picks}<textarea class="btbox" data-id="${r.id}" rows="2" maxlength="${DRAFT_MAX}"${dis} placeholder="${esc(tr('Your decision or answer', '你的決定或回答'))}" aria-label="${esc(tr(`Answer to #${r.id}`, `#${r.id} 的回答`))}"></textarea>` +
+        `<td class="bta">${picks}<textarea class="btbox" data-id="${r.id}" rows="2" maxlength="${DRAFT_MAX}"${dis} placeholder="${esc(tr('Your decision or answer', '你的決定或回答'))}" aria-label="${esc(format('boardAnswerTo', r.id))}"></textarea>` +
         `<div class="btmsg${msg && msg.bad ? ' bad' : ''}" data-id="${r.id}" role="status">${msg ? esc(msg.text) : ''}</div></td></tr>`;
     }
     function relState() {
       const n = liveRows().length, name = env.primaryName(), last = st.rel.last, cool = !!last && env.nowS() - last.at < REL_COOL_S;
       const off = st.rel.busy ? 'busy' : !name ? 'nobot' : n < 2 ? 'none' : cool ? 'cool' : '';
       const why = off === 'nobot' ? tr('There is no primary bot yet.', '還沒有主要 bot。') : off === 'none' ? tr('Needs at least two questions to compare.', '要有兩題以上才有得比對。')
-        : off === 'cool' ? tr(`Asked ${last.to || name} at ${env.hhmm(last.at * 1000)}; no need to ask again for 30 minutes.`, `${env.hhmm(last.at * 1000)} 已請 ${last.to || name} 標過了，30 分鐘內不用再請。`)
+        : off === 'cool' ? format('boardRelatedCooldown', last.to || name, env.hhmm(last.at * 1000))
         : off === 'busy' ? tr('Sending…', '正在送出…') : '';
       return { off, why, name, n };
     }
-    const sendLabel = f => tr(f === 1 ? 'Send 1 answer' : `Send ${f} answers`, `送出 ${f} 題`);
+    const sendLabel = f => format(f === 1 ? 'boardSendOne' : 'boardSendMany', f);
     function footHtml() {
       const rs = relState(), live = liveRows().length, f = filled(), res = st.result;
       const status = st.busy ? tr('Sending…', '送出中…') : res ? res.text : '';
-      return `<div class="btfoot" role="group" aria-label="${esc(tr('Send', '送出'))}"><div class="btfl"><div class="btl1"><span class="btcount" role="status">${esc(tr(`Filled ${f} / ${live}`, `已填 ${f}／${live}`))}</span>` +
+      return `<div class="btfoot" role="group" aria-label="${esc(tr('Send', '送出'))}"><div class="btfl"><div class="btl1"><span class="btcount" role="status">${esc(format('boardAnswerCount', f, live))}</span>` +
         `<span class="btkeys">${esc(tr('Shift + Enter in any box sends all filled answers; Enter is a new line.', '任一格按 Shift + Enter 送出所有填好的；Enter 是換行。'))}</span></div>` +
         `<span class="btres${res && res.bad ? ' bad' : ''}" role="status">${esc(status)}</span>` +
         `<span class="btoff" role="status">${esc(st.rel.msg || rs.why)}</span></div>` +
-        `<div class="btfr"><button type="button" class="wa" data-act="btrel"${rs.off ? ' disabled' : ''} title="${esc(rs.off ? rs.why : tr(`Ask ${rs.name} to find questions that depend on each other`, `請 ${rs.name} 找出互相牽動的題目`))}">${SFIcons.html('sparkle')}${esc(tr('Ask the main bot to mark related questions', '請主要 bot 標出相關題目'))}</button>` +
+        `<div class="btfr"><button type="button" class="wa" data-act="btrel"${rs.off ? ' disabled' : ''} title="${esc(rs.off ? rs.why : format('boardRelHint', rs.name))}">${SFIcons.html('sparkle')}${esc(tr('Ask the main bot to mark related questions', '請主要 bot 標出相關題目'))}</button>` +
         `<button type="button" class="wa ok" data-act="btsend"${st.busy || !f ? ' disabled' : ''}>${esc(sendLabel(f))}</button></div></div>`;
     }
     function html() {
@@ -260,7 +262,7 @@
     }
     function syncFoot(body) {
       const live = liveRows().length, f = filled(), c = body.querySelector('.btcount'), s = body.querySelector('[data-act="btsend"]');
-      if (c) c.textContent = tr(`Filled ${f} / ${live}`, `已填 ${f}／${live}`);
+      if (c) c.textContent = format('boardAnswerCount', f, live);
       if (s) { s.disabled = st.busy || !f; s.textContent = sendLabel(f); }
     }
     function step(body) {                                 // every frame: the waited times in place, what is missing asked for
@@ -269,7 +271,7 @@
       if (!body) return;
       for (const el of body.querySelectorAll('.btwait[data-id]')) {
         const r = env.rows().find(x => x.id === Number(el.dataset.id)); if (!r) continue;
-        const w = waitedWords(ago(r), env.isZh()); if (el.textContent !== w) el.textContent = w;
+        const w = waitedWords(ago(r), env.isZh(), tr); if (el.textContent !== w) el.textContent = w;
       }
     }
 
@@ -321,7 +323,7 @@
       const sent = items.filter(it => st.sent.has(it.id)).length, failed = items.length - sent, sm = r.summary || {};
       const parts = [];
       if (sent) parts.push(tr(`Sent ${sent} ${sent === 1 ? 'answer' : 'answers'}`, `已送出 ${sent} 題`));
-      if (failed) parts.push(tr(`${failed} did not go through (the reason is under each)`, `${failed} 題沒成功（原因在各題下面）`));
+      if (failed) parts.push(format('boardSendFailures', failed));
       if (noTell.length) parts.push(tr(`could not tell ${[...new Set(noTell)].join(', ')}`, `沒能告訴 ${[...new Set(noTell)].join('、')}`));
       if (sent && sm.message) parts.push(sm.message);
       if (!sent && !failed) parts.push(r.message || tr('Nothing was sent.', '沒有送出任何一題。'));

@@ -894,6 +894,9 @@ const pageHidden = () => document.hidden || !!window.__sfInactive;
 const isZh = () => /^zh/i.test((HOST && HOST.lang && HOST.lang()) || navigator.language || '');
 window.__sfLang = () => (HOST && HOST.lang && HOST.lang()) || navigator.language || '';
 const tr = (en, zh) => SFJa.pair(en, zh);
+// The floor used the Chinese caption in English as well. Keep that display for existing locales.
+const originalCaption = (en, zh) => tr(/^ja/i.test(window.__sfLang()) ? en : zh, zh);
+const originalLabel = (key, ...values) => SFJa.fill(originalCaption(...SFJa.source(key)), values);
 const statusLabel = st => ({ working: tr('Working', '在忙'), decision: tr('Needs your decision', '等你決定'), stuck: tr('Stuck', '卡住了'), idle: tr('Idle', '閒置'), done: tr('Done', '做完了'), asleep: tr('Away', '休息中'), empty: tr('Empty', '空位') }[st] || st);
 const zoningLabel = z => ({ cli: tr('By AI', '依 AI'), custom: tr('Custom groups', '自訂分組'), none: tr('No grouping', '不分區') }[z] || z);
 const SLOT_NAME_EN = { side: 'Desk corner', front: 'Front of desk', floor: 'Floor beside desk', wall: 'Wall board', head: 'On head', body: 'On body' };
@@ -907,25 +910,25 @@ function applyOfficeCopy() {
   text('.brand b', 'Office', '辦公室'); text('.brand .tag', 'Optional module · Demo data', '選裝模組 · 示範資料');
   attr('#stage', 'aria-label', 'Office floor plan: each seat is a bot or an intern (an AI tab that is not a bot)', '辦公室平面圖：每個座位是一位 bot 或一個實習生（不是 bot 的 AI 分頁）');
   attr('#stats', 'aria-label', 'Status summary (click a number to highlight those people)', '狀態統計（點數字高亮那些人）');
-  const statCopy = { working: ['Busy', '忙', 'Busy: a tab is running', '在忙：分頁正在跑'], decision: ['Waiting', '等你', 'Needs your decision', '等你決定'], stuck: ['Stuck', '卡住', 'Stuck or errored', '卡住或出錯'], idle: ['Idle', '閒置', 'Idle or done; chat is available', '閒置或做完，可以說話'] };
+  const statCopy = { working: ['Busy', '忙', 'Busy: a tab is running', '在忙：分頁正在跑'], decision: [...SFJa.source('officeDecisionCount'), 'Needs your decision', '等你決定'], stuck: ['Stuck', '卡住', 'Stuck or errored', '卡住或出錯'], idle: ['Idle', '閒置', 'Idle or done; chat is available', '閒置或做完，可以說話'] };
   for (const [key, [en, zh, ten, tzh]] of Object.entries(statCopy)) { text(`#stats [data-k="${key}"] .lb`, en, zh); attr(`#stats [data-k="${key}"]`, 'title', ten, tzh); }
   attr('#search', 'aria-label', 'Find a person', '找人'); attr('#q', 'placeholder', 'Find by name or role', '找人：名字或執掌'); attr('#q', 'aria-label', 'Find a person', '找人'); attr('#searchBtn', 'aria-label', 'Find a person', '找人');
   attr('#zoningWrap', 'title', 'How staff are grouped (each group is a room with walls)', '正職怎麼分區（每一區是一間有牆的房間）'); attr('#zoning', 'aria-label', 'How to group staff', '怎麼分區');
-  text('#zoning option[value="cli"]', 'Group: By AI', '分區：依 AI'); text('#zoning option[value="custom"]', 'Group: Custom', '分區：自訂分組'); text('#zoning option[value="none"]', 'Group: None', '分區：不分區');
+  text('#zoning option[value="cli"]', 'Group: By AI', '分區：依 AI'); text('#zoning option[value="custom"]', ...SFJa.source('officeGroupCustom')); text('#zoning option[value="none"]', ...SFJa.source('officeGroupNone'));
   attr('#areaWrap', 'title', 'View an area', '看哪一區'); attr('#area', 'aria-label', 'View an area', '看哪一區');
   attr('#mode', 'aria-label', 'View mode', '顯示方式'); text('#mode [data-m="flat"]', 'Flat', '平面'); text('#mode [data-m="iso"]', '3D', '立體');
   attr('#legend', 'aria-label', 'Legend', '圖例'); nodeText('#legend h4', 'Legend', '看圖就懂'); text('#legendToggle', 'Collapse', '收起');
   const legendCopy = [
     ['Screen lit = busy', '螢幕亮＝在忙'], ['Red ! = needs your decision', '紅色 !＝等你決定'], ['Smoke + warning = stuck', '冒煙＋警示＝卡住'],
     ['Coffee = idle / done', '咖啡＝閒置／做完'], ['Empty chair = away', '空椅子＝休息中'], ['Flying paper = handoff', '飛紙＝交辦'],
-    ['Clock = task has not moved', '小時鐘＝任務太久沒動'], ['Drag avatar = move seat', '拖曳頭像＝換位子'], ['Small orange hat = part-timer (a subagent sent to a tab, leaves when done)', '小個子橘帽＝工讀生（分頁派出去的 subagent，做完就走）']
+    ['Clock = task has not moved', '小時鐘＝任務太久沒動'], ['Drag avatar = move seat', '拖曳頭像＝換位子'], SFJa.source('officeHat')
   ];
   $$('#legend li').forEach((el, i) => { const [en, zh] = legendCopy[i] || []; if (en) { const n = [...el.childNodes].find(x => x.nodeType === Node.TEXT_NODE); if (n) n.textContent = tr(en, zh); } if (APP && i === 7) el.hidden = true; });   // 手機 App 不能換位子：圖例的「拖曳頭像」那行不放
   attr('#fps', 'title', 'Frame rate: 20fps while active, 5fps when idle, stops in a background tab', '繪製頻率：有操作時 20fps，閒置降到 5fps，分頁在背景時停止');
   spanText('#demoHandoff', 'Demo handoff', '交辦示範');
   attr('#demoHandoff', 'title', 'Run a handoff demo', '立刻演一次交辦');
   text('#openBoard', 'Board', '看板'); attr('#openBoard', 'title', 'Task board: the lobby whiteboard', '任務看板：大廳牆上的白板，記著大家手上的事'); attr('#openBoard', 'aria-label', 'Task board', '任務看板');
-  text('#styleBtn', 'Style', '風格'); attr('#styleBtn', 'title', 'Office style: night blue, warm wood or nordic light', '辦公室風格：夜藍、暖木或北歐淺色'); attr('#stylePop', 'aria-label', 'Office style', '辦公室風格');
+  text('#styleBtn', ...SFJa.source('officeStyleButton')); attr('#styleBtn', 'title', 'Office style: night blue, warm wood or nordic light', '辦公室風格：夜藍、暖木或北歐淺色'); attr('#stylePop', 'aria-label', 'Office style', '辦公室風格');
   text('#openCal', 'Schedules', '排程'); attr('#openCal', 'title', "Schedules: the lobby calendar, /loop in conversations and this computer's scheduled jobs", '排程：大廳牆上的日曆，對話裡的 /loop 和這台電腦的排程'); attr('#openCal', 'aria-label', 'Schedules', '排程');
   text('#opsBtn', 'Ops', '維運'); attr('#opsBtn', 'title', 'Ops board: this computer\'s CPU, memory, network and disk, and what counts as wrong', '維運戰情：這台電腦的 CPU、記憶體、網路、磁碟，和什麼算異常'); attr('#opsBtn', 'aria-label', 'Ops board', '維運戰情');
   text('#resetSeats', 'Reset seats', '還原座位'); attr('#resetSeats', 'title', 'Clear dragged seats and restore the default layout', '清掉拖曳換過的位子，回到規則排法');
@@ -936,10 +939,10 @@ function applyOfficeCopy() {
   attr('#pClose', 'title', 'Close (Esc)', '收起（Esc）'); attr('#pClose', 'aria-label', 'Close', '收起'); text('#tabChat', 'Chat', '對話'); text('#tabInfo', 'Info', '資料');
   text('#cOpen', 'Open their tab ↗', '到他的分頁 ↗'); attr('#cOpen', 'title', 'Close the office and switch to their tab', '關掉辦公室，切到他的分頁');
   attr('#cBox', 'aria-label', 'Message', '傳話'); text('#cSend', 'Send', '送出'); attr('#cSend', 'title', 'Send (Enter)', '送出（Enter）');
-  text('#pInfo .events h3', 'Recent events', '最近事件');
+  text('#pInfo .events h3', ...SFJa.source('officeRecentEvents'));
   const stop = $('#stopFollow'); if (stop) stop.innerHTML = `${tr('Stop following', '停止追蹤')} <kbd>Esc</kbd>`;
-  text('#dismiss', 'Ask them to leave', '請他離開'); text('#pOpenChat', 'Open in chat', '在對話頁開啟'); attr('#pOpenChat', 'title', 'Open their conversation on the chat page', '在 App 的對話頁開啟他的對話'); attr('#dismiss', 'title', "Close this intern's tab", '關掉這個實習生的分頁');
-  text('#panel .hint', 'Drag the view to look elsewhere temporarily', '拖曳畫面可暫時看別處');
+  text('#dismiss', 'Ask them to leave', '請他離開'); text('#pOpenChat', ...SFJa.source('officeOpenChat')); attr('#pOpenChat', 'title', 'Open their conversation on the chat page', '在 App 的對話頁開啟他的對話'); attr('#dismiss', 'title', "Close this intern's tab", '關掉這個實習生的分頁');
+  text('#panel .hint', ...SFJa.source('officeDragHint'));
 }
 applyOfficeCopy();
 // 只開白板（SFOffice.openBoard：看板按鈕、快捷鍵）：不畫辦公室，只有白板那張大表，關掉白板就是關掉整個蓋板。主頁在載入這一頁前就決定好了。
@@ -1191,7 +1194,12 @@ function layout() {
   zs.forEach((q, i) => {
     const col = i % best.cN, row = Math.floor(i / best.cN), tx = LW + G + col * (ZW + G), ty = rowY[row] + best.rd[row] - q.d;   // 同一排的房間前緣對齊走道
     const id = 'z:' + q.z.key;
-    setRoom(id, { kind: 'zone', team: q.z.team, zone: q.z.key, label: q.z.team + (q.z.n > 1 ? ' ' + q.z.n : ''), tx, ty, tw: ZW, th: q.d, wallH: 40, row });
+    const team = q.z.team;
+    let label = team;
+    if (zoning === 'none') label = originalLabel('officeOpenArea');
+    else if (zoning === 'custom' && team === UNGROUPED) label = originalLabel('officeUngrouped');
+    else if (zoning === 'cli' && team === OTHER_AI) label = originalLabel('officeOtherAI');
+    setRoom(id, { kind: 'zone', team: q.z.team, zone: q.z.key, label: label + (q.z.n > 1 ? ' ' + q.z.n : ''), tx, ty, tw: ZW, th: q.d, wallH: 40, row });
     for (let s = 0; s < q.rows * 4; s++) seat({ key: `z:${q.z.key}:${s}`, room: id, lx: .9 + (s % 4) * COLP, ly: .6 + Math.floor(s / 4) * ROWP, w: 1.5, h: .8, face: 'ny', zone: q.z.key, slot: s });
   });
   M.arr = null;
@@ -2136,8 +2144,8 @@ function tagsOf(e) {
   const out = [], waits = [];
   for (const h of M.handoffs.values()) { if (h.status !== 'open') continue;
     if (h.fromKey === e.key) waits.push(h.toKey);
-    if (h.toKey === e.key && h.landed) { const A = M.ents.get(h.fromKey); if (A) out.push({ text: A.who.name + ' 交辦', who: A.who, kind: 'in', born: h.landedAt || 0 }); } }
-  if (waits.length) { const B = M.ents.get(waits[0]); if (B) out.unshift({ text: '在等 ' + B.who.name + (waits.length > 1 ? ` 等 ${waits.length} 位` : ''), who: B.who, kind: 'wait', born: 0 }); }
+    if (h.toKey === e.key && h.landed) { const A = M.ents.get(h.fromKey); if (A) out.push({ text: originalLabel('officeAssignedBy', A.who.name), who: A.who, kind: 'in', born: h.landedAt || 0 }); } }
+  if (waits.length) { const B = M.ents.get(waits[0]); if (B) out.unshift({ text: waits.length > 1 ? originalLabel('officeWaitMany', B.who.name, waits.length) : originalLabel('officeWaitOne', B.who.name), who: B.who, kind: 'wait', born: 0 }); }
   return out;
 }
 
@@ -2153,7 +2161,7 @@ function renderStats() {
   const n = counts(), all = counted(), bc = all.filter(e => e.kind === 'bot').length, tc = all.filter(e => e.kind === 'temp').length, hc = all.filter(e => e.kind === 'helper').length, pc = all.filter(e => e.kind === 'peer' || e.kind === 'peertemp').length;
   const sig = JSON.stringify(n) + hl + bc + tc + hc + pc + M.zones.length; if (sig === statSig) return; statSig = sig;
   $$('#stats .stat').forEach(b => { const k = b.dataset.k; b.querySelector('b').textContent = n[k]; b.classList.toggle('zero', !n[k]); b.setAttribute('aria-pressed', String(hl === k)); });
-  $('#meta').innerHTML = tr(`Staff <b>${bc}</b> · Interns <b>${tc}</b> · Part-timers <b>${hc}</b> · Other computer <b>${pc}</b> · Away <b>${n.asleep}</b> · <b>${M.zones.length}</b> groups`, `正職 <b>${bc}</b> · 實習生 <b>${tc}</b> · 工讀生 <b>${hc}</b> · 隔壁 <b>${pc}</b> · 休息 <b>${n.asleep}</b> · <b>${M.zones.length}</b> 區`);
+  $('#meta').innerHTML = SFJa.fill(tr(...SFJa.source('officeRoster')), [bc, tc, hc, pc, n.asleep, M.zones.length]);
 }
 function setHl(k) { hl = hl === k ? null : k; statSig = ''; renderStats(); kick(); }
 let areaSig = '';
@@ -2196,7 +2204,7 @@ function toggleItem(e, id) {
 const whoChip = key => { if (!key) return '<span style="color:var(--mute)">—</span>'; if (key === 'user') return `<span class="who you">${tr('You', '你')}</span>`; const e = M.ents.get(key); if (!e) return esc(String(key).replace(/^[bp]:/, '')); return `<span class="who"><img src="${avatarURL(e.who, 40)}" alt="">${esc(e.who.name)}</span>`; };
 const fmtAge = ms => ms >= 86400e3 ? tr(`${Math.round(ms / 86400e3)} days`, `${Math.round(ms / 86400e3)} 天`) : tr(`${Math.max(1, Math.round(ms / 3600e3))} hours`, `${Math.max(1, Math.round(ms / 3600e3))} 小時`);
 const CLOCK_SVG = '<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.6v3.6l2.4 1.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>';
-function seatLabel(e) { const s = M.seats.get(e.seatKey), r = s && M.rooms.get(s.room); if (!r) return ''; if (s.key === 'sec') return tr("Lobby · secretary's desk", '大廳 · 秘書長辦公桌'); if (s.key === 'sec2') return tr('Lobby · second primary bot', '大廳 · 第二位主要 bot 的辦公桌'); if (r.kind === 'zone') return `${r.label} · 第 ${s.slot + 1} 位`; if (r.kind === 'lobby') return '大廳 · 實習生長桌'; return r.label; }
+function seatLabel(e) { const s = M.seats.get(e.seatKey), r = s && M.rooms.get(s.room); if (!r) return ''; if (s.key === 'sec') return tr("Lobby · secretary's desk", '大廳 · 秘書長辦公桌'); if (s.key === 'sec2') return tr('Lobby · second primary bot', '大廳 · 第二位主要 bot 的辦公桌'); if (r.kind === 'zone') return originalLabel('officeSeatNumber', r.label, s.slot + 1); if (r.kind === 'lobby') return originalLabel('officeLongDesk'); return r.label; }
 const fmtDur = ms => ms < 60e3 ? tr('under 1 min', '不到 1 分鐘') : ms < 3600e3 ? tr(`${Math.round(ms / 60e3)} min`, `${Math.round(ms / 60e3)} 分鐘`) : tr(`${(ms / 3600e3).toFixed(1)} hr`, `${(ms / 3600e3).toFixed(1)} 小時`);
 function renderHelperPanel(e, force) {
   const w = e.who, now = Date.now(), last = e.events[e.events.length - 1];
@@ -2634,8 +2642,8 @@ const viewBoard = () => { const pe = viewPeer(); return pe ? pe.board : M.board;
 const viewVer = () => { const pe = viewPeer(); return pe ? pe.boardVer : M.boardVer; };
 function peerNotice(pe) {                                        // 那台的白板現在是什麼狀況，一句白話
   const s = pe.boardState, min = pe.bAt > 0 ? Math.max(1, Math.floor((nowS() - pe.bAt) / 60)) : 0;
-  return s === 'pending' ? '讀取中…' : s === 'old' ? '那台的 ShellBot 版本較舊，還看不到它的白板（更新那台之後就有）' : s === 'denied' ? '那台沒有開放給這台看任務'
-    : s === 'error' ? (min ? `暫時連不上，顯示的是 ${min} 分鐘前的內容` : '暫時連不上那台，還沒有讀到它的任務') : '';
+  return s === 'pending' ? originalLabel('boardPeerLoading') : s === 'old' ? originalLabel('boardPeerOld') : s === 'denied' ? originalLabel('boardPeerDenied')
+    : s === 'error' ? (min ? originalLabel('boardPeerStale', min) : originalLabel('boardPeerOffline')) : '';
 }
 function normLoop(l) {
   const r = l || {}, crons = Array.isArray(r.crons) ? r.crons : [];
@@ -2678,7 +2686,7 @@ function wallObj(k) {
   }
   const m = /^board:(.+)$/.exec(String(k)), pe = m && M.peers.get(m[1]), r = pe && pe.boardState ? M.rooms.get('peer:' + pe.id) : null;
   if (!r) return null;
-  return { name: tr(pe.name + "'s board", pe.name + ' 的白板'), q: peerBoardQ(r), room: r.id };
+  return { name: SFJa.fill(tr(...SFJa.source('boardWallTitle')), [pe.name]), q: peerBoardQ(r), room: r.id };
 }
 const wallRoom = k => (WALL_OBJ[k] || String(k).startsWith('obj:') ? 'lobby' : 'peer:' + String(k).replace(/^(board|tv):/, ''));
 const wallKeys = () => [...OBJ.keys(), 'cal', 'board', ...(OPS.active() ? ['tv'] : []), ...[...M.peers.keys()].map(id => 'board:' + id), ...(OPS.active() ? [...M.peers.keys()].map(id => 'tv:' + id) : [])];
@@ -2739,7 +2747,7 @@ const KIND_EN = { created: 'Created', status: 'Status', owner: 'Owner', waiting_
 const nowS = () => Date.now() / 1000;
 const mdhm = ms => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${hhmm(ms)}`; };
 function sinceWords(sec) { sec = Math.max(0, Math.round(sec)); return sec < 60 ? tr('Just now', '剛剛') : sec < 3600 ? tr(`${Math.floor(sec / 60)} min ago`, `${Math.floor(sec / 60)} 分鐘前`) : sec < 86400 ? tr(`${Math.floor(sec / 3600)} hr ago`, `${Math.floor(sec / 3600)} 小時前`) : tr(`${Math.floor(sec / 86400)} days ago`, `${Math.floor(sec / 86400)} 天前`); }
-const ageWords = sec => { const w = sinceWords(sec); return isZh() ? w + '沒動' : `${w} idle`; };
+const ageWords = sec => { const w = sinceWords(sec); return tr(`${w} idle`, w + '沒動'); };
 function everyWords(sec) { sec = Math.round(sec); if (sec <= 0) return ''; if (sec < 60) return `每 ${sec} 秒`; const m = Math.round(sec / 60); return m % 60 === 0 ? `每 ${m / 60} 小時` : `每 ${m} 分鐘`; }
 function cronWords(expr) {                          // 常見的幾種寫成白話；別的照原樣
   const f = String(expr || '').trim().split(/\s+/); if (f.length !== 5) return String(expr || '');
@@ -2777,10 +2785,10 @@ function cdText(next, status) {
 }
 const personEnt = key => { const e = key && key !== 'user' ? M.ents.get(key) : null; return e && !e.gone && !e.leaving ? e : null; };
 function whoBtn(key, raw) {                          // 辦公室裡有的人＝可以點的名牌；你；其他＝一般文字
-  if (key === 'user') return viewPeer() ? '<span class="who you">那台的使用者</span>' : `<span class="who you">${tr('You', '你')}</span>`;   // 隔壁電腦的任務：'user' 是坐在那台前面的人，不一定是你
+  if (key === 'user') return viewPeer() ? `<span class="who you">${originalLabel('boardPeerUser')}</span>` : `<span class="who you">${tr('You', '你')}</span>`;   // 隔壁電腦的任務：'user' 是坐在那台前面的人，不一定是你
   const e = personEnt(key);
   if (e && BOARD_ONLY) return `<span class="who"><img src="${avatarURL(e.who, 36)}" alt="">${esc(e.who.name)}</span>`;   // 只有白板：沒有辦公室可以跳過去看他
-  if (e) return `<button type="button" class="who" data-act="person" data-key="${esc(key)}" title="看${esc(e.who.name)}"><img src="${avatarURL(e.who, 36)}" alt="">${esc(e.who.name)}</button>`;
+  if (e) return `<button type="button" class="who" data-act="person" data-key="${esc(key)}" title="${esc(originalLabel('boardShowPerson', e.who.name))}"><img src="${avatarURL(e.who, 36)}" alt="">${esc(e.who.name)}</button>`;
   return raw ? `<span>${esc(raw)}</span>` : '<span style="color:var(--mute)">—</span>';
 }
 const actorName = a => { a = String(a || ''); if (a === 'user') return tr('You', '你'); const e = M.ents.get('b:' + a); return e ? e.who.name : a; };
@@ -2790,7 +2798,7 @@ const findTask = id => { const B = viewBoard(); return B ? B.all.find(t => t.id 
 // ── 任務看板：一塊白板，四欄便利貼（輕重緩急）──
 function evText(e) {
   const t = String(e.text || '');
-  return e.kind === 'status' ? t.replace(/\b(todo|doing|waiting|done|dropped)\b/g, w => isZh() ? ({ todo: '待辦', doing: '進行中', waiting: '等待中', done: '完成', dropped: '放棄' }[w]) : ({ todo: 'To do', doing: 'In progress', waiting: 'Waiting', done: 'Done', dropped: 'Dropped' }[w])) : t;
+  return e.kind === 'status' ? t.replace(/\b(todo|doing|waiting|done|dropped)\b/g, w => tr(({ ...ST_EN, done: 'Done', dropped: 'Dropped' })[w], ({ ...ST_ZH, done: '完成', dropped: '放棄' })[w])) : t;
 }
 /* 輕重緩急：由資料「算」出來的，沒有人設定它（任務庫沒有優先順序欄位）。
      P1 緊急（紅）：在等你決定，或已逾期（期限 < 現在）
@@ -2826,7 +2834,11 @@ const peopleSig = () => [...M.ents.values()].map(e => e.key + (e.gone || e.leavi
 const dueHtml = (t, now, long) => { const d = dueOf(t); return d ? `<span class="${d < now ? 'late' : ''}">${esc(mdhm(d * 1000))}${long && d < now ? tr(' (overdue)', '（已逾期）') : ''}</span>` : '<span class="dash">—</span>'; };
 const ageHtml = t => { const i = idleOf(t); return `<span class="age ${t.stuck ? 'old' : ''}" data-id="${t.id}">${i ? ageWords(i) : '—'}</span>`; };
 const WB_SQ = '<svg class="ul" viewBox="0 0 120 8" preserveAspectRatio="none" aria-hidden="true"><path d="M2 5 Q18 1 38 5 T76 4 T118 5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>';
-const whyText = w => viewPeer() ? (w === '等你決定' ? '等使用者決定' : w) : tr(WHY_EN[w] || w, w);   // 隔壁電腦的決定，是那台的使用者要決定
+function whyText(w) {
+  if (!viewPeer()) return tr(WHY_EN[w] || w, w);
+  return w === '等你決定' ? originalCaption(...SFJa.source('boardPeerDecision')) : originalCaption(WHY_EN[w] || w, w);
+}
+
 function noteHtml({ t, r }, now) {
   const dec = t.decision, who = dec ? `<span class="by">${tr('From', '來自')}</span>${whoBtn(t.requester_key, t.requester)}` : whoBtn(t.owner_key, t.owner), ttl = t.title || tr('(No title)', '（沒有標題）');
   return `<div class="nt p${r.p} ${t.id % 2 ? 'tp' : 'mg'}" data-id="${t.id}" style="--tilt:${tiltOf(t.id)}deg">` +
@@ -2840,13 +2852,16 @@ function boardHtml() {
     const st = pe.boardState, msg = peerNotice(pe);
     if (st === 'pending') return `<div class="wb wb-empty"><p class="big wpeer-state">${esc(msg)}</p></div>`;
     if (st === 'old' || st === 'denied') return `<div class="wb wb-empty"><p class="big">${st === 'old' ? tr("This computer's board cannot be seen yet", '還看不到這台的白板') : tr('This computer does not share it', '這台沒有開放')}</p><p class="sm wpeer-state">${esc(msg)}</p></div>`;
-    if (!B || !B.all.length) return `<div class="wb wb-empty"><p class="big">${pe.bAt > 0 ? '那台現在沒有任務' : '還沒有讀到'}</p><p class="sm wpeer-state">${esc(msg)}</p></div>`;
+    if (!B || !B.all.length) return `<div class="wb wb-empty"><p class="big">${originalLabel(pe.bAt > 0 ? 'boardPeerNoTasks' : 'boardPeerNoData')}</p><p class="sm wpeer-state">${esc(msg)}</p></div>`;
   }
-  if (!B || !B.all.length) return pe ? '<div class="wb wb-empty"><p class="big">還沒有任務</p><p class="sm">那台電腦的 bot 用 <code>sfctl task add</code> 記下手上的事，就會貼在這塊白板上。</p></div>'
+  if (!B || !B.all.length) return pe ? `<div class="wb wb-empty"><p class="big">${originalLabel('boardPeerEmpty')}</p><p class="sm">${originalLabel('boardPeerHow')}</p></div>`
     : `<div class="wb wb-empty"><p class="big">${tr('No tasks yet', '還沒有任務')}</p><p class="sm">${tr('Use <code>sfctl task add</code> to record a task; it will appear on this board.', 'bot 用 <code>sfctl task add</code> 記下手上的事，就會貼在這塊白板上。')}</p></div>`;
   const now = nowS(), lanes = boardLanes(now);
   const cols = lanes.map(l => `minmax(0,${(1 + Math.min(l.items.length, 8) * .35).toFixed(2)}fr)`).join(' ');
-  const key = `<ul class="wb-key" aria-label="${tr('How the colors are assigned', '顏色怎麼來的')}">` + [['Red', pe ? 'Waiting for that user or overdue' : 'Waiting for your decision or overdue', '紅', pe ? '等那台的使用者決定或逾期' : '等你決定或逾期'], ['Orange', 'Stuck or due within 24 hours', '橘', '卡住或 24 小時內到期'], ['Yellow', 'In progress or waiting', '黃', '進行中、等待中'], ['Blue', 'To do', '藍', '待辦']].map(([en, wen, zh, wzh], i) => `<li><i class="p${i + 1}"></i>${tr(en, zh)} = ${tr(wen, wzh)}</li>`).join('') + '</ul>';
+  const key = `<ul class="wb-key" aria-label="${tr('How the colors are assigned', '顏色怎麼來的')}">` + [
+    ['boardRed', pe ? 'boardPeerRedReason' : 'boardRedReason'],
+    ['boardOrange', 'boardOrangeReason'], ['boardYellow', 'boardYellowReason'], ['boardBlue', 'boardTodoReason']
+  ].map(([color, reason], i) => `<li><i class="p${i + 1}"></i>${tr(...SFJa.source(color))} = ${tr(...SFJa.source(reason))}</li>`).join('') + '</ul>';
   const banner = pe && pe.boardState === 'error' ? `<p class="wpeer-banner wpeer-state">${esc(peerNotice(pe))}</p>` : '';
   return `<div class="wb">${banner}${key}<div class="wb-lanes" style="--cols:${cols}">` + lanes.map(l => `<section class="wb-lane p${l.p}" aria-label="${prioLabel(l.p)}"><h3>${prioLabel(l.p)}<b class="cnt">${l.items.length}</b></h3>${WB_SQ}` +
     (l.items.length ? `<div class="wb-notes">${l.items.map(i => noteHtml(i, now)).join('')}</div>` : `<p class="vempty wb-none">${tr('(None)', '（沒有）')}</p>`) + '</section>').join('') + '</div></div>';
@@ -3004,7 +3019,7 @@ function tableTellPlan(row, text) {
   return sid ? { sid, line, name: tl.name } : { key: tl.key, line, name: tl.name };
 }
 const BT = !APP && window.SFBoardTable ? window.SFBoardTable.create({
-  tr, esc, nowS, isZh, hhmm, actorName, store, host: boardHost, whoBtn, lang: () => (isZh() ? 'zh' : 'en'),
+  tr, esc, nowS, isZh, hhmm, actorName, store, host: boardHost, whoBtn, lang: window.__sfLang,
   rows: () => (M.board ? M.board.all.filter(isQuestion) : []), all: () => (M.board ? M.board.all : []), loaded: () => !!M.board,
   primaryName: () => { const pe = M.primaryId ? M.ents.get('b:' + M.primaryId) : null; return pe && !pe.gone ? pe.who.name : ''; },
   toast: m => toast(m), openCard: id => openDetail(id), render: force => renderView(!!force),
@@ -3419,7 +3434,7 @@ function calInput(ev) {
 // ── 檢視：開、關、畫 ──
 const VIEW_ICON = { board: '<svg width="20" height="20" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="12" rx="1.5" fill="#c8cde3"/><rect x="4" y="5" width="4" height="3.5" fill="#7aa2f7"/><rect x="9.5" y="5" width="4" height="3.5" fill="#f7768e"/><rect x="4" y="9.6" width="4" height="3.5" fill="#e0af68"/><rect x="9.5" y="9.6" width="4" height="3.5" fill="#9ece6a"/></svg>',
   cal: '<svg width="20" height="20" viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" rx="1.5" fill="#e6e9f5"/><rect x="3" y="3" width="14" height="4.5" rx="1.5" fill="#f7768e"/><rect x="5.5" y="9.5" width="3" height="2" fill="#9aa5ce"/><rect x="10" y="9.5" width="3" height="2" fill="#f7768e"/><rect x="5.5" y="13" width="3" height="2" fill="#9aa5ce"/></svg>' };
-const viewTitle = () => { const pe = viewPeer(); return pe ? tr(`Next door: ${pe.name}'s board`, `隔壁：${pe.name} 的白板`) : view === 'board' ? tr('Task board', '任務看板') : WALL_OBJ[view].name; };
+const viewTitle = () => { const pe = viewPeer(); return pe ? SFJa.fill(tr(...SFJa.source('boardPeerTitle')), [pe.name]) : view === 'board' ? tr('Task board', '任務看板') : WALL_OBJ[view].name; };
 function viewSub() {
   if (view === 'board') return boardSub();
   const d = SCHED.data; return `對話裡 ${M.loops.length} 個` + (d && d.ok && !d.unsupported && d.configured ? ` · 這台電腦 ${d.rows.filter(r => r.enabled).length}/${d.rows.length} 個啟用` : '');
@@ -3568,7 +3583,7 @@ function styleMenu(open) {
   const pop = $('#stylePop'), btn = $('#styleBtn');
   if (!open) { pop.hidden = true; btn.setAttribute('aria-expanded', 'false'); return; }
   pop.innerHTML = Object.keys(THEMES).map(id => `<button type="button" role="menuitemradio" data-sty="${id}" aria-checked="${STY.id === id}">` +
-    `<span class="dot" style="background:${THEMES[id].bg ? THEMES[id].bg[0] : '#222'}"></span>${esc(isZh() ? THEMES[id].name.zh : THEMES[id].name.en)}</button>`).join('');
+    `<span class="dot" style="background:${THEMES[id].bg ? THEMES[id].bg[0] : '#222'}"></span>${esc(tr(THEMES[id].name.en, THEMES[id].name.zh))}</button>`).join('');
   pop.hidden = false; btn.setAttribute('aria-expanded', 'true');
   const b = btn.getBoundingClientRect(), t = $('#tools').getBoundingClientRect(), pw = pop.offsetWidth;
   const left = Math.min(Math.max(b.left, 8), window.innerWidth - pw - 8);                // inside the window, over the button
@@ -3787,7 +3802,7 @@ function drawOverlay(far) {
   SIGNS = signLayout(); SIGN_LOG = []; PILL_LOG.length = 0; FADE = hov;
   for (const r of M.rooms.values()) { const g = SIGNS.get(r.id); if (g) roomSign(r, g, placed, hov); }   // 整理位置時，隔壁的標籤換成把手（signLayout 略過）
   if (M.rooms.get('lobby') && !far) { const iso = V.m >= .5, p = iso ? t2s(1.6 + Math.min(TMAX, M.nT) * .6, M.LH - .15, 0) : V.tp ? t2s(1.35, 4.8 + Math.min(TMAX, M.nT) * .3, 0) : t2s(1.6 + Math.min(TMAX, M.nT) * .6, 4.55, 0);
-    c.font = `600 ${Math.round(11 * bs)}px ${FONT}`; c.fillStyle = STY.note; c.textAlign = 'center'; c.textBaseline = iso ? 'top' : 'bottom'; c.fillText('實習生區 · 不是 bot 的 AI 分頁', p.x, p.y + (iso ? 5 : -4) * bs); }
+    c.font = `600 ${Math.round(11 * bs)}px ${FONT}`; c.fillStyle = STY.note; c.textAlign = 'center'; c.textBaseline = iso ? 'top' : 'bottom'; c.fillText(originalLabel('officeInternArea'), p.x, p.y + (iso ? 5 : -4) * bs); }
   const list = []; for (const e of M.ents.values()) { if ((e.gone && !showAll) || (e.walk && e.walk.t < 0) || e.hidden) continue; const h = headTop(e); if (!h || h.x < -80 || h.x > W + 80 || h.y < -80 || h.y > H + 80) continue; list.push({ e, h }); }
   list.sort((a, b) => a.h.base.y - b.h.base.y);
   const tags = [];
@@ -3797,7 +3812,7 @@ function drawOverlay(far) {
     const asleep = e.st === 'asleep' || e.gone, helper = e.kind === 'helper', temp = e.kind === 'temp' || e.kind === 'peertemp' || helper, walking = e.walk && e.walk.t >= 0, prim = (e.kind === 'bot' && isPrimId(e.id)) || isPeerMain(e);
     if ((showAll && !(temp && cam.z < 1.25)) || on || (prim && cam.z >= .45 && !far) || (helper && e.st === 'stuck' && !far && !walking)) {
       const ly = h.base.y + 15 * bs;
-      pill(h.base.x, ly, e.who.name + (e.gone ? '（已離開・位子留到 ' + new Date((e.goneAt || Date.now()) + SEAT_HOLD_MS).toTimeString().slice(0, 5) + '）' : ''), { avoid: placed, dir: 1, suffix: prim ? '主要' : '', sfont: `700 ${Math.round(nfs * .87)}px ${FONT}`, scolor: COL.yellow, clock: !!e.stale && !e.gone, font: `${prim ? 700 : 600} ${Math.round(nfs)}px ${FONT}`, h: Math.round(nfs * 1.75),
+      pill(h.base.x, ly, e.who.name + (e.gone ? originalLabel('officeSeatHold', new Date((e.goneAt || Date.now()) + SEAT_HOLD_MS).toTimeString().slice(0, 5)) : ''), { avoid: placed, dir: 1, suffix: prim ? originalLabel('officePrimaryTag') : '', sfont: `700 ${Math.round(nfs * .87)}px ${FONT}`, scolor: COL.yellow, clock: !!e.stale && !e.gone, font: `${prim ? 700 : 600} ${Math.round(nfs)}px ${FONT}`, h: Math.round(nfs * 1.75),
         color: asleep ? STY.sleepInk : prim ? '#e9dcff' : COL.ink, bg: asleep ? STY.sleepBg : 'rgba(26,27,38,.86)', border: prim ? alpha(COL.purple, .6) : follow === e.key ? alpha(COL.blue, .8) : 'rgba(59,66,97,.9)',
         icon: temp ? null : (ix, iy) => { if (asleep) { c.fillStyle = COL.mute; c.beginPath(); c.arc(ix, iy, 4.2 * bs, .6, 5.7); c.arc(ix + 2 * bs, iy - 1 * bs, 3.4 * bs, 5.4, .9, true); c.fill(); } else miniAvatar(e.who, ix, iy, 4.6 * bs); } });
     }
@@ -3828,7 +3843,7 @@ function drawOverlay(far) {
   if (drag && drag.mode === 'seat') {
     const e = M.ents.get(drag.key);
     if (drag.target) { const g = geo(drag.target), p = t2s(g.cx, g.cy, 0), ok = drag.ok; c.beginPath(); c.ellipse(p.x, p.y, 26 * cam.z + 6, 13 * cam.z + 3, 0, 0, 6.2832); c.fillStyle = alpha(ok ? COL.green : COL.red, .15); c.fill(); c.strokeStyle = ok ? COL.green : COL.red; c.lineWidth = 2; c.stroke();
-      const occ = drag.target.occ; const txt = !ok ? '不同團隊，不能換' : occ && occ !== e ? '和 ' + occ.who.name + ' 互換' : '換到這個空位'; pill(p.x, p.y + 30, txt, { font: `600 12px ${FONT}`, h: 22, color: ok ? '#d9f2c4' : '#ffd0d8', bg: 'rgba(26,27,38,.92)', border: ok ? COL.green : COL.red }); }
+      const occ = drag.target.occ; const txt = !ok ? originalLabel('officeDifferentTeam') : occ && occ !== e ? originalLabel('officeSeatSwap', occ.who.name) : originalLabel('officeEmptySeat'); pill(p.x, p.y + 30, txt, { font: `600 12px ${FONT}`, h: 22, color: ok ? '#d9f2c4' : '#ffd0d8', bg: 'rgba(26,27,38,.92)', border: ok ? COL.green : COL.red }); }
     if (e) { c.save(); c.translate(drag.x, drag.y - 18); c.globalAlpha = .9; c.scale(1.4, 1.4); drawHead(c, e.who, 9, { x: 0, y: .5 }, 'ok'); c.restore(); }
   }
 }
