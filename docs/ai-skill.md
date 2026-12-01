@@ -20,8 +20,8 @@ sfctl version
 ```
 
 ```
-OK ShellBot v0.69.0
-   version: 0.69.0
+OK ShellBot v0.69.1
+   version: 0.69.1
    experimental: {"experimental_a2a": true, "experimental_bots": true, "experimental_groups": true, "experimental_loops": false, "experimental_office": false}
 ```
 
@@ -804,6 +804,7 @@ sfctl deliver show N
 | A `#name` in the person's message (another tab or bot here, `#machine/name` on a paired one) is explained to the agent: Claude Code tabs get a context line from a synchronous UserPromptSubmit hook (`sf_agent_hook.py --mention-context`, which reads the names file `mention_names.json` the app keeps in its state folder); every skill pointer and bot brief carries the one-line convention | 0.67.2 |
 | Up to two primary bots (`"primary": true` / `1` the first, `2` the second; a third is refused): both get the primary playbook, `sfctl tg-send` and the ⭐, the first alone is Telegram's default, `/home` and the board's 整理; `sfctl bots` stars both. No new commands: the office has festival decorations by date (Settings → Office → 節慶裝飾; Christmas, New Year so far) and new accessories (bubble tea, an electric cooker, a striped tote, a black bear plush, Taipei 101, a temple charm) | 0.68.0 |
 | No new commands: the board has a table view (every question waiting on the user, answered together; each answer is recorded as before, and the first primary bot gets one 「看板批次回覆」 summary); 「請主要 bot 標出相關題目」 asks the first primary bot to mark coupled questions with `sfctl task note N "相關 #M：…"`. A paired device can fetch a picture the person sent by its record and index (`POST /link/chat` action `image`). The bots list's `last_at` is when the bot last spoke | 0.69.0 |
+| No new commands: a phone may add `max_edge` to `POST /link/chat` action `image` (a Mac answers a bigger picture as a JPEG that size, with `resized` and `original_bytes`). A Codex tab (CLI 0.147+) shows the person's words and pictures in the chat view and no longer shows Codex's own instructions as replies; `sfctl send` to an idle Codex tab no longer waits behind a table in its last answer | 0.69.1 |
 
 When a feature is newer than the running build, the command simply does not
 exist and you get `ERR Unknown command`. Report that; do not fall back to

@@ -6,6 +6,42 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.69.1 (2026-12-01)
+
+### Fixes
+
+- **A Codex tab's chat view shows what you typed and the pictures you sent, and not Codex's own instructions.**
+  Reported: on a phone, pictures sent to a Codex tab never showed. Codex CLI 0.147 and later record your message in
+  a new way, which ShellBot did not read: in the chat view (desktop and phone) your turn was blank and its pictures
+  missing, and Codex's own instructions (You are Codex…, its skills and tools lists) appeared as if they were the
+  AI's replies. Your words and pictures are back, the instructions are gone, and a picture still shows after its
+  file is deleted, from the copy Codex keeps in its record.
+
+  **Codex 分頁的對話畫面會顯示你打的字和傳的圖，不再出現 Codex 自己的系統說明。** 回報：手機上傳給 Codex 分頁的圖一直不顯示。
+  Codex CLI 0.147 起換了記錄使用者訊息的方式，ShellBot 沒讀到：對話畫面（電腦和手機）裡你的那一輪是空白的、圖也不見，Codex 自己的
+  系統說明（You are Codex…、技能和工具清單）反而被當成 AI 的回覆顯示出來。現在你的字和圖都回來了，系統說明不再出現；圖檔被刪掉之後，
+  也會改用 Codex 紀錄裡留的那份照樣顯示。
+
+- **A message to an idle Codex tab no longer waits behind a table.** When Codex's last answer held a table, ShellBot
+  took two of its row lines for the edges of the input box and the row between them for words you had not sent, so
+  a message to that tab (from another bot, the phone or `sfctl send`) waited in the queue, though the box was empty.
+  A row line of a table is no longer taken for the box.
+
+  **送給閒置 Codex 分頁的訊息不會再被表格擋住。** Codex 上一則回覆裡有表格時，ShellBot 會把表格的兩條分隔線當成輸入框的上下框線，
+  夾在中間的那一列當成你還沒送出的字，所以送給這個分頁的訊息（別的 bot、手機或 `sfctl send`）明明輸入框是空的，也一直在佇列裡等。
+  表格的分隔線不會再被當成輸入框。
+
+### Added
+
+- **A phone can ask for a smaller copy of a picture, so a big one gets through the relay.** Reported: through the
+  relay, a picture of about 4.4 MB or more failed to load in the phone app's chat. The phone may now ask for a
+  longest side (`max_edge`); a Mac shrinks a bigger picture to a JPEG of that size with its built-in tools and says
+  how big the original was. A picture already that small, or one on Windows or Linux, comes as it is.
+
+  **手機可以要縮小過的圖，大圖走 relay 也拿得到。** 回報：走 relay 時，大約 4.4 MB 以上的圖在手機 App 的對話裡載不出來。
+  現在手機可以指定長邊（`max_edge`），Mac 會用內建工具把比它大的圖縮成那個大小的 JPEG 再傳，並附上原圖多大。本來就夠小的圖、
+  或在 Windows／Linux 上，照原圖傳。
+
 ## v0.69.0 (2026-12-01)
 
 ### Added
