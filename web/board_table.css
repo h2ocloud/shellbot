@@ -69,8 +69,40 @@
   .btr>td:first-child{border-bottom:0!important;border-left:6px solid #ff8a8a!important;border-radius:12px 12px 0 0!important}
   .btr>td:last-child{border-top:0!important;border-radius:0 0 12px 12px!important}
   .btr{margin-bottom:10px}
+  .btr.p2>td:first-child{border-left-color:#ffb067!important}
+  .btr.p3>td:first-child{border-left-color:#e6c43c!important}
+  .btr.p4>td:first-child{border-left-color:#7fc3e6!important}
   .btg th{padding:8px 2px 4px}
 }
 @media (prefers-reduced-motion:reduce){.btr.hl>td{transition:none}}
 .btwhy{margin:4px 0 0;font-size:12px;line-height:1.45;color:var(--wsub)}
 .btwhy b{font-weight:600;margin-right:4px}
+/* the sheets: tabs across the top of the table (等你決定, then the sticky notes' four lanes) */
+.btsheets{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;gap:6px 6px;padding:6px 0 8px;margin:0 0 4px;background:var(--wbg,#fbfcfc);border-bottom:1.5px solid rgba(31,36,51,.2)}
+.btsheet{display:inline-flex;align-items:center;gap:7px;font:700 14.5px/1.3 var(--font);color:#1f2433;background:rgba(255,255,255,.8);border:1.5px solid rgba(31,36,51,.4);border-radius:10px;padding:5px 12px;cursor:pointer;max-width:100%}
+.btsheet:hover{border-color:#1f4aa8;color:#1f4aa8}
+.btsheet.on{background:#1f2433;border-color:#1f2433;color:#fff}
+.btsheet:focus-visible{outline:3px solid #1f4aa8;outline-offset:2px}
+.btsheet .cnt{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:99px;background:rgba(31,36,51,.12);font:700 13px var(--font)}
+.btsheet.on .cnt{background:rgba(255,255,255,.22)}
+.btsheet .btfl2{font:600 12px var(--font);color:#8a4310;background:#fff2d6;border-radius:99px;padding:0 8px}
+.btpanel{display:block;min-width:0}
+.btr.p2>td:first-child{border-left-color:#ffb067}
+.btr.p3>td:first-child{border-left-color:#e6c43c}
+.btr.p4>td:first-child{border-left-color:#7fc3e6}
+.btrsn{font:700 12.5px var(--font);color:#a3122a;background:#ffe3e3;border-radius:99px;padding:0 9px}
+.btr.p2 .btrsn{color:#8a4310;background:#ffecd6}
+.btst{font:700 12.5px var(--font);color:rgba(31,36,51,.8);background:rgba(31,36,51,.09);border-radius:99px;padding:0 9px}
+.btown{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%}
+.btown .by{font-size:13px;color:var(--wsub);font-weight:600}
+.btidle{font-size:13.5px;color:#8a4310;font-weight:700}
+.btdue{font-size:13.5px;color:rgba(31,36,51,.8)}
+.btdue.late{color:#a3122a;font-weight:700}
+.btacts{display:flex;flex-wrap:wrap;gap:6px 8px;margin-bottom:7px}
+.btact{display:inline-flex;align-items:center;gap:6px;font:600 14px/1.3 var(--font);padding:3px 11px;border-radius:8px;border:1.5px solid rgba(31,36,51,.45);background:#fff;color:#1f2433;cursor:pointer}
+.btact.on{border-color:#1f4aa8;background:rgba(31,74,168,.1);color:#1f4aa8}
+.btact input{margin:0;width:16px;height:16px;accent-color:#1f4aa8;color-scheme:light}
+.btact:focus-within{outline:3px solid #1f4aa8;outline-offset:1px}
+.btmsg.ok{color:#2f7d3a;font-weight:700}
+.btelse{font-size:13.5px;color:#8a4310;font-weight:600;overflow-wrap:anywhere}
+.btelse:empty{display:none}

@@ -262,8 +262,8 @@
         return r;
       } catch (e) { return { success: false, message: String(e) }; }
     },
-    // The board's table view (web/board_table.js): what a row does not carry (task_table_data), a round of answers in one call (task_answer_all:
-    // each is a single reply, then one summary to the primary bot; the asker of each is told by the page) and the request to the primary bot to
+    // The board's table view (web/board_table.js): what a row does not carry (task_table_data), a round in one call (task_answer_all, rows {id, text, action: reply | note | done}:
+    // each does what the single action does, then one summary to the primary bot; who should hear each is told in the same call when their tab is here, else by the page) and the request to the primary bot to
     // mark related questions (task_related_request). After a send the next tick asks the store at once.
     async tableData(ids) {
       try { return JSON.parse(await api().task_table_data(JSON.stringify(ids || []))); }

@@ -326,8 +326,8 @@
         "zh": "看板的表格看法"
       },
       "body": {
-        "en": "In the board's top right, switch Sticky notes to Table: every question waiting on you in one list, with who asked and the related ones. Fill in answers, then send them all with Shift+Enter.",
-        "zh": "看板右上角把「便利貼」切到「表格」：所有等你決定的題目排在同一張表，看得到誰問的、哪幾題互相有關。一題一題填完，按 Shift+Enter 一次全部送出。"
+        "en": "In the board's top right, switch Sticky notes to Table: the questions waiting on you in one list, and a tab for each other lane (Urgent, Important, In progress, To do). Leave notes or mark Done on several rows, then send this sheet with Shift+Enter.",
+        "zh": "看板右上角把「便利貼」切到「表格」：等你決定的題目排在同一張表，其他燈號（緊急、重要、進行中、不急）各有一頁。一頁裡可以多列一起留言或標「我做好了」，按 Shift+Enter 送出目前這一頁。"
       }
     },
     {

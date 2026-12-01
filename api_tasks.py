@@ -468,11 +468,14 @@ class TasksApiMixin:
             return False
 
     def task_answer_all(self, payload_json) -> str:
-        """Send a round of answers from the board's table: {"answers": [{"id": N, "text": "…"}]}. Each one does what a single
-        回覆 does (`task_user_act(id, 'done', text)`: the decision is marked done with the answer, the asker's name comes
-        back as `tell` for the page to tell them); an empty text is not sent. When at least one went through, ONE message
-        summarises the round for the first primary bot (the tidy's delivery and wake path). JSON {success (any sent), sent,
-        failed, skipped, results: [{id, success, code, message, tell}], summary: {success, code, message, to}}."""
+        """Send a round from the board's table: {"answers": [{"id": N, "text": "…", "action": "reply" | "note" | "done"}]}. Each row does
+        what the single action does: reply (the default, for callers from before the sheets) is a 回覆 (`task_user_act(id, 'done',
+        text)`: the decision is marked done with the answer; text required), note is `task_user_act(id, 'note', text)` (text required,
+        the task stays open), done is `task_user_act(id, 'done', text)` (text may be empty). `tell` names who should hear it; a row's own
+        `tell: {sid, line}` is typed into that tab here in this same call. An empty reply / note is not sent, an unknown action is
+        refused. When at least one went through, ONE message summarises the round for the first primary bot (the tidy's delivery
+        and wake path). JSON {success (any sent), sent, failed, skipped, results: [{id, action, success, code, message, tell}],
+        summary: {success, code, message, to}}."""
         try:
             got = json.loads(payload_json or "{}")
             rows = got.get("answers") if isinstance(got, dict) else got
@@ -489,25 +492,32 @@ class TasksApiMixin:
             except ValueError:
                 results.append({"id": raw, "success": False, "code": "invalid", "message": _("a task number, e.g. 12", "要給任務編號，例如 12")})
                 continue
+            try:
+                action = board_table.action_of(row.get("action"))
+            except ValueError:
+                results.append({"id": tid, "success": False, "code": "invalid", "message": _(
+                    f"Not accepted: unknown action {str(row.get('action'))[:20]!r} (reply, note or done).", f"不接受：不認得的動作 {str(row.get('action'))[:20]}（要是 reply、note 或 done）。")})
+                continue
             if tid in seen:
                 results.append({"id": tid, "success": False, "code": "duplicate", "message": _(f"#{tid} is listed twice.", f"#{tid} 重複了。")})
                 continue
             seen.add(tid)
-            if not text:
-                results.append({"id": tid, "success": False, "code": "empty", "message": _("Write your answer first.", "要先寫下你的決定或回答。")})
+            if not text and action != "done":
+                results.append({"id": tid, "action": action, "success": False, "code": "empty", "message": _(
+                    "Write something first.", "要先寫點什麼。") if action == "note" else _("Write your answer first.", "要先寫下你的決定或回答。")})
                 continue
             try:
                 question = ss.get(tid, events=False)["title"]
             except Exception:
                 question = ""
-            r = json.loads(self.task_user_act(tid, "done", text))
-            results.append({"id": tid, "success": bool(r.get("success")), "code": r.get("code") or ("sent" if r.get("success") else "error"),
+            r = json.loads(self.task_user_act(tid, "note" if action == "note" else "done", text))
+            results.append({"id": tid, "action": action, "success": bool(r.get("success")), "code": r.get("code") or ("sent" if r.get("success") else "error"),
                             "message": r.get("message") or "", "tell": r.get("tell") or ""})
             tell = row.get("tell") if isinstance(row.get("tell"), dict) else None
-            if r.get("success") and tell:            # the asker's tab here, the page's line: told in this call, not after it
+            if r.get("success") and tell:            # the one to hear it, in a tab here, the page's line: told in this call, not after it
                 results[-1]["told"] = self._answer_tell(str(tell.get("sid") or ""), str(tell.get("line") or ""))
             if r.get("success"):
-                sent.append((tid, question, text))
+                sent.append((tid, question, text, action))
         n_skip = sum(1 for r in results if r["code"] in ("empty", "duplicate"))
         out = {"success": bool(sent), "sent": len(sent), "failed": len(results) - len(sent) - n_skip, "skipped": n_skip, "results": results,
                "summary": self._answers_summary(sent) if sent else {"success": False, "code": "none", "message": "", "to": ""}}

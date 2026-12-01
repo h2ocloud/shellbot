@@ -42,5 +42,8 @@ check("an unknown key (a preview is memory only, never a pref) is dropped", got 
 r, got = roundtrip({"seats": {"b:a": "z:all:1"}, "boardView": "table", "boardDrafts": {"15": "週四", "16": "第二版"}})
 check("the task board's view and the table's unsent answers survive a save (the table's drafts outlive the board's window)",
       r["success"] and got.get("boardView") == "table" and got.get("boardDrafts") == {"15": "週四", "16": "第二版"} and got["seats"], got)
+r, got = roundtrip({"seats": {}, "boardView": "table", "boardSheet": "p3", "boardActs": {"15": "done"}})
+check("the table's last sheet and the rows set to 我做好了 survive a save too (a key not listed is silently dropped)",
+      r["success"] and got.get("boardSheet") == "p3" and got.get("boardActs") == {"15": "done"}, got)
 print(f"\nResults: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -8,6 +8,7 @@
  *   - relationsOf: parent / child / depends_on of the store and the notes' 相關 links, both ways, only to open tasks, never itself,
  *     one chip per target with every relation in it and the reason of the note
  *   - waitedWords: minutes, hours, days, in both languages
+ *   - idleWords: how long since a task last moved (the other sheets' rows), in both languages
  * Demo data only. Run: node tests_board_table.js
  */
 const path = require('path');
@@ -78,6 +79,11 @@ check('a question with no links has none', !rel.get(99) && T.relationsOf([row(30
 console.log('waitedWords');
 check('zh: now, minutes, hours, days', T.waitedWords(10, true) === '剛剛問的' && T.waitedWords(600, true) === '等了 10 分鐘' && T.waitedWords(7300, true) === '等了 2 小時' && T.waitedWords(3 * 86400 + 5, true) === '等了 3 天');
 check('en: now, minutes, hours, days', T.waitedWords(10, false) === 'just asked' && T.waitedWords(600, false) === 'waiting 10 min' && T.waitedWords(7300, false) === 'waiting 2 h' && T.waitedWords(86400, false) === 'waiting 1 d');
+
+console.log('idleWords');
+check('zh: just now, minutes, hours, days', T.idleWords(10, true) === '剛剛動過' && T.idleWords(600, true) === '10 分鐘沒動' && T.idleWords(7300, true) === '2 小時沒動' && T.idleWords(3 * 86400 + 5, true) === '3 天沒動');
+check('en: just now, minutes, hours, days', T.idleWords(10, false) === 'moved just now' && T.idleWords(600, false) === 'idle 10 min' && T.idleWords(7300, false) === 'idle 2 h' && T.idleWords(86400, false) === 'idle 1 d');
+check('a negative or missing age is just now', T.idleWords(-5, true) === '剛剛動過' && T.idleWords(undefined, false) === 'moved just now');
 
 console.log(fails ? `\n${fails} failed` : '\nALL PASS');
 process.exit(fails ? 1 : 0);

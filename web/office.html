@@ -2992,22 +2992,30 @@ async function submitAct() {
 const isQuestion = t => t.kind === 'decision' && isMe(t.owner_key, t.owner);       // isDecision without the peer test: the table is this computer's only
 // who hears an answer and the line: {sid, line, name} (a tab here: the backend tells it in the same call, so closing the board mid-round loses
 // nothing), {key, line, name} (a paired computer's tab: the page tells it after), {told: false, name} (cannot be told), {told: null} (nobody)
-function tableTellPlan(row, text) {
-  const tl = tellOf(row, 'reply');
-  if (!tl) { const m = tellMiss(row, 'reply'); return m ? { told: false, name: m.name } : { told: null, name: '' }; }
-  const line = HOST && HOST.board && HOST.board.lineOf ? HOST.board.lineOf('reply', row.id, row.title, text) : `（看板）#${row.id}「${String(row.title || '').slice(0, 40)}」我的回覆：${text}`;
+function tableTellPlan(row, text, mode = 'reply') {       // mode: 'reply' (a question) | 'note' | 'done' (the other sheets): the same roster and the same line as the card's
+  const tl = tellOf(row, mode);
+  if (!tl) { const m = tellMiss(row, mode); return m ? { told: false, name: m.name } : { told: null, name: '' }; }
+  const line = HOST && HOST.board && HOST.board.lineOf ? HOST.board.lineOf(mode, row.id, row.title, text) : `（看板）#${row.id}「${String(row.title || '').slice(0, 40)}」${mode === 'reply' ? '我的回覆：' + text : (mode === 'done' ? '我做好了' : '留言') + (text ? '：' + text : '')}`;
   const C = tellChat(), sid = C && C.sidOf ? C.sidOf(tl.key) : '';
   return sid ? { sid, line, name: tl.name } : { key: tl.key, line, name: tl.name };
+}
+// the table's other sheets: the sticky notes' lanes (boardLanes: the same classification and order), a question only under 等你決定. The lane's reason
+// (逾期, 卡住, 今天到期…) is shown on a row; for the yellow and blue lanes it is only the status, which the row shows anyway.
+function tableSheets() {
+  const now = nowS();
+  return boardLanes(now, M.board).map(l => ({ p: l.p, label: prioLabel(l.p), items: l.items.filter(i => !isQuestion(i.t)).map(i => ({ t: i.t, why: l.p <= 2 ? whyText(i.r.why) : '',
+    due: dueOf(i.t) ? { text: mdhm(dueOf(i.t) * 1000), late: dueOf(i.t) < now } : null })) }));
 }
 const BT = !APP && window.SFBoardTable ? window.SFBoardTable.create({
   tr, esc, nowS, isZh, hhmm, actorName, store, host: boardHost, whoBtn, lang: () => (isZh() ? 'zh' : 'en'),
   rows: () => (M.board ? M.board.all.filter(isQuestion) : []), all: () => (M.board ? M.board.all : []), loaded: () => !!M.board,
+  sheets: tableSheets, canDone, idleOf: t => idleOf(t, M.board), statusLabel: t => (ST_EN[t.status] ? tr(ST_EN[t.status], ST_ZH[t.status]) : String(t.status || '')),
   primaryName: () => { const pe = M.primaryId ? M.ents.get('b:' + M.primaryId) : null; return pe && !pe.gone ? pe.who.name : ''; },
   toast: m => toast(m), openCard: id => openDetail(id), render: force => renderView(!!force),
-  // the asker hears the answer the way a single reply tells them (the same line, the same roster): {told: true | false | null (nobody to tell), name}
+  // who hears it the way a single reply / note / done tells them (the same line, the same roster): {told: true | false | null (nobody to tell), name}
   tellPlan: tableTellPlan,
-  async tellAsker(row, text) {
-    const p = tableTellPlan(row, text);
+  async tellAsker(row, text, mode) {
+    const p = tableTellPlan(row, text, mode);
     if (!p.line) return { told: p.told, name: p.name };
     let q = null; try { q = await tellChat().send(p.key || '', p.line, false); } catch (err) { q = null; }
     return { told: !!(q && q.success !== false), name: p.name };
