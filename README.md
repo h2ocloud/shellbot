@@ -1,5 +1,7 @@
 # ShellBot
 
+[日本語](README.ja.md)
+
 A home for your AI bots. Every CLI agent you already pay for (Claude Code, Codex, Grok Build, OpenCode, …) runs in its own tab; turn a tab into a **bot** and it gets a face, a job, its own memory that survives the tab, and colleagues it can hand work to — with a primary bot on top that takes stock and dispatches.
 
 > ShellBot is the new name of **ShellFrame**. Only the name you see changed: the command (`sfctl`) and the config folder (`~/.config/shellframe`) keep the old name, so existing setups and paired machines keep working; the repo and the install URL are now named `shellbot`.
