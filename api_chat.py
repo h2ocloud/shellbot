@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import agent_link
@@ -130,7 +131,8 @@ class ChatApiMixin:
     # computer runs the same chat_* call on its tab (POST /link/chat → _chat_remote). Only these, with
     # their arguments by name: a file preview or "show in Finder" is a path on the other computer.
     _REMOTE_CHAT = {"view": ("limit", "rev"), "send": ("text", "clear_draft"), "send_now": ("qid",),
-                    "answer": ("n", "qid"), "login": ("action", "code")}
+                    "answer": ("n", "qid"), "login": ("action", "code"), "image": ("ref", "n")}
+    _REMOTE_CALL = {"image": "_chat_image_shared"}       # never chat_image: that one also serves a file by its path
 
     def _chat_remote(self, args: dict) -> dict:
         args = args or {}
@@ -140,7 +142,7 @@ class ChatApiMixin:
             return {"success": False, "code": "unknown_action"}
         given = args.get("args") if isinstance(args.get("args"), dict) else {}
         try:
-            return json.loads(getattr(self, "chat_" + action)(sid, *[given.get(n) for n in names]))
+            return json.loads(getattr(self, self._REMOTE_CALL.get(action, "chat_" + action))(sid, *[given.get(n) for n in names]))
         except Exception as e:                      # one tab's trouble is an answer, not a dropped request
             return {"success": False, "code": "error", "message": str(e)[:200]}
 
@@ -230,6 +232,22 @@ class ChatApiMixin:
             return json.dumps(chat_images.picture(str(path), kind, str(ref or ""), n, self._PREVIEW_MAX), ensure_ascii=False)
         except (OSError, TypeError, ValueError) as e:
             return json.dumps({"success": False, "code": "error", "message": str(e)[:200]}, ensure_ascii=False)
+
+    def _chat_image_shared(self, sid: str, ref: str, n) -> str:
+        """A picture the person sent, for a paired device (POST /link/chat {"action": "image", "args": {"ref", "n"}}):
+        chat_images.shared. A file is served only from ShellBot's paste folder, Codex's folder or the temp folder."""
+        s = self.sessions.get(sid)
+        if not s:
+            return json.dumps({"success": False, "code": "no_tab"})
+        kind = agent_status.worker_kind(getattr(s, "cmd", "") or "")
+        if kind not in ("claude", "codex"):
+            return json.dumps({"success": False, "code": "unsupported"})
+        path = agent_status.resolve_transcript(self._worker_ctx(sid, s))
+        if not path:
+            return json.dumps({"success": False, "code": "missing"})
+        home = Path.home()
+        roots = (home / ".claude" / "tmp", home / ".codex", Path(tempfile.gettempdir()))
+        return json.dumps(chat_images.shared(str(path), kind, str(ref or ""), n, [str(r) for r in roots]))
 
     def chat_reveal(self, path: str) -> str:
         """Show a path from a message in Finder (Explorer on Windows), selected."""

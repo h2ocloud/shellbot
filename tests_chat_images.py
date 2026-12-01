@@ -168,7 +168,8 @@ r = ask("s1", "u-100", 0)
 check("the transcript's copy over the cap: too_large", r["code"] == "too_large", r)
 api_chat.ChatApiMixin._PREVIEW_MAX = old
 check("…the cap is chat_file_preview's", old == 12 * 1024 * 1024 and old == api_chat.ChatApiMixin._PREVIEW_MAX)
-check("a picture is not a remote tab's call (no 'image' in what another computer answers)", "image" not in api_chat.ChatApiMixin._REMOTE_CHAT)
+check("another computer's 'image' goes to the shared lookup, never chat_image (which serves a file by its path; tests_link_chat_image.py)",
+      api_chat.ChatApiMixin._REMOTE_CALL.get("image") == "_chat_image_shared")
 
 print("4. reading a transcript from its end")
 big = TMP / "big.jsonl"
