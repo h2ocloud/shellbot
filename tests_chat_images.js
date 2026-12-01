@@ -70,6 +70,24 @@ console.log('the message just sent');
   check('…not by one from long before', !R.sentIn(only, { text: 'c.png', key: 'c.png', words: false, files: [{ path: '/tmp/c.png' }], at: 1000 * 1000 + 60000 }));
   check('…and words sent with pictures are not matched by a picture alone', !R.sentIn(only, { text: '看', key: '看', words: true, files: [{ path: '/tmp/c.png' }], at: 999000 }));
 }
+console.log('a message sent while the agent works: its picture has no path, the source record comes after it');
+{
+  const mid = R.buildTimeline([
+    { kind: 'user_msg', ts: 1, text: '[Image #216] 字會被卡掉，看是不是可以滾動', ref: 'q-1', images: [{ n: 0, path: '' }] },
+    { kind: 'user_msg', ts: 2, text: '[Image: source: /demo/clip_216.png]' }]);
+  check('drawn once: the source record names the message\'s picture, it is no second picture',
+        mid.length === 1 && mid[0].type === 'user' && mid[0].images.length === 1 && mid[0].images[0].path === '/demo/clip_216.png', mid);
+  const between = R.buildTimeline([
+    { kind: 'user_msg', ts: 1, text: '[Image #3] 看這張', ref: 'q-2', images: [{ n: 0, path: '' }] },
+    { kind: 'tool_call', ts: 2, tool: 'Read', target: 'x' },
+    { kind: 'user_msg', ts: 3, text: '[Image: source: /demo/clip_3.png]' }]);
+  check('…also with the agent\'s tool calls in between', between.filter(x => x.type === 'file').length === 0
+        && between[0].images[0].path === '/demo/clip_3.png', between);
+  const two = R.buildTimeline([
+    { kind: 'user_msg', ts: 1, text: '[Image #4]', ref: 'q-3', images: [{ n: 0, path: '/demo/a.png' }] },
+    { kind: 'user_msg', ts: 2, text: '[Image: source: /demo/b.png]' }]);
+  check('a picture the message does not hold is still drawn (its own record)', two.filter(x => x.type === 'file' && x.path === '/demo/b.png').length === 1, two);
+}
 console.log('the office\'s one-line chat');
 {
   const OC = require(path.join(__dirname, 'web', 'office_core.js'));

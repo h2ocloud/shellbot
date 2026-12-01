@@ -49,7 +49,7 @@ def table_rows(context: dict) -> dict:
                     related.append({"id": hit[0], "why": hit[1], "ts": e.get("ts"), "actor": e.get("actor") or ""})
             elif len(plain) < PLAIN_KEEP:
                 plain.append({"ts": e.get("ts"), "actor": e.get("actor") or "", "kind": e.get("kind"), "text": clip(e.get("text"), NOTE_CLIP)})
-        out[str(tid)] = {"id": tid, "title": t.get("title") or "", "next_step": t.get("next_step") or "", "status": t.get("status"),
+        out[str(tid)] = {"id": tid, "title": t.get("full_title") or t.get("title") or "", "next_step": t.get("next_step") or "", "status": t.get("status"),
                          "created_at": t.get("created_at"), "updated_at": t.get("updated_at"), "parent_id": t.get("parent_id"),
                          "depends_on": list(t.get("depends_on") or []), "children": list(t.get("children") or []),
                          "notes": plain, "related": related}

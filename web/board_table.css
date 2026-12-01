@@ -23,7 +23,7 @@
 .bth .nid{font:700 14px var(--mono);color:rgba(31,36,51,.72)}
 .btwait{font-size:13.5px;color:#8a4310;font-weight:700}
 .btdone{font-size:13px;font-weight:700;color:#fff;background:#2f7d3a;border-radius:99px;padding:0 9px}
-.btt{margin:0;font-size:16.5px;font-weight:700;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.btt{margin:0;font-size:16.5px;font-weight:700;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-height:12em;overflow-y:auto;overscroll-behavior:contain}
 .btbg{margin-top:8px;font-size:14.5px}
 .btbg summary{cursor:pointer;color:#1f4aa8;font-weight:700;list-style:none;display:inline-flex;align-items:center;gap:5px}
 .btbg summary::-webkit-details-marker{display:none}

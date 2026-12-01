@@ -432,8 +432,21 @@
         const imgs = pictureList(t.images);
         const pic = String(t.text || '').match(/^\s*\[Image: source: ([^\]\n]+)\]\s*$/);   // Claude's record of an attached picture
         if (pic && !imgs.length) {
-          const prev = out[out.length - 1];       // its message already shows it
-          if (!(prev && prev.type === 'user' && (prev.images || []).some(x => x.path === pic[1].trim()))) out.push({ type: 'file', path: pic[1].trim(), ts: t.ts || 0 });
+          // Its message already shows it: by its path, or (a message sent while the agent works is recorded with its
+          // picture and no path, and Claude Code writes this record after it) as that message's picture with no path
+          // yet. Reported: the picture drawn twice, above the words and again below them. Tool calls may come between.
+          const path = pic[1].trim();
+          for (let k = out.length - 1; k >= 0 && k >= out.length - 4; k--) {
+            const p = out[k];
+            if (p.type === 'tools') continue;
+            if (p.type !== 'user') break;
+            const ims = p.images || [];
+            if (ims.some(x => x.path === path)) return;
+            const blank = ims.find(x => !x.path);
+            if (blank) { blank.path = path; return; }
+            break;
+          }
+          out.push({ type: 'file', path, ts: t.ts || 0 });
           return;
         }
         const u = userView(t.text);

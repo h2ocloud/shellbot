@@ -275,6 +275,9 @@ def question_context(ids, *, keep: int = 60, path=None) -> dict:
                 "SELECT * FROM events WHERE task_id=? AND kind IN ('note','result','why') ORDER BY ts DESC, id DESC LIMIT ?",
                 (raw, int(keep)))]
             t["note_events"] = evs
+            made = con.execute("SELECT text FROM events WHERE task_id=? AND kind='created' ORDER BY id LIMIT 1", (raw,)).fetchone()
+            full = str(made[0] or "") if made else ""
+            t["full_title"] = full if len(full) > len(t.get("title") or "") else (t.get("title") or "")
             out[raw] = t
     finally:
         con.close()
@@ -376,7 +379,9 @@ def add(title: str, *, actor: str = "", owner: str = "", requester: str = "", ki
             tid = cur.lastrowid
             for d in depends_on or ():
                 con.execute("INSERT OR IGNORE INTO task_deps(task_id, depends_on) VALUES(?,?)", (tid, int(d)))
-            _event(con, tid, now, actor, "created", fields["title"], origin)
+            # the title is cut at TITLE_MAX for lists and notes; the whole question is kept with its creation
+            # (TEXT_MAX), where the board's table and the card's history read it
+            _event(con, tid, now, actor, "created", _clean(title, TEXT_MAX), origin)
             con.execute("COMMIT")
         except Exception:
             con.execute("ROLLBACK")

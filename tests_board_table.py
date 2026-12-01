@@ -115,6 +115,12 @@ r = json.loads(app.task_table_data(json.dumps([D1, D2, D3, d4, 99999])))
 t1 = r["tasks"][str(D1)]
 check("answers {success, tasks} for the ids that are tasks (an unknown id is left out)", r["success"] and set(r["tasks"]) == {str(i) for i in (D1, D2, D3, d4)}, list(r.get("tasks", {})))
 check("the full next step comes back (not clipped to 200)", t1["next_step"] == " ".join(LONG.split()) and len(t1["next_step"]) > 400, len(t1["next_step"]))
+QLONG = "示範：要不要換部署方式？A 照現在的做法，不用登入就能按（建議）。" + "這是一段很長的背景說明，" * 30 + "B 改成每個人自己登入再按。"
+DL = decision(QLONG, 50)
+tl = json.loads(app.task_table_data(json.dumps([DL])))["tasks"][str(DL)]
+check("a question longer than a title (200) is kept whole for the table: its last option is there",
+      tl["title"] == " ".join(QLONG.split()) and tl["title"].endswith("B 改成每個人自己登入再按。") and len(tl["title"]) > 300, len(tl["title"]))
+check("…while the task's title (lists, notes) is still cut at 200", len(ss.get(DL, events=False)["title"]) <= 200 and len(ss.get(DL, events=False)["title"]) < len(tl["title"]))
 check("when it was asked (created_at) comes back, so the table can say how long it waited", abs(t1["created_at"] - (NOW - 300 * 60)) < 2, t1["created_at"])
 check("parent and children are the store's: D1's parent is the work task, D3 is D1's child",
       t1["parent_id"] == W1 and t1["children"] == [D3] and r["tasks"][str(D3)]["parent_id"] == D1, (t1["parent_id"], t1["children"]))
