@@ -42,8 +42,8 @@
     const l = (h && h.lang && h.lang()) || doc.documentElement.lang || (root.navigator && root.navigator.language) || '';
     return /^zh/i.test(l);
   };
-  const t = (en, zh) => (isZh() ? zh : en);
-  const pick = o => (o == null ? '' : typeof o === 'string' ? o : String((isZh() ? (o.zh || o.en) : (o.en || o.zh)) || ''));
+  const t = (en, zh) => SFJa.pair(en, zh);
+  const pick = o => SFJa.pairPick(o);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const $ = id => doc.getElementById(id);

@@ -24,7 +24,7 @@
     const l = (h && h.lang && h.lang()) || navigator.language || '';
     return /^zh/i.test(l);
   };
-  const t = (en, zh) => (isZh() ? zh : en);
+  const t = (en, zh) => SFJa.pair(en, zh);
 
   // ── atoms ──────────────────────────────────────────────────────────────
   // SHAPES, PALETTE, DEFAULT_COLORS, hash and defaultAvatar live in web/bots_kit.js (loaded first).

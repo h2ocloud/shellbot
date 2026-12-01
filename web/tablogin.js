@@ -6,7 +6,7 @@
   'use strict';
   const host = () => root.__sfHost || null;
   const isZh = () => /^zh/i.test(((host() && host().lang && host().lang()) || navigator.language || ''));
-  const T = (en, zh) => (isZh() ? zh : en);
+  const T = (en, zh) => SFJa.pair(en, zh);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const api = () => (root.pywebview && root.pywebview.api) || null;
   const after = {};               // sid -> {text}: signed in, offer the last message again

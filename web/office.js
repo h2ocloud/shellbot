@@ -75,7 +75,7 @@
     async call(m, ...args) { const r = await api()[m](...args); return typeof r === 'string' ? JSON.parse(r) : r; },
   };
   const isZh = () => /^zh/i.test((host() && host().lang && host().lang()) || navigator.language || '');
-  const t = (en, zh) => (isZh() ? zh : en);
+  const t = (en, zh) => SFJa.pair(en, zh);
   const cfg = () => (host() && host().cfg()) || null;
   const enabled = () => { const c = cfg(); return !!(c && c.settings && c.settings.experimental_office === true); };
 

@@ -200,7 +200,7 @@
       kind = VERB_KIND[verb] || '';
       target = rest.join(' ');
     }
-    const t = (en, cn) => ({ text: zh ? cn : en, detail: target });
+    const t = (en, cn) => ({ text: root.SFJa ? root.SFJa.pair(en, cn, zh ? 'zh' : 'en') : (zh ? cn : en), detail: target });
     switch (kind) {
       case 'read': return t('Reading', '正在看');
       case 'edit': return t('Editing', '正在改');

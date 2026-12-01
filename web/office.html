@@ -848,6 +848,8 @@ body.app .cpst.on{color:var(--green)}
 <div id="toast" aria-live="polite"></div>
 
 <script src="icons.js"></script>
+<script src="i18n.js"></script>
+<script src="i18n_ja.js"></script>
 <script src="deliv_draw.js"></script>
 <!-- the phone app (window.SFOfficeApp): the pure parts the desktop keeps in its main window, then the host over the app's bridge; on the desktop office_app_host.js does nothing -->
 <script src="bots_kit.js"></script>
@@ -889,12 +891,13 @@ const pageHidden = () => document.hidden || !!window.__sfInactive;
 // 介面字：tr('English', '中文')，跟主視窗的語言走（HOST.lang()；單獨打開時看瀏覽器）。不叫 t：這一頁有六十多個函式
 // 用 t 當「那張任務卡」的變數名，在那些函式裡 t(...) 會呼叫到任務物件。
 const isZh = () => /^zh/i.test((HOST && HOST.lang && HOST.lang()) || navigator.language || '');
-const tr = (en, zh) => (isZh() ? zh : en);
+window.__sfLang = () => (HOST && HOST.lang && HOST.lang()) || navigator.language || '';
+const tr = (en, zh) => SFJa.pair(en, zh);
 const statusLabel = st => ({ working: tr('Working', '在忙'), decision: tr('Needs your decision', '等你決定'), stuck: tr('Stuck', '卡住了'), idle: tr('Idle', '閒置'), done: tr('Done', '做完了'), asleep: tr('Away', '休息中'), empty: tr('Empty', '空位') }[st] || st);
 const zoningLabel = z => ({ cli: tr('By AI', '依 AI'), custom: tr('Custom groups', '自訂分組'), none: tr('No grouping', '不分區') }[z] || z);
 const SLOT_NAME_EN = { side: 'Desk corner', front: 'Front of desk', floor: 'Floor beside desk', wall: 'Wall board', head: 'On head', body: 'On body' };
 const slotLabel = k => tr(SLOT_NAME_EN[k] || k, SLOT_NAME[k] || k);
-const itemLabel = it => isZh() ? it.name.zh : it.name.en;
+const itemLabel = it => SFJa.pairPick(it.name);
 function applyOfficeCopy() {
   const text = (sel, en, zh) => { const el = $(sel); if (el) el.textContent = tr(en, zh); };
   const attr = (sel, name, en, zh) => { const el = $(sel); if (el) el.setAttribute(name, tr(en, zh)); };

@@ -5,6 +5,8 @@ const vm = require('vm');
 
 const file = path.join(__dirname, 'web', 'i18n.js');
 const indexFile = path.join(__dirname, 'web', 'index.html');
+const jaFile = path.join(__dirname, 'web', 'i18n_ja.js');
+let extracted = null;
 let failures = 0;
 function check(name, ok, detail = '') {
   console.log(`  [${ok ? 'PASS' : 'FAIL'}] ${name}${ok ? '' : `  ${detail}`}`);
@@ -16,6 +18,7 @@ if (fs.existsSync(file)) {
   const context = { window: {} };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
   const table = context.window.SF_I18N;
+  extracted = table;
   check('SF_I18N has en and zh-TW tables', !!table && !!table.en && !!table['zh-TW']);
   if (table && table.en && table['zh-TW']) {
     const en = Object.keys(table.en).sort();
@@ -82,6 +85,17 @@ if (fs.existsSync(indexFile)) {
     /id="btn-settings"[^>]*data-i18n-title="settings"/.test(index));
   check('narrow sidebar collapses settings to a complete icon button',
     /@container sidebar-footer \(max-width: 185px\)[\s\S]*?#btn-settings/.test(index));
+}
+
+check('web/i18n_ja.js exists', fs.existsSync(jaFile));
+if (fs.existsSync(jaFile)) {
+  const context = { window: {} };
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
+  vm.runInNewContext(fs.readFileSync(jaFile, 'utf8'), context, { filename: jaFile });
+  const ja = context.window.SF_JA;
+  check('SF_JA is a non-empty dictionary', !!ja && typeof ja === 'object' && Object.keys(ja).length > 0);
+  if (ja) check('SF_JA covers every extracted English key',
+    extracted && extracted.en && Object.keys(extracted.en).every(key => Object.prototype.hasOwnProperty.call(ja, extracted.en[key])));
 }
 
 process.exit(failures ? 1 : 0);

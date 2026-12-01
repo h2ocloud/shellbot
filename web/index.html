@@ -1027,6 +1027,7 @@
             <select id="setting-lang" class="sx-input">
               <option value="en">English</option>
               <option value="zh-TW">繁體中文</option>
+              <option value="ja">日本語</option>
             </select>
           </div>
         </div>
@@ -1509,6 +1510,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <script src="icons.js"></script>
 <script src="i18n.js"></script>
+<script src="i18n_ja.js"></script>
 <script src="dialog.js"></script>
 <script src="quiet.js"></script>
 <script src="sync_gate.js"></script>
@@ -1876,10 +1878,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   };
 
   Object.assign(I18N.en, window.SF_I18N.en); Object.assign(I18N['zh-TW'], window.SF_I18N['zh-TW']);
+  I18N.ja = Object.fromEntries(Object.entries(I18N.en).map(([key, value]) => [key, window.SFJa.lookup(value)]));
 
   // Default language: detect from OS locale. Chinese → zh-TW, everything else → en.
-  let lang = /^zh\b/i.test(navigator.language) ? 'zh-TW' : 'en';
-  function t(key) { return (I18N[lang] || I18N.en)[key] || I18N.en[key] || key; }
+  let lang = /^zh\b/i.test(navigator.language) ? 'zh-TW' : (/^ja\b/i.test(navigator.language) ? 'ja' : 'en');
+  window.__sfLang = () => lang;
+  function t(key) {
+    if (lang === 'ja') return window.SFJa.lookup(I18N.en[key] || key);
+    return (I18N[lang] || I18N.en)[key] || I18N.en[key] || key;
+  }
   function tf(key, values) {
     return Object.entries(values || {}).reduce(
       (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), t(key));
@@ -2071,7 +2078,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     config = JSON.parse(raw);
     // Apply settings
     const s = config.settings || {};
-    lang = s.language || (/^zh\b/i.test(navigator.language) ? 'zh-TW' : 'en');
+    lang = s.language || (/^zh\b/i.test(navigator.language) ? 'zh-TW' : (/^ja\b/i.test(navigator.language) ? 'ja' : 'en'));
     currentFontSize = s.fontSize || 14;
     autoUpdateEnabled = s.autoUpdate === true; // default OFF (opt-in). 開啟也只「通知」不靜默拉取。
     // Apply UI scale (interface size)

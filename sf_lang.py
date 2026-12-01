@@ -12,11 +12,20 @@ Leaf module: stdlib plus an optional PyObjC import, no `import main`.
 """
 
 import functools
+import json
 import os
+import re
 import subprocess
 import sys
 
 ENV = "SHELLFRAME_PROMPT_LANG"
+_UI_LANG = ""
+
+
+def set_ui_language(lang: str) -> None:
+    """Set the desktop language for user-visible backend replies."""
+    global _UI_LANG
+    _UI_LANG = str(lang or "").strip().lower()
 
 
 def _os_tag() -> str:
@@ -59,7 +68,41 @@ def prompt_lang() -> str:
     forced = os.environ.get(ENV, "").strip().lower()
     if forced in ("en", "zh"):
         return forced
+    if forced == "ja":
+        return "en"
     return _detected()
+
+
+def default_ui_lang() -> str:
+    """Return the new-install page locale, honoring the test/diagnostic override."""
+    forced = os.environ.get(ENV, "").strip().lower()
+    if forced == "zh":
+        return "zh-TW"
+    if forced == "en":
+        return "en"
+    return "ja" if _os_tag().lower().startswith(("ja", "japanese")) else prompt_lang() == "zh" and "zh-TW" or "en"
+
+
+@functools.lru_cache(maxsize=1)
+def _ja_table() -> dict:
+    """Read the literal Japanese source once; missing entries safely fall back."""
+    path = os.path.join(os.path.dirname(__file__), "web", "i18n_ja.js")
+    try:
+        text = open(path, encoding="utf-8").read()
+        match = re.search(r"window\.SF_JA\s*=\s*(\{.*?\})\s*;", text, re.S)
+        return json.loads(match.group(1)) if match else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def ui(en: str, zh: str, lang: str = None) -> str:
+    """Choose a user-visible string; Japanese always falls back to English."""
+    chosen = lang or _UI_LANG or prompt_lang()
+    if chosen == "zh":
+        return zh
+    if chosen == "ja":
+        return _ja_table().get(en, en)
+    return en
 
 
 def pick(en: str, zh: str, lang: str = None) -> str:

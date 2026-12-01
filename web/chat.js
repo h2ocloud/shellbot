@@ -47,7 +47,7 @@
   }
   const remoteOf = sid => { const s = (sessions() || {})[sid]; return s && s.isRemote ? (s.peerName || T('another computer', '另一台電腦')) : ''; };
   const lang = () => (host() && host().lang && host().lang()) || 'en';
-  const T = (en, cn) => (isZh(lang()) ? cn : en);
+  const T = (en, cn) => SFJa.pair(en, cn, lang());
   const sessions = () => (host() && host().sessions && host().sessions()) || {};
   const activeSid = () => (host() && host().active && host().active()) || '';
   const IS_MAC = /MAC/i.test(navigator.platform || navigator.userAgent || '');

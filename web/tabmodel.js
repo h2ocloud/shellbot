@@ -25,7 +25,7 @@
   const host = () => root.__sfHost || null;
   const api = () => (root.pywebview && root.pywebview.api) || null;
   const zh = () => /^zh/i.test(String((host() && host().lang && host().lang()) || ''));
-  const T = (en, cn) => (zh() ? cn : en);
+  const T = (en, cn) => SFJa.pair(en, cn, zh() ? 'zh' : (window.__sfLang ? window.__sfLang() : 'en'));
   const REASON = {
     working: ['it is in the middle of a turn', '它正在跑'], decision: ['it is waiting on you', '它在等你決定'],
     draft: ['there is text in its input box', '輸入框裡有還沒送出的字'], telegram: ['a Telegram message is in flight', '它正在處理 Telegram 的訊息'],
