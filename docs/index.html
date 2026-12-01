@@ -317,6 +317,8 @@ footer.foot a{color:var(--dim);text-decoration:underline}
 html[data-lang="en"] .zh{display:none!important}
 html[data-lang="zh"] .en{display:none!important}
 html[data-lang="en"] .ja,html[data-lang="zh"] .ja{display:none!important}
+/* Japanese: Japanese fonts first, or Windows draws kanji in their Chinese forms */
+html[data-lang="ja"]{--sans:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Yu Gothic",Meiryo,"Noto Sans JP","Segoe UI",Roboto,sans-serif}
 html[data-lang="ja"] .en,html[data-lang="ja"] .zh{display:none!important}
 .lang-btn{flex:none;background:var(--panel);border:1px solid var(--line);color:var(--fg);border-radius:999px;height:34px;padding:0 14px;font:700 13px var(--sans);cursor:pointer}
 .lang-btn:hover{border-color:var(--accent2)}
