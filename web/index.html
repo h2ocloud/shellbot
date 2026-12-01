@@ -1879,10 +1879,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   };
 
   Object.assign(I18N.en, window.SF_I18N.en); Object.assign(I18N['zh-TW'], window.SF_I18N['zh-TW']);
-  I18N.ja = Object.fromEntries(Object.entries(I18N.en).map(([key, value]) => [
-    key,
-    Array.isArray(value) ? value.map(item => window.SFJa.lookup(item)) : window.SFJa.lookup(value)
-  ]));
+  I18N.ja = Object.fromEntries(Object.entries(I18N.en).map(([key, en]) => {
+    const zh = I18N['zh-TW'][key];
+    const label = Array.isArray(en)
+      ? en.map((item, i) => window.SFJa.pair(item, Array.isArray(zh) ? zh[i] : undefined, 'ja'))
+      : window.SFJa.pair(en, zh, 'ja');
+    return [key, label];
+  }));
 
   // Default language: detect from OS locale. Chinese → zh-TW, everything else → en.
   let lang = /^zh\b/i.test(navigator.language) ? 'zh-TW' : (/^ja\b/i.test(navigator.language) ? 'ja' : 'en');

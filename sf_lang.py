@@ -105,7 +105,12 @@ def ui(en: str, zh: str, lang: str = None) -> str:
     if chosen == "zh":
         return zh
     if chosen == "ja":
-        return _ja_table().get(en, en)
+        table = _ja_table()
+        if en and zh:
+            key = f"{en}||{zh}"
+            if key in table:
+                return table[key]
+        return table.get(en, en)
     return en
 
 

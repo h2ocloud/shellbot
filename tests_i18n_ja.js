@@ -23,6 +23,18 @@ const fixture = { window: { SF_JA: { 'Move {} to {}': '{1}に{0}を移動' } } }
 vm.runInNewContext(lookupSource, fixture);
 check('placeholder lookup supports reordered values', fixture.window.SFJa.lookup('Move A to B') === 'BにAを移動');
 check('missing lookup falls back to English', context.window.SFJa.lookup('Not translated') === 'Not translated');
+const { pair, pairPick } = context.window.SFJa;
+check('Keep saves a temporary bot', pair('Keep', '記住', 'ja') === 'ボットとして保存');
+check('Keep leaves a deliverable on the desk', pair('Keep', '先放著', 'ja') === '机に残す');
+check('an unlisted pair uses its English catalog entry', pair('Keep', '保留', 'ja') === ja.Keep);
+check('a pair without a Chinese half uses its English entry', pair('Keep', undefined, 'ja') === ja.Keep);
+check('an untranslated pair displays its English half', pair('Not translated', '未翻譯', 'ja') === 'Not translated');
+check('paired labels preserve both original locales',
+  pair('Keep', '先放著', 'en') === 'Keep' && pair('Keep', '先放著', 'zh-TW') === '先放著');
+check('object labels use the same contextual lookup', pairPick({ en: 'Keep', zh: '先放著' }, 'ja') === '机に残す');
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'web', 'chat_rules.js'), 'utf8'), context);
+check('chat activity passes the desktop locale to paired lookup',
+  context.window.SFChatRules.plainDoing({ state: 'working', activity: { tool: 'Edit' } }, 'ja').text === ja.Editing);
 check('lookup cache is exposed', context.window.SFJa.lookup('Language') === '言語');
 const missing = Object.values(context.window.SF_I18N.en).filter(value => !ja[value] || ja[value] === value);
 check('every SF_I18N.en value has a non-English Japanese value', missing.length === 0, `missing=${missing.length}`);

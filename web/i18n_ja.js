@@ -564,6 +564,8 @@ window.SF_JA = {
   "Job": "担当業務",
   "Join pairing": "ペアリングに参加",
   "Keep": "ボットとして保存",
+  "Keep||記住": "ボットとして保存",
+  "Keep||先放著": "机に残す",
   "Keep it": "設定を保持",
   "Keep this conversation as a bot": "この会話をボットとして保存",
   "Kept: it will wake up on this model next time.": "保存しました。次にボットを起こすと、このモデルで起動します。",

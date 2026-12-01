@@ -2,7 +2,7 @@
 (function (root) {
   const table = root.SF_JA || {};
   const cache = new Map();
-  const patterns = Object.keys(table).filter(key => key.includes('{}')).map(key => {
+  const patterns = Object.keys(table).filter(key => key.includes('{}') && !key.includes('||')).map(key => {
     const parts = key.split('{}').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     return { key, pattern: new RegExp('^' + parts.join('(.+?)') + '$') };
   });
@@ -44,15 +44,21 @@
 
   function pair(en, zh, current) {
     const lang = language(current);
-    if (lang.startsWith('ja')) return lookup(en);
+    if (lang.startsWith('ja')) {
+      if (en && zh) {
+        const key = en + '||' + zh;
+        if (Object.prototype.hasOwnProperty.call(table, key)) return table[key];
+      }
+      return lookup(en);
+    }
     return lang.startsWith('zh') ? zh : en;
   }
 
   function pairPick(value, current) {
     if (value == null) return '';
-    if (typeof value === 'string') return pair(value, value, current);
     const lang = language(current);
-    if (lang.startsWith('ja')) return lookup(value.en || '');
+    if (typeof value === 'string') return lang.startsWith('ja') ? lookup(value) : value;
+    if (lang.startsWith('ja')) return pair(value.en, value.zh, lang);
     return lang.startsWith('zh') ? value.zh || value.en || '' : value.en || value.zh || '';
   }
 

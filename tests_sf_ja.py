@@ -16,6 +16,12 @@ def check(name, ok):
 ok = True
 ok &= check("ui translates a known string", sf_lang.ui("Language", "語言", "ja") == "言語")
 ok &= check("ui falls back to English", sf_lang.ui("Not translated", "未翻譯", "ja") == "Not translated")
+ok &= check("Keep saves a temporary bot", sf_lang.ui("Keep", "記住", "ja") == "ボットとして保存")
+ok &= check("Keep leaves a deliverable on the desk", sf_lang.ui("Keep", "先放著", "ja") == "机に残す")
+ok &= check("an unlisted pair uses its English entry", sf_lang.ui("Keep", "保留", "ja") == "ボットとして保存")
+ok &= check("no Chinese half uses the English entry", sf_lang.ui("Keep", "", "ja") == "ボットとして保存")
+ok &= check("English preserves the paired label", sf_lang.ui("Keep", "先放著", "en") == "Keep")
+ok &= check("Chinese preserves the paired label", sf_lang.ui("Keep", "先放著", "zh") == "先放著")
 ok &= check("English remains English", sf_lang.ui("Language", "語言", "en") == "Language")
 ok &= check("Traditional Chinese remains unchanged", sf_lang.ui("Language", "語言", "zh") == "語言")
 old = os.environ.get("SHELLFRAME_PROMPT_LANG")

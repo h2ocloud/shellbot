@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Batch 7: Python replies shown by the main window select the prompt language."""
+"""Batch 7: check the language of desktop replies and usage reports."""
 
 import importlib
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parent
@@ -11,6 +12,7 @@ os.environ["SHELLFRAME_PROMPT_LANG"] = "en"
 
 import agent_cursor  # noqa: E402
 import agent_grok  # noqa: E402
+import sf_lang  # noqa: E402
 import usage_probe  # noqa: E402
 
 
@@ -78,10 +80,11 @@ def test_chinese_halves_stay_unchanged():
 
 
 def test_source_uses_language_helper_for_batch7_apis():
-    for filename in ("api_accounts.py", "api_voice.py", "api_extensions.py"):
-        source = (ROOT / filename).read_text(encoding="utf-8")
-        check(f"{filename} imports language helper", "import sf_lang" in source)
-        check(f"{filename} calls language helper", "sf_lang.pick(" in source)
+    for name in ("api_accounts", "api_voice", "api_extensions"):
+        module = importlib.import_module(name)
+        for lang, expected in (("en", "Keep"), ("zh", "先放著"), ("ja", "机に残す")):
+            with patch.object(sf_lang, "_UI_LANG", lang):
+                check(f"{name} chooses the {lang} desktop label", module._lang("Keep", "先放著") == expected)
     source = (ROOT / "main.py").read_text(encoding="utf-8")
     for phrase in ("缺 sid 或內容", "啟動信任對話框", "需要使用麥克風進行語音輸入"):
         check(f"main source keeps Chinese half for {phrase}", phrase in source)
