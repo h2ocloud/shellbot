@@ -1286,10 +1286,10 @@ function fitGoal(id = area) {
 }
 // 手機一開始看哪裡：這台電腦自己的大樓（放得下、字還看得見就用它），否則只看大廳；沒有隔壁電腦就是全景（同一個範圍）。使用者自己選過就不再動
 let areaPicked = false;
-const PHONE_MINZ = .3;
+const nameZ = () => (V.to < .5 ? .36 : .7);   // 名牌從這個縮放起畫（平面 .36、立體 .7）；再小只畫桌面、頭像和燈（lod 在 .34 以下就是遠景）
 function phoneArea() {
   if (!PHONE || areaPicked || !M.rooms.size) return;
-  const a = ![...M.rooms.values()].some(r => r.kind === 'peer') ? 'all' : fitGoal('own').z >= PHONE_MINZ ? 'own' : 'lobby';
+  const a = ![...M.rooms.values()].some(r => r.kind === 'peer') ? 'all' : fitGoal('own').z >= nameZ() ? 'own' : 'lobby';
   if (a !== area) { area = a; areaSig = ''; }
 }
 function fit(instant) { phoneArea(); goal = fitGoal(); if (instant) { Object.assign(cam, goal); goal = null; } kick(); }
@@ -3663,7 +3663,7 @@ function roomSign(r, g, placed, fade) {
 const signAt = (sx, sy) => { for (const g of SIGNS.values()) { if (!g.hov || g.dot) continue; if (sx >= g.x0 && sx <= g.x0 + g.w && sy >= g.p.y - g.h / 2 && sy <= g.p.y + g.h / 2) return g.id; } return null; };   // the plate under the pointer (only the ones with a hidden second line)
 function drawOverlay(far) {
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  const bs = clamp(cam.z * .95, .72, 1.12), showAll = !far && cam.z >= (V.to < .5 ? .36 : .7), nfs = Math.max(isMobile() ? 9.5 : 10, 11.5 * bs);
+  const bs = clamp(cam.z * .95, .72, 1.12), showAll = !far && cam.z >= nameZ(), nfs = Math.max(isMobile() ? 9.5 : 10, 11.5 * bs);
   const placed = [], hov = hoverObj && !hoverKey && wallObj(hoverObj) ? wallScreen(hoverObj) : null;   // hov: the wall piece under the pointer; labels over it turn faint
   SIGNS = signLayout(); SIGN_LOG = []; PILL_LOG.length = 0; FADE = hov;
   for (const r of M.rooms.values()) { const g = SIGNS.get(r.id); if (g) roomSign(r, g, placed, hov); }   // 整理位置時，隔壁的標籤換成把手（signLayout 略過）
@@ -4381,7 +4381,7 @@ window.__office = {
     return { w: r.w, h: r.h, floor, fixtures, wall, rug: { x0: rugX0(), x1: 12.6, y0: .5, y1: 4.25 } }; },
   deskSpots: key => { const s = M.seats.get(key), g = s && geo(s); return g ? { g: { x: g.x, y: g.y, w: g.w, h: g.h, face: g.face, big: !!g.big }, spots: spotsOf(g), mon: monitorGeo(g) } : null; },
   pause: on => { DEMO.paused = !!on; kick(); }, setTheme: id => applyTheme(id), theme: () => STY.id, themes: () => Object.keys(THEMES), statusColours: () => JSON.stringify([COL, SCREEN, ST]), sunSeen: () => SUN_SEEN.slice(), skyAt: (ms, place) => { SKY.fixMs = ms == null ? null : +ms; SKY.fixPlace = place || null; SKY.memo = null; kick(); }, setWeather: w => { SKY.fixWeather = w === undefined ? undefined : w; SKY.memo = null; kick(); }, sky: () => { const s = skyState(); return { phase: s.phase, sun: s.sun, moon: s.moon, kind: s.kind, place: s.place, top: s.top, asked: SKY.asked }; }, follow: key => startFollow(key), unfollow: () => stopFollow(), setMode: (m, i) => setMode(m, i), setArea: (id, i) => setArea(id, i),
-  forceIdle: () => { lastInput = performance.now() - IDLE_AFTER - 1; goal = null; }, isActive: () => active(), busy: () => busy(), cam: () => ({ ...cam }), lod: () => lodFar ? 'far' : 'near',
+  forceIdle: () => { lastInput = performance.now() - IDLE_AFTER - 1; goal = null; }, isActive: () => active(), busy: () => busy(), cam: () => ({ ...cam }), fitZ: id => fitGoal(id).z, lod: () => lodFar ? 'far' : 'near',
   addBots: n => addBots(n), setTemps: n => { while (DB.temps.length < n) { const k = sim.tempN++; DB.temps.push({ id: 'tmp' + k, name: '臨時 #' + k, cli: '示範 CLI-' + 'ABC'[k % 3], state: 'working', opened_at: iso(clockMs() + k), task: { id: '—', title: TEMP_TASKS[k % 5], status: 'doing', next: '做完就關分頁' }, events: [], _lock: 1e9 }); } while (DB.temps.length > n) DB.temps.pop(); push(); },
   assignments: () => Object.fromEntries([...M.ents.values()].filter(e => e.kind === 'bot').map(e => [e.id, e.seatKey + (e.gone ? ' (已離開)' : '')])),
   rooms: () => [...M.rooms.values()].map(r => ({ id: r.id, label: r.label, x: +r.tx.toFixed(2), y: +r.ty.toFixed(2), w: r.tw, h: +r.th.toFixed(2) })),

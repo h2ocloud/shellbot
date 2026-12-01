@@ -7,14 +7,16 @@ page's demo data with six paired computers: the fit zoom was 0.17 at 390x844 and
 default at 1194x834 is 0.47).
 
 In the app on a phone (`SFOfficeApp.idiom` has "phone", or says nothing and the short side is 500px or less) the page now:
-  - opens on "這台電腦" (`own`: the lobby and the groups, not the rooms next door) when that can be drawn at a zoom where
-    names are still read (0.3); otherwise on the lobby; with no paired computer it is the whole floor, as it was
+  - opens on "這台電腦" (`own`: the lobby and the groups, not the rooms next door) when that fits at the zoom from which the
+    page draws its name plates (0.36 flat, 0.7 isometric: `nameZ`); otherwise on the lobby; with no paired computer it is the
+    whole floor, as it was
   - keeps the bottom buttons off the building in portrait (the fit stops above them)
   - leaves the choice to the person once they pick an area (the menu or 全景), through a turn of the phone
 A pad (`idiom` has "pad") and the desktop page are not touched: the whole floor, no "這台電腦" in the menu.
 
 Demo data only (made-up names). Headless Chromium and WebKit (the app's engine). Screenshots (Chromium):
-qa-shots/office-phone-portrait.png (390x844), office-phone-landscape.png (844x390), office-phone-pad.png (1194x834),
+qa-shots/office-phone-portrait.png (390x844), office-phone-landscape.png (844x390, isometric: the lobby),
+office-phone-landscape-flat.png (opened upright, then turned: flat), office-phone-pad.png (1194x834),
 office-phone-lobby.png (six groups: the building is too wide for a portrait phone, so the lobby), office-phone-whole.png
 (the person chose 全景). Needs playwright; SKIP without it. Run: .venv/bin/python tests_office_phone_ui.py
 """
@@ -82,6 +84,25 @@ OWN = """() => { const top = document.getElementById('top').getBoundingClientRec
            minY: Math.min(...pts.map(p => p.y)), maxY: Math.max(...pts.map(p => p.y)) }; }"""
 
 
+def name_z(page):
+    """The zoom from which the page draws its name plates: flat 0.36, isometric 0.7 (office.html nameZ)."""
+    return 0.36 if page.evaluate("document.querySelector('#mode button[aria-pressed=true]').dataset.m") == "flat" else 0.7
+
+
+def describe(page, st):
+    return f"{st['area']} at {st['z']:.2f}, plates from {name_z(page)}"
+
+
+def rule_holds(page, st):
+    """own needs the plates' zoom; the lobby is what is left when own cannot reach it (own, looked at, is smaller)."""
+    if st["area"] == "own":
+        return st["z"] >= name_z(page)
+    if st["area"] != "lobby":
+        return False
+    own_z = page.evaluate("__office.fitZ('own')")      # what own would have been, without picking it
+    return own_z < name_z(page) and st["z"] >= own_z
+
+
 def run(browser, base, engine, snap):
     shoot = engine == "chromium"
     SHOTS.mkdir(exist_ok=True)
@@ -118,22 +139,34 @@ def run(browser, base, engine, snap):
     check("…and a turn of the phone does not take the choice away", page.evaluate(STATE)["area"] == "all", page.evaluate(STATE))
     ctx.close()
 
-    print(f"[{engine}] iPhone landscape 844x390")
+    print(f"[{engine}] iPhone landscape 844x390 (the page opens isometric there: the name plates need a zoom of 0.7)")
     ctx, page, errors, _ = H.open_page(browser, base, six, flags={"idiom": "phone"}, size=(844, 390), touch=True)
     page.wait_for_timeout(1200)
-    st = page.evaluate(STATE)
-    check("it opens on 這台電腦 (or the lobby when that is too small to read), at a zoom where the names are read",
-          st["area"] in ("own", "lobby") and st["z"] >= 0.3, st)
+    land = page.evaluate(STATE)
+    check("it opens on one of the two views, not the whole floor", land["area"] in ("own", "lobby"), land)
+    check("…" + describe(page, land) + ": own only when it reaches the plates' zoom, else the lobby, which is bigger than own would be",
+          rule_holds(page, land), land)
     own = page.evaluate(OWN)
-    check("…and the bots of the building drawn are on screen",
-          st["area"] == "lobby" or (own["minX"] >= 0 and own["maxX"] <= own["W"] and own["minY"] >= own["top"] and own["maxY"] <= own["H"]), own)
+    check("…and what is drawn of this computer's bots is on screen",
+          land["area"] == "lobby" or (own["minX"] >= 0 and own["maxX"] <= own["W"] and own["minY"] >= own["top"] and own["maxY"] <= own["H"]), own)
     check("no error on the page", not errors, errors)
     if shoot:
         page.screenshot(path=str(SHOTS / "office-phone-landscape.png"))
     page.set_viewport_size({"width": 390, "height": 844})
-    page.wait_for_timeout(1000)
+    page.wait_for_timeout(1200)
     back = page.evaluate(STATE)
-    check("turned upright it is still 這台電腦, at a zoom where names are read (nothing was chosen)", back["area"] == "own" and back["z"] >= 0.3, back)
+    check("turned upright (still isometric, nothing was chosen): the same rule, " + describe(page, back), rule_holds(page, back), back)
+    ctx.close()
+    ctx, page, errors, _ = H.open_page(browser, base, six, flags={"idiom": "phone"}, size=(390, 844), touch=True)
+    page.wait_for_timeout(1200)
+    page.set_viewport_size({"width": 844, "height": 390})
+    page.wait_for_timeout(1200)
+    turned = page.evaluate(STATE)
+    check("opened upright, then turned (flat): the same rule, " + describe(page, turned), rule_holds(page, turned), turned)
+    check("…and the plates are drawn when the zoom allows (near view, a room's plate on screen)",
+          turned["z"] < 0.36 or (page.evaluate("__office.lod()") == "near" and len(page.evaluate("__office.signs()")) >= 1), turned)
+    if shoot:
+        page.screenshot(path=str(SHOTS / "office-phone-landscape-flat.png"))
     ctx.close()
 
     print(f"[{engine}] a pad and the desktop page are as they were")
@@ -190,7 +223,7 @@ def run(browser, base, engine, snap):
     page.evaluate("__office.setZoning('custom')")
     page.wait_for_timeout(1500)
     st = page.evaluate(STATE)
-    check("it opens on the lobby, big enough to read", st["area"] == "lobby" and st["z"] >= 0.5, st)
+    check("it opens on the lobby, at the plates' zoom (0.36 flat: the page is flat at this width)", st["area"] == "lobby" and st["z"] >= 0.36, st)
     check("…and 這台電腦 is still in the menu", "own" in st["opts"], st["opts"])
     if shoot:
         page.screenshot(path=str(SHOTS / "office-phone-lobby.png"))
