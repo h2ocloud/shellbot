@@ -88,9 +88,13 @@ def _ja_table() -> dict:
     """Read the literal Japanese source once; missing entries safely fall back."""
     path = os.path.join(os.path.dirname(__file__), "web", "i18n_ja.js")
     try:
-        text = open(path, encoding="utf-8").read()
-        match = re.search(r"window\.SF_JA\s*=\s*(\{.*?\})\s*;", text, re.S)
-        return json.loads(match.group(1)) if match else {}
+        with open(path, encoding="utf-8") as source:
+            text = source.read()
+        assignment = re.search(r"^\s*window\.SF_JA\s*=\s*(?=\{)", text, re.M)
+        if not assignment:
+            return {}
+        table, _ = json.JSONDecoder().raw_decode(text, assignment.end())
+        return table
     except (OSError, ValueError, TypeError):
         return {}
 
