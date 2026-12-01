@@ -256,6 +256,31 @@ def listing(*, owner=None, requester=None, status="open", kind=None, limit: int 
         con.close()
 
 
+def question_context(ids, *, keep: int = 60, path=None) -> dict:
+    """What the board's table needs about some tasks that a list row does not carry: the whole task row
+    (created_at, the full next_step), its parent, children and what it depends on, and `note_events`: its `keep`
+    newest events of kinds note / result / why (the caller picks the 「相關 #」 ones out). {id: {...}}; an id that
+    is not a task is left out."""
+    out = {}
+    con = _open(path)
+    try:
+        for raw in list(dict.fromkeys(int(i) for i in ids))[:200]:
+            r = con.execute("SELECT * FROM tasks WHERE id=?", (raw,)).fetchone()
+            if not r:
+                continue
+            t = _row(r)
+            t["depends_on"] = _deps(con, raw)
+            t["children"] = [x[0] for x in con.execute("SELECT id FROM tasks WHERE parent_id=? ORDER BY id", (raw,))]
+            evs = [_row(e) for e in con.execute(
+                "SELECT * FROM events WHERE task_id=? AND kind IN ('note','result','why') ORDER BY ts DESC, id DESC LIMIT ?",
+                (raw, int(keep)))]
+            t["note_events"] = evs
+            out[raw] = t
+    finally:
+        con.close()
+    return out
+
+
 def find_by_ref(kind: str, ref: str, path=None):
     """The task an event of this kind and ref belongs to (e.g. the hand-off whose id is ref), or None."""
     if not ref:
