@@ -863,6 +863,8 @@ function hash2(x, y) { let h = (x * 374761393 + y * 668265263) ^ 0x5bd1e995; h =
 // APP：手機 App 內嵌（window.SFOfficeApp 存在）＝唯讀模式：寫入的控制項不畫（要說話、請他離開都在對話頁做），點人只呼叫 HOST.chat.open；
 // 連結不在頁內導覽，交給 HOST.chat.openUrl。桌面（沒有 SFOfficeApp）行為完全不變。
 const APP = !!window.SFOfficeApp;
+// 手機（不是 iPad）：App 注入的 idiom 說了算（含 phone 就是手機，含 pad 就是 iPad）；沒說清楚就看短邊（手機 ≤ 500、iPad ≥ 700）。桌面一律 false
+const PHONE = APP && (() => { const i = String(window.SFOfficeApp.idiom || '').toLowerCase(); return /phone/.test(i) || (!/pad/.test(i) && Math.min(innerWidth, innerHeight) <= 500); })();
 const APP_CAPS = (APP && window.SFOfficeApp.caps) || {};   // App 能做的事：editBot（開 bot 設定）、openChat（開對話頁）；為 false 就不畫對應的入口
 const HOST = (() => { try { if (window.SFOfficeHost) return window.SFOfficeHost; const p = window.parent; return p && p !== window && p.SFOffice && p.SFOffice.host ? p.SFOffice.host : null; } catch (e) { return null; } })();
 if (APP) document.documentElement.classList.add('app'), document.body.classList.add('app');
@@ -1243,13 +1245,14 @@ function reroute(skip) { // 版面變了：目的地移動了的人，從目前�
 /* ══════════ 5. 畫布、鏡頭（改自 40-render.js 的 focus／pan／zoomAt／step／t2s）══════════ */
 const cv = $('#stage'), c = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1, T = 0;
-const cam = { x: 0, y: 0, z: 1 }; let goal = null, area = 'all';
+const cam = { x: 0, y: 0, z: 1 }; let goal = null, area = PHONE ? 'own' : 'all';   // 手機一開始看這台電腦自己的大樓（'own'：大廳和各區，不含隔壁的房間）：全景把每台配對電腦的房間都排進來，直立的手機上只剩中間一小條
 const isMobile = () => W <= 720;
 const wantTp = () => V.to < .5 && W < H && W <= 720;
 const t2s = (x, y, z = 0) => { const p = P(x, y, z); return { x: (p.x - cam.x) * cam.z + W / 2, y: (p.y - cam.y) * cam.z + H / 2 }; };
 function viewRect() {
   const top = Math.max($('#top').getBoundingClientRect().bottom, ARRG.inset()); let l = 0, r = W, t = top, b = H;
   if (follow) { const pr = $('#panel').getBoundingClientRect(); if (isMobile()) b = H - Math.min(pr.height, H * .6); else r = W - pr.width - 24; }
+  else if (PHONE && W < H) { const hs = [$('#tools'), $('#legend')].filter(shown).map(el => el.getBoundingClientRect().top).filter(y => y > t + 120); if (hs.length) b = Math.min(b, Math.min(...hs) - 6); }   // 手機直立：底下的按鈕和圖例不蓋住大樓（桌面和 iPad 不變）
   return { l, r, t, b, w: r - l, h: b - t, cx: (l + r) / 2, cy: (t + b) / 2 };
 }
 const aim = (p, sx, sy, z) => ({ x: p.x - (sx - W / 2) / z, y: p.y - (sy - H / 2) / z, z });
@@ -1262,6 +1265,12 @@ function withTarget(fn) { const m = V.m, tp = V.tp; V.m = V.to; V.tp = wantTp();
 function areaBox(id) {
   const r = M.rooms.get(id), B = M.bounds;
   if (r) return worldBox(r.tx - .4, r.ty - .4, r.tx + r.tw + .4, r.ty + r.th + .4, r.wallH + 44);
+  if (id === 'own') {   // 這台電腦自己的大樓：大廳加各區（整理位置排過就是那棟樓的範圍）；隔壁的房間不算
+    if (M.arr) return worldBox(0, 0, M.arr.BX, M.arr.BY, 66);
+    const own = [...M.rooms.values()].filter(q => q.kind !== 'peer');
+    if (own.length) return own.map(q => worldBox(q.tx - .4, q.ty - .4, q.tx + q.tw + .4, q.ty + q.th + .4, q.wallH + 44))
+      .reduce((a, b) => { const x0 = Math.min(a.x0, b.x0), y0 = Math.min(a.y0, b.y0), x1 = Math.max(a.x1, b.x1), y1 = Math.max(a.y1, b.y1); return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 }; });
+  }
   const all = worldBox(B.x0, B.y0, B.x1, B.y1, 80);
   if (M.arr) { const bb = worldBox(0, 0, M.arr.BX, M.arr.BY, 66), cx = (bb.x0 + bb.x1) / 2, hw = Math.max(cx - all.x0, all.x1 - cx);   // 整理位置：「全景」的水平中心是這台電腦的大樓，隔壁電腦左右對稱地算進去
     return { x0: cx - hw, x1: cx + hw, y0: all.y0, y1: all.y1, w: hw * 2, h: all.h }; }
@@ -1275,8 +1284,16 @@ function fitGoal(id = area) {
     g.x = clamp(g.x, bb.x0, bb.x1); g.y = clamp(g.y, bb.y0, bb.y1); return g;   // clampCam 夾不到的目標，鏡頭會永遠追不上（縮到最小還放不下時）
   });
 }
-function fit(instant) { goal = fitGoal(); if (instant) { Object.assign(cam, goal); goal = null; } kick(); }
-function setArea(id, instant) { area = M.rooms.has(id) ? id : 'all'; const sel = $('#area'); if (sel.value !== area) sel.value = area; if (follow) stopFollow(true); fit(instant); }
+// 手機一開始看哪裡：這台電腦自己的大樓（放得下、字還看得見就用它），否則只看大廳；沒有隔壁電腦就是全景（同一個範圍）。使用者自己選過就不再動
+let areaPicked = false;
+const PHONE_MINZ = .3;
+function phoneArea() {
+  if (!PHONE || areaPicked || !M.rooms.size) return;
+  const a = ![...M.rooms.values()].some(r => r.kind === 'peer') ? 'all' : fitGoal('own').z >= PHONE_MINZ ? 'own' : 'lobby';
+  if (a !== area) { area = a; areaSig = ''; }
+}
+function fit(instant) { phoneArea(); goal = fitGoal(); if (instant) { Object.assign(cam, goal); goal = null; } kick(); }
+function setArea(id, instant) { areaPicked = true; area = M.rooms.has(id) || (id === 'own' && PHONE) ? id : 'all'; const sel = $('#area'); if (sel.value !== area) sel.value = area; if (follow) stopFollow(true); fit(instant); }
 function zoomAt(f, sx, sy) {
   const z0 = cam.z, z1 = clamp(z0 * f, .12, 2.6); if (z1 === z0) return; goal = null; followCam = false;
   const wx = (sx - W / 2) / z0 + cam.x, wy = (sy - H / 2) / z0 + cam.y; cam.z = z1; cam.x = wx - (sx - W / 2) / z1; cam.y = wy - (sy - H / 2) / z1;
@@ -2116,8 +2133,8 @@ let areaSig = '';
 function renderAreas() {
   const rooms = [...M.rooms.values()], sig = rooms.map(r => r.id + r.label).join('|'); if (sig === areaSig) return; areaSig = sig;
   const zs = rooms.filter(r => r.kind === 'zone').sort((a, b) => zoneRank(a.team) - zoneRank(b.team) || a.label.localeCompare(b.label, 'zh-Hant'));
-  const opts = [['all', tr('Whole floor', '全景')], ['lobby', tr('Lobby', '大廳')], ...zs.map(r => [r.id, r.label]), ...rooms.filter(r => r.kind === 'peer').map(r => [r.id, r.label])];
-  const sel = $('#area'); sel.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(''); sel.value = M.rooms.has(area) ? area : 'all';
+  const opts = [...(PHONE && rooms.some(r => r.kind === 'peer') ? [['own', tr('This computer', '這台電腦')]] : []), ['all', tr('Whole floor', '全景')], ['lobby', tr('Lobby', '大廳')], ...zs.map(r => [r.id, r.label]), ...rooms.filter(r => r.kind === 'peer').map(r => [r.id, r.label])];
+  const sel = $('#area'); sel.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(''); sel.value = M.rooms.has(area) || [...sel.options].some(o => o.value === area) ? area : 'all';
 }
 
 /* ══════════ 11. 跟拍面板 ══════════ */
@@ -3808,7 +3825,7 @@ function rezone(msg) {
   for (const e of bots()) e.who.team = teamOf(e);
   M.assign.clear(); M.zones = []; reseating = true; try { assignSeats(); } finally { reseating = false; } layout(); arrangeHelpers();
   for (const e of bots()) if (!e.gone && before.get(e.id) !== e.seatKey) { const s0 = M.seats.get(before.get(e.id)), s1 = M.seats.get(e.seatKey); if (s0 && s1) e.walk = makeWalk(routeMove(s0, s1), 'move'); }
-  areaSig = ''; renderAreas(); panelSig = ''; groupSig = ''; renderPanel(true); if (!follow) { goal = fitGoal(); } if (msg) toast(msg); kick();
+  areaSig = ''; renderAreas(); panelSig = ''; groupSig = ''; renderPanel(true); if (!follow) { phoneArea(); goal = fitGoal(); } if (msg) toast(msg); kick();
 }
 function setZoning(z) {
   if (!ZONINGS.includes(z) || z === zoning) { $('#zoning').value = zoning; return; }
@@ -4073,7 +4090,10 @@ function update(snap, opts = {}) {
   leaving.forEach(e => { if (e.kind === 'helper') { const ps = parentSeat(e), sp = !e.hidden && helperSpot(e); e.walk = ps && sp ? makeWalk([sp, ...routeOut(ps)], 'out') : null; if (!e.walk) M.ents.delete(e.key); if (follow === e.key) stopFollow(); return; }
     const s = M.seats.get(e.seatKey); e.walk = s ? makeWalk(routeOut(s), 'out') : null; if (!e.walk) M.ents.delete(e.key); if (follow === e.key) stopFollow(); });
   reroute(new Set(born)); M.ver++; statSig = '';
-  if (first && !follow) { goal = fitGoal(); Object.assign(cam, goal); goal = null; }   // 第一份資料：鏡頭對準整層（開機時還沒有資料，對的是空的版面）
+  if (!follow) {   // 第一份資料：鏡頭對準整層（開機時還沒有資料，對的是空的版面）；手機：對準它一開始看的那一區，隔壁電腦晚一點才來、或各區變多變少，那一區換了就重新對準一次
+    const was = area; phoneArea();
+    if (first || area !== was) { goal = fitGoal(); if (first) { Object.assign(cam, goal); goal = null; } }
+  }
   schedule();   // 資料更新只排下一幀，不算使用者操作（閒置照樣降到 5fps）
   return { added: born.filter(e => e.kind === 'bot').map(e => e.id), seats: born.map(e => e.seatKey) };
 }

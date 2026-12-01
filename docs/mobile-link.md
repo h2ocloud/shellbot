@@ -395,4 +395,6 @@ App 用 WKWebView 開這台的 `web/office.html`，和桌面版的辦公室是�
 - App 在頁面的 script 開始前注入 `window.SFOfficeApp = {v, lang, uiScale, idiom, prefs, pairedIds, caps:{editBot, openChat}}`。頁面會在上面掛 `active(bool)`：App 進背景時呼叫 `false` 停止輪詢，回前景時呼叫 `true` 馬上再抓。
 - 輪詢：`office_tabs`、`link_peer_bots` 每 3 秒；`tasks_overview`、`link_peer_tasks` 每 9 秒；`bots_state`、`office_objects` 每 30 秒。一次只跑一輪；失敗時保留上一份資料，`offline`／`timeout` 會把間隔拉長，最多 30 秒。
 
+- **手機一開始看哪裡**：`SFOfficeApp.idiom` 含 `phone`（或沒說清楚、視窗短邊 ≤ 500px）就是手機，含 `pad` 就是 iPad；桌面和 iPad 一開始仍是全景，沒有變。手機一開始看「這台電腦」（選單第一項，`own`：大廳和各區，不含隔壁電腦的房間），因為全景把每台配對電腦的房間都排進來，直立的手機上只剩中間一小條（量過：六台配對電腦、390×844 時縮放 0.17；這台電腦 0.43）。這台電腦的大樓在手機直立畫面放不到看得清名字（縮放 < 0.3，例如分成六區）就只看大廳；沒有配對電腦就是全景（同一個範圍，選單沒有「這台電腦」）。直立時畫面底下的按鈕和圖例不蓋住大樓。隔壁電腦晚一點才來（App 第二輪才問到），這一區會自己換過去；使用者自己選過一區（選單或「全景」）就不再動，轉手機也一樣。App 不用多做什麼，`idiom` 照舊傳 `phone`／`pad`。
+
 沒有 `window.SFOfficeApp` 時（桌面版的 iframe），`office_app_host.js` 什麼都不做。
