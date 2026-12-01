@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "reviewed_for": "0.68",
+  "reviewed_for": "0.69",
   "tours": {
     "first_run": [
       "new-tab",
@@ -320,7 +320,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.68.0",
+      "since": "0.69.0",
       "title": {
         "en": "Board as a table",
         "zh": "看板的表格看法"

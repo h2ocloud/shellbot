@@ -6,6 +6,66 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.69.0 (2026-12-01)
+
+### Added
+
+- **The task board as a table: answer every question at once.**
+  Requested: with many questions waiting, answering one sticky note at a time is tiring, and it is hard to see which
+  questions depend on each other. Switch the board's top right from Sticky notes to Table: every question waiting on
+  you is one row, in full, grouped by who asked, with its background (next step, latest notes) and the related ones
+  (parent, sub-task, waits-for). Options written in a question (①②, 1. 2., A/B) become buttons that fill in the
+  answer. Fill in what you can and press Shift+Enter (or 送出 N 題): each answer is recorded and reaches whoever asked,
+  as one reply does today, and the first primary bot gets one summary of the round to check whether the decisions
+  affect each other. Unanswered rows stay, drafts are kept when you close the board. 「請主要 bot 標出相關題目」 asks the
+  primary bot to read all the questions and note which are coupled and why; those notes show in the table.
+
+  **看板有表格看法：一次回所有的問題。** 需求：等你決定的題目一多，一張便利貼一張便利貼回很累，也看不出題目之間有沒有關聯。看板右上角
+  把「便利貼」切到「表格」：每題一列、全文顯示，依提問的 bot 分組，附背景（下一步、最近的紀錄）和相關題目（上層、子項、要先做）。
+  題目裡寫的選項（①②、1. 2.、A/B）會變成按鈕，一按就填進回答。能填的填一填，按 Shift+Enter（或「送出 N 題」）：每一題都照現在單題回覆
+  的方式記下來、送到問的人那裡，另外給主要 bot 一份這一輪的總表，讓它看這些決定有沒有互相影響。沒填的留著，關掉看板草稿也還在。
+  「請主要 bot 標出相關題目」會請主要 bot 看完所有題目，寫下哪幾題有關、為什麼，表格上就看得到。
+
+- **Phone: pictures in a conversation can be fetched.**
+  A paired phone can now ask this computer for a picture the person sent in a tab's conversation, by the message and
+  the picture's place in it, never by a file path (`POST /link/chat`, action `image`). The picture comes from the
+  conversation record itself; a file is read only when the record has no copy, only from ShellBot's paste folder,
+  Codex's folder or the temp folder (links resolved first), only when its contents are a picture, and at most 8 MB.
+  The phone app uses it in its next build.
+
+  **手機：對話裡的圖片拿得到了。** 配對的手機現在可以跟這台要分頁對話裡使用者貼的圖，用「哪一則訊息的第幾張」來要，不收檔案路徑
+  （`POST /link/chat`，action `image`）。圖片取自對話紀錄本身；紀錄裡沒有內嵌的才讀檔，而且只讀 ShellBot 存貼圖的資料夾、Codex 的資料夾
+  或暫存資料夾（先解開捷徑）、內容要真的是圖片、最大 8 MB。手機 App 下一版會接上。
+
+### Fixes
+
+- **The office fills a phone held upright.**
+  Reported: on an iPhone held upright the office showed the whole floor, every paired computer's room included, so
+  it sat in a thin strip in the middle of the screen. On a phone it now opens on this computer's own building (the
+  lobby and its rooms), or the lobby alone when that is still too small to read; the whole floor is one choice away.
+  Computers and tablets are unchanged.
+
+  **手機直放時，辦公室畫面變大了。** 回報：iPhone 直放時辦公室顯示整層樓，連每台配對電腦的房間都排進去，只佔畫面中間細細一條。
+  現在手機一打開就看這台電腦自己的大樓（大廳和各區），還是太小就只看大廳；整層樓切一下就到。電腦和平板不變。
+
+- **A bot's "N min ago" is when it last spoke.**
+  Reported: the bots list said a bot was active 42 minutes ago when it had last said anything days before. The time
+  came from the conversation file's last change, and Claude Code writes housekeeping lines at its end without
+  speaking. The phone's bots list and the sidebar now show when the bot last said something or used a tool; the
+  round in which ShellBot asks a bot to save its memory does not count.
+
+  **bot 的「N 分前」改成它最後說話的時間。** 回報：bots 清單說某個 bot 42 分鐘前有動靜，其實它好幾天沒說話了。原本的時間取自對話檔最後
+  被改的時間，而 Claude Code 會在檔尾補記錄，不代表 bot 說了話。手機的 bots 清單和側欄現在顯示 bot 最後說話或用工具的時間；ShellBot 請
+  bot 存記憶的那一輪不算。
+
+- **A finished tab's latest line is what it said, not its last tool.**
+  Reported: a tab whose last reply was only the memory-saved signal showed "Running wc -m …" as its latest line, as
+  if it were still running. A finished tab now shows the last thing it said; a reply that is only a signal shows a
+  short line instead (已存好記憶 / Memory saved).
+
+  **完成的分頁，最新一句是它說的話，不是最後跑的工具。** 回報：最後一則回覆只有存記憶暗號的分頁，最新一句顯示
+  「Running wc -m …」，看起來像還在跑。完成的分頁現在顯示它最後說的話；整則只有暗號的，顯示一句短的（已存好記憶）。
+
 ## v0.68.0 (2026-12-01)
 
 ### Added
