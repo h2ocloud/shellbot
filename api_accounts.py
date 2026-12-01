@@ -27,7 +27,7 @@ from account_manager import refs_with_global_fallback
 
 
 def _lang(en, zh):
-    return sf_lang.pick(en, zh)
+    return sf_lang.ui(en, zh) if sf_lang._UI_LANG else sf_lang.pick(en, zh)
 
 
 class AccountsApiMixin:

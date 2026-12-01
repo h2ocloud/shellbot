@@ -206,7 +206,7 @@ class ConnectApiMixin:
             return {"sid": sid, "opened": False, "sent": bool(res.get("success"))}
         sid = self.new_session("claude", 200, 50, source="connect", handoff=False)
         name = reg_mod.pick((self._connect().registry.get(service) or {}).get("name") or service)
-        self.rename_session(sid, sf_lang.pick(f"{name} help", f"{name} 求助"), manual=True)
+        self.rename_session(sid, sf_lang.ui(f"{name} help", f"{name} 求助"), manual=True)
         threading.Thread(target=self._connect_send_when_ready, args=(sid, text), daemon=True, name=f"connect-ask-{sid}").start()
         _dlog("connect", f"ask_bot {service}: opened {sid}")
         return {"sid": sid, "opened": True, "sent": True}

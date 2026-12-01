@@ -82,7 +82,7 @@ class PushApiMixin:
             link = self._push_link_obj()
             ok, msg = self._pusher().test(peer, frame_id=link.frame_id() if link else "",
                                           frame_name=link.frame_name() if link else "",
-                                          text=sf_lang.pick("A test notification from this computer",
+                                          text=sf_lang.ui("A test notification from this computer",
                                                             "這台電腦送來的測試通知"))
             return {"success": ok, "message": msg}
         if cmd == "peer_name":
