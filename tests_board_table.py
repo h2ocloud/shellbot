@@ -275,5 +275,29 @@ check("in English (the app's language rule: one language, the page's) the summar
       and en_req.startswith("(Board: related questions) These are all 2 questions") and "(asked by demo-eng)" in en_req and "Related #<M>" in en_req and "Do not answer, close or change" in en_req, (en_sum, en_req[:120]))
 board_table._ = lambda en, zh: zh
 
+print("a picture pasted into a board box")
+import base64  # noqa: E402
+import os  # noqa: E402
+import sf_config  # noqa: E402
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+box = sf_config.state_dir() / "board-images"
+check("the folder is the test's own state folder, never the real one", ".local/state/shellframe" not in str(box), str(box))
+box.mkdir(parents=True, exist_ok=True)
+old = box / "board_20250101_000000_000000.png"
+old.write_bytes(PNG)
+os.utime(old, (time.time() - 200 * 86400, time.time() - 200 * 86400))
+keep = box / "board_20261101_000000_000000.png"
+keep.write_bytes(PNG)
+r = json.loads(App().task_save_image("data:image/png;base64," + base64.b64encode(PNG).decode()))
+check("a picture is kept as a file in the state folder's board-images, and its path comes back",
+      r["success"] and Path(r["path"]).parent == box and Path(r["path"]).read_bytes() == PNG and r["path"].endswith(".png"), r)
+check("…not the terminal's clipboard copies (those go after an hour): a file from half a year ago is cleared, a newer one kept",
+      not old.exists() and keep.exists())
+bad = json.loads(App().task_save_image("data:image/png;base64," + base64.b64encode(b"just some text, not a picture").decode()))
+check("bytes that are not a picture are refused (not_image), nothing written", bad == {"success": False, "code": "not_image"} and len(list(box.glob("board_*"))) == 2, bad)
+check("not a data URL: invalid", json.loads(App().task_save_image("hello"))["code"] == "invalid")
+big = "data:image/png;base64," + "A" * (App.BOARD_IMAGE_MAX * 4 // 3 + 100)
+check("over the cap: too_large", json.loads(App().task_save_image(big))["code"] == "too_large")
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

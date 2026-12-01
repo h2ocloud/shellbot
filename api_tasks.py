@@ -422,6 +422,42 @@ class TasksApiMixin:
         except (ValueError, TypeError):
             return json.dumps({"success": False, "code": "invalid", "message": _("a list of task numbers", "要給任務編號的清單")}, ensure_ascii=False)
 
+    # A picture pasted into a board box (a card's reply / done / note, the table's answers, the decisions panel): kept
+    # as a file and its path typed into the box. Not the terminal's clipboard copies, which go after an hour: a note
+    # stays on the card. In the state folder's board-images, at most BOARD_IMAGE_MAX, only real picture bytes; files
+    # older than half a year are cleared on the next save.
+    BOARD_IMAGE_MAX = 20 * 1024 * 1024
+
+    def task_save_image(self, data_url: str) -> str:
+        """{success, path} or {success: false, code: invalid | not_image | too_large | error}."""
+        import base64
+        import chat_images
+        import sf_config
+        try:
+            head, _, enc = str(data_url or "").partition(",")
+            if not head.startswith("data:") or not enc or len(enc) * 3 // 4 > self.BOARD_IMAGE_MAX:
+                return json.dumps({"success": False, "code": "too_large" if enc and head.startswith("data:") else "invalid"})
+            raw = base64.b64decode(enc)
+            mime = chat_images.sniff(raw[:16])
+            if not mime:
+                return json.dumps({"success": False, "code": "not_image"})
+            folder = sf_config.state_dir() / "board-images"
+            folder.mkdir(parents=True, exist_ok=True)
+            cutoff = time.time() - 183 * 86400
+            for f in folder.glob("board_*"):
+                try:
+                    if f.stat().st_mtime < cutoff:
+                        f.unlink()
+                except OSError:
+                    pass
+            ext = {"image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/bmp": "bmp"}.get(mime, "png")
+            path = folder / f"board_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.{ext}"
+            path.write_bytes(raw)
+            return json.dumps({"success": True, "path": str(path)}, ensure_ascii=False)
+        except Exception as e:
+            _swallow("Api.task_save_image")
+            return json.dumps({"success": False, "code": "error", "message": str(e)[:120]}, ensure_ascii=False)
+
     def _answer_tell(self, sid: str, line: str) -> bool:
         """Tell the asker of one answer, in its tab on this computer, the line a single reply would type there."""
         if not sid or sid not in getattr(self, "sessions", {}) or not line.strip() or len(line) > 4000:

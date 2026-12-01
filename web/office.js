@@ -225,6 +225,21 @@
   // Anything else is a request to the schedule's owner agent: request() puts a message in that agent's tab as the person
   // typed it (the chat panel's send; never clears the person's unsent draft), canRequest says whether it has a tab to reach.
   const boardHost = {
+    // A picture pasted into a board box: kept as a file (task_save_image), its path comes back; files copied in Finder:
+    // their own paths. [path…] or {error}.
+    async pastePaths(dataUrls) {
+      const a = api(); if (!a) return { error: '' };
+      try {
+        if (!dataUrls || !dataUrls.length) return JSON.parse((await a.get_clipboard_files()) || '[]').map(String);
+        const out = [];
+        for (const u of dataUrls) {
+          const r = JSON.parse(await a.task_save_image(u));
+          if (!r || !r.success || !r.path) return { error: (r && r.code) || '' };
+          out.push(String(r.path));
+        }
+        return out;
+      } catch (e) { return { error: String(e) }; }
+    },
     async detail(id) {
       try { return await source.call('task_detail', String(id)); }
       catch (e) { return { success: false, message: String(e) }; }

@@ -115,6 +115,7 @@ STUB_ADD = """
       case 'task_related_request': { window.__relCalls.push(1); const r = window.__relReply;
         if (r.success) window.__relLast = {at: Date.now() / 1000, to: '示範秘書長', count: 5}; return R(r); }
       case 'chat_send': window.__sent.push([args[0], args[1]]); return R({success: true});
+      case 'task_save_image': window.__saved = (window.__saved || 0) + 1; return R(String(args[0]).startsWith('data:image/') ? {success: true, path: '/demo/state/board-images/board_' + window.__saved + '.png'} : {success: false, code: 'not_image'});
       default: return R('{}');"""
 
 
@@ -251,9 +252,13 @@ def run(browser, engine):
     waits = {i: fr.evaluate("document.querySelector('#bt-row-%d .btwait').textContent" % i) for i in (42, 43, 44)}
     check("…the others' waits: 4 hours, 2 hours, 50 minutes", waits[42] == "等了 4 小時" and waits[43] == "等了 2 小時" and waits[44] in ("等了 50 分鐘", "等了 51 分鐘", "等了 52 分鐘"), waits)
     t45 = fr.evaluate("""() => { const e = document.querySelector('#bt-row-45 .btt'); const cs = getComputedStyle(e);
-        return {text: e.textContent, ws: cs.whiteSpace, clamp: cs.webkitLineClamp, over: cs.overflow, tall: e.getBoundingClientRect().height, full: e.scrollHeight <= e.clientHeight + 1}; }""")
-    check("the full text of a long question is there (600+ characters, three lines), not clipped: no line clamp, taller than ten lines, nothing hidden",
-          t45["text"] == LONG and len(t45["text"]) > 600 and t45["clamp"] in ("none", "") and t45["over"] == "visible" and t45["tall"] > 200 and t45["full"], {k: v for k, v in t45.items() if k != "text"})
+        e.scrollTop = e.scrollHeight; const end = e.scrollTop > 0 && Math.abs(e.scrollTop + e.clientHeight - e.scrollHeight) <= 2;
+        return {text: e.textContent, ws: cs.whiteSpace, clamp: cs.webkitLineClamp, over: cs.overflowY, tall: e.getBoundingClientRect().height, lines: e.scrollHeight / parseFloat(cs.lineHeight), end}; }""")
+    # Reported: a long question was cut off; asked: let it scroll when it is long. All of it is in the cell, a very long
+    # one scrolls inside it (to its last word) instead of stretching the row past twelve lines.
+    check("the full text of a long question is there (600+ characters), no line clamp; a very long one scrolls in its cell to its last word",
+          t45["text"] == LONG and len(t45["text"]) > 600 and t45["clamp"] in ("none", "") and t45["over"] == "auto" and 150 < t45["tall"] < 330
+          and t45["lines"] > 12 and t45["end"], {k: v for k, v in t45.items() if k != "text"})
     check("…line breaks are kept (pre-wrap), here and in a short question from the store", t45["ws"].startswith("pre-wrap")
           and fr.evaluate("document.querySelector('#bt-row-42 .btt').textContent") == RAW[42], t45["ws"])
     check("no sideways scroll with a 140-character word in it (1280 px)", overflow(fr)["scroll"] <= 0 and not overflow(fr)["bad"], overflow(fr))
@@ -494,6 +499,30 @@ def run(browser, engine):
     page.wait_for_function("!document.querySelector('#sfo-overlay iframe').contentDocument.querySelector('[data-act=btrel]').disabled", timeout=25000)
     check("the backend then says no request is out (its wake failed): the button is free again in the same board, without reopening it",
           not fr.evaluate("document.querySelector('[data-act=btrel]').disabled"))
+    page.close()
+
+    print(f"[{engine}] a picture pasted into an answer box becomes its path")
+    page = new_page(browser, errors, prefs={"boardView": "table"})
+    fr = open_board(page, table=True)
+    fr.click("#bt-row-42 textarea")
+    fr.evaluate("document.querySelector('#bt-row-42 textarea').value = '看這張'")
+    made = fr.evaluate("""() => { try { const dt = new DataTransfer();
+        dt.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'shot.png', {type: 'image/png'}));
+        const ta = document.querySelector('#bt-row-42 textarea'); ta.setSelectionRange(3, 3);
+        return ta.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true})) === false; } catch (e) { return 'no:' + e; } }""")
+    if made is True:
+        fr.wait_for_function("document.querySelector('#bt-row-42 textarea').value.includes('board-images')", timeout=5000)
+        v = fr.evaluate("document.querySelector('#bt-row-42 textarea').value")
+        check("the picture is kept as a file and its path typed in after the words (no image in the box)", v == "看這張 /demo/state/board-images/board_1.png", v)
+        page.wait_for_timeout(400)
+        check("…and it is the row's draft (filled count and store)", fr.inner_text(".btcount").startswith("已填 1") and "board-images" in json.dumps(prefs(page).get("boardDrafts") or {}, ensure_ascii=False),
+              (fr.inner_text(".btcount"), prefs(page).get("boardDrafts")))
+        fr.evaluate("""() => { const dt = new DataTransfer(); dt.setData('text/plain', '純文字');
+            document.querySelector('#bt-row-44 textarea').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true})); }""")
+        page.wait_for_timeout(200)
+        check("text pastes as text (no save call)", page.evaluate("window.__saved || 0") == 1)
+    else:
+        print(f"  (this engine cannot build a paste event with a file: {made}; skipped)")
     page.close()
 
     print(f"[{engine}] widths")

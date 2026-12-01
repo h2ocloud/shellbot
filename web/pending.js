@@ -457,6 +457,31 @@
       if (e.target.tagName === 'TEXTAREA') dr.text = e.target.value;
     });
     panel.addEventListener('change', e => { const f = e.target.closest('.pend-form'); if (f && e.target.matches('[data-tell]') && drafts[Number(f.dataset.id)]) drafts[Number(f.dataset.id)].tell = e.target.checked; });
+    // A picture pasted into the answer box: kept as a file (task_save_image, not the terminal's hour-long copies) and its
+    // path typed in; files copied in Finder: their own paths. Text pastes as text.
+    panel.addEventListener('paste', async e => {
+      const ta = e.target, cd = e.clipboardData, a = api();
+      if (!a || !cd || !ta || ta.tagName !== 'TEXTAREA' || ta.disabled || !ta.closest('.pend-form')) return;
+      const blobs = [...(cd.items || [])].filter(it => it.kind === 'file' && /^image\//.test(it.type)).map(it => it.getAsFile()).filter(Boolean);
+      if (!blobs.length && ![...(cd.types || [])].includes('Files')) return;
+      e.preventDefault();
+      const s0 = ta.selectionStart, s1 = ta.selectionEnd, paths = [];
+      try {
+        if (blobs.length) {
+          for (const f of blobs) {
+            const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(f); });
+            const r = JSON.parse(await a.task_save_image(url));
+            if (r && r.success && r.path) paths.push(String(r.path));
+          }
+        } else JSON.parse((await a.get_clipboard_files()) || '[]').forEach(p => paths.push(String(p)));
+      } catch (_) { /* nothing typed */ }
+      if (!paths.length) return;
+      const v = ta.value, before = v.slice(0, s0), after = v.slice(s1);
+      const ins = (before && !/\s$/.test(before) ? ' ' : '') + paths.join(' ') + (after && !/^\s/.test(after) ? ' ' : '');
+      ta.value = before + ins + after;
+      try { ta.setSelectionRange((before + ins).length, (before + ins).length); } catch (_) { /* detached */ }
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     panel.addEventListener('submit', e => { e.preventDefault(); submit(Number(e.target.dataset.id)); });
     panel.addEventListener('keydown', e => {                          // Shift or Cmd/Ctrl + Enter sends; a plain Enter is a new line (and never ends an IME choice)
       if (e.key === 'Enter' && (e.shiftKey || e.metaKey || e.ctrlKey) && e.target.tagName === 'TEXTAREA' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); const f = e.target.closest('.pend-form'); if (f) submit(Number(f.dataset.id)); }

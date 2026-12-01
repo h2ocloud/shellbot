@@ -3488,6 +3488,27 @@ $('#vBody').addEventListener('click', ev => {
   if (b.dataset.act === 'person') { pickPerson(b.dataset.key); return; }
 });
 $('#vBody').addEventListener('click', boardClick); $('#vOver').addEventListener('click', boardClick);
+// 便利貼的回覆／我做好了／留言、表格的回答格：貼圖片就存成檔案、把路徑打進去（Finder 複製的檔案：打它自己的路徑）。圖片放在狀態資料夾的
+// board-images，不是終端機那種一小時就清掉的暫存：留言會一直在卡上。純文字照常貼上。
+async function boardPaste(ev) {
+  const ta = ev.target, cd = ev.clipboardData;
+  if (APP || !cd || !ta || ta.tagName !== 'TEXTAREA' || ta.readOnly || ta.disabled || !(ta.closest('.wform') || ta.classList.contains('btbox'))) return;
+  const blobs = [...(cd.items || [])].filter(it => it.kind === 'file' && /^image\//.test(it.type)).map(it => it.getAsFile()).filter(Boolean);
+  if (!blobs.length && ![...(cd.types || [])].includes('Files')) return;
+  ev.preventDefault();
+  const H = boardHost(); if (!H || typeof H.pastePaths !== 'function') return;
+  const a = ta.selectionStart, b = ta.selectionEnd;
+  let urls = []; try { for (const f of blobs) urls.push(await readDataUrl(f)); } catch (e) { urls = []; }
+  if (blobs.length && !urls.length) { toast(tr('Could not read the picture', '讀不到這張圖片')); return; }
+  const r = await H.pastePaths(urls);
+  if (!Array.isArray(r) || !r.length) { toast(blobs.length ? tr('Could not save the picture', '沒能存下這張圖片') : tr('No file in the clipboard', '剪貼簿裡沒有檔案')); return; }
+  const v = ta.value, before = v.slice(0, a), after = v.slice(b), paths = r.join(' ');
+  const ins = (before && !/\s$/.test(before) ? ' ' : '') + paths + (after && !/^\s/.test(after) ? ' ' : '');
+  ta.value = before + ins + after;
+  const at = (before + ins).length; try { ta.focus(); ta.setSelectionRange(at, at); } catch (e) {}
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+}
+$('#vOver').addEventListener('paste', boardPaste); $('#vBody').addEventListener('paste', boardPaste);
 $('#vOver').addEventListener('input', ev => { if (vstate.act && ev.target.tagName === 'TEXTAREA') vstate.act.text = ev.target.value; });
 $('#vOver').addEventListener('change', ev => { if (vstate.act && ev.target.matches('[data-tell]')) vstate.act.tell = ev.target.checked; });
 $('#vOver').addEventListener('submit', ev => { ev.preventDefault(); submitAct(); });
