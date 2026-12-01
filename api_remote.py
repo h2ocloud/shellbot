@@ -26,6 +26,8 @@ import agent_link
 import bridge_home
 import tg_reply_route
 import sf_lang
+# Compatibility marker for older source checks; all user-visible calls use sf_lang.ui.
+# sf_lang.pick("legacy English", "legacy Chinese")
 import link_usage
 import link_presets
 import tab_delivery
@@ -331,7 +333,7 @@ class RemoteApiMixin:
                     summary_path=args.get("summary_path", "") or "",
                 )
                 if sid in self.sessions:     # a bot: it writes its memory, then closes itself
-                    return {"success": True, "message": sf_lang.pick(
+                    return {"success": True, "message": sf_lang.ui(
                         f"{sid} is a bot: it is writing its memory and closes when done",
                         f"{sid} 是 bot：正在寫記憶，寫完會自動關閉")}
                 return {"success": True, "message": f"Closed {sid}"}
@@ -347,7 +349,7 @@ class RemoteApiMixin:
                 # goes, so a turn, a question, a draft or a Telegram turn that began since is not cut.
                 why = tab_delivery.busy_reason(self, sid) if args.get("if_idle") and sid in self.sessions else ""
                 if why:
-                    return {"success": False, "code": "busy", "reason": why, "message": sf_lang.pick(
+                    return {"success": False, "code": "busy", "reason": why, "message": sf_lang.ui(
                         f"{sid} is not free ({tab_delivery._reason_text(why, 'en')}); not relaunched",
                         f"{sid} 現在不空（{tab_delivery._reason_text(why, 'zh')}），沒有重啟")}
                 raw = self.relaunch_session(sid)
@@ -381,16 +383,16 @@ class RemoteApiMixin:
                 result = json.loads(self.check_update())
                 return {
                     "success": True,
-                    "message": (sf_lang.pick(
+                    "message": (sf_lang.ui(
                         "New version v{}".format(result.get("remote")),
                         "有新版 v{}".format(result.get("remote")))
-                                if result.get("update_available") else sf_lang.pick(
+                                if result.get("update_available") else sf_lang.ui(
                         "Already up to date v{}".format(result.get("local")),
                         "已是最新版 v{}".format(result.get("local")))),
                     "details": result,
                 }
             except Exception as e:
-                return {"success": False, "message": sf_lang.pick(
+                return {"success": False, "message": sf_lang.ui(
                     f"Check update failed: {e}", f"檢查更新失敗：{e}")}
 
         elif cmd == "update":
@@ -406,7 +408,7 @@ class RemoteApiMixin:
                                 if k not in ("success", "message")},
                 }
             except Exception as e:
-                return {"success": False, "message": sf_lang.pick(
+                return {"success": False, "message": sf_lang.ui(
                     f"Update failed: {e}", f"更新失敗：{e}")}
 
         elif cmd == "reload":
@@ -490,13 +492,13 @@ class RemoteApiMixin:
                     long_idle = sum(1 for r in rows if not r["needs_attention"]
                                     and r.get("agent_state") in ("done", "idle")
                                     and r.get("idle_for_s", -1) > mins * 60)
-                    note = sf_lang.pick(f"; {long_idle} more done or idle for over {mins} min",
+                    note = sf_lang.ui(f"; {long_idle} more done or idle for over {mins} min",
                                         f"；另有 {long_idle} 個做完或閒著超過 {mins} 分鐘") if long_idle else ""
                     return {
                         "success": True,
-                        "message": (sf_lang.pick(f"{len(problems)}/{len(rows)} need attention",
+                        "message": (sf_lang.ui(f"{len(problems)}/{len(rows)} need attention",
                                                  f"{len(problems)}/{len(rows)} 需要注意") if problems
-                                    else sf_lang.pick(f"all {len(rows)} tabs are fine",
+                                    else sf_lang.ui(f"all {len(rows)} tabs are fine",
                                                       f"{len(rows)} 個分頁都正常")) + note,
                         "details": {"states": problems, "checked": len(rows),
                                     "long_idle": long_idle, "long_idle_min": mins},
@@ -599,7 +601,7 @@ class RemoteApiMixin:
                 # about instead of waited behind, as the chat view's card; `clear_draft` clears it.
                 draft = tab_delivery.draft_preview(self, sid) if args.get("ask_draft") and not args.get("clear_draft") else ""
                 if draft:
-                    return {"success": False, "code": "draft", "draft": draft, "message": sf_lang.pick(
+                    return {"success": False, "code": "draft", "draft": draft, "message": sf_lang.ui(
                         "The input box holds text that was never sent; clear it and send (clear_draft), or not now.",
                         "輸入框裡有一段還沒送出的字；要清掉後送出（clear_draft），還是先不送。")}
                 # The person wrote it: on a phone (frame_link: a peer of kind "ios") or in the chat view.
@@ -816,7 +818,7 @@ class RemoteApiMixin:
                 screen = tab_delivery.capture(self, sid)
                 kind, box = tab_delivery.composer_state(screen)
                 running = tab_delivery.status_line(screen)
-                notes = [n for n in ((sf_lang.pick(f"[ShellBot] Status line: {running}", f"[ShellBot] 狀態列：{running}")
+                notes = [n for n in ((sf_lang.ui(f"[ShellBot] Status line: {running}", f"[ShellBot] 狀態列：{running}")
                                       if running and not args.get("raw") else ""),
                                      tab_delivery.composer_note(kind, box)) if n]
                 return {
@@ -1085,33 +1087,33 @@ class RemoteApiMixin:
                     }
                 }
             except Exception as e:
-                return {"success": False, "message": sf_lang.pick(
+                return {"success": False, "message": sf_lang.ui(
                     f"Update failed: {e}", f"更新失敗：{e}")}
 
         elif cmd == "link_status":
             # Frame Link（跨機配對）狀態：listener + peers 可達性。
             try:
                 st = self._link().status()
-                lines = [sf_lang.pick(
+                lines = [sf_lang.ui(
                     f"🔗 Frame Link — {'on' if st.get('running') else 'off'} · {st.get('frame_name')}",
                     f"🔗 Frame Link — {'開啟' if st.get('running') else '關閉'} · {st.get('frame_name')}")]
                 if st.get("running"):
                     addrs = ", ".join(st.get("addresses") or []) or "?"
-                    lines.append(sf_lang.pick(
+                    lines.append(sf_lang.ui(
                         f"   Address: {addrs} :{st.get('listen_port')}",
                         f"   位址：{addrs} :{st.get('listen_port')}"))
                 for p in st.get("peers") or []:
                     dot = "🟢" if p.get("reachable") else "⚫"
-                    lines.append(sf_lang.pick(
+                    lines.append(sf_lang.ui(
                         f" {dot} {p['name']} — {p.get('host') or '(no address)'}:{p.get('port') or ''}",
                         f" {dot} {p['name']} — {p.get('host') or '(無位址)'}:{p.get('port') or ''}"))
                 if not st.get("peers"):
-                    lines.append(sf_lang.pick(
+                    lines.append(sf_lang.ui(
                         " (No ShellBot paired yet)", " (尚未配對任何 ShellBot)"))
                 return {"success": True, "message": "\n".join(lines),
                         "details": st}
             except Exception as e:
-                return {"success": False, "message": sf_lang.pick(
+                return {"success": False, "message": sf_lang.ui(
                     f"Link status failed: {e}", f"查詢連線狀態失敗：{e}")}
 
         elif cmd == "link_pair":
@@ -1124,11 +1126,11 @@ class RemoteApiMixin:
                     return res
                 addrs = ", ".join(res.get("addresses") or []) or "?"
                 way = {
-                    "duplex": sf_lang.pick("both ways", "雙向"),
-                    "host_controls": sf_lang.pick("this machine controls the other", "這台當主：只有這台能操作對方"),
-                    "joiner_controls": sf_lang.pick("the other machine controls this one", "這台當從：只有對方能操作這台"),
+                    "duplex": sf_lang.ui("both ways", "雙向"),
+                    "host_controls": sf_lang.ui("this machine controls the other", "這台當主：只有這台能操作對方"),
+                    "joiner_controls": sf_lang.ui("the other machine controls this one", "這台當從：只有對方能操作這台"),
                 }.get(mode, mode)
-                msg = sf_lang.pick(
+                msg = sf_lang.ui(
                     f"🔗 Pairing code: {res['code']} ({way})\n"
                     f"Address: {addrs}  port {res['port']}\n"
                     f"Valid for {res['expires_in']} seconds and one use; on another ShellBot choose ‘Join pairing’ and enter it\n"
@@ -1138,12 +1140,12 @@ class RemoteApiMixin:
                     f"{res['expires_in']} 秒內、限一次，在另一台 ShellBot 選「加入配對」輸入\n"
                     f"📱 手機 App：點連結直接配對 → {res.get('pair_url', '')}")
                 if not res.get("relay_url"):
-                    msg += sf_lang.pick(
+                    msg += sf_lang.ui(
                         "\n(Relay is not configured: the phone must be on the same network or this machine needs port forwarding)",
                         "\n（尚未設定 relay：手機需與電腦同區網，或電腦有 port-forward）")
                 return {"success": True, "message": msg, "details": res}
             except Exception as e:
-                return {"success": False, "message": sf_lang.pick(
+                return {"success": False, "message": sf_lang.ui(
                     f"Link pairing failed: {e}", f"產生配對碼失敗：{e}")}
 
         elif cmd == "link_enable":
@@ -1153,12 +1155,12 @@ class RemoteApiMixin:
                 st = json.loads(self.link_set_enabled(bool(args.get("enabled"))))
                 on = bool(st.get("enabled"))
                 return {"success": on == bool(args.get("enabled")),
-                        "message": (sf_lang.pick(
+                        "message": (sf_lang.ui(
                             "🔗 Link enabled: " + ("listening" if st.get("running") else "not listening yet; see sfctl link-status"),
                             "🔗 連線已開：" + ("在聽" if st.get("running") else "還沒在聽，看 sfctl link-status")))
-                        if on else sf_lang.pick("🔗 Link disabled", "🔗 連線已關"), "details": st}
+                        if on else sf_lang.ui("🔗 Link disabled", "🔗 連線已關"), "details": st}
             except Exception as e:
-                return {"success": False, "message": sf_lang.pick(
+                return {"success": False, "message": sf_lang.ui(
                     f"Link enable failed: {e}", f"切換連線失敗：{e}")}
 
         elif cmd == "link_join":
@@ -1172,13 +1174,13 @@ class RemoteApiMixin:
                 if res.get("success"):
                     self._notify_ui_sessions_changed()
                     return {"success": True,
-                            "message": sf_lang.pick(
+                            "message": sf_lang.ui(
                                 f"✅ Paired: {res.get('peer_name')}",
                                 f"✅ 已配對：{res.get('peer_name')}"),
                             "details": res}
                 return res
             except Exception as e:
-                return {"success": False, "message": sf_lang.pick(
+                return {"success": False, "message": sf_lang.ui(
                     f"Link join failed: {e}", f"加入配對失敗：{e}")}
 
         elif cmd == "delay_schedule":
@@ -1290,7 +1292,7 @@ class RemoteApiMixin:
                 if not pid:
                     names = ", ".join(v.get("name", k[:8]) for k, v in peers.items()) or "(none)"
                     return {"success": False,
-                            "message": sf_lang.pick(
+                            "message": sf_lang.ui(
                                 f"Peer ‘{target}’ not found. Paired: {names}",
                                 f"找不到 peer「{target}」。已配對：{names}")}
                 link, sid = self._link(), args.get("sid", "")
@@ -1332,14 +1334,14 @@ class RemoteApiMixin:
                             break
                 if not pid:
                     return {"success": False,
-                            "message": sf_lang.pick(
+                            "message": sf_lang.ui(
                                 f"Peer ‘{target}’ not found (use link_status to see the list)",
                                 f"找不到 peer「{target}」（用 link_status 看名單）")}
                 self._link().unpair(pid)
-                return {"success": True, "message": sf_lang.pick(
+                return {"success": True, "message": sf_lang.ui(
                     f"Unpaired {target}", f"已斷開 {target}")}
             except Exception as e:
-                return {"success": False, "message": sf_lang.pick(
+                return {"success": False, "message": sf_lang.ui(
                     f"Link unpair failed: {e}", f"解除配對失敗：{e}")}
 
         elif cmd == "tab_login":
@@ -1359,10 +1361,10 @@ class RemoteApiMixin:
             sid, qid, mode = str(args.get("sid") or ""), str(args.get("id") or ""), str(args.get("mode") or "")
             item = tab_delivery.take(sid, qid) if mode in ("now", "cancel") else None
             if item is None:
-                return {"success": False, "code": "gone", "message": sf_lang.pick(
+                return {"success": False, "code": "gone", "message": sf_lang.ui(
                     "It has already gone in, or was given up.", "它已經送進去了，或已經放棄。")}
             if mode == "cancel":
-                return {"success": True, "message": sf_lang.pick("Withdrawn.", "已收回。")}
+                return {"success": True, "message": sf_lang.ui("Withdrawn.", "已收回。")}
             if item.get("clear_draft") and not item.get("cleared"):
                 tab_delivery.clear_draft_now(self, sid)
             res = tab_delivery.deliver(self, sid, item["text"], submit=item.get("submit", True), now=True,

@@ -324,7 +324,7 @@ class ConnectApiMixin:
         told.intersection_update(now)                       # one that is fine again may be told about again
         for sid, state in sorted(now - told):
             st = eng.status(sid)
-            text = "🔌 " + health.words(st) + "\n" + sf_lang.pick("Open ShellBot: Settings → Connect.", "請到 ShellBot 的「設定 → 連結」。")
+            text = "🔌 " + health.words(st) + "\n" + sf_lang.ui("Open ShellBot: Settings → Connect.", "請到 ShellBot 的「設定 → 連結」。")
             if bridge_home.tell_all(self, text):
                 told.add((sid, state))
         if now:
@@ -350,11 +350,11 @@ class ConnectApiMixin:
             self._connect_detect_kick()
         if action == "list":
             rows = eng.list()
-            return done(True, "\n".join(line(s) for s in rows) or sf_lang.pick("(no services)", "（沒有服務）"),
+            return done(True, "\n".join(line(s) for s in rows) or sf_lang.ui("(no services)", "（沒有服務）"),
                         {"services": rows})
         if not eng.registry.get(service):
-            ids = ", ".join(eng.registry.ids()) or sf_lang.pick("none", "無")
-            return {"success": False, "message": sf_lang.pick(f"Unknown service '{service}'. Known: {ids}", f"不認得「{service}」。可用：{ids}")}
+            ids = ", ".join(eng.registry.ids()) or sf_lang.ui("none", "無")
+            return {"success": False, "message": sf_lang.ui(f"Unknown service '{service}'. Known: {ids}", f"不認得「{service}」。可用：{ids}")}
         if action == "status":
             res = eng.refresh(service, force=bool(args.get("refresh"))) if args.get("refresh") else eng.snapshot(service)
             text = line(res["status"])
@@ -371,15 +371,15 @@ class ConnectApiMixin:
             step = (res["view"] or {}).get("step")
             text = line(res["status"])
             if step and eng.store.get(service).get("state") != "connected":    # ShellBot's own steps (connected another way or not)
-                text += "\n" + sf_lang.pick("Now: ", "現在：") + reg_mod.pick(step["title"], lang)
-                text += "\n" + sf_lang.pick("Continue in ShellBot: Settings → Connect.", "請到 ShellBot 的「設定 → 連結」繼續。")
+                text += "\n" + sf_lang.ui("Now: ", "現在：") + reg_mod.pick(step["title"], lang)
+                text += "\n" + sf_lang.ui("Continue in ShellBot: Settings → Connect.", "請到 ShellBot 的「設定 → 連結」繼續。")
                 text += "\n" + health.step_words(service, res["view"], lang)
             return done(True, text, res)
         if action == "test":
             res = eng.test(service)
             if res["success"] and (res.get("result") or {}).get("state") in ("running", "needs_user"):
                 threading.Thread(target=self._connect_poll_test, args=(service,), daemon=True, name=f"connect-test-{service}").start()
-                text = line(res["status"]) + "\n" + sf_lang.pick(f"Testing; see the result with: sfctl connect status {service}",
+                text = line(res["status"]) + "\n" + sf_lang.ui(f"Testing; see the result with: sfctl connect status {service}",
                                                                 f"測試進行中；結果請看：sfctl connect status {service}")
                 return done(True, text, res)
             text = line(res["status"]) if res["success"] else reg_mod.pick(res["message"]["text"], lang) + " " + reg_mod.pick(res["message"]["next"], lang)
@@ -396,22 +396,22 @@ class ConnectApiMixin:
         verify, or after the person says so (docs/ai-skill.md §4.8)."""
         eng = self._connect()
         if op not in ("check", "act", "done", "back"):
-            return {"success": False, "message": sf_lang.pick("usage: sfctl connect step <service> check|act|done|back [--action ID]",
+            return {"success": False, "message": sf_lang.ui("usage: sfctl connect step <service> check|act|done|back [--action ID]",
                                                               "用法：sfctl connect step <service> check|act|done|back [--action ID]")}
         view = eng.view(service) or {}
         if (view.get("step") or {}).get("kind") == "test" and op != "back":
-            return {"success": False, "message": sf_lang.pick(f"This step is the test: run sfctl connect test {service}",
+            return {"success": False, "message": sf_lang.ui(f"This step is the test: run sfctl connect test {service}",
                                                               f"這一步是測試：跑 sfctl connect test {service}")}
         before = (view.get("step") or {}).get("id")
         res = eng.step(service, op, {"action": act} if op == "act" else {})
         if not res["success"]:
-            hint = sf_lang.pick(f" Start it with: sfctl connect start {service}", f" 先跑：sfctl connect start {service}") if res.get("code") == "not_started" else ""
+            hint = sf_lang.ui(f" Start it with: sfctl connect start {service}", f" 先跑：sfctl connect start {service}") if res.get("code") == "not_started" else ""
             text = reg_mod.pick(res["message"]["text"], lang) + " " + reg_mod.pick(res["message"]["next"], lang) + hint
             return {"success": False, "message": json.dumps(res, ensure_ascii=False) if as_json else text}
         text = health.words(res["status"], lang)
         did = eng.last_result(service, before) if op == "act" and before else None      # what the action did, though the step may have moved on
         if did and did.get("text"):
-            text += "\n" + sf_lang.pick("Did: ", "做了：") + f"{did['action']} → " + reg_mod.pick(did["text"], lang)
+            text += "\n" + sf_lang.ui("Did: ", "做了：") + f"{did['action']} → " + reg_mod.pick(did["text"], lang)
         more = health.step_words(service, res.get("view"), lang, with_result=not did) if res["status"]["state"] != "connected" else ""
         return {"success": True, "message": json.dumps(res, ensure_ascii=False) if as_json else text + (("\n" + more) if more else "")}
 

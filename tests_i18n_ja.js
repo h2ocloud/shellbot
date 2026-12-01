@@ -19,5 +19,7 @@ check('placeholder lookup substitutes one value', context.window.SFJa.lookup('Se
 check('placeholder lookup supports reordered values', context.window.SFJa.lookup('From {} to {}', ['A', 'B']) === 'B から A まで');
 check('missing lookup falls back to English', context.window.SFJa.lookup('Not translated') === 'Not translated');
 check('lookup cache is exposed', context.window.SFJa.lookup('Language') === '言語');
+const missing = Object.values(context.window.SF_I18N.en).filter(value => !ja[value] || ja[value] === value);
+check('every SF_I18N.en value has a non-English Japanese value', missing.length === 0, `missing=${missing.length}`);
 
 process.exit(failures ? 1 : 0);

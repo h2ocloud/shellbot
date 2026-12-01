@@ -162,7 +162,7 @@ class PushApiMixin:
             if word:
                 s = self.sessions.get(sid)
                 who = label or (getattr(s, "_custom_label", None) if s else "") or "ShellBot"
-                title = f"{who}｜{sf_lang.pick(*word)}"
+                title = f"{who}｜{sf_lang.ui(*word)}"
             n = self._push_cue("info", sid, text=str(args.get("message") or ""), title=title)
         except Exception:
             sf_log._swallow("push:notify")
@@ -172,7 +172,7 @@ class PushApiMixin:
         """A delegated task's result reached its sender: `done`, whoever the bot is."""
         try:
             self._push_cue("done", sid, text=(text or "").strip(), primary=True,
-                           title=f"{label or sid}｜{sf_lang.pick('done', '完成')}")
+                           title=f"{label or sid}｜{sf_lang.ui('done', '完成')}")
         except Exception:
             sf_log._swallow("push:a2a_result")
 
@@ -192,7 +192,7 @@ class PushApiMixin:
                     bridge_home.forget(sid)           # a new turn answered the question or moved on
                 if event == "BLOCKED":
                     self._push_cue("stuck", sid, text=str(res.get("blocked") or "")
-                                   or sf_lang.pick("Waiting for you", "等你回應"))
+                                   or sf_lang.ui("Waiting for you", "等你回應"))
                 elif event == "DONE":
                     threading.Thread(target=self._push_turn_end, args=(sid, res), daemon=True,
                                      name=f"push-turn-{sid}").start()

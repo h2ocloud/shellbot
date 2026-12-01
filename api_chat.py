@@ -181,7 +181,7 @@ class ChatApiMixin:
         when it already went in, is being typed in, or was given up."""
         item = tab_delivery.take(sid, str(qid or ""))
         if item is None:
-            return json.dumps({"success": False, "code": "gone", "message": sf_lang.pick(
+            return json.dumps({"success": False, "code": "gone", "message": sf_lang.ui(
                 "It has already gone in, or was given up.", "它已經送進去了，或已經放棄。")}, ensure_ascii=False)
         if item.get("clear_draft") and not item.get("cleared"):
             tab_delivery.clear_draft_now(self, sid)          # the person chose to drop the draft before it waited
