@@ -208,6 +208,7 @@
         : off === 'busy' ? tr('Sending…', '正在送出…') : '';
       return { off, why, name, n };
     }
+    const sendLabel = f => tr(f === 1 ? 'Send 1 answer' : `Send ${f} answers`, `送出 ${f} 題`);
     function footHtml() {
       const rs = relState(), live = liveRows().length, f = filled(), res = st.result;
       const status = st.busy ? tr('Sending…', '送出中…') : res ? res.text : '';
@@ -216,7 +217,7 @@
         `<span class="btres${res && res.bad ? ' bad' : ''}" role="status">${esc(status)}</span>` +
         `<span class="btoff" role="status">${esc(st.rel.msg || rs.why)}</span></div>` +
         `<div class="btfr"><button type="button" class="wa" data-act="btrel"${rs.off ? ' disabled' : ''} title="${esc(rs.off ? rs.why : tr(`Ask ${rs.name} to find questions that depend on each other`, `請 ${rs.name} 找出互相牽動的題目`))}">${SFIcons.html('sparkle')}${esc(tr('Ask the main bot to mark related questions', '請主要 bot 標出相關題目'))}</button>` +
-        `<button type="button" class="wa ok" data-act="btsend"${st.busy || !f ? ' disabled' : ''}>${esc(tr(`Send ${f} answers`, `送出 ${f} 題`))}</button></div></div>`;
+        `<button type="button" class="wa ok" data-act="btsend"${st.busy || !f ? ' disabled' : ''}>${esc(sendLabel(f))}</button></div></div>`;
     }
     function html() {
       const rows = env.rows();
@@ -254,7 +255,7 @@
     function syncFoot(body) {
       const live = liveRows().length, f = filled(), c = body.querySelector('.btcount'), s = body.querySelector('[data-act="btsend"]');
       if (c) c.textContent = tr(`Filled ${f} / ${live}`, `已填 ${f}／${live}`);
-      if (s) { s.disabled = st.busy || !f; s.textContent = tr(`Send ${f} answers`, `送出 ${f} 題`); }
+      if (s) { s.disabled = st.busy || !f; s.textContent = sendLabel(f); }
     }
     function step(body) {                                 // every frame: the waited times in place, what is missing asked for
       ensureData(); prune();

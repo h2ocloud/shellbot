@@ -324,6 +324,14 @@ def run(browser, engine):
           fr.evaluate("document.activeElement.outerHTML.slice(0, 100)"))
     fr.fill("#bt-row-43 textarea", "A. 正式版")
     check("已填 2／5, 送出 2 題", fr.inner_text(".btcount") == "已填 2／5" and fr.inner_text("[data-act=btsend]") == "送出 2 題", (fr.inner_text(".btcount"), fr.inner_text("[data-act=btsend]")))
+    fr.fill("#bt-row-43 textarea", "")
+    check("a box emptied again no longer counts: 已填 1／5 and the button reads 送出 1 題", fr.inner_text(".btcount") == "已填 1／5" and fr.inner_text("[data-act=btsend]") == "送出 1 題",
+          (fr.inner_text(".btcount"), fr.inner_text("[data-act=btsend]")))
+    fr.fill("#bt-row-43 textarea", "A. 正式版")
+    fr.focus("#bt-row-43 textarea")
+    page.keyboard.press("Escape")
+    check("Esc in a box leaves the box and keeps the board (the next Esc closes it)", fr.evaluate("document.activeElement.tagName") != "TEXTAREA" and fr.evaluate("!document.getElementById('wall').hidden"),
+          fr.evaluate("document.activeElement.tagName"))
     page.wait_for_timeout(500)
     check("the unsent answers are drafts in the same store (boardDrafts), saved as they are typed", prefs(page).get("boardDrafts") == {"41": "週四\n下午", "43": "A. 正式版"}, prefs(page).get("boardDrafts"))
     shot(page, "filled", shoot)
