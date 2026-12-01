@@ -92,6 +92,7 @@ KEEP = [
     "'⏳\\u2060 ' : '⏳ '", "/⏳\\u2060/g",  # botView: [[SF:YELLOW:why]] reads "⏳ why" (agent_link.preview_of does the same); drawn as an icon on screen
     "tip.push('⚠ 本次更新失敗",          # a plain-text tooltip
     "⚠ binary 已裝但缺少模型",           # one line of the STT check's text output
+    "\"⚠ This update failed; showing the last known data\":",   # the Japanese for that line of usage_probe's text report
 ]
 left = []
 for fname, text in SRC.items():

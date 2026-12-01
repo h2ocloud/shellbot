@@ -24,8 +24,9 @@ for old in (
 
 if "usageLoading" not in index or "aiAccountsTitle" not in index:
     failures.append("account panel does not use locale keys")
-if "import sf_lang" not in probe or "sf_lang.pick(" not in probe:
-    failures.append("usage_probe responses are missing sf_lang.pick")
+# usage text follows the desktop's language (sf_lang.ui), not the system's (sf_lang.pick): it is shown in the window
+if "import sf_lang" not in probe or "sf_lang.ui(" not in probe:
+    failures.append("usage_probe responses do not go through sf_lang.ui")
 
 sample = {
     "ai": "claude", "account": "demo@example.test", "stale": True,
