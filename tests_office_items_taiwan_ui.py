@@ -79,13 +79,21 @@ def new_page(browser, base, w=1280, h=900):
 
 
 def stability(page):
+    # v0.69.x: the secretary desk's own lamp became the first accessory of a big-desk bot whenever a desk corner is left (there are two);
+    # nothing else about the recorded lists changes
+    side = {i["id"] for i in page.evaluate("__office.itemInfo()") if i["key"] == "side"}
+
+    def recorded(items, big):
+        return ["lamp"] + items if big and "lamp" not in items and sum(1 for i in items if i in side) < 2 else items
     people = page.evaluate("__office.people()")
     ny_seat = next(p["seat"] for p in people if p["kind"] == "bot" and p["seat"] and p["seat"].startswith("z:"))
     syn = [{"id": s["id"], "duty": s["duty"], "name": s["name"], "kind": s["kind"], "seat": ("sec" if s["seat"] == "sec" else ny_seat) if s["seat"] else None} for s in BASE["synthetic"]]
     got = page.evaluate("(l) => __office.autoFor(l)", syn)
     bots = [(b, g) for b, g in zip(BASE["synthetic"], got) if b["kind"] == "bot"]
     temps = [(b, g) for b, g in zip(BASE["synthetic"], got) if b["kind"] != "bot"]
-    check(f"{len(bots)} made-up staff (normal and secretary desks) get exactly the accessories recorded from v0.67.3", all(b["items"] == g for b, g in bots), [(b["id"], b["items"], g) for b, g in bots if b["items"] != g][:4])
+    check(f"{len(bots)} made-up staff (normal and secretary desks) get exactly the accessories recorded from v0.67.3 (the secretary desk's lamp in front, now an accessory)",
+          all(recorded(b["items"], b["seat"] == "sec") == g for b, g in bots), [(b["id"], b["items"], g) for b, g in bots if recorded(b["items"], b["seat"] == "sec") != g][:4])
+    check("…the secretary desk gets the lamp in front, a normal desk never gets one that was not recorded", any(g[:1] == ["lamp"] and b["seat"] == "sec" for b, g in bots) and all(g == b["items"] for b, g in bots if b["seat"] != "sec"))
     check("…and none of them is ever given one of the six new items", not any(i in NEW for _, g in bots for i in g))
     check(f"{len(temps)} made-up interns keep the recorded pick or get the bubble tea", all(g == b["items"] or g == ["boba"] for b, g in temps), [(b["id"], b["items"], g) for b, g in temps if g != b["items"] and g != ["boba"]][:4])
     n_boba = sum(1 for b, g in temps if g == ["boba"])
@@ -93,8 +101,8 @@ def stability(page):
     check("…an intern that does not keep exactly the old pick (the pool did not move)", all(g == b["items"] for b, g in temps if g != ["boba"]))
     demo = page.evaluate("__office.allItems()")
     kinds = {p["key"]: p["kind"] for p in page.evaluate("__office.people()")}
-    ok = all((demo[k] == v) if kinds.get(k) not in ("temp", "peertemp") else (demo[k] == v or demo[k] == ["boba"]) for k, v in BASE["demo"].items() if k in demo)
-    check(f"the demo roster ({len(BASE['demo'])} people): staff the same as recorded, an intern the same or the bubble tea", ok and set(BASE["demo"]) <= set(demo), {k: (v, demo.get(k)) for k, v in BASE["demo"].items() if demo.get(k) != v}.__repr__())
+    ok = all((demo[k] == recorded(v, k == "b:sec")) if kinds.get(k) not in ("temp", "peertemp") else (demo[k] == v or demo[k] == ["boba"]) for k, v in BASE["demo"].items() if k in demo)
+    check(f"the demo roster ({len(BASE['demo'])} people): staff the same as recorded, an intern the same or the bubble tea", ok and set(BASE["demo"]) <= set(demo), {k: (v, demo.get(k)) for k, v in BASE["demo"].items() if demo.get(k) != (recorded(v, k == "b:sec") if kinds.get(k) not in ("temp", "peertemp") else v)}.__repr__())
     ids = page.evaluate("__office.itemIds()")
     check("the old thirty-nine items are still first, in the same order; the six come after", ids[:len(BASE["ids"])] == BASE["ids"] and set(ids[len(BASE["ids"]):]) == set(NEW), ids[len(BASE["ids"]):])
 
