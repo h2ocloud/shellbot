@@ -300,7 +300,12 @@ class RemoteApiMixin:
     _NAMED_TAB_CMDS = ("send", "peek", "close_session", "state", "rename", "bots_keep", "relaunch")
 
     def _execute_sfctl(self, cmd: str, args: dict = None) -> dict:
-        """Execute a sfctl command and return result dict."""
+        """Execute a sfctl command and return result dict. Its replies go to sfctl, the local HTTP API, paired
+        computers and phones (all of them call this): plain() keeps them English on a Japanese desktop."""
+        with sf_lang.plain():
+            return self._execute_sfctl_cmd(cmd, args)
+
+    def _execute_sfctl_cmd(self, cmd: str, args: dict = None) -> dict:
         args = args or {}
         if cmd in self._NAMED_TAB_CMDS and args.get("sid") and str(args["sid"]) not in self.sessions:
             sid, why = self._sid_for(str(args["sid"]))     # a bot's or a tab's name (bot_names)

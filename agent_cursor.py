@@ -32,7 +32,7 @@ import sf_lang
 
 
 def _lang(en, zh):
-    return sf_lang.pick(en, zh)
+    return sf_lang.ui(en, zh)
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _UUID_RE = re.compile(_UUID, re.I)

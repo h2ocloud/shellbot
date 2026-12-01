@@ -6,6 +6,62 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.70.1 (2026-12-01)
+
+### Fixes
+
+- **Japanese reaches the messages the computer writes itself.** With 日本語 chosen in v0.70.0, the window's pages were
+  Japanese, but about 80 messages the app puts together on the computer were still English: a tab's usage report and
+  its errors, the accounts panel (signing in, saving an account, restarting a tab), the AI CLI install notes, the
+  microphone's ffmpeg setup, skill installs, the chat's "already sent" notice, and the titles of phone notifications
+  (done, stuck, has a question). They are Japanese now, a message with numbers or names in it included. What a command
+  gets back is unchanged: sfctl, the local HTTP API, a paired computer or phone and Telegram read English, or Chinese
+  on a Chinese desktop, as before.
+
+  **日文也涵蓋電腦端自己產生的訊息了。** v0.70.0 選「日本語」後，視窗本身的頁面是日文，但 App 在電腦端組出來的訊息還有
+  約 80 句是英文：分頁的用量報告和它的錯誤訊息、帳號面板（登入、存下帳號、重啟分頁）、AI CLI 的安裝說明、麥克風的 ffmpeg
+  安裝、skill 安裝、對話裡「已經送出」的提示，以及手機通知的標題（完成、卡住、有問題）。現在都是日文，帶數字或名稱的句子
+  也一樣。指令拿回去的字不變：sfctl、本機 HTTP API、配對的電腦或手機、Telegram 照舊是英文（電腦設中文時是中文）。
+
+- **Windows install notes follow the language setting.** On Windows, the notes in the AI CLI install dialog (install
+  Node.js first, OpenCode has to be downloaded, reopen ShellBot from its shortcut after installing) were in Chinese
+  whatever the language. They follow Settings → General → Language now.
+
+  **Windows 的安裝說明跟著語言設定。** Windows 上 AI CLI 安裝視窗裡的說明（先裝 Node.js、OpenCode 要自己下載、裝完從
+  桌面捷徑重開 ShellBot）不管選什麼語言都是中文，現在跟著設定 →「一般」→「語言」。
+
+- **Corrections to the v0.70.0 notes.** Three things written there were not so. (1) "The messages they show are in
+  Japanese": some messages the computer writes were still English (fixed above). (2) "The phone's office shows the
+  board's table": it does not. The phone's office is read only and does not load the table view; v0.70.0 put the
+  table's files, and the word lists the office page now needs, on the list the phone may fetch. Without the word
+  lists the phone's office would not have opened at all. (3) Japanese is for the desktop: the phone app keeps its own
+  Chinese or English, whatever the computer's language.
+
+  **更正 v0.70.0 的說明。** 有三處寫得不對。①「它們顯示的訊息都會是日文」：電腦端自己產生的訊息還有一部分是英文（上面
+  已修）。②「手機的辦公室看得到看板的表格了」：看不到。手機的辦公室是唯讀的，不會載入表格看法；v0.70.0 做的是把表格的
+  檔案、和辦公室頁面現在要用的文字檔放進手機可以拿的清單，少了文字檔，手機的辦公室會整頁打不開。③日文只限電腦：手機
+  App 照舊用它自己的中文或英文，不跟電腦的語言。
+
+### Changes
+
+- **Usage text follows the app's language, not the system's.** A tab's usage report, its errors and the AI CLI
+  install notes followed the operating system's language; they follow Settings → General → Language now, like the
+  rest of the window. With no language chosen, nothing changes.
+
+  **用量文字跟著 App 的語言，不再跟系統。** 分頁的用量報告、它的錯誤訊息和 AI CLI 的安裝說明原本跟作業系統的語言，
+  現在和視窗其他地方一樣跟設定 →「一般」→「語言」。沒有選語言時不變。
+
+### Internal
+
+- `sf_lang.ui` looks a sentence with values up the way `web/ja_lookup.js` does (the most specific `{}` pattern
+  first, `{1}` for another order); `_execute_sfctl` runs inside `sf_lang.plain()`, which keeps command replies out of
+  Japanese, and `screen=True` lets a phone notification through. `tests_ja_backend.py` checks every sentence the
+  window and the phone show, and that command text stays English.
+
+  `sf_lang.ui` 查帶值的句子跟 `web/ja_lookup.js` 一樣（固定字最多的 `{}` 句型先試，`{1}` 換順序）；`_execute_sfctl`
+  在 `sf_lang.plain()` 裡跑，指令回覆不變日文，手機通知用 `screen=True` 例外。`tests_ja_backend.py` 檢查視窗和手機
+  顯示的每一句都有日文、指令拿回去的字維持英文。
+
 ## v0.70.0 (2026-12-01)
 
 ### Added

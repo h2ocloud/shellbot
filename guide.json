@@ -30,6 +30,7 @@
   },
   "no_guide": {},
   "added_without_guide": {
+    "0.70.1": "Messages the computer writes itself now follow the Japanese setting too; nothing new on screen to point at.",
     "0.70.0": "Japanese is one more choice in Settings → General → Language, which the settings entry covers; the board's sheets are tabs inside the table view, which the board-table entry already describes.",
     "0.69.1": "A smaller copy of a picture is something the phone app asks for over the link (max_edge); nothing new on the desktop's screen to point at.",
     "0.67.0": "The board's 整理 button lives in the whiteboard's header inside the office or the board window (an iframe the tour cannot point into); the taskboard entry covers the board. Pictures in the chat view are part of the messages themselves, with no new control to point at.",

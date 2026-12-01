@@ -21,6 +21,8 @@ Windows package managers are not supported and point to a downloaded binary.
 
 import re
 
+import sf_lang
+
 import agent_cursor
 
 WINDOWS = {
@@ -30,30 +32,45 @@ WINDOWS = {
     # the registry resolves this one when it is imported; asked here for Windows explicitly
     "cursor": agent_cursor.install_command(True),
 }
+# Notes are (English, Chinese) pairs, put in the desktop's language when the dialog asks (for_platform).
 WINDOWS_NOTES = {
-    "codex": "Windows 要先裝 Node.js（ShellBot 的安裝程式不會裝），再用 npm 安裝。",
-    "pi": "需要 Node.js 22.19 以上（ShellBot 的安裝程式不會裝）。",
-    "opencode": "Windows 沒有內建的安裝指令：官方文件寫明 Windows 的套件管理器不支援，"
-                "請照文件下載 Windows 版執行檔。",
+    "codex": ("On Windows, install Node.js first (the ShellBot installer does not), then install with npm.",
+              "Windows 要先裝 Node.js（ShellBot 的安裝程式不會裝），再用 npm 安裝。"),
+    "pi": ("Needs Node.js 22.19 or later (the ShellBot installer does not install it).",
+           "需要 Node.js 22.19 以上（ShellBot 的安裝程式不會裝）。"),
+    "opencode": ("Windows has no built-in install command: the official docs say Windows package managers are not "
+                 "supported, so download the Windows build as the docs describe.",
+                 "Windows 沒有內建的安裝指令：官方文件寫明 Windows 的套件管理器不支援，"
+                 "請照文件下載 Windows 版執行檔。"),
 }
 _MAC_NOTES = {"agy"}          # the registry's note describes the macOS / Linux installer
-AFTER_INSTALL = ("裝完如果還是說找不到，請從桌面捷徑重開 ShellBot："
+AFTER_INSTALL = ("If it still cannot be found after installing, reopen ShellBot from its desktop shortcut: "
+                 "Windows does not give the new PATH to a program that is already running.",
+                 "裝完如果還是說找不到，請從桌面捷徑重開 ShellBot："
                  "Windows 不會把新的 PATH 交給已經在跑的程式。")
+
+
+def _text(note) -> str:
+    return sf_lang.ui(*note) if isinstance(note, tuple) else (note or "")
+
+
 _SHELL_PIPE = re.compile(r"\|\s*(?:ba|z)?sh\b")
 
 
 def for_platform(provider: str, install, windows: bool) -> dict:
     """The registry's install dict, adjusted for Windows. Never a bash pipeline there."""
     out = dict(install or {})
+    if out.get("note"):
+        out["note"] = _text(out["note"])
     if not windows:
         return out
     cmd = WINDOWS.get(provider) or out.get("command") or ""
     if _SHELL_PIPE.search(cmd):
         cmd = ""
-    note = WINDOWS_NOTES.get(provider) or ("" if provider in _MAC_NOTES else out.get("note", ""))
+    note = _text(WINDOWS_NOTES.get(provider)) or ("" if provider in _MAC_NOTES else out.get("note", ""))
     if cmd:
         out["command"] = cmd
-        note = f"{note} {AFTER_INSTALL}".strip()
+        note = f"{note} {_text(AFTER_INSTALL)}".strip()
     else:
         out.pop("command", None)
     if note:

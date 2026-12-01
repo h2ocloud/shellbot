@@ -11,12 +11,14 @@ SHELLFRAME_PROMPT_LANG=en|zh overrides the detection (tests pin it with this).
 Leaf module: stdlib plus an optional PyObjC import, no `import main`.
 """
 
+import contextlib
 import functools
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 
 ENV = "SHELLFRAME_PROMPT_LANG"
 _UI_LANG = ""
@@ -108,18 +110,70 @@ def _ja_table() -> dict:
         return {}
 
 
-def ui(en: str, zh: str, lang: str = None) -> str:
-    """Choose a user-visible string; Japanese always falls back to English."""
+@functools.lru_cache(maxsize=1)
+def _ja_patterns() -> tuple:
+    """The table's `{}` sentences, the most fixed text first, as web/ja_lookup.js orders them: "waiting {} min"
+    is tried before "{} min", or "waiting 5 min" would read as "{}" = "waiting 5"."""
+    found = []
+    for key in _ja_table():
+        if "{}" in key and "||" not in key:
+            parts = [re.escape(part) for part in key.split("{}")]
+            found.append((len(key.replace("{}", "")), key, re.compile("^" + "(.+?)".join(parts) + "$", re.S)))
+    found.sort(key=lambda row: -row[0])
+    return tuple((key, rx) for _, key, rx in found)
+
+
+def _fill(template: str, values) -> str:
+    """`{}` takes the next value, `{1}` a given one (Japanese often puts them in another order)."""
+    values, order = list(values), iter(range(len(values)))
+
+    def one(m):
+        i = next(order, None) if m.group(1) is None else int(m.group(1))
+        return "" if i is None or i >= len(values) else str(values[i])
+    return re.sub(r"\{(\d+)?\}", one, template)
+
+
+def _ja(en: str, zh: str) -> str:
+    table = _ja_table()
+    if en and zh and f"{en}||{zh}" in table:
+        return table[f"{en}||{zh}"]
+    if en in table:
+        return table[en]
+    for key, rx in _ja_patterns():
+        m = rx.match(en or "")
+        if m:
+            return _fill(table[key], m.groups())
+    return en
+
+
+# Text a command asked for (sfctl, the local HTTP API, a paired computer or phone, Telegram through sfctl) is read
+# by an AI or another machine: it stays English on a Japanese desktop, as the agent-facing text does. _execute_sfctl
+# runs inside plain(); the page's own calls do not, so the same sentence is Japanese in the window.
+_PLAIN = threading.local()
+
+
+@contextlib.contextmanager
+def plain():
+    before = getattr(_PLAIN, "on", False)
+    _PLAIN.on = True
+    try:
+        yield
+    finally:
+        _PLAIN.on = before
+
+
+def ui(en: str, zh: str, lang: str = None, screen: bool = False) -> str:
+    """Choose a user-visible string; Japanese falls back to English.
+
+    Inside plain(), Japanese gives the English unless `screen` says a person reads it on a screen whoever asked
+    for it (a phone notification raised by `sfctl notify`)."""
     chosen = _short(lang) or _short(_UI_LANG) or prompt_lang()
     if chosen == "zh":
         return zh
     if chosen == "ja":
-        table = _ja_table()
-        if en and zh:
-            key = f"{en}||{zh}"
-            if key in table:
-                return table[key]
-        return table.get(en, en)
+        if getattr(_PLAIN, "on", False) and not screen and not lang:
+            return en
+        return _ja(en, zh)
     return en
 
 

@@ -34,7 +34,7 @@ import sf_lang
 
 
 def _lang(en, zh):
-    return sf_lang.pick(en, zh)
+    return sf_lang.ui(en, zh)
 
 GROK_SESSIONS = os.path.expanduser("~/.grok/sessions")
 

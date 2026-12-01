@@ -53,11 +53,21 @@ check("agy: the macOS / Linux note (~/.local/bin, shell profile) is not shown on
       "~/.local/bin" not in win["agy"].get("note", ""), win["agy"].get("note"))
 check("grok: its login note stays", "grok login" in win["grok"].get("note", ""), win["grok"].get("note"))
 check("every Windows command comes with the restart-from-the-shortcut hint",
-      all(cli_install.AFTER_INSTALL in w.get("note", "") for w in win.values() if w.get("command")))
+      all(cli_install._text(cli_install.AFTER_INSTALL) in w.get("note", "") for w in win.values() if w.get("command")))
 check("every CLI still has its docs link on Windows", all(w.get("docs") for w in win.values()))
 
 print("macOS / Linux")
-check("unchanged from the registry", all(unix[p] == (SPECS[p].get("install") or {}) for p in SPECS))
+def _as_shown(install):
+    out = dict(install or {})
+    if out.get("note"):
+        out["note"] = cli_install._text(out["note"])
+    return out
+
+
+check("unchanged from the registry, the note in the desktop's language",
+      all(unix[p] == _as_shown(SPECS[p].get("install")) for p in SPECS))
+check("…a note is an English / Chinese pair until it is shown",
+      all(isinstance((SPECS[p].get("install") or {}).get("note", ()), tuple) for p in SPECS))
 check("the registry itself is not modified", all("irm " not in (s.get("install") or {}).get("command", "")
                                                   or p == "cursor" for p, s in SPECS.items()))
 

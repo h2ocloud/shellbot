@@ -63,8 +63,9 @@ def test_grok_replies_are_english():
 def test_usage_provider_labels_are_localized():
     check("enterprise plan label", usage_probe._plan_label("team", "Acme") == "Team (Enterprise·Acme)")
     check("personal plan label", usage_probe._plan_label("pro") == "Pro (Personal)")
+    import cli_install           # the note as the install dialog gets it (an English / Chinese pair, resolved then)
     notes = [
-        usage_probe.PROVIDER_SPECS[name]["install"].get("note", "")
+        cli_install.for_platform(name, usage_probe.PROVIDER_SPECS[name]["install"], False).get("note", "")
         for name in ("pi", "opencode", "agy", "grok", "cursor")
     ]
     check("provider install notes are English", all(not any(c >= "\u3400" and c <= "\u9fff" for c in note) for note in notes), notes)
