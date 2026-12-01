@@ -75,6 +75,20 @@
   **在 AI 工作中途貼的圖，只會出現一次。** 回報：對話畫面裡，在 AI 正在跑時送出的圖片出現兩次，文字上面一張、下面又一張。Claude Code
   對這種訊息先記一張沒有檔名的圖，後面再另外記一筆檔名；現在那一筆會對回訊息裡的那張圖，不再多畫一張。
 
+- **Office: the two primary desks have room, the secretary's lamp can be taken off, every accessory picked shows.**
+  Reported: the second primary bot's desk sat right against the first one; the lamp on the secretary's desk could not
+  be removed and drew over what was put there; and some accessories (bubble tea among them) changed nothing when
+  picked. The second desk now stands well apart from the first. The lamp was painted as part of that desk; it is now
+  an ordinary accessory that can be taken off or swapped. The library counted one more corner on the secretary's desk
+  than is drawn, and did not count the deliverables pile, which takes a corner: an item picked for a full corner was
+  listed but never drawn. Now a pick either shows, replaces the oldest item there (and says so), or is refused with
+  the reason.
+
+  **辦公室：兩位主要 bot 的桌子拉開了、秘書長桌的檯燈拿得掉、選的配件都會出現。** 回報：第二位主要 bot 的桌子緊貼第一張；秘書長桌上的
+  檯燈拿不掉，放在那個角落的東西會疊在它上面；有些配件（例如珍珠奶茶）選了沒反應。現在第二張桌子和第一張拉開了距離。檯燈原本是畫在那張
+  桌子上的，現在改成一般配件，可以拿掉或換。配件庫把秘書長桌的角落多算了一個，也沒算交付物那疊文件佔的角落：選給已滿角落的配件會列在
+  清單上卻畫不出來。現在選了就會出現；角落滿了就換掉最舊的一件並說一聲，放不下的會說原因。
+
 - **The office fills a phone held upright.**
   Reported: on an iPhone held upright the office showed the whole floor, every paired computer's room included, so
   it sat in a thin strip in the middle of the screen. On a phone it now opens on this computer's own building (the
