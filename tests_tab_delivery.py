@@ -115,6 +115,18 @@ CODEX_SCREEN = "\n".join([
     "  \x1b[38;2;246;226;183mdemo-model medium\x1b[2m\x1b[39m · \x1b[0m\x1b[38;2;171;223;167m~\x1b[39m", ""])
 check("a Codex answer between its two rules is not a draft (unknown: Codex's box is not read)",
       td.composer_state(CODEX_SCREEN) == ("unknown", ""), td.composer_state(CODEX_SCREEN))
+# A Codex answer with a table, as captured: each row rule is one dim run per column with a gap between them, and a
+# row of the table sits between two of them. That row is not a draft (it held a message to an idle Codex tab).
+TROW = "  \x1b[2m" + "─" * 58 + "  " + "─" * 18
+TABLE_SCREEN = "\n".join([
+    "   English                                                     日本語", TROW,
+    "\x1b[0m   Row one of the sample table                               例の表の一行目", TROW,
+    "\x1b[0m   Row two of the sample table                               例の表の二行目", "",
+    "  示範：停在這裡等回覆。", "", "\x1b[0;1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m", ""])
+check("a table row between two of a table's row rules is not a draft",
+      td.composer_state(TABLE_SCREEN) == ("unknown", ""), td.composer_state(TABLE_SCREEN))
+check("…but a box under a table is still read",
+      td.composer_state(TABLE_SCREEN + "\n" + box("\x1b[39m❯\xa0寫到一半"))[0] == "draft")
 check("…nor is anything between two rules that starts with a blank row",
       td.composer_state(box("", "\x1b[39m❯\xa0寫到一半")) == ("unknown", ""))
 # pi's editor, as captured (no prompt glyph: its own cursor, an inverse cell, then what is typed)

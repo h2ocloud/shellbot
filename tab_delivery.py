@@ -99,6 +99,7 @@ _CSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _TOKEN = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])|([^\x1b]+)|(\x1b)")
 _RULE = re.compile(r"^[ \t]*─{10,}")
 _PROMPT_GLYPHS = "❯›>"
+_TABLE_RULE = re.compile(r"─+(?:[ \t]+─+)+")
 _SPACE = " \t "
 
 
@@ -133,7 +134,10 @@ def composer_state(screen_ansi: str):
     is in view — then nothing is assumed about it."""
     lines = (screen_ansi or "").split("\n")
     plain = [_CSI.sub("", ln) for ln in lines]
-    rules = [i for i, ln in enumerate(plain) if _RULE.match(ln)]
+    # A table's row rule is not a box edge: Codex draws a table's rows apart with one `───` run per column, gaps
+    # between them, and a row of the table between two of them was read as the person's draft (measured on a
+    # Codex tab: `sfctl send` waited behind "draft", the box under it empty). A box edge is one unbroken run.
+    rules = [i for i, ln in enumerate(plain) if _RULE.match(ln) and not _TABLE_RULE.fullmatch(ln.strip(_SPACE))]
     if len(rules) < 2:
         return "unknown", ""
     # An input box starts right under its upper rule: Claude Code's prompt glyph (`!` in its bash mode), pi's
