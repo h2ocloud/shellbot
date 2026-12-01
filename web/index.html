@@ -1878,7 +1878,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   };
 
   Object.assign(I18N.en, window.SF_I18N.en); Object.assign(I18N['zh-TW'], window.SF_I18N['zh-TW']);
-  Object.values(I18N.en).forEach(value => window.SFJa.register(value));
   I18N.ja = Object.fromEntries(Object.entries(I18N.en).map(([key, value]) => [
     key,
     Array.isArray(value) ? value.map(item => window.SFJa.lookup(item)) : window.SFJa.lookup(value)
