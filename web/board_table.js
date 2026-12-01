@@ -12,7 +12,15 @@
  * (what the markup depends on, never the typed text), `after(body)` (after the markup went in: values, focus, size) and
  * `step()` (every frame: reads what is missing, ticks the waited times). Typed text is kept in `drafts` (env.store, 'boardDrafts':
  * the same office.json the other board preferences live in), so it survives closing the board and switching views.
- * The pure parts (parseOptions, groupRows, relationsOf, waitedWords) are exported for node: tests_board_table.js.
+ *
+ * Sheets: the table has tabs like the sheets of a workbook. 「等你決定」 is the table above; 「緊急」「重要」「進行中」「不急」 are the sticky-note
+ * view's lanes (env.sheets(): the same classification and order, a question only under 等你決定). A row there has the same pieces (#id, the
+ * full title, owner and status, how long since it moved, 背景, related chips) and an answer box with a per-row action: 留言 (a note, the
+ * default, text required) or 「我做好了」 (done, text optional; only where the sticky card offers it: env.canDone). The footer and
+ * Shift+Enter send the CURRENT sheet's filled rows only (host.answerAll takes {id, text, action}); drafts of the other sheets stay
+ * (boardDrafts), and so do the rows' actions (boardActs) and the last sheet (boardSheet), like the view mode.
+ *
+ * The pure parts (parseOptions, groupRows, relationsOf, waitedWords, idleWords) are exported for node: tests_board_table.js.
  */
 (function (root) {
   'use strict';
@@ -101,23 +109,33 @@
     return sec < 60 ? 'just asked' : sec < 3600 ? `waiting ${m} min` : sec < 86400 ? `waiting ${h} h` : `waiting ${d} d`;
   }
 
-  const pure = { parseOptions, groupRows, relationsOf, waitedWords, clip };
+  function idleWords(sec, zh) {             // how long since a task last moved (the other sheets' rows)
+    sec = Math.max(0, Math.round(Number(sec) || 0));
+    const m = Math.floor(sec / 60), h = Math.floor(sec / 3600), d = Math.floor(sec / 86400);
+    if (zh) return sec < 60 ? '剛剛動過' : sec < 3600 ? `${m} 分鐘沒動` : sec < 86400 ? `${h} 小時沒動` : `${d} 天沒動`;
+    return sec < 60 ? 'moved just now' : sec < 3600 ? `idle ${m} min` : sec < 86400 ? `idle ${h} h` : `idle ${d} d`;
+  }
+
+  const pure = { parseOptions, groupRows, relationsOf, waitedWords, idleWords, clip };
   if (typeof module !== 'undefined' && module.exports) module.exports = pure;
   if (typeof document === 'undefined') return;
 
   // ── the table in the page ─────────────────────────────────────────────────────────────────────────────────────
-  const DRAFT_MAX = 1000, DRAFT_KEEP = 60, REL_COOL_S = 1800, RETRY_MS = 8000;
+  const DRAFT_MAX = 1000, DRAFT_KEEP = 60, REL_COOL_S = 1800, RETRY_MS = 8000, DATA_MAX = 200;
   const MODES = ['notes', 'table'];
+  const SHEETS = ['ask', 'p1', 'p2', 'p3', 'p4'];        // 等你決定, then the sticky notes' lanes 緊急 重要 進行中 不急
   const RELS_ZH = { parent: '上層', child: '子項', needs: '要先做', neededby: '被等著', note: '' };
   const RELS_EN = { parent: 'parent', child: 'child', needs: 'do first', neededby: 'waited for', note: '' };
 
   // env: { tr, esc, nowS, isZh, host(), store, rows() (the open questions, this computer's), all() (every open task), loaded(),
-  //        whoBtn(key, raw), primaryName(), tellAsker(row, text) → Promise<{told, name}>, toast(msg), openCard(id), render() (the page redraws),
+  //        sheets() ([{p, label, items: [{t, why, due: {text, late} | null}]}]: the sticky-note lanes without the questions),
+  //        canDone(task), statusLabel(task), idleOf(task) (seconds), whoBtn(key, raw), primaryName(),
+  //        tellPlan(row, text, action), tellAsker(row, text, action) → Promise<{told, name}>, toast(msg), openCard(id), render() (the page redraws),
   //        hhmm(ms), actorName(name) → how the page calls an actor of a note, refreshBoard() (ask the store again now), lang() }
   function create(env) {
     const { tr, esc } = env;
-    const st = { data: new Map(), fetching: false, tryAt: 0, drafts: null, msgs: new Map(), openBg: new Set(), sent: new Set(), busy: false,
-                 result: null, rel: { busy: false, last: null, msg: '', bad: false, until: 0 }, ver: 0, composing: false, compEndAt: 0, hl: 0 };
+    const st = { data: new Map(), fetching: false, tryAt: 0, drafts: null, acts: null, msgs: new Map(), openBg: new Set(), sent: new Set(), busy: false,
+                 result: null, rel: { busy: false, last: null, msg: '', bad: false, until: 0 }, ver: 0, composing: false, compEndAt: 0, hl: 0, focusTab: '' };
     const bump = () => { st.ver++; };
     const host = () => env.host();
     const supported = () => { const h = host(); return !!(h && typeof h.answerAll === 'function'); };
@@ -133,15 +151,45 @@
       if (all.length > DRAFT_KEEP) for (const k of all.slice(0, all.length - DRAFT_KEEP)) delete d[k];
       env.store.set('boardDrafts', Object.keys(d).length ? d : null);
     }
+    // The rows set to 「我做好了」 {task id: 'done'} (a note is the default and is not stored): kept apart from the drafts, which drop an empty text
+    function acts() {
+      if (!st.acts) { const v = env.store.get('boardActs', {}); st.acts = v && typeof v === 'object' && !Array.isArray(v) ? Object.assign({}, v) : {}; }
+      return st.acts;
+    }
+    function saveActs() { const a = acts(); env.store.set('boardActs', Object.keys(a).length ? a : null); }
     const draftOf = id => String(drafts()[id] || '');
-    const liveRows = () => env.rows().filter(r => !st.sent.has(r.id));
-    const filled = () => liveRows().filter(r => draftOf(r.id).trim()).length;
+
+    // ── the sheets ──
+    const sheetLabel = key => (key === 'ask' ? tr('Waiting for you', '等你決定') : '');
+    function sheets() {
+      const lanes = env.sheets ? env.sheets() : [], by = new Map(lanes.map(l => [l.p, l]));
+      const out = [{ key: 'ask', label: sheetLabel('ask'), rows: env.rows(), meta: new Map() }];
+      for (const p of [1, 2, 3, 4]) {
+        const l = by.get(p) || { label: '', items: [] };
+        out.push({ key: 'p' + p, label: l.label, rows: l.items.map(i => i.t), meta: new Map(l.items.map(i => [i.t.id, i])) });
+      }
+      return out;
+    }
+    const sheetKey = () => { const v = env.store.get('boardSheet', 'ask'); return SHEETS.includes(v) ? v : 'ask'; };
+    const cur = sh => (sh || sheets()).find(s => s.key === sheetKey());
+    function setSheet(key) {
+      if (!SHEETS.includes(key) || key === sheetKey()) return false;
+      env.store.set('boardSheet', key === 'ask' ? null : key); st.result = null; bump(); return true;
+    }
+    // What the person has put in a row: a note / a reply needs text; 「我做好了」 does not (done may be empty).
+    const actOf = (r, key) => (key === 'ask' ? 'reply' : acts()[r.id] === 'done' && env.canDone(r) ? 'done' : 'note');
+    const rowFilled = (r, key) => !!draftOf(r.id).trim() || actOf(r, key) === 'done';
+    const liveOf = c => c.rows.filter(r => !st.sent.has(r.id));
+    const filledOf = c => liveOf(c).filter(r => rowFilled(r, c.key)).length;
+    const elsewhere = (sh, c) => sh.filter(s => s !== c).reduce((n, s) => n + filledOf(s), 0);
     const dataOf = id => st.data.get(id) || null;
 
-    // What the page tells us it has (and what it lacks) → the questions' data from the backend, when a row is new or changed.
+    // What the page tells us it has (and what it lacks) → the tasks' data from the backend, when a row is new or changed:
+    // the questions (their chips) and the rows of the sheet that shows (not every sheet: the call takes at most DATA_MAX).
     function ensureData() {
       const h = host(); if (!h || typeof h.tableData !== 'function' || st.fetching) return;
-      const rows = env.rows(), need = rows.filter(r => { const d = st.data.get(r.id); return !d || d.upd !== r.updated_at; });
+      const c = cur(), seen = new Set(), rows = env.rows().concat(c && c.key !== 'ask' ? c.rows : []).filter(r => !seen.has(r.id) && seen.add(r.id)).slice(0, DATA_MAX);
+      const need = rows.filter(r => { const d = st.data.get(r.id); return !d || d.upd !== r.updated_at; });
       // While the related request cools down, ask again every 20 s whether it really went out: when its wake failed no task
       // changes, so nothing else would bring the news, and the button would stay off for half an hour.
       const relPoll = !!st.rel.last && env.nowS() - st.rel.last.at < REL_COOL_S && performance.now() - (st.relPollAt || 0) > (root.__sfRelPollMs || 20000);   // tests shorten it
@@ -163,11 +211,13 @@
     function prune() {                                   // a draft of a task that is no longer open goes (never against a board that has not loaded)
       if (!env.loaded() || performance.now() - pruneAt < 700) return;
       pruneAt = performance.now();
-      const open = new Set(env.all().map(t => t.id)), d = drafts(); let dirty = false;
-      for (const k of Object.keys(d)) if (!open.has(Number(k)) && !st.busy) { delete d[k]; dirty = true; }
+      const open = new Set(env.all().map(t => t.id)); let dirty = false, dirtyA = false;
+      for (const [d, mark] of [[drafts(), () => { dirty = true; }], [acts(), () => { dirtyA = true; }]])
+        for (const k of Object.keys(d)) if (!open.has(Number(k)) && !st.busy) { delete d[k]; mark(); }
       for (const k of [...st.sent]) if (!open.has(k)) st.sent.delete(k);
       for (const k of [...st.msgs.keys()]) if (!open.has(k)) st.msgs.delete(k);
       if (dirty) saveDrafts();
+      if (dirtyA) saveActs();
     }
 
     // ── the header's switch ──
@@ -188,58 +238,98 @@
       const tip = `#${c.id} ${c.title}` + (c.why ? '\n' + c.why : '');
       return `<button type="button" class="btchip${c.why ? ' why' : ''}" data-act="btgo" data-id="${c.id}" data-row="${c.isRow ? 1 : 0}" tabindex="-1" title="${esc(tip)}" aria-label="${esc(label + (c.why ? '：' + c.why : ''))}">${esc(label)}</button>`;
     }
-    function rowHtml(r, rel) {
-      const d = dataOf(r.id), q = (d && d.title) || r.title || '', next = (d && d.next_step) || r.next_step || '', sent = st.sent.has(r.id);
-      const opts = parseOptions(q + '\n' + next).slice(0, 12), msg = st.msgs.get(r.id), notes = (d && d.notes) || [], chips = rel.get(r.id) || [];
-      const bgOn = st.openBg.has(r.id), hasBg = !!next || notes.length;
-      const bg = hasBg ? `<details class="btbg" data-id="${r.id}"${bgOn ? ' open' : ''}><summary tabindex="-1">${esc(tr('Background', '背景'))}</summary><div class="btbgb">` +
+    const boxPlaceholder = (r, key) => (key === 'ask' ? tr('Your decision or answer', '你的決定或回答')
+      : actOf(r, key) === 'done' ? tr('A word on the result (optional)', '補一句結果（可以不寫）') : tr('Leave a note (required)', '留言（要寫）'));
+    // 背景: the next step and the latest notes (a question's and every other row's alike), then the related chips
+    function bgHtml(r, d, next, notes) {
+      if (!next && !notes.length) return '';
+      return `<details class="btbg" data-id="${r.id}"${st.openBg.has(r.id) ? ' open' : ''}><summary tabindex="-1">${esc(tr('Background', '背景'))}</summary><div class="btbgb">` +
         (next ? `<p><b>${esc(tr('Next step', '下一步'))}</b> ${esc(next)}</p>` : '') +
-        notes.map(n => `<p class="btnote"><time>${esc(env.hhmm(n.ts * 1000))}</time> <b>${esc(n.actor ? env.actorName(n.actor) : '')}</b> ${esc(n.text)}</p>`).join('') + '</div></details>' : '';
+        notes.map(n => `<p class="btnote"><time>${esc(env.hhmm(n.ts * 1000))}</time> <b>${esc(n.actor ? env.actorName(n.actor) : '')}</b> ${esc(n.text)}</p>`).join('') + '</div></details>';
+    }
+    function chipsHtml(chips) {
+      return chips.length ? `<div class="btrel" role="group" aria-label="${esc(tr('Related questions', '相關的題目'))}">${chips.map(chipHtml).join('')}</div>` +
+        chips.filter(c => c.why).map(c => `<p class="btwhy"><b>#${c.id}</b> ${esc(c.why)}</p>`).join('') : '';
+    }
+    function rowHtml(r, rel, c) {
+      const key = c.key, ask = key === 'ask', d = dataOf(r.id), q = (d && d.title) || r.title || '', next = (d && d.next_step) || r.next_step || '', sent = st.sent.has(r.id);
+      const msg = st.msgs.get(r.id), notes = (d && d.notes) || [], chips = rel.get(r.id) || [], dis = st.busy || sent ? ' readonly' : '';
+      const opts = ask ? parseOptions(q + '\n' + next).slice(0, 12) : [], m = c.meta.get(r.id);
       const picks = opts.length ? `<div class="btpicks" role="group" aria-label="${esc(tr('Quick picks from the question', '問題裡列的選項'))}">` +
         opts.map((o, i) => `<button type="button" class="btpick" data-act="btpick" data-id="${r.id}" data-i="${i}" tabindex="-1" title="${esc(o.insert)}">${esc(o.label + (o.text ? ' ' + clip(o.text, 14) : ''))}</button>`).join('') + '</div>' : '';
-      const dis = st.busy || sent ? ' readonly' : '';
-      return `<tr class="btr${sent ? ' sent' : ''}" id="bt-row-${r.id}" data-id="${r.id}">` +
-        `<td class="btq"><div class="bth"><span class="nid">#${r.id}</span><span class="btwait" data-id="${r.id}">${esc(waitedWords(ago(r), env.isZh()))}</span>${sent ? `<span class="btdone">${esc(tr('Sent', '已送出'))}</span>` : ''}</div>` +
-        `<p class="btt">${esc(q)}</p>${bg}` +
-        (chips.length ? `<div class="btrel" role="group" aria-label="${esc(tr('Related questions', '相關的題目'))}">${chips.map(chipHtml).join('')}</div>` +
-          chips.filter(c => c.why).map(c => `<p class="btwhy"><b>#${c.id}</b> ${esc(c.why)}</p>`).join('') : '') + '</td>' +
-        `<td class="bta">${picks}<textarea class="btbox" data-id="${r.id}" rows="2" maxlength="${DRAFT_MAX}"${dis} placeholder="${esc(tr('Your decision or answer', '你的決定或回答'))}" aria-label="${esc(tr(`Answer to #${r.id}`, `#${r.id} 的回答`))}"></textarea>` +
-        `<div class="btmsg${msg && msg.bad ? ' bad' : ''}" data-id="${r.id}" role="status">${msg ? esc(msg.text) : ''}</div></td></tr>`;
+      const head = ask ? `<span class="nid">#${r.id}</span><span class="btwait" data-id="${r.id}">${esc(waitedWords(ago(r), env.isZh()))}</span>`
+        : `<span class="nid">#${r.id}</span>${m && m.why ? `<span class="btrsn">${esc(m.why)}</span>` : ''}<span class="btst">${esc(env.statusLabel(r))}</span>` +
+          `<span class="btown"><span class="by">${esc(tr('Owner', '負責'))}</span>${env.whoBtn(r.owner_key, r.owner)}</span>` +
+          `<span class="btidle" data-id="${r.id}">${esc(idleWords(env.idleOf(r), env.isZh()))}</span>` +
+          (m && m.due ? `<span class="btdue${m.due.late ? ' late' : ''}">${esc(tr('Due', '期限'))} ${esc(m.due.text)}</span>` : '');
+      let act = '';
+      if (!ask) {
+        const a = actOf(r, key), name = `bta-${r.id}`, lbl = (v, w) => `<label class="btact${a === v ? ' on' : ''}"><input type="radio" name="${name}" value="${v}" data-act="btact" data-id="${r.id}"${a === v ? ' checked' : ''}${dis}> ${esc(w)}</label>`;
+        act = `<div class="btacts" role="radiogroup" aria-label="${esc(tr(`What to do with #${r.id}`, `對 #${r.id} 要做的事`))}">${lbl('note', tr('Leave a note', '留言'))}` +
+          (env.canDone(r) ? lbl('done', tr('Done', '我做好了')) : '') + '</div>';
+      }
+      const aria = ask ? tr(`Answer to #${r.id}`, `#${r.id} 的回答`) : tr(`Note on #${r.id}`, `#${r.id} 的留言`);
+      return `<tr class="btr p${key === 'ask' ? 1 : key.slice(1)}${sent ? ' sent' : ''}" id="bt-row-${r.id}" data-id="${r.id}">` +
+        `<td class="btq"><div class="bth">${head}${sent ? `<span class="btdone">${esc(tr('Sent', '已送出'))}</span>` : ''}</div>` +
+        `<p class="btt">${esc(q)}</p>${bgHtml(r, d, next, notes)}${chipsHtml(chips)}</td>` +
+        `<td class="bta">${picks}${act}<textarea class="btbox" data-id="${r.id}" rows="2" maxlength="${DRAFT_MAX}"${dis} placeholder="${esc(boxPlaceholder(r, key))}" aria-label="${esc(aria)}"></textarea>` +
+        `<div class="btmsg${msg && msg.bad ? ' bad' : msg && msg.ok ? ' ok' : ''}" data-id="${r.id}" role="status">${msg ? esc(msg.text) : ''}</div></td></tr>`;
     }
     function relState() {
-      const n = liveRows().length, name = env.primaryName(), last = st.rel.last, cool = !!last && env.nowS() - last.at < REL_COOL_S;
+      const n = env.rows().filter(r => !st.sent.has(r.id)).length, name = env.primaryName(), last = st.rel.last, cool = !!last && env.nowS() - last.at < REL_COOL_S;
       const off = st.rel.busy ? 'busy' : !name ? 'nobot' : n < 2 ? 'none' : cool ? 'cool' : '';
       const why = off === 'nobot' ? tr('There is no primary bot yet.', '還沒有主要 bot。') : off === 'none' ? tr('Needs at least two questions to compare.', '要有兩題以上才有得比對。')
         : off === 'cool' ? tr(`Asked ${last.to || name} at ${env.hhmm(last.at * 1000)}; no need to ask again for 30 minutes.`, `${env.hhmm(last.at * 1000)} 已請 ${last.to || name} 標過了，30 分鐘內不用再請。`)
         : off === 'busy' ? tr('Sending…', '正在送出…') : '';
       return { off, why, name, n };
     }
-    const sendLabel = f => tr(f === 1 ? 'Send 1 answer' : `Send ${f} answers`, `送出 ${f} 題`);
-    function footHtml() {
-      const rs = relState(), live = liveRows().length, f = filled(), res = st.result;
+    const sendLabel = (f, key) => (key === 'ask' ? tr(f === 1 ? 'Send 1 answer' : `Send ${f} answers`, `送出 ${f} 題`) : tr(f === 1 ? 'Send 1 item' : `Send ${f} items`, `送出 ${f} 項`));
+    const elseText = n => (n ? tr(n === 1 ? '1 more is filled in another sheet; it is not sent now.' : `${n} more are filled in other sheets; they are not sent now.`, `其他頁還有 ${n} 項已填，這次不會送。`) : '');
+    const keysText = key => (key === 'ask' ? tr('Shift + Enter in any box sends all filled answers; Enter is a new line.', '任一格按 Shift + Enter 送出所有填好的；Enter 是換行。')
+      : tr('Shift + Enter in any box sends the filled rows of this sheet; Enter is a new line.', '任一格按 Shift + Enter 送出這一頁填好的；Enter 是換行。'));
+    function footHtml(sh, c) {
+      const ask = c.key === 'ask', rs = ask ? relState() : null, live = liveOf(c).length, f = filledOf(c), res = st.result;
       const status = st.busy ? tr('Sending…', '送出中…') : res ? res.text : '';
       return `<div class="btfoot" role="group" aria-label="${esc(tr('Send', '送出'))}"><div class="btfl"><div class="btl1"><span class="btcount" role="status">${esc(tr(`Filled ${f} / ${live}`, `已填 ${f}／${live}`))}</span>` +
-        `<span class="btkeys">${esc(tr('Shift + Enter in any box sends all filled answers; Enter is a new line.', '任一格按 Shift + Enter 送出所有填好的；Enter 是換行。'))}</span></div>` +
+        `<span class="btkeys">${esc(keysText(c.key))}</span></div>` +
+        `<span class="btelse" role="status">${esc(elseText(elsewhere(sh, c)))}</span>` +
         `<span class="btres${res && res.bad ? ' bad' : ''}" role="status">${esc(status)}</span>` +
-        `<span class="btoff" role="status">${esc(st.rel.msg || rs.why)}</span></div>` +
-        `<div class="btfr"><button type="button" class="wa" data-act="btrel"${rs.off ? ' disabled' : ''} title="${esc(rs.off ? rs.why : tr(`Ask ${rs.name} to find questions that depend on each other`, `請 ${rs.name} 找出互相牽動的題目`))}">${SFIcons.html('sparkle')}${esc(tr('Ask the main bot to mark related questions', '請主要 bot 標出相關題目'))}</button>` +
-        `<button type="button" class="wa ok" data-act="btsend"${st.busy || !f ? ' disabled' : ''}>${esc(sendLabel(f))}</button></div></div>`;
+        `<span class="btoff" role="status">${esc(ask ? st.rel.msg || rs.why : '')}</span></div>` +
+        `<div class="btfr">${ask ? `<button type="button" class="wa" data-act="btrel"${rs.off ? ' disabled' : ''} title="${esc(rs.off ? rs.why : tr(`Ask ${rs.name} to find questions that depend on each other`, `請 ${rs.name} 找出互相牽動的題目`))}">${SFIcons.html('sparkle')}${esc(tr('Ask the main bot to mark related questions', '請主要 bot 標出相關題目'))}</button>` : ''}` +
+        `<button type="button" class="wa ok" data-act="btsend"${st.busy || !f ? ' disabled' : ''}>${esc(sendLabel(f, c.key))}</button></div></div>`;
+    }
+    function tabsHtml(sh, c) {
+      return `<div class="btsheets" role="tablist" aria-label="${esc(tr('Sheets of the table', '表格的分頁'))}">` + sh.map(s => {
+        const on = s === c, f = on ? 0 : filledOf(s);
+        return `<button type="button" role="tab" class="btsheet${on ? ' on' : ''}" id="bt-tab-${s.key}" data-act="btsheet" data-sheet="${s.key}" aria-selected="${on}" aria-controls="bt-panel" tabindex="${on ? 0 : -1}"${s.key === 'p1' ? ` title="${esc(tr('Overdue tasks. The questions waiting for you are on the first sheet, not counted here.', '逾期的任務。等你決定的題目在第一頁，不重複算在這裡。'))}"` : ''}>` +
+          `<span class="btsn">${esc(s.label)}</span><b class="cnt">${s.rows.length}</b>` +
+          (f ? `<span class="btfl2" title="${esc(tr(`${f} filled`, `已填 ${f}`))}">${esc(tr(`${f} filled`, `已填 ${f}`))}</span>` : '') + '</button>';
+      }).join('') + '</div>';
+    }
+    function emptyHtml(c) {
+      return c.key === 'ask'
+        ? `<div class="wb-empty btempty"><p class="big">${esc(tr('Nothing is waiting for your decision', '沒有等你決定的題目'))}</p><p class="sm">${esc(tr('When a bot asks you something, it shows up here, all of it in one table.', 'bot 問你的事會出現在這裡，全部排在同一張表。'))}</p></div>`
+        : `<div class="wb-empty btempty"><p class="big">${esc(tr(`Nothing in ${c.label}`, `「${c.label}」沒有任務`))}</p><p class="sm">${esc(tr('Tasks of this kind show up here when there are any.', '有這一類的任務時，會排在這一頁。'))}</p></div>`;
     }
     function html() {
-      const rows = env.rows();
-      if (!rows.length) return `<div class="wb wb-empty btempty"><p class="big">${esc(tr('Nothing is waiting for your decision', '沒有等你決定的題目'))}</p><p class="sm">${esc(tr('When a bot asks you something, it shows up here, all of it in one table.', 'bot 問你的事會出現在這裡，全部排在同一張表。'))}</p></div>`;
-      const groups = groupRows(rows, st.data), rel = relationsOf(rows, env.all(), st.data);
+      const sh = sheets(), c = cur(sh), tabs = tabsHtml(sh, c), rows = c.rows;
+      const panel = (inner, foot) => `<div class="wb bt">${tabs}<div class="btpanel" role="tabpanel" id="bt-panel" aria-labelledby="bt-tab-${c.key}">${inner}</div>${foot}</div>`;
+      if (!rows.length) return panel(emptyHtml(c), '');
+      const ask = c.key === 'ask', rel = relationsOf(rows, env.all(), st.data);
+      const groups = ask ? groupRows(rows, st.data) : [{ key: 'rows', rows }];
       const body = groups.map(g => {
-        const asker = g.key.startsWith('raw:') ? (g.raw ? `<span>${esc(g.raw)}</span>` : `<span class="dash">—</span>`) : env.whoBtn(g.requesterKey, g.raw);
-        return `<tbody class="btgrp" data-key="${esc(g.key)}"><tr class="btg"><th colspan="2" scope="colgroup"><span class="by">${esc(tr('From', '來自'))}</span>${asker}<b class="cnt">${g.rows.length}</b></th></tr>` +
-          g.rows.map(r => rowHtml(r, rel)).join('') + '</tbody>';
+        const asker = !ask ? '' : g.key.startsWith('raw:') ? (g.raw ? `<span>${esc(g.raw)}</span>` : `<span class="dash">—</span>`) : env.whoBtn(g.requesterKey, g.raw);
+        return `<tbody class="btgrp" data-key="${esc(g.key)}">` + (ask ? `<tr class="btg"><th colspan="2" scope="colgroup"><span class="by">${esc(tr('From', '來自'))}</span>${asker}<b class="cnt">${g.rows.length}</b></th></tr>` : '') +
+          g.rows.map(r => rowHtml(r, rel, c)).join('') + '</tbody>';
       }).join('');
-      return `<div class="wb bt"><table class="bttable"><caption class="sr">${esc(tr('Questions waiting for your decision', '等你決定的題目'))}</caption>` +
-        `<thead><tr><th scope="col">${esc(tr('Question', '問題'))}</th><th scope="col">${esc(tr('Your answer', '你的回答'))}</th></tr></thead>${body}</table>${footHtml()}</div>`;
+      const cap = ask ? tr('Questions waiting for your decision', '等你決定的題目') : c.label;
+      const th = ask ? [tr('Question', '問題'), tr('Your answer', '你的回答')] : [tr('Task', '任務'), tr('Your note', '你的留言')];
+      return panel(`<table class="bttable"><caption class="sr">${esc(cap)}</caption><thead><tr><th scope="col">${esc(th[0])}</th><th scope="col">${esc(th[1])}</th></tr></thead>${body}</table>`, footHtml(sh, c));
     }
     function sig() {                                      // what the markup depends on, without the typed text
-      const rows = env.rows(), rs = relState();
-      return ['t', st.ver, rows.map(r => r.id + ':' + r.updated_at + ':' + (r.requester_key || r.requester)).join(','), env.all().length, st.busy, st.sent.size,
+      const sh = sheets(), c = cur(sh), rs = relState();
+      const rows = c.key === 'ask' ? c.rows.map(r => r.id + ':' + r.updated_at + ':' + (r.requester_key || r.requester)) : c.rows.map(r => r.id + ':' + r.updated_at + ':' + actOf(r, c.key));
+      return ['t', st.ver, c.key, sh.map(s => s.key + s.rows.length).join(','), rows.join(','), env.all().length, st.busy, st.sent.size, elsewhere(sh, c),
         rs.off, st.rel.msg, st.result ? st.result.text : '', env.lang ? env.lang() : ''].join('#');
     }
     const hold = () => st.composing;                      // an IME composition is open in a box: a rebuild now would drop it
@@ -248,28 +338,34 @@
     const grow = ta => { ta.style.height = 'auto'; ta.style.height = Math.min(Math.max(ta.scrollHeight + 2, 56), 240) + 'px'; };
     function after(body, keep) {
       for (const ta of body.querySelectorAll('textarea.btbox')) { ta.value = draftOf(ta.dataset.id); grow(ta); }
-      if (keep && keep.id != null) {
-        const ta = body.querySelector(`textarea.btbox[data-id="${keep.id}"]`);
-        if (ta && !ta.readOnly) { try { ta.focus({ preventScroll: true }); ta.setSelectionRange(keep.a, keep.b); } catch (e) {} }
+      if (keep && keep.sel) {
+        const el = body.querySelector(keep.sel);
+        if (el && !el.readOnly && !el.disabled) { try { el.focus({ preventScroll: true }); if (keep.a != null) el.setSelectionRange(keep.a, keep.b); } catch (e) {} }
       }
+      if (st.focusTab) { const b = body.querySelector(`.btsheet[data-sheet="${st.focusTab}"]`); st.focusTab = ''; if (b) { try { b.focus({ preventScroll: true }); } catch (e) {} } }
       syncFoot(body);
     }
-    function focusInfo(body) {
-      const a = document.activeElement;
-      return a && a.classList && a.classList.contains('btbox') && body.contains(a) ? { id: a.dataset.id, a: a.selectionStart, b: a.selectionEnd } : null;
+    function focusInfo(body) {                           // what has the focus in the table, to give it back after a rebuild: a box (with its selection), a tab, a row's radio
+      const a = document.activeElement; if (!a || !a.classList || !body.contains(a)) return null;
+      if (a.classList.contains('btbox')) return { sel: `textarea.btbox[data-id="${a.dataset.id}"]`, a: a.selectionStart, b: a.selectionEnd };
+      if (a.classList.contains('btsheet')) return { sel: `.btsheet[data-sheet="${a.dataset.sheet}"]` };
+      if (a.dataset && a.dataset.act === 'btact') return { sel: `input[data-act="btact"][data-id="${a.dataset.id}"][value="${a.value}"]` };
+      return null;
     }
     function syncFoot(body) {
-      const live = liveRows().length, f = filled(), c = body.querySelector('.btcount'), s = body.querySelector('[data-act="btsend"]');
-      if (c) c.textContent = tr(`Filled ${f} / ${live}`, `已填 ${f}／${live}`);
-      if (s) { s.disabled = st.busy || !f; s.textContent = sendLabel(f); }
+      const sh = sheets(), c = cur(sh), live = liveOf(c).length, f = filledOf(c), n = body.querySelector('.btcount'), s = body.querySelector('[data-act="btsend"]'), e = body.querySelector('.btelse');
+      if (n) n.textContent = tr(`Filled ${f} / ${live}`, `已填 ${f}／${live}`);
+      if (s) { s.disabled = st.busy || !f; s.textContent = sendLabel(f, c.key); }
+      if (e) e.textContent = elseText(elsewhere(sh, c));
     }
     function step(body) {                                 // every frame: the waited times in place, what is missing asked for
       ensureData(); prune();
       if (st.rel.msg && env.nowS() > st.rel.until) { st.rel.msg = ''; bump(); }     // the answer to the request fades; the cooldown's own words stay
       if (!body) return;
-      for (const el of body.querySelectorAll('.btwait[data-id]')) {
-        const r = env.rows().find(x => x.id === Number(el.dataset.id)); if (!r) continue;
-        const w = waitedWords(ago(r), env.isZh()); if (el.textContent !== w) el.textContent = w;
+      const c = cur();
+      for (const el of body.querySelectorAll('.btwait[data-id], .btidle[data-id]')) {
+        const r = c.rows.find(x => x.id === Number(el.dataset.id)); if (!r) continue;
+        const w = el.classList.contains('btwait') ? waitedWords(ago(r), env.isZh()) : idleWords(env.idleOf(r), env.isZh()); if (el.textContent !== w) el.textContent = w;
       }
     }
 
@@ -278,8 +374,8 @@
       const r = env.rows().find(x => x.id === id), d = dataOf(id); if (!r) return;
       const o = parseOptions(((d && d.title) || r.title || '') + '\n' + ((d && d.next_step) || r.next_step || ''))[i]; if (!o) return;
       const ta = body.querySelector(`textarea.btbox[data-id="${id}"]`); if (!ta || ta.readOnly) return;
-      const cur = ta.value, all = parseOptions(((d && d.title) || r.title || '') + '\n' + ((d && d.next_step) || r.next_step || '')).map(x => x.insert);
-      ta.value = !cur.trim() || all.includes(cur.trim()) ? o.insert : cur.replace(/\s+$/, '') + '\n' + o.insert;       // replace a pick, add to a typed note
+      const cur0 = ta.value, all = parseOptions(((d && d.title) || r.title || '') + '\n' + ((d && d.next_step) || r.next_step || '')).map(x => x.insert);
+      ta.value = !cur0.trim() || all.includes(cur0.trim()) ? o.insert : cur0.replace(/\s+$/, '') + '\n' + o.insert;       // replace a pick, add to a typed note
       drafts()[id] = ta.value; saveDrafts(); grow(ta); syncFoot(body);
       try { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) {}
     }
@@ -290,41 +386,57 @@
       row.classList.add('hl'); clearTimeout(st.hl); st.hl = setTimeout(() => row.classList.remove('hl'), 1800);
       const ta = row.querySelector('textarea'); if (ta && !ta.readOnly) { try { ta.focus({ preventScroll: true }); } catch (e) {} }
     }
+    function chooseAct(body, id, v) {                      // a row's radio: 留言 (the default) or 我做好了
+      if (v === 'done') acts()[id] = 'done'; else delete acts()[id];
+      saveActs(); st.msgs.delete(id);
+      const c = cur(), r = c.rows.find(x => x.id === id), ta = body.querySelector(`textarea.btbox[data-id="${id}"]`);
+      if (r && ta) ta.placeholder = boxPlaceholder(r, c.key);
+      for (const l of body.querySelectorAll(`#bt-row-${id} label.btact`)) l.classList.toggle('on', l.querySelector('input').checked);
+      const m = body.querySelector(`.btmsg[data-id="${id}"]`); if (m) { m.textContent = ''; m.className = 'btmsg'; }
+      syncFoot(body);
+    }
+    const OK_WORDS = { note: () => tr('Note added.', '已留言。'), done: () => tr('Marked done.', '已標成做好了。') };
     async function sendAll(body) {
       if (st.busy) return;
-      const rows = liveRows(), items = rows.map(r => ({ id: r.id, text: draftOf(r.id).trim(), row: r })).filter(x => x.text);
-      if (!items.length) { env.toast(tr('Fill in at least one answer first.', '先填好至少一題的回答。')); return; }
+      const c = cur(), key = c.key, rows = liveOf(c), items = rows.map(r => ({ id: r.id, text: draftOf(r.id).trim(), action: actOf(r, key), row: r })).filter(x => x.text || x.action === 'done');
+      if (!items.length) { env.toast(key === 'ask' ? tr('Fill in at least one answer first.', '先填好至少一題的回答。') : tr('Fill in at least one row first.', '先填好至少一列。')); return; }
       const h = host(); if (!h || typeof h.answerAll !== 'function') return;
       st.busy = true; st.result = null; st.msgs.clear();
       for (const ta of body.querySelectorAll('textarea.btbox')) ta.readOnly = true;
       syncFoot(body); const rs = body.querySelector('.btres'); if (rs) rs.textContent = tr('Sending…', '送出中…');
-      const plans = new Map(items.map(it => [it.id, env.tellPlan ? env.tellPlan(it.row, it.text) : null]));
+      const plans = new Map(items.map(it => [it.id, env.tellPlan ? env.tellPlan(it.row, it.text, it.action) : null]));
       // a tab here is told by the backend in the same call (closing the board mid-round loses nobody); a paired computer's after it
-      let r; try { r = await h.answerAll(items.map(x => { const p = plans.get(x.id); return p && p.sid ? { id: x.id, text: x.text, tell: { sid: p.sid, line: p.line } } : { id: x.id, text: x.text }; })); } catch (e) { r = { success: false, message: String(e) }; }
+      let r; try { r = await h.answerAll(items.map(x => { const p = plans.get(x.id), o = { id: x.id, text: x.text, action: x.action }; if (p && p.sid) o.tell = { sid: p.sid, line: p.line }; return o; })); } catch (e) { r = { success: false, message: String(e) }; }
       r = r || { success: false };
       const by = new Map((r.results || []).map(x => [Number(x.id), x]));
-      let told = 0, noTell = [];
+      let told = 0, noTell = []; const got = { reply: 0, note: 0, done: 0 };
       await Promise.all(items.map(async it => {
         const x = by.get(it.id);
         if (x && x.success) {
-          st.sent.add(it.id); delete drafts()[it.id];
+          got[it.action]++; delete drafts()[it.id]; delete acts()[it.id];
+          if (it.action === 'reply') st.sent.add(it.id);           // a question closes with its answer; a note leaves the task open (and the box usable)
+          else st.msgs.set(it.id, { text: OK_WORDS[it.action](), ok: true });
           const p = plans.get(it.id);
           let t = null;
           if (p && p.sid) t = { told: !!x.told, name: p.name };
           else if (p && !p.line) t = { told: p.told, name: p.name };
-          else { try { t = await env.tellAsker(it.row, it.text); } catch (e) { t = { told: false, name: '' }; } }
-          if (t && t.told) told++; else if (t && t.told === false) noTell.push(t.name || String(it.row.requester || ''));
+          else { try { t = await env.tellAsker(it.row, it.text, it.action); } catch (e) { t = { told: false, name: '' }; } }
+          if (t && t.told) told++; else if (t && t.told === false) noTell.push(t.name || String(it.row.requester || it.row.owner || ''));
         } else if (x && x.code !== 'empty') st.msgs.set(it.id, { text: x.message || tr('It did not work.', '沒有成功。'), bad: true });
         else if (!x) st.msgs.set(it.id, { text: r.message || tr('It did not work. Try again later.', '沒有成功，稍後再試一次。'), bad: true });
       }));
-      saveDrafts();
-      const sent = items.filter(it => st.sent.has(it.id)).length, failed = items.length - sent, sm = r.summary || {};
+      saveDrafts(); saveActs();
+      const sent = items.filter(it => by.get(it.id) && by.get(it.id).success).length, failed = items.length - sent, sm = r.summary || {};
       const parts = [];
-      if (sent) parts.push(tr(`Sent ${sent} ${sent === 1 ? 'answer' : 'answers'}`, `已送出 ${sent} 題`));
-      if (failed) parts.push(tr(`${failed} did not go through (the reason is under each)`, `${failed} 題沒成功（原因在各題下面）`));
+      if (sent) {
+        const kinds = key === 'ask' ? '' : tr(` (${[got.note ? `${got.note} ${got.note === 1 ? 'note' : 'notes'}` : '', got.done ? `${got.done} done` : ''].filter(Boolean).join(', ')})`,
+          `（${[got.note ? `留言 ${got.note}` : '', got.done ? `做好了 ${got.done}` : ''].filter(Boolean).join('、')}）`);
+        parts.push(key === 'ask' ? tr(`Sent ${sent} ${sent === 1 ? 'answer' : 'answers'}`, `已送出 ${sent} 題`) : tr(`Sent ${sent} ${sent === 1 ? 'item' : 'items'}`, `已送出 ${sent} 項`) + kinds);
+      }
+      if (failed) parts.push(tr(`${failed} did not go through (the reason is under each)`, `${failed} ${key === 'ask' ? '題沒成功（原因在各題下面）' : '項沒成功（原因在各列下面）'}`));
       if (noTell.length) parts.push(tr(`could not tell ${[...new Set(noTell)].join(', ')}`, `沒能告訴 ${[...new Set(noTell)].join('、')}`));
       if (sent && sm.message) parts.push(sm.message);
-      if (!sent && !failed) parts.push(r.message || tr('Nothing was sent.', '沒有送出任何一題。'));
+      if (!sent && !failed) parts.push(r.message || tr('Nothing was sent.', '沒有送出任何一項。'));
       st.result = { text: parts.join(env.isZh() ? '；' : '; '), bad: !!failed || !sent };
       st.busy = false; bump(); env.toast(st.result.text); env.render(true); if (env.refreshBoard) env.refreshBoard();
     }
@@ -337,6 +449,10 @@
       st.rel.msg = r.message || (r.success ? '' : tr('Could not send the request.', '沒辦法送出請求。')); st.rel.bad = !r.success; st.rel.until = env.nowS() + 40;
       bump(); env.toast(st.rel.msg); env.render(true);
     }
+    function showSheet(body, key, focus) {                 // a tab: remembered like the view mode; the drafts of every sheet stay
+      if (!setSheet(key)) { if (focus) { const b = body.querySelector(`.btsheet[data-sheet="${key}"]`); if (b) { try { b.focus({ preventScroll: true }); } catch (e) {} } } return; }
+      st.focusTab = focus ? key : ''; env.render(true); body.scrollTop = 0;
+    }
 
     // The page's one listener set on #vBody (bind once).
     function bind(body) {
@@ -348,17 +464,24 @@
         else if (a === 'btgo') go(body, Number(b.dataset.id));
         else if (a === 'btsend') sendAll(body);
         else if (a === 'btrel') askRelated(body);
+        else if (a === 'btsheet') showSheet(body, b.dataset.sheet, true);
       });
+      body.addEventListener('change', ev => { const t = ev.target; if (t && t.dataset && t.dataset.act === 'btact' && t.checked) chooseAct(body, Number(t.dataset.id), t.value); });
       body.addEventListener('input', ev => {
         const ta = ev.target.closest && ev.target.closest('textarea.btbox'); if (!ta) return;
         drafts()[ta.dataset.id] = ta.value; saveDrafts(); grow(ta); syncFoot(body);
-        const m = body.querySelector(`.btmsg[data-id="${ta.dataset.id}"]`); if (m && m.textContent) { m.textContent = ''; st.msgs.delete(Number(ta.dataset.id)); }
+        const m = body.querySelector(`.btmsg[data-id="${ta.dataset.id}"]`); if (m && m.textContent) { m.textContent = ''; m.className = 'btmsg'; st.msgs.delete(Number(ta.dataset.id)); }
       });
       body.addEventListener('toggle', ev => { const d = ev.target; if (d && d.classList && d.classList.contains('btbg')) { if (d.open) st.openBg.add(Number(d.dataset.id)); else st.openBg.delete(Number(d.dataset.id)); } }, true);
       body.addEventListener('compositionstart', ev => { if (ev.target.classList && ev.target.classList.contains('btbox')) st.composing = true; }, true);
       body.addEventListener('compositionend', ev => { if (ev.target.classList && ev.target.classList.contains('btbox')) { st.composing = false; st.compEndAt = performance.now(); } }, true);
       body.addEventListener('focusout', ev => { if (ev.target.classList && ev.target.classList.contains('btbox')) st.composing = false; });
       body.addEventListener('keydown', ev => {
+        const tab = ev.target.closest && ev.target.closest('.btsheet');
+        if (tab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) {      // the tabs: arrows move between them (roving focus), the way a tab list does
+          const i = SHEETS.indexOf(tab.dataset.sheet), n = SHEETS.length, to = ev.key === 'Home' ? 0 : ev.key === 'End' ? n - 1 : (i + (ev.key === 'ArrowRight' ? 1 : n - 1)) % n;
+          ev.preventDefault(); showSheet(body, SHEETS[to], true); return;
+        }
         const ta = ev.target.closest && ev.target.closest('textarea.btbox'); if (!ta) return;
         const ime = ev.isComposing || ev.keyCode === 229 || st.composing || performance.now() - st.compEndAt < 40;
         if (ime) return;                                  // the IME's own keys (its Enter confirms a word): left alone, nothing sent
@@ -366,7 +489,8 @@
         else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); try { ta.blur(); } catch (e) {} }       // first Esc leaves the box, the next closes the board
       });
     }
-    return { on, mode, setMode, modeHtml, html, sig, hold, after, focusInfo, step, bind, supported, filled, state: () => ({ drafts: Object.assign({}, drafts()), data: [...st.data.keys()], sent: [...st.sent], busy: st.busy, rel: relState(), result: st.result }) };
+    return { on, mode, setMode, modeHtml, html, sig, hold, after, focusInfo, step, bind, supported, sheet: sheetKey, filled: () => filledOf(cur()),
+      state: () => ({ drafts: Object.assign({}, drafts()), acts: Object.assign({}, acts()), sheet: sheetKey(), data: [...st.data.keys()], sent: [...st.sent], busy: st.busy, rel: relState(), result: st.result }) };
   }
 
   root.SFBoardTable = Object.assign({ create }, pure);

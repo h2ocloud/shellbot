@@ -199,6 +199,80 @@ res3 = json.loads(App().task_answer_all(json.dumps({"answers": []})))
 check("an empty round is not a success and sends nothing", not res3["success"] and res3["sent"] == 0 and res3["summary"]["code"] == "none")
 check("a payload that is not a list is refused in words", not json.loads(App().task_answer_all("nope"))["success"])
 
+print("the other sheets: a note and 我做好了 in the same round")
+S_REPLY = decision("示範：頁面要不要加搜尋框", 40)
+S_NOTE = ss.add("示範：整理上線清單", actor="示範秘書長", owner="示範工程師", requester="示範秘書長", status="doing", now=NOW - 3000)["id"]
+S_MINE = ss.add("示範：回覆客戶的信", actor="示範秘書長", owner=ss.USER, requester="示範秘書長", status="doing", now=NOW - 3000)["id"]
+S_WAIT = ss.add("示範：等你確認版型", actor="示範工程師", owner="示範工程師", requester="示範秘書長", status="waiting", waiting_on=ss.USER, now=NOW - 3000)["id"]
+S_OTHER = ss.add("示範：別人的事、沒在等你", actor="示範工程師", owner="示範工程師", requester="示範秘書長", status="doing", now=NOW - 3000)["id"]
+S_EMPTY = ss.add("示範：不寫結果也可以收", actor="示範秘書長", owner=ss.USER, requester="示範工程師", status="doing", now=NOW - 3000)["id"]
+told = []
+sa = App()
+sa.sessions["s7"] = types.SimpleNamespace(_custom_label="示範工程師")
+sa.sessions["s8"] = types.SimpleNamespace(_custom_label="示範秘書長")
+sa.chat_send = lambda sid, text, clear=False: (told.append((sid, text)), json.dumps({"success": True, "queued": False}))[1]
+rs = json.loads(sa.task_answer_all(json.dumps({"answers": [
+    {"id": S_REPLY, "text": "不加", "action": "reply", "tell": {"sid": "s7", "line": "L-reply"}},
+    {"id": S_NOTE, "text": "我看過了，先照原計畫", "action": "note", "tell": {"sid": "s7", "line": "L-note"}},
+    {"id": S_MINE, "text": "信已經寄出", "action": "done", "tell": {"sid": "s8", "line": "L-done"}},
+    {"id": S_WAIT, "text": "版型沒問題", "action": "done", "tell": {"sid": "s7", "line": "L-wait"}},
+    {"id": S_EMPTY, "text": "", "action": "done"}]})))
+bs = {x["id"]: x for x in rs["results"]}
+check("a round of reply, note and done: all five went through", rs["success"] and rs["sent"] == 5 and rs["failed"] == 0 and rs["skipped"] == 0, rs)
+check("each result says its action", [bs[i]["action"] for i in (S_REPLY, S_NOTE, S_MINE, S_WAIT, S_EMPTY)] == ["reply", "note", "done", "done", "done"], bs)
+check("a note is a plain note by the person: the task stays open and nothing is marked done",
+      ss.get(S_NOTE)["status"] == "doing" and any(e["kind"] == "note" and e["text"] == "我看過了，先照原計畫" and e["actor"] == "user" for e in ss.get(S_NOTE)["events"])
+      and not any(e["kind"] == "result" for e in ss.get(S_NOTE)["events"]), ss.get(S_NOTE)["events"][-2:])
+check("done on the person's own task closes it with the text as a result note", ss.get(S_MINE)["status"] == "done"
+      and any(e["kind"] == "result" and e["text"] == "信已經寄出" for e in ss.get(S_MINE)["events"]))
+check("done on a task waiting on the person is their part: the owner carries on (still open, no longer waiting on them)",
+      ss.get(S_WAIT)["status"] == "doing" and ss.get(S_WAIT)["waiting_on"] == "" and any(e["kind"] == "result" and e["text"] == "版型沒問題" for e in ss.get(S_WAIT)["events"]), ss.get(S_WAIT))
+check("done with no text goes through: the task closes and no result note is made up",
+      bs[S_EMPTY]["success"] and ss.get(S_EMPTY)["status"] == "done" and not any(e["kind"] == "result" and e["actor"] == "user" for e in ss.get(S_EMPTY)["events"]), ss.get(S_EMPTY)["events"][-2:])
+check("`tell` is who should hear each one (the owner for a note, the requester for the person's own done)",
+      bs[S_NOTE]["tell"] == "示範工程師" and bs[S_MINE]["tell"] == "示範秘書長" and bs[S_WAIT]["tell"] == "示範工程師" and bs[S_REPLY]["tell"] == "示範工程師", bs)
+check("each row's own line was typed into its tab in the same call (a note and a done too), the empty done had none to tell",
+      sorted(told) == sorted([("s7", "L-reply"), ("s7", "L-note"), ("s8", "L-done"), ("s7", "L-wait")]) and all(bs[i]["told"] is True for i in (S_REPLY, S_NOTE, S_MINE, S_WAIT))
+      and "told" not in bs[S_EMPTY], (told, bs))
+text = sa.sent[0][2]
+check("ONE summary for the whole round: the reply as it always read, then the note and the dones as their own lines",
+      len(sa.sent) == 1 and text.startswith("（看板批次回覆）使用者一次回了 1 題：") and f"#{S_REPLY} 示範：頁面要不要加搜尋框 → 不加" in text
+      and f"另外留言 1 則：#{S_NOTE} 示範：整理上線清單 → 我看過了，先照原計畫" in text and "另外標成做好了 3 件：" in text
+      and f"#{S_MINE} 示範：回覆客戶的信 → 信已經寄出" in text and f"#{S_WAIT} 示範：等你確認版型 → 版型沒問題" in text, text)
+check("…a done with no text is listed with its title and no arrow", f"#{S_EMPTY} 示範：不寫結果也可以收" in text and f"#{S_EMPTY} 示範：不寫結果也可以收 →" not in text, text)
+check("the old wording for a round of replies is untouched (3-part rows still work)",
+      board_table.answers_text([(1, "Q", "A")]) == "（看板批次回覆）使用者一次回了 1 題：#1 Q → A。請看這些決定之間有沒有互相影響、要不要調整或重新派工。")
+check("a round with no reply never says 回了 0 題", "回了 0" not in board_table.answers_text([(1, "T", "x", "note")]) and board_table.answers_text([(1, "T", "x", "note")]).startswith("（看板批次回覆）使用者留言 1 則：#1 T → x。"),
+      board_table.answers_text([(1, "T", "x", "note")]))
+S_N2 = ss.add("示範：只留言的一輪", actor="x", owner="示範工程師", requester="示範秘書長", status="doing", now=NOW - 100)["id"]
+sb = App()
+json.loads(sb.task_answer_all(json.dumps({"answers": [{"id": S_N2, "text": "好", "action": "note"}]})))
+check("a round of one note goes to the primary bot too", len(sb.sent) == 1 and "使用者留言 1 則：" in sb.sent[0][2] and "使用者一次回了" not in sb.sent[0][2], sb.sent)
+S_BAD = ss.add("示範：不合法動作", actor="x", owner=ss.USER, requester="示範工程師", status="doing", now=NOW - 100)["id"]
+sc = App()
+rc = json.loads(sc.task_answer_all(json.dumps({"answers": [{"id": S_BAD, "text": "好", "action": "drop"}, {"id": S_BAD, "text": "好", "action": "Done "}]})))
+check("an unknown action is refused (invalid) and nothing is touched for that row; the same task right after can still be done",
+      rc["results"][0]["code"] == "invalid" and not rc["results"][0]["success"] and "drop" in rc["results"][0]["message"] and rc["results"][1]["success"] and rc["sent"] == 1, rc)
+S_BAD2 = ss.add("示範：不合法動作二", actor="x", owner=ss.USER, requester="示範工程師", status="doing", now=NOW - 100)["id"]
+sd = App()
+rd = json.loads(sd.task_answer_all(json.dumps({"answers": [{"id": S_BAD2, "text": "好", "action": "close"}]})))
+check("a round of only an invalid action: nothing sent, the task untouched, no summary", not rd["success"] and rd["failed"] == 1 and ss.get(S_BAD2)["status"] == "doing" and sd.sent == [], rd)
+S_E1 = ss.add("示範：空留言", actor="x", owner="示範工程師", requester="示範秘書長", status="doing", now=NOW - 100)["id"]
+se = App()
+re_ = json.loads(se.task_answer_all(json.dumps({"answers": [{"id": S_E1, "text": "   ", "action": "note"}]})))
+check("an empty note is refused (empty), counted as skipped, no note is made and nothing goes to the primary bot",
+      not re_["success"] and re_["skipped"] == 1 and re_["results"][0]["code"] == "empty" and not any(e["kind"] == "note" for e in ss.get(S_E1)["events"]) and se.sent == [], re_)
+rf = json.loads(App().task_answer_all(json.dumps({"answers": [{"id": S_OTHER, "text": "好", "action": "done"}]})))
+check("done on a task that is neither the person's nor waiting on them is refused by the store (not_waiting), as on the card",
+      not rf["success"] and rf["results"][0]["code"] == "not_waiting" and ss.get(S_OTHER)["status"] == "doing", rf)
+rg = json.loads(App().task_answer_all(json.dumps({"answers": [{"id": S_OTHER, "text": ""}]})))
+check("no action = reply: an empty text is still refused (old callers)", rg["results"][0]["code"] == "empty" and rg["results"][0]["action"] == "reply", rg)
+en_n = None
+board_table._ = lambda en, zh: en
+en_n = board_table.answers_text([(1, "T", "x", "note"), (2, "U", "", "done")])
+board_table._ = lambda en, zh: zh
+check("in English the lines read the same way", en_n.startswith("(Board batch reply) The user left 1 note: #1 T → x. Also marked 1 task done: #2 U.") and "affect each other" in en_n, en_n)
+
 print("the summary's delivery")
 a = App(primary=("", "", ""))
 r = json.loads(a.task_answer_all(json.dumps({"answers": [{"id": d5, "text": "好"}]})))

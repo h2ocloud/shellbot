@@ -1,12 +1,13 @@
 """The task board's table view: what the page asks the backend for and what the backend says to the primary bot.
 
 The table (web/board_table.js) lists the questions waiting for the person and lets them answer all of them and
-send once. This module is the part with no I/O (api_tasks.py does the sending, state_store.py the reading):
+send once; its other sheets list the board's other tasks, where a row takes a note or 「我做好了」 instead. This module is the part with no I/O (api_tasks.py does the sending, state_store.py the reading):
 
   - `table_rows`: for each question, the full text and next step, the latest plain notes, the notes that name a
     related question (a note that starts 「相關 #N」 or "Related #N", written by a bot with `sfctl task note`), and
     the links the store keeps (parent, children, depends_on)
-  - `answers_text`: the one message to the primary bot after the person sent a round of answers
+  - `answers_text`: the one message to the primary bot after the person sent a round (answers, notes, dones)
+  - `action_of`: the action of one row of a round (reply | note | done; reply when it is missing)
   - `related_text`: the one message that asks the primary bot to look for questions that depend on each other
 
 Texts are words in the page's language (`sf_lang.pick`), as every message ShellBot sends to a bot.
@@ -56,12 +57,39 @@ def table_rows(context: dict) -> dict:
     return out
 
 
+ACTIONS = ("reply", "note", "done")  # what one row of a round does: 回覆 (the question's answer, done with it), 留言, 我做好了
+
+
+def action_of(raw) -> str:
+    """The row's action; "reply" when it is missing (a caller from before the sheets). Anything else: ValueError."""
+    a = "reply" if raw is None or raw == "" else str(raw).strip().lower()
+    if a not in ACTIONS:
+        raise ValueError(a)
+    return a
+
+
 def answers_text(sent: list) -> str:
-    """The summary of one round of answers. `sent`: [(id, question, answer)] of the ones that went through, in order."""
-    rows = "；".join(f"#{i} {clip(q, QUESTION_CLIP)} → {clip(a, ANSWER_CLIP)}" for i, q, a in sent)
-    return _(f"(Board batch reply) The user answered {len(sent)} {'question' if len(sent) == 1 else 'questions'} in one go: {rows}. "
-             "Please check whether these decisions affect each other, and whether anything needs adjusting or handing out again.",
-             f"（看板批次回覆）使用者一次回了 {len(sent)} 題：{rows}。請看這些決定之間有沒有互相影響、要不要調整或重新派工。")
+    """The summary of one round. `sent`: [(id, title, text)] or [(id, title, text, action)] of the ones that went through, in
+    order (a three-part row is a reply). A round of replies reads as it always did; notes and dones are added as lines of their own."""
+    by = {a: [] for a in ACTIONS}
+    for row in sent:
+        by[row[3] if len(row) > 3 else "reply"].append(row[:3])
+
+    def rows(items):
+        return "；".join(f"#{i} {clip(q, QUESTION_CLIP)}" + (f" → {clip(a, ANSWER_CLIP)}" if a else "") for i, q, a in items)
+    r, n, d = by["reply"], by["note"], by["done"]
+    many = lambda k, one, more: one if k == 1 else more      # noqa: E731
+    en = [f"The user answered {len(r)} {many(len(r), 'question', 'questions')} in one go: {rows(r)}" if r else "",
+          f"{'Also left' if r else 'The user left'} {len(n)} {many(len(n), 'note', 'notes')}: {rows(n)}" if n else "",
+          f"{'Also marked' if r or n else 'The user marked'} {len(d)} {many(len(d), 'task', 'tasks')} done: {rows(d)}" if d else ""]
+    zh = [f"使用者一次回了 {len(r)} 題：{rows(r)}" if r else "",
+          f"{'另外留言' if r else '使用者留言'} {len(n)} 則：{rows(n)}" if n else "",
+          f"{'另外標成做好了' if r or n else '使用者標成做好了'} {len(d)} 件：{rows(d)}" if d else ""]
+    if not (n or d):                                        # replies only: the wording the bots already know
+        return _(f"(Board batch reply) {en[0]}. Please check whether these decisions affect each other, and whether anything needs adjusting or handing out again.",
+                 f"（看板批次回覆）{zh[0]}。請看這些決定之間有沒有互相影響、要不要調整或重新派工。")
+    return _("(Board batch reply) " + ". ".join(x for x in en if x) + ". Please check whether these affect each other, and whether anything needs adjusting or handing out again.",
+             "（看板批次回覆）" + "。".join(x for x in zh if x) + "。請看這些之間有沒有互相影響、要不要調整或重新派工。")
 
 
 def related_text(tasks: list) -> str:

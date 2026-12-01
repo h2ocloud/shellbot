@@ -34,6 +34,7 @@ PREF_KEYS = ("seats", "items", "mode", "legendMin", "panelTab",      # panelTab:
              "zoning", "groups",                                    # how staff are zoned; custom groups (role → name)
              "calMode",                                             # the schedule calendar's day / week / month
              "boardView", "boardDrafts",                            # the task board's sticky notes / table; the table's unsent answers {task id: text}
+             "boardSheet", "boardActs",                             # the table's last sheet; the rows set to 「我做好了」 {task id: "done"}
              "arrange")                                             # where the paired computers' rooms stand: {v: 1, slots: {computer id: [col, row]}}
 PREFS_MAX = 256 * 1024
 _PREFS_LOCK = threading.Lock()
