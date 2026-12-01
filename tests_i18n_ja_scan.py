@@ -30,10 +30,20 @@ inline = index[index.index("const I18N = {"):index.index("Object.assign(I18N.en"
 sources.update(m.group(2) for m in re.finditer(r"^\s*[A-Za-z][\w]*:\s*(['\"])(.*?)\1", inline, re.M)
                if is_source(m.group(2)))
 
-pair = re.compile(r"\b(?:t|T|tr)\s*\(\s*(['\"])(.*?)\1\s*,", re.S)
+# A translation key may be written as several quoted literals joined with +.
+literal = r"""(?:'(?:\\.|[^'\\\r\n])*'|"(?:\\.|[^"\\\r\n])*")"""
+pair = re.compile(rf"\b(?:t|T|tr)\s*\(\s*({literal}(?:\s*\+\s*{literal})*)\s*,")
+escapes = {"'": "'", '"': '"', "\\": "\\", "n": "\n", "t": "\t", "r": "\r"}
+
+
+def source_string(expression):
+    return "".join(re.sub(r"""\\(['"\\ntr])""", lambda m: escapes[m[1]], part[1:-1])
+                   for part in re.findall(literal, expression))
+
+
 for path in list((ROOT / "web").glob("*.js")) + [ROOT / "web" / "office.html"]:
-    sources.update(m.group(2) for m in pair.finditer(path.read_text(encoding="utf-8"))
-                   if is_source(m.group(2)))
+    keys = map(source_string, pair.findall(path.read_text(encoding="utf-8")))
+    sources.update(key for key in keys if is_source(key))
 
 ja = data["ja"]
 missing = sorted(value for value in sources if value not in ja or not str(ja[value]).strip())
