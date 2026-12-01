@@ -6,6 +6,8 @@ const vm = require('vm');
 const context = { window: {} };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'web', 'i18n.js'), 'utf8'), context);
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'web', 'i18n_ja.js'), 'utf8'), context);
+const lookupSource = fs.readFileSync(path.join(__dirname, 'web', 'ja_lookup.js'), 'utf8');
+vm.runInNewContext(lookupSource, context);
 const ja = context.window.SF_JA;
 const source = fs.readFileSync(path.join(__dirname, 'web', 'i18n_ja.js'), 'utf8');
 let failures = 0;
@@ -17,7 +19,9 @@ function check(name, ok, detail = '') {
 check('dictionary has the settings language label', ja && ja.Language === '言語');
 check('exact lookup returns Japanese', context.window.SFJa.lookup('Language') === '言語');
 check('placeholder lookup substitutes one value', context.window.SFJa.lookup('Sent {} answers', ['3']) === '3 件の回答を送信しました');
-check('placeholder lookup supports reordered values', context.window.SFJa.lookup('From {} to {}', ['A', 'B']) === 'B から A まで');
+const fixture = { window: { SF_JA: { 'Move {} to {}': '{1}に{0}を移動' } } };
+vm.runInNewContext(lookupSource, fixture);
+check('placeholder lookup supports reordered values', fixture.window.SFJa.lookup('Move A to B') === 'BにAを移動');
 check('missing lookup falls back to English', context.window.SFJa.lookup('Not translated') === 'Not translated');
 check('lookup cache is exposed', context.window.SFJa.lookup('Language') === '言語');
 const missing = Object.values(context.window.SF_I18N.en).filter(value => !ja[value] || ja[value] === value);
@@ -29,5 +33,9 @@ const same = Object.entries(ja).filter(([key, value]) => key !== '日本語' && 
 check('translations are not unchanged English', same.length === 0, 'same=' + same.length);
 const noKana = Object.entries(ja).filter(([, value]) => !/[ぁ-んァ-ン一-龯]/.test(String(value)));
 check('every translation contains Japanese script', noKana.length === 0, 'bad=' + noKana.length);
-check('dictionary is static', !/(generated|WORDS|EXTRA|日本語：)/.test(source), 'automatic translation code remains');
+check('catalog consists of one JSON dictionary assignment',
+  /^window\.SF_JA\s*=\s*(\{[\s\S]*\});$/.test(source.trim().split('\n').filter(line => !line.startsWith('//')).join('\n'))
+  && JSON.stringify(JSON.parse(source.slice(source.indexOf('{'), source.lastIndexOf('}') + 1))) === JSON.stringify(ja));
+check('catalog has no stock filler sentence', Object.values(ja).every(value =>
+  !/詳細を確認してください。|ShellBotの機能について説明します。/.test(value)));
 process.exit(failures ? 1 : 0);
