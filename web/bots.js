@@ -386,16 +386,20 @@
     if (state && state !== 'unknown') return state === 'working';
     return !!s._busy;                         // a plain shell: its output says so
   }
-  // When the tab last answered, in seconds; 0 = unknown. The transcript's last write
-  // when there is one (it survives a restart). Otherwise the last output, but not
-  // the redraw a tab sends when it is (re)attached: measured after a restart, every
+  // When the tab last answered, in seconds; 0 = unknown. The time of the agent's last words or tool call
+  // (the status's spoke_at: from its conversation, else the last time it was seen working; it survives a
+  // restart and does not move when a session is opened or the screen redraws, nor for ShellBot's own memory
+  // round). An older status without it: the transcript's last write. A plain terminal has no agent: its last
+  // output, but not the redraw a tab sends when it is (re)attached: measured after a restart, every
   // reattached tab read "now" while it had been quiet for hours.
   const REATTACH_MS = 20000;
   const firstSeen = {};
   function lastAt(sid, now) {
     if (running(sid)) return now;
     const s = sessionsMap()[sid] || {};
-    const at = Number((s._serverStatus || {}).activity_at);
+    const st = s._serverStatus || {};
+    if ('spoke_at' in st && st.state && st.state !== 'unknown') return Number(st.spoke_at) || 0;
+    const at = Number(st.spoke_at) || Number(st.activity_at);
     if (at) return at;
     const out = s._lastOutputTs || 0;
     return out && out > (firstSeen[sid] || Infinity) + REATTACH_MS ? out / 1000 : 0;

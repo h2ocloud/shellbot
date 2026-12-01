@@ -3544,7 +3544,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         # or the next tab with this id shows the old conversation's lines (measured: s347).
         tracker = getattr(self, "_status_tracker", None)
         for table in (getattr(tracker, "_path_cache", {}), getattr(tracker, "_last", {}), getattr(tracker, "_detail", {}),
-                      getattr(tracker, "_pmark", {}), getattr(tracker, "_last_result", {}),
+                      getattr(tracker, "_spoke", {}), getattr(tracker, "_worked", {}), getattr(tracker, "_pmark", {}), getattr(tracker, "_last_result", {}),
                       getattr(self, "_hook_events", {}), getattr(self, "_status_cache", {}),
                       getattr(sys.modules.get("bridge_home"), "_red", {})):     # its last [[SF:RED]] question
             table.pop(sid, None)

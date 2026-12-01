@@ -153,10 +153,9 @@ def make_api():
                     (("s1", "Coding-CLD"), ("s2", "週報整理"), ("s3", "部署檢查"), ("s4", "Coding-CLD"))}
     api.bridge = api.line_bridge = None
     api._window = None
-    api._agent_status_snapshot = lambda sid: (dict(STATUS.get(sid, {}), prompt_at=PROMPT_AT.get(sid, 0.0)), 0)
+    api._agent_status_snapshot = lambda sid: (dict(STATUS.get(sid, {}), prompt_at=PROMPT_AT.get(sid, 0.0), spoke_at=LAST.get(sid, 0.0)), 0)
     api._agent_state_for_list = lambda sid: STATUS.get(sid, {}).get("state", "")
     api._agent_blocked_for_list = lambda sid: "trust dialog" if sid == "s4" else ""
-    api._last_activity_at = lambda sid, s, out_ts=0.0: LAST.get(sid, 0.0)
     api._ordered_sids = lambda cfg=None, preferred_order=None: ["s2", "s1", "s3", "s4"]
     return api
 
@@ -207,7 +206,7 @@ check("a plain tab without one: the page's default for its id", tabs["s3"]["avat
 check("a tab marked plain is not the bot it is named after", tabs["s4"]["plain"] is True and tabs["s4"]["bot"] == "")
 check("state, decision and stuck included (the desktop's dots)", [tabs[s]["activity"] for s in ("s1", "s2", "s3", "s4")]
       == ["working", "done", "decision", "idle"])
-check("last answer: the transcript's time when it is not running, 0 when unknown",
+check("last answer: when the bot last spoke (the status's spoke_at) when it is not running, 0 when unknown",
       tabs["s2"]["last_at"] == LAST["s2"] and tabs["s4"]["last_at"] == 0)
 check("latest, as the page's previewOf picks it: what it said, markdown gone",
       tabs["s2"]["latest"] == "週報整理好了，放在 reports/weekly.md", tabs["s2"]["latest"])

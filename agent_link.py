@@ -373,6 +373,31 @@ def _bot_words(text) -> str:
     return _SF_YELLOW.sub(lambda m: "⏳ " + m.group(1).strip(), out).strip()
 
 
+_SF_SAVED = re.compile(r"\[\[\s*SF\s*:\s*MEMORY\s*:\s*SAVED\s*\]\]", re.I)
+_SF_GREEN = re.compile(r"\[\[\s*SF\s*:\s*GREEN\s*\]\]", re.I)
+
+
+def quiet_reply_line(text, lang: str = None) -> str:
+    """The one short line a card says for an agent's reply that is only ShellBot's markers (no words at all):
+    "Memory saved" for [[SF:MEMORY:SAVED]], "Done" for [[SF:GREEN]]; "" for words, for nothing and for
+    [[SF:WORKING]]. The caller prefers the last real sentence the agent said before (agent_status._detail)."""
+    raw = str(text or "")[:_READ_MAX]
+    if _bot_words(raw):
+        return ""
+    if _SF_SAVED.search(raw):
+        return sf_lang.pick("Memory saved", "已存好記憶", lang)
+    if _SF_GREEN.search(raw):
+        return sf_lang.pick("Done", "完成了", lang)
+    return ""
+
+
+def is_memory_ask(text) -> bool:
+    """A message typed into a tab is ShellBot's own request that a bot save its memory (MEMORY_MARK, bare or
+    as the one paste Claude Code wraps a long message in): nobody said it, and what the bot does for it is no
+    conversation (preview_of leaves it out for the same reason)."""
+    return _user_words(text)[2].lstrip().startswith(MEMORY_MARK)
+
+
 def preview_of(text, limit: int = 140, *, agent: bool = False, lang: str = None) -> str:
     """One line a person can read for a message, at most `limit` characters (the last one "…" when it was cut).
 

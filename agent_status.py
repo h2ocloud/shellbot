@@ -29,6 +29,7 @@ import re
 import agent_cursor
 import bridge_delivery
 import agent_grok
+import agent_detail
 import agent_link
 import chat_images
 import launch_cmd
@@ -1340,6 +1341,7 @@ def _read_tail_events(path, tail_bytes=262144, max_records=300, grow_to_bytes=0)
     if evs and evs[-1].get("ts") is None:
         try:
             evs[-1]["ts"] = os.path.getmtime(path)
+            evs[-1]["ts_guess"] = True            # the file's mtime, not a time the record says (last_spoke_at skips it)
         except OSError:
             pass
     return fmt, evs, None
@@ -1435,27 +1437,8 @@ def detect_schedules(path, now, tail_bytes=262144, max_records=800):
 # ────────────────────────── 狀態機 ──────────────────────────
 
 def _detail(evs):
-    """Rich display detail, scanning the WHOLE tail (not just the current turn)
-    so a working agent almost always shows a concrete action + task:
-      action    most recent tool call  ("Editing main.py")
-      task      most recent real user instruction (what it's on)
-      narration most recent assistant text line (what it just said)
-    task and narration are one plain line each (agent_link.preview_of): another agent's header, a
-    paste wrapper and Telegram's markers are not what a card, the phone's list or a heartbeat says.
-    """
-    action = task = narration = ""
-    for e in reversed(evs):
-        k = e.get("kind")
-        if not action and k == "tool_call":
-            verb = VERB.get(e.get("tool"), e.get("tool") or "")
-            action = f"{verb} {e.get('target', '')}".strip()
-        elif not narration and k == "assistant_text" and e.get("text"):
-            narration = agent_link.preview_of(e["text"], 90, agent=True)
-        elif not task and k == "user_msg" and e.get("text"):
-            task = agent_link.preview_of(e["text"], 90)
-        if action and task and narration:
-            break
-    return action, task, narration
+    """(action, task, narration) of a conversation's events: what a card, the phone's list and a heartbeat say."""
+    return agent_detail.detail(evs, VERB)
 
 
 SPINNER_RE = ("esc to interrupt", "Working (", "Running…", "↑")
@@ -1604,6 +1587,7 @@ class StatusTracker:
         self._pending = {}      # sid -> (candidate_state, first_seen_ts)
         self._detail = {}       # sid -> (action, task, narration) 最近非空值（穩定呈現）
         self._pmark = {}        # sid -> 最新真人 prompt 的 TG marker（bridge 判斷回合是否被取代）
+        self._spoke, self._worked = {}, {}   # sid -> (path, when the agent last spoke) / when last seen working (agent_detail)
         # sid -> (computed_at, result)。TG 長回合心跳唯讀這份快取，**不得**自己
         # 呼叫 status_for()——那會觸發 transcript 解析，把成本帶進 bridge 的
         # flush loop。main.py 的 0.6s monitor thread 已經在算了，直接讀。
@@ -1666,6 +1650,7 @@ class StatusTracker:
         """
         ret = self._status_for_impl(sid, worker, screen_tail=screen_tail, now=now)
         try:
+            agent_detail.note_worked(self._worked, sid, ret, now or time.time())   # spoke_at for a tab with no conversation read
             self._last_result[sid] = (now or time.time(), ret)
         except Exception:
             pass
@@ -1908,7 +1893,8 @@ class StatusTracker:
                     "summary": summary, "action": action, "narration": narration,
                     "task": task, "elapsed": int(now - since), "why": why,
                     "transcript": os.path.basename(path), "fmt": fmt, "loop": loop,
-                    "model": model, "prompt_marker": pm, "activity_at": os.path.getmtime(path)}
+                    "model": model, "prompt_marker": pm, "activity_at": os.path.getmtime(path),
+                    "spoke_at": agent_detail.spoke_of(self._spoke, sid, path, evs)}
         except Exception as e:
             return {"state": "unknown", "dot": "", "activity": {},
                     "summary": "", "why": f"exc:{e}", "transcript": None, "loop": None,
