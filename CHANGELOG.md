@@ -6,6 +6,43 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.70.0 (2026-12-01)
+
+### Added
+
+- **ShellBot in Japanese.** Requested: a Japanese version of the app and of the product page. Choose 日本語 in
+  Settings → General → Language: the main window, the chat view, the office, the task board, the guide and the
+  messages they show are in Japanese. Text sent to bots and to Telegram is unchanged (English or Chinese, as
+  before). The product page has a Japanese version (its language button goes English → 中文 → 日本語), and the
+  repository has README.ja.md.
+
+  **ShellBot 有日文版了。** 需求：App 和產品頁要有日文版。在設定 →「一般」→「語言」選「日本語」：主視窗、對話畫面、辦公室、任務看板、
+  導覽和它們顯示的訊息都會是日文。送給 bot 和 Telegram 的字不變（照舊是英文或中文）。產品頁也有日文版（語言鈕依序切換
+  English → 中文 → 日本語），repo 裡多了 README.ja.md。
+
+- **The board's table has a sheet for each lane.** Requested: the table answered only the questions waiting on
+  you; the other tasks should have their own tabs, like the sheets of a workbook, so they can be answered together
+  too. Next to 等你決定 are 緊急, 重要, 進行中 and 不急, the same lanes as the sticky notes. A row there shows the owner,
+  the status and how long the task has not moved; leave a note on several rows or mark them done, then press
+  Shift+Enter to send the current sheet (drafts in the other sheets stay). Each one reaches the task's owner, and
+  the primary bot gets one summary. The last sheet you opened is remembered.
+
+  **看板的表格每個燈號都有一頁。** 需求：表格只能回等你決定的題目；其他任務也要像試算表的分頁一樣各有一頁，可以一起回。
+  「等你決定」旁邊多了「緊急」「重要」「進行中」「不急」，跟便利貼的四欄一樣。這些頁的每一列有負責人、狀態和多久沒動；
+  可以多列一起留言或標「我做好了」，按 Shift+Enter 送出目前這一頁（其他頁的草稿留著）。每一列都會送到那個任務的負責人，
+  主要 bot 另外收到一份總表。上次看的那一頁會記住。
+
+### Fixes
+
+- **The phone's office shows the board's table.** The phone app loads the office page from this computer, file by
+  file, and the files of the board's table view (v0.69.0) were not in the list it may fetch, so a phone could not
+  load the table. They are now, together with the page's word lists that Japanese needs; a test checks that every file
+  the office page loads is in that list.
+
+  **手機的辦公室看得到看板的表格了。** 手機 App 是從這台電腦一個檔案一個檔案載入辦公室頁面的，v0.69.0 看板表格的檔案不在
+  它能拿的檔案清單裡，所以手機載不到表格。現在加進去了，連同日文要用的文字檔；另外加了測試，辦公室頁面載入的
+  每個檔案都要在這份清單裡。
+
 ## v0.69.1 (2026-12-01)
 
 ### Fixes
