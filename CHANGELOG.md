@@ -39,6 +39,24 @@
 
 ### Fixes
 
+- **A long question is shown whole in the board's table, and scrolls.**
+  Reported: in the table a long question stopped mid-word. A task's title is kept to 200 characters (for lists and
+  notes), and so was the record of its creation, so the rest was gone. The creation record now keeps the whole
+  question (up to 2,000 characters) and the table shows it; a very long one scrolls inside its cell instead of
+  stretching the row. Questions asked before this update stay as they were cut.
+
+  **看板表格裡，長題目會完整顯示，太長可以捲動。** 回報：表格裡長題目在句子中間就斷掉。任務標題只留 200 字（給清單和便利貼用），
+  連建立時的紀錄也只留 200 字，後面的字就沒了。現在建立時的紀錄會保留整題（最多 2000 字），表格顯示全文；特別長的在格子裡捲動，
+  不會把整列撐得很高。這次更新前已經被截掉的題目救不回來。
+
+- **A picture sent while the agent works is shown once.**
+  Reported: in the chat view a picture sent while the agent was working showed twice, above the words and again
+  below them. Claude Code records such a message's picture without its file, then writes the file in a record of its
+  own; that record is now matched to the message's picture instead of being drawn again.
+
+  **在 AI 工作中途貼的圖，只會出現一次。** 回報：對話畫面裡，在 AI 正在跑時送出的圖片出現兩次，文字上面一張、下面又一張。Claude Code
+  對這種訊息先記一張沒有檔名的圖，後面再另外記一筆檔名；現在那一筆會對回訊息裡的那張圖，不再多畫一張。
+
 - **The office fills a phone held upright.**
   Reported: on an iPhone held upright the office showed the whole floor, every paired computer's room included, so
   it sat in a thin strip in the middle of the screen. On a phone it now opens on this computer's own building (the
