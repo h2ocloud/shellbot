@@ -307,7 +307,7 @@
   const baseName = p => String(p || '').split(/[\\/]/).pop();
   // Messages of the person's still waiting to go in, or given up, in plain words (chat_view's `queue`).
   function queueWords(q, name, zh, now) {
-    const T = (en, cn) => window.SFJa ? SFJa.pair(en, cn, zh ? 'zh' : (window.__sfLang ? window.__sfLang() : 'en')) : (zh ? cn : en), out = [];
+    const T = (en, cn) => root.SFJa ? root.SFJa.pair(en, cn, zh ? 'zh' : (root.__sfLang ? root.__sfLang() : 'en')) : (zh ? cn : en), out = [];
     const waiting = ((q && q.queued) || []).length, gone = (q && q.given_up) || [];
     if (waiting) {
       const b = q.busy || {}, mins = b.since ? Math.floor((now / 1000 - b.since) / 60) : 0;

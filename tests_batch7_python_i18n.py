@@ -91,7 +91,22 @@ def test_source_uses_language_helper_for_batch7_apis():
     check("main source localizes batch 7 replies", source.count("sf_lang.pick(") >= 9)
 
 
+def test_settings_language_values_reach_the_helper():
+    # the values the settings page stores, as load_config hands them over: "zh-TW" must read as Chinese
+    saved = sf_lang._UI_LANG
+    try:
+        for stored, expected in (("zh-TW", "先放著"), ("zh-tw", "先放著"), ("ja", "机に残す"), ("ja-JP", "机に残す"),
+                                 ("en", "Keep"), ("en-US", "Keep")):
+            sf_lang.set_ui_language(stored)
+            check(f"the setting {stored!r} picks its own language", sf_lang.ui("Keep", "先放著") == expected,
+                  (stored, sf_lang._UI_LANG, sf_lang.ui("Keep", "先放著")))
+        check("an explicit lang of 'zh-TW' is Chinese too", sf_lang.ui("Keep", "先放著", "zh-TW") == "先放著")
+    finally:
+        sf_lang._UI_LANG = saved
+
+
 if __name__ == "__main__":
+    test_settings_language_values_reach_the_helper()
     test_cursor_replies_are_english()
     test_grok_replies_are_english()
     test_usage_provider_labels_are_localized()

@@ -22,10 +22,19 @@ ENV = "SHELLFRAME_PROMPT_LANG"
 _UI_LANG = ""
 
 
+def _short(lang) -> str:
+    """The settings' language ("zh-TW", "ja", "en", "") as the "zh" / "ja" / "en" this module compares with."""
+    tag = str(lang or "").strip().lower()
+    for short in ("zh", "ja", "en"):
+        if tag == short or tag.startswith(short + "-") or tag.startswith(short + "_"):
+            return short
+    return ""
+
+
 def set_ui_language(lang: str) -> None:
     """Set the desktop language for user-visible backend replies."""
     global _UI_LANG
-    _UI_LANG = str(lang or "").strip().lower()
+    _UI_LANG = _short(lang)
 
 
 def _os_tag() -> str:
@@ -101,7 +110,7 @@ def _ja_table() -> dict:
 
 def ui(en: str, zh: str, lang: str = None) -> str:
     """Choose a user-visible string; Japanese always falls back to English."""
-    chosen = lang or _UI_LANG or prompt_lang()
+    chosen = _short(lang) or _short(_UI_LANG) or prompt_lang()
     if chosen == "zh":
         return zh
     if chosen == "ja":
