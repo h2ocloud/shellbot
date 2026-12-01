@@ -36,7 +36,7 @@ import tmux_sessions
 from api_host import main
 from sf_log import _dlog, _swallow
 
-_ = sf_lang.pick
+_ = sf_lang.ui
 TURN_MEMO_MAX = 400
 
 

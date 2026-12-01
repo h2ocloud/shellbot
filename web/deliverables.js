@@ -18,7 +18,7 @@
   const api = () => (root.pywebview && root.pywebview.api) || null;
   const lang = () => (host() && host().lang && host().lang()) || navigator.language || '';
   const isZh = () => /^zh/i.test(lang());
-  const t = (en, zh) => (isZh() ? zh : en);
+  const t = (en, zh) => SFJa.pair(en, zh);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const D = () => (root.SFBoard && root.SFBoard.deliv && root.SFBoard.deliv()) || null;
   const Bots = () => root.SFBots || null;

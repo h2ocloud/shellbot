@@ -19,7 +19,7 @@
   const host = () => root.__sfHost || null;
   const api = () => (root.pywebview && root.pywebview.api) || null;
   const isZh = () => /^zh/i.test((host() && host().lang && host().lang()) || navigator.language || '');
-  const t = (en, zh) => (isZh() ? zh : en);
+  const t = (en, zh) => SFJa.pair(en, zh);
   const isMac = () => /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
 
   // The shortcut: Shift with Cmd (macOS) or Ctrl (Windows, Linux). A plain Ctrl+letter would take a shell's control key.

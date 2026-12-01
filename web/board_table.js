@@ -102,18 +102,22 @@
     for (const list of out.values()) list.sort((a, b) => a.id - b.id);
     return out;
   }
-  function waitedWords(sec, zh) {
+  function waitedWords(sec, zh, tr = (en, cn) => zh ? cn : en) {
     sec = Math.max(0, Math.round(sec));
     const m = Math.floor(sec / 60), h = Math.floor(sec / 3600), d = Math.floor(sec / 86400);
-    if (zh) return sec < 60 ? '剛剛問的' : sec < 3600 ? `等了 ${m} 分鐘` : sec < 86400 ? `等了 ${h} 小時` : `等了 ${d} 天`;
-    return sec < 60 ? 'just asked' : sec < 3600 ? `waiting ${m} min` : sec < 86400 ? `waiting ${h} h` : `waiting ${d} d`;
+    if (sec < 60) return tr('just asked', '剛剛問的');
+    if (sec < 3600) return tr(`waiting ${m} min`, `等了 ${m} 分鐘`);
+    if (sec < 86400) return tr(`waiting ${h} h`, `等了 ${h} 小時`);
+    return tr(`waiting ${d} d`, `等了 ${d} 天`);
   }
 
-  function idleWords(sec, zh) {             // how long since a task last moved (the other sheets' rows)
+  function idleWords(sec, zh, tr = (en, cn) => zh ? cn : en) {   // how long since a task last moved (the other sheets' rows)
     sec = Math.max(0, Math.round(Number(sec) || 0));
     const m = Math.floor(sec / 60), h = Math.floor(sec / 3600), d = Math.floor(sec / 86400);
-    if (zh) return sec < 60 ? '剛剛動過' : sec < 3600 ? `${m} 分鐘沒動` : sec < 86400 ? `${h} 小時沒動` : `${d} 天沒動`;
-    return sec < 60 ? 'moved just now' : sec < 3600 ? `idle ${m} min` : sec < 86400 ? `idle ${h} h` : `idle ${d} d`;
+    if (sec < 60) return tr('moved just now', '剛剛動過');
+    if (sec < 3600) return tr(`idle ${m} min`, `${m} 分鐘沒動`);
+    if (sec < 86400) return tr(`idle ${h} h`, `${h} 小時沒動`);
+    return tr(`idle ${d} d`, `${d} 天沒動`);
   }
 
   const pure = { parseOptions, groupRows, relationsOf, waitedWords, idleWords, clip };
@@ -124,8 +128,7 @@
   const DRAFT_MAX = 1000, DRAFT_KEEP = 60, REL_COOL_S = 1800, RETRY_MS = 8000, DATA_MAX = 200;
   const MODES = ['notes', 'table'];
   const SHEETS = ['ask', 'p1', 'p2', 'p3', 'p4'];        // 等你決定, then the sticky notes' lanes 緊急 重要 進行中 不急
-  const RELS_ZH = { parent: '上層', child: '子項', needs: '要先做', neededby: '被等著', note: '' };
-  const RELS_EN = { parent: 'parent', child: 'child', needs: 'do first', neededby: 'waited for', note: '' };
+  const REL_KEYS = { parent: 'boardParent', child: 'boardChild', needs: 'boardNeeds', neededby: 'boardNeededBy' };
 
   // env: { tr, esc, nowS, isZh, host(), store, rows() (the open questions, this computer's), all() (every open task), loaded(),
   //        sheets() ([{p, label, items: [{t, why, due: {text, late} | null}]}]: the sticky-note lanes without the questions),
@@ -134,6 +137,7 @@
   //        hhmm(ms), actorName(name) → how the page calls an actor of a note, refreshBoard() (ask the store again now), lang() }
   function create(env) {
     const { tr, esc } = env;
+    const format = (key, ...values) => SFJa.fill(tr(...SFJa.source(key)), values);
     const st = { data: new Map(), fetching: false, tryAt: 0, drafts: null, acts: null, msgs: new Map(), openBg: new Set(), sent: new Set(), busy: false,
                  result: null, rel: { busy: false, last: null, msg: '', bad: false, until: 0 }, ver: 0, composing: false, compEndAt: 0, hl: 0, focusTab: '' };
     const bump = () => { st.ver++; };
@@ -233,7 +237,7 @@
     // ── the markup ──
     const ago = r => { const d = dataOf(r.id); return Math.max(0, env.nowS() - askedAt(r, d)); };
     function chipHtml(c) {
-      const zh = env.isZh(), rels = c.rels.map(x => (zh ? RELS_ZH : RELS_EN)[x]).filter(Boolean).join(zh ? '／' : ' / ');
+      const zh = env.isZh(), rels = c.rels.map(x => REL_KEYS[x] ? tr(...SFJa.source(REL_KEYS[x])) : '').filter(Boolean).join(zh ? '／' : ' / ');
       const label = tr('Related', '相關') + ' #' + c.id + (rels ? (zh ? `（${rels}）` : ` (${rels})`) : '');
       const tip = `#${c.id} ${c.title}` + (c.why ? '\n' + c.why : '');
       return `<button type="button" class="btchip${c.why ? ' why' : ''}" data-act="btgo" data-id="${c.id}" data-row="${c.isRow ? 1 : 0}" tabindex="-1" title="${esc(tip)}" aria-label="${esc(label + (c.why ? '：' + c.why : ''))}">${esc(label)}</button>`;
@@ -257,10 +261,10 @@
       const opts = ask ? parseOptions(q + '\n' + next).slice(0, 12) : [], m = c.meta.get(r.id);
       const picks = opts.length ? `<div class="btpicks" role="group" aria-label="${esc(tr('Quick picks from the question', '問題裡列的選項'))}">` +
         opts.map((o, i) => `<button type="button" class="btpick" data-act="btpick" data-id="${r.id}" data-i="${i}" tabindex="-1" title="${esc(o.insert)}">${esc(o.label + (o.text ? ' ' + clip(o.text, 14) : ''))}</button>`).join('') + '</div>' : '';
-      const head = ask ? `<span class="nid">#${r.id}</span><span class="btwait" data-id="${r.id}">${esc(waitedWords(ago(r), env.isZh()))}</span>`
+      const head = ask ? `<span class="nid">#${r.id}</span><span class="btwait" data-id="${r.id}">${esc(waitedWords(ago(r), env.isZh(), tr))}</span>`
         : `<span class="nid">#${r.id}</span>${m && m.why ? `<span class="btrsn">${esc(m.why)}</span>` : ''}<span class="btst">${esc(env.statusLabel(r))}</span>` +
           `<span class="btown"><span class="by">${esc(tr('Owner', '負責'))}</span>${env.whoBtn(r.owner_key, r.owner)}</span>` +
-          `<span class="btidle" data-id="${r.id}">${esc(idleWords(env.idleOf(r), env.isZh()))}</span>` +
+          `<span class="btidle" data-id="${r.id}">${esc(idleWords(env.idleOf(r), env.isZh(), tr))}</span>` +
           (m && m.due ? `<span class="btdue${m.due.late ? ' late' : ''}">${esc(tr('Due', '期限'))} ${esc(m.due.text)}</span>` : '');
       let act = '';
       if (!ask) {
@@ -279,7 +283,7 @@
       const n = env.rows().filter(r => !st.sent.has(r.id)).length, name = env.primaryName(), last = st.rel.last, cool = !!last && env.nowS() - last.at < REL_COOL_S;
       const off = st.rel.busy ? 'busy' : !name ? 'nobot' : n < 2 ? 'none' : cool ? 'cool' : '';
       const why = off === 'nobot' ? tr('There is no primary bot yet.', '還沒有主要 bot。') : off === 'none' ? tr('Needs at least two questions to compare.', '要有兩題以上才有得比對。')
-        : off === 'cool' ? tr(`Asked ${last.to || name} at ${env.hhmm(last.at * 1000)}; no need to ask again for 30 minutes.`, `${env.hhmm(last.at * 1000)} 已請 ${last.to || name} 標過了，30 分鐘內不用再請。`)
+        : off === 'cool' ? format('boardRelatedCooldown', last.to || name, env.hhmm(last.at * 1000))
         : off === 'busy' ? tr('Sending…', '正在送出…') : '';
       return { off, why, name, n };
     }
@@ -365,7 +369,7 @@
       const c = cur();
       for (const el of body.querySelectorAll('.btwait[data-id], .btidle[data-id]')) {
         const r = c.rows.find(x => x.id === Number(el.dataset.id)); if (!r) continue;
-        const w = el.classList.contains('btwait') ? waitedWords(ago(r), env.isZh()) : idleWords(env.idleOf(r), env.isZh()); if (el.textContent !== w) el.textContent = w;
+        const w = el.classList.contains('btwait') ? waitedWords(ago(r), env.isZh(), tr) : idleWords(env.idleOf(r), env.isZh(), tr); if (el.textContent !== w) el.textContent = w;
       }
     }
 

@@ -47,7 +47,7 @@
   }
   const remoteOf = sid => { const s = (sessions() || {})[sid]; return s && s.isRemote ? (s.peerName || T('another computer', '另一台電腦')) : ''; };
   const lang = () => (host() && host().lang && host().lang()) || 'en';
-  const T = (en, cn) => (isZh(lang()) ? cn : en);
+  const T = (en, cn) => SFJa.pair(en, cn, lang());
   const sessions = () => (host() && host().sessions && host().sessions()) || {};
   const activeSid = () => (host() && host().active && host().active()) || '';
   const IS_MAC = /MAC/i.test(navigator.platform || navigator.userAgent || '');
@@ -291,9 +291,8 @@
     const style = globalStyle();
     c.classList.toggle('active', style === 'chat');
     l.classList.toggle('active', style === 'cli');
-    row.querySelector('.cm-set-hint').textContent = T(
-      `What every tab shows, and what a new tab opens on. Chat shows the conversation with buttons for questions; Native CLI shows the terminal as it is. The switch at the top (${KEY_LABEL}) changes this for all tabs at once${perTab() ? ', unless Advanced has each tab switching on its own, which is on now' : ' (Advanced has an option to switch each tab on its own)'}. Claude Code, Codex, OpenCode, Grok, Pi and Cursor tabs have the chat view; Antigravity and terminal tabs always show their terminal.`,
-      `全部分頁看到的畫面，新開的分頁也照這個。「對話」顯示對話內容，要你決定的事會變成按鈕；「原生 CLI」就是終端機原本的樣子。上方的切換鈕（或 ${KEY_LABEL}）會讓全部分頁一起切換${perTab() ? '；「進階」裡的「每個分頁各自切換」現在是開著的，切換只影響目前分頁' : '（「進階」裡可以改成每個分頁各自切換）'}。Claude Code、Codex、OpenCode、Grok、Pi、Cursor 分頁有對話畫面；Antigravity 和終端機分頁一律顯示終端機。`);
+    const key = perTab() ? 'chatStylePerTab' : 'chatStyleTogether';
+    row.querySelector('.cm-set-hint').textContent = SFJa.fill(T(...SFJa.source(key)), [KEY_LABEL]);
   }
 
   async function setStyle(style) {
@@ -562,10 +561,8 @@
   function renderHint(sid) {
     const name = displayName(sessions()[sid]);
     const away = remoteOf(sid);
-    const hint = away ? T(`Message ${name} on ${away} — Enter to send, Shift+Enter for a new line`,
-                          `傳訊息給 ${away} 上的 ${name}（Enter 送出，Shift+Enter 換行）`)
-      : T(`Message ${name} — Enter to send, Shift+Enter for a new line`,
-          `傳訊息給 ${name}（Enter 送出，Shift+Enter 換行）`);
+    const key = away ? 'chatComposeRemote' : 'chatCompose';
+    const hint = SFJa.fill(T(...SFJa.source(key)), [name, away]);
     if (input.placeholder !== hint) input.placeholder = hint;
   }
   // A tab was renamed (the dialog, the app's push, a bot's rename): what shows its name follows now,

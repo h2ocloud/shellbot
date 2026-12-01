@@ -24,7 +24,7 @@
     const l = (h && h.lang && h.lang()) || navigator.language || '';
     return /^zh/i.test(l);
   };
-  const t = (en, zh) => (isZh() ? zh : en);
+  const t = (en, zh) => SFJa.pair(en, zh);
 
   // ── atoms ──────────────────────────────────────────────────────────────
   // SHAPES, PALETTE, DEFAULT_COLORS, hash and defaultAvatar live in web/bots_kit.js (loaded first).
@@ -265,7 +265,7 @@
       const role = botOf(sid);
       const temp = !role && kindOf(sid) === 'temp' && !(st.sessions[sid] || {}).plain;
       const tag = role && memOn(role)
-        ? `<span class="sfb-tag" title="${esc(t('Bot: has its own memory and writes it before closing', 'Bot：有自己的記憶，關閉前會先寫記憶'))}">Bot</span>`
+        ? `<span class="sfb-tag" title="${esc(t('Bot: has its own memory and writes it before closing', 'Bot：有自己的記憶，關閉前會先寫記憶'))}">${t(...SFJa.source('botBadge'))}</span>`
         : '';
       const tempMark = temp ? `<span class="sfb-temp" title="${esc(t('A temporary bot: it forgets when it closes. Keep it to make it a bot with memory', '臨時 bot：關掉就忘了。按「記住」讓它變成有記憶的 bot'))}">${esc(t('temp', '臨時'))}</span>` : '';
       const keep = temp ? `<button class="sfb-keep" data-keep="${esc(sid)}">${esc(t('Keep', '記住'))}</button>` : '';   // outside the name: never cut off
@@ -700,8 +700,8 @@
     const frag = document.createDocumentFragment();
     const head = document.createElement('div');
     head.className = 'sfb-section';
-    head.innerHTML = `<span>BOTS${roles.length ? t(' · asleep', ' · 休息中') : ''}</span>` +
-      `<button class="sfb-add" data-sfb="new" title="${esc(t('Create a bot with its own memory', '建立一個有自己記憶的 bot'))}">${SFIcons.html('plus')} Bot</button>`;
+    head.innerHTML = `<span>${t(...SFJa.source('botListHeading'))}${roles.length ? t(' · asleep', ' · 休息中') : ''}</span>` +
+      `<button class="sfb-add" data-sfb="new" title="${esc(t('Create a bot with its own memory', '建立一個有自己記憶的 bot'))}">${SFIcons.html('plus')} ${t(...SFJa.source('botBadge'))}</button>`;
     frag.appendChild(head);
     roles.forEach(role => {
       const e = rosterEntry(role);
@@ -896,7 +896,7 @@
       if (role) {
         const e = rosterEntry(role);
         const primary = isPrimary(role);
-        botPart = `<div class="sfb-botbox"><b>Bot · ${esc(botName(role))}</b>` +
+        botPart = `<div class="sfb-botbox"><b>${t(...SFJa.source('botBadge'))} · ${esc(botName(role))}</b>` +
           `<span>${esc(e.responsibility || t('(no job written yet)', '（還沒寫執掌）'))}</span>` +
           `<span class="sfb-runs">${esc(runsLine(role))}${modelBad(role) ? ` <b class="sfb-warn-mark" title="${esc(modelBadWords(role))}">${SFIcons.html('warn')}</b>` : ''}</span>` +
           `<div class="sfb-row" style="margin-top:6px">` +
@@ -1540,7 +1540,7 @@
       tab = document.createElement('button');
       tab.className = 'settings-tab';
       tab.dataset.tab = 'bots';
-      tab.textContent = 'Bots';
+      tab.textContent = t(...SFJa.source('navBots'));
       const general = bar.querySelector('[data-tab="general"]');
       bar.insertBefore(tab, general ? general.nextSibling : bar.firstChild);
     }
