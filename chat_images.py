@@ -14,6 +14,10 @@ import base64
 import json
 import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import threading
 from collections import OrderedDict
 
@@ -249,9 +253,75 @@ def inside(real: str, roots) -> bool:
     return False
 
 
-def shared(transcript: str, kind: str, ref: str, n, roots=(), limit: int = LINK_MAX) -> dict:
-    """{"success": True, "mime", "data": data: URL} or {"success": False, "code": "missing" | "too_large" |
-    "not_image" | "outside"}."""
+# A phone asks for a picture smaller (args.max_edge, v0.70.0): through the relay the answer is base64 twice over
+# and its body stops at 8 MB, so a picture of about 4.4 MB came back 413. The Mac shrinks it with sips (built in)
+# to a JPEG whose longest side is max_edge; a picture already that small, another system, or a sips that fails
+# answer the picture as it is. A picture to be shrunk may be read up to SHRINK_SRC_MAX.
+SHRINK_SRC_MAX = 24 * 1024 * 1024
+EDGE_MIN, EDGE_MAX = 64, 8192
+_DIM = re.compile(r"pixel(Width|Height): (\d+)")
+
+
+def edge_of(v) -> int:
+    """The longest side asked for, held to EDGE_MIN..EDGE_MAX; 0 for none or one that is no number."""
+    if isinstance(v, bool) or v is None or v == "":
+        return 0
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        return 0
+    return min(max(v, EDGE_MIN), EDGE_MAX) if v > 0 else 0
+
+
+def can_shrink() -> bool:
+    return sys.platform == "darwin" and bool(shutil.which("sips"))
+
+
+def shrink(raw: bytes, edge: int):
+    """`raw` as a JPEG whose longest side is `edge`, or None: it already fits (sips -Z would enlarge it), this is
+    not a Mac, or sips could not read or write it. Works in a private temp folder it removes."""
+    if not edge or not can_shrink():
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix="sf-shrink-") as d:
+            src, out = os.path.join(d, "in"), os.path.join(d, "out.jpg")
+            with open(src, "wb") as f:
+                f.write(raw)
+            r = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", src],
+                               capture_output=True, text=True, timeout=15)
+            dims = dict(_DIM.findall(r.stdout or ""))
+            if len(dims) != 2 or max(int(dims["Width"]), int(dims["Height"])) <= edge:
+                return None
+            r = subprocess.run(["sips", "-Z", str(edge), "-s", "format", "jpeg", "-s", "formatOptions", "80", src,
+                                "--out", out], capture_output=True, timeout=30)
+            if r.returncode != 0 or not os.path.isfile(out):
+                return None
+            with open(out, "rb") as f:
+                small = f.read()
+            return small if sniff(small[:16]) == "image/jpeg" else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def _served(raw: bytes, mime: str, edge: int, limit: int) -> dict:
+    """The answer for a picture's bytes: shrunk when `edge` asks for it and it is bigger, then held to `limit`."""
+    out = {"success": True, "mime": mime}
+    if edge:
+        small = shrink(raw, edge)
+        out.update(resized=small is not None, original_bytes=len(raw))
+        if small is not None:
+            raw, out["mime"] = small, "image/jpeg"
+    if len(raw) > limit:
+        return {"success": False, "code": "too_large"}
+    out["data"] = f"data:{out['mime']};base64," + base64.b64encode(raw).decode("ascii")
+    return out
+
+
+def shared(transcript: str, kind: str, ref: str, n, roots=(), limit: int = LINK_MAX, max_edge=None) -> dict:
+    """{"success": True, "mime", "data": data: URL[, "resized", "original_bytes" when max_edge is given]} or
+    {"success": False, "code": "missing" | "too_large" | "not_image" | "outside"}."""
+    edge = edge_of(max_edge)
+    cap = max(limit, SHRINK_SRC_MAX) if edge and can_shrink() else limit      # what may be read: it is shrunk after
     if isinstance(n, bool) or not isinstance(n, int):
         try:
             n = int(n)
@@ -262,7 +332,7 @@ def shared(transcript: str, kind: str, ref: str, n, roots=(), limit: int = LINK_
         return {"success": False, "code": "missing"}
     b64 = rec.get("b64") or ""
     if b64:
-        if len(b64) * 3 // 4 > limit:
+        if len(b64) * 3 // 4 > cap:
             return {"success": False, "code": "too_large"}
         try:
             raw = base64.b64decode(b64, validate=False)
@@ -271,7 +341,7 @@ def shared(transcript: str, kind: str, ref: str, n, roots=(), limit: int = LINK_
         mime = sniff(raw[:16])
         if not mime or (rec.get("mime") or mime) not in PREVIEW_IMG.values():
             return {"success": False, "code": "not_image"}
-        return {"success": True, "mime": mime, "data": f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")}
+        return _served(raw, mime, edge, limit)
     src = os.path.expanduser(rec.get("path") or "")
     if not src:
         return {"success": False, "code": "missing"}
@@ -281,13 +351,13 @@ def shared(transcript: str, kind: str, ref: str, n, roots=(), limit: int = LINK_
             return {"success": False, "code": "outside"}
         if os.path.splitext(real)[1].lower() not in PREVIEW_IMG or not os.path.isfile(real):
             return {"success": False, "code": "missing" if not os.path.exists(real) else "not_image"}
-        if os.path.getsize(real) > limit:
+        if os.path.getsize(real) > cap:
             return {"success": False, "code": "too_large"}
         with open(real, "rb") as f:
-            raw = f.read(limit + 1)
+            raw = f.read(cap + 1)
     except OSError:
         return {"success": False, "code": "missing"}
     mime = sniff(raw[:16])
-    if not mime or len(raw) > limit:
+    if not mime or len(raw) > cap:
         return {"success": False, "code": "not_image" if not mime else "too_large"}
-    return {"success": True, "mime": mime, "data": f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")}
+    return _served(raw, mime, edge, limit)

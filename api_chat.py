@@ -131,7 +131,7 @@ class ChatApiMixin:
     # computer runs the same chat_* call on its tab (POST /link/chat → _chat_remote). Only these, with
     # their arguments by name: a file preview or "show in Finder" is a path on the other computer.
     _REMOTE_CHAT = {"view": ("limit", "rev"), "send": ("text", "clear_draft"), "send_now": ("qid",),
-                    "answer": ("n", "qid"), "login": ("action", "code"), "image": ("ref", "n")}
+                    "answer": ("n", "qid"), "login": ("action", "code"), "image": ("ref", "n", "max_edge")}
     _REMOTE_CALL = {"image": "_chat_image_shared"}       # never chat_image: that one also serves a file by its path
 
     def _chat_remote(self, args: dict) -> dict:
@@ -233,9 +233,10 @@ class ChatApiMixin:
         except (OSError, TypeError, ValueError) as e:
             return json.dumps({"success": False, "code": "error", "message": str(e)[:200]}, ensure_ascii=False)
 
-    def _chat_image_shared(self, sid: str, ref: str, n) -> str:
-        """A picture the person sent, for a paired device (POST /link/chat {"action": "image", "args": {"ref", "n"}}):
-        chat_images.shared. A file is served only from ShellBot's paste folder, Codex's folder or the temp folder."""
+    def _chat_image_shared(self, sid: str, ref: str, n, max_edge=None) -> str:
+        """A picture the person sent, for a paired device (POST /link/chat {"action": "image", "args": {"ref", "n",
+        "max_edge"?}}): chat_images.shared. A file is served only from ShellBot's paste folder, Codex's folder or the
+        temp folder. max_edge: a Mac answers a bigger picture as a JPEG whose longest side is that."""
         s = self.sessions.get(sid)
         if not s:
             return json.dumps({"success": False, "code": "no_tab"})
@@ -248,7 +249,8 @@ class ChatApiMixin:
                 return json.dumps({"success": False, "code": "missing"})
             home = Path.home()
             roots = (home / ".claude" / "tmp", home / ".codex", Path(tempfile.gettempdir()))
-            return json.dumps(chat_images.shared(str(path), kind, str(ref or ""), n, [str(r) for r in roots]))
+            return json.dumps(chat_images.shared(str(path), kind, str(ref or ""), n, [str(r) for r in roots],
+                                                    max_edge=max_edge))
         except Exception:                               # never an error text: it would carry this computer's paths
             return json.dumps({"success": False, "code": "error"})
 

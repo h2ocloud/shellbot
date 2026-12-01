@@ -59,6 +59,10 @@ QR／連結內容 = `{fid, name, hosts[], port, code, mode, relay?}` 的 base64u
   （Codex 只記路徑）才讀檔，而且先解開 symlink，只允許 `~/.claude/tmp`（ShellBot 存貼圖的地方）、`~/.codex`、系統暫存資料夾。
   跟 `/link/chat` 同一套配對驗證（要能操作這台）。舊版電腦回 `code: "unknown_action"`（0.69.0 以前），App 就照舊顯示「圖片」標籤。
   一次一張，回應可能好幾 MB：看到才要、要過的自己快取（同一個 ref／n 的圖不會變）。
+  走 relay 時回應會再包一層 base64、本文上限 8 MB，原圖大約 4.4 MB 以上就會 413。v0.70.0 起 `args` 可多帶 `max_edge`（整數，
+  64–8192）：Mac 會把長邊超過它的圖用內建 sips 縮成 JPEG（長邊＝`max_edge`）再回，並多回 `resized: true` 和
+  `original_bytes`（原圖位元組數）；本來就夠小的圖、Windows／Linux、或縮圖失敗時照原圖回，`resized: false`。要縮的原圖
+  可以到 24 MB（不縮的上限仍是 8 MB）。建議手機一律帶 `max_edge: 2048`；舊版電腦會忽略它，照舊回原圖。
 - 排隊中的訊息（v0.45.3 起）：`POST /link/send` 回 `details.queued` 和 `id` 時，手機可以 `POST /link/send/now {sid, id}`
   立刻送進去（插話，不管分頁在做什麼），或 `POST /link/send/cancel {sid, id}` 收回。已經送進去、正在打進去或已放棄的回
   `{"success": false, "code": "gone"}`。單向配對兩個都不行（403）。

@@ -9,6 +9,8 @@ n, never by path. Checks (chat_images.shared, api_chat._chat_image_shared / _cha
     links resolved first, only when its first bytes are a picture, at most the cap
   - a ref from another transcript, a negative or huge n, a ref that is not one: missing; the answer has no path
   - the "image" action never reaches chat_image (which also serves a file by its path); other tabs, kinds: refused
+  - max_edge (v0.70.0): on a Mac a bigger picture comes back as a JPEG that size (resized, original_bytes), a
+    smaller one as it is; it may be read past the cap only to be shrunk under it
 Temp files only. Run: .venv/bin/python tests_link_chat_image.py
 """
 import base64
@@ -174,6 +176,76 @@ check("a transcript that vanished: a plain error, with no path of this computer 
 A.resolve_transcript = lambda worker: tr if worker.get("config_dir") == "/demo/profile" else None
 check("ref and n are the only arguments read (a path given is ignored)",
       h._chat_remote({"sid": "s1", "action": "image", "args": {"ref": "u-1", "n": 0, "path": str(AWAY / "real.png")}})["data"].endswith(PNG_B64))
+
+print("5. a smaller copy (max_edge)")
+import struct  # noqa: E402
+import zlib  # noqa: E402
+
+
+def make_png(w, h, noise=False):
+    """A w×h RGB PNG: flat grey, or noise (does not compress: a big file)."""
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    row = lambda: b"\0" + (os.urandom(w * 3) if noise else b"\x80" * (w * 3))
+    body = zlib.compress(b"".join(row() for _ in range(h)), 1)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", body) + chunk(b"IEND", b"")
+
+
+def jpeg_size(b):
+    """(width, height) from a JPEG's SOF marker."""
+    i = 2
+    while i < len(b) - 9:
+        if b[i] != 0xFF:
+            i += 1
+            continue
+        m = b[i + 1]
+        if m in (0xC0, 0xC1, 0xC2):
+            h, w = struct.unpack(">HH", b[i + 5:i + 9])
+            return w, h
+        i += 2 + struct.unpack(">H", b[i + 2:i + 4])[0]
+    return None
+
+
+WIDE = make_png(2400, 600)
+CI.CACHE = CI.Lru()
+tw = transcript("t5.jsonl", user("u-5", [img(base64.b64encode(WIDE).decode())]), user("u-6", [img()]))
+r = CI.shared(tw, "claude", "u-5", 0, [str(ROOT)], max_edge=800)
+if CI.can_shrink():
+    got = base64.b64decode(r.get("data", ",").split(",", 1)[1]) if r.get("success") else b""
+    check("a picture bigger than max_edge comes back as a JPEG whose longest side is max_edge",
+          r.get("resized") is True and r.get("mime") == "image/jpeg" and r["data"].startswith("data:image/jpeg;base64,")
+          and jpeg_size(got) == (800, 200), {k: v for k, v in r.items() if k != "data"})
+    check("…and says how big the original was", r.get("original_bytes") == len(WIDE), r.get("original_bytes"))
+else:
+    check("not a Mac: the picture as it is, resized false", r.get("resized") is False and r.get("mime") == "image/png", r)
+r = CI.shared(tw, "claude", "u-6", 0, [str(ROOT)], max_edge=800)
+check("a picture already that small is not enlarged: as it is, resized false",
+      r.get("resized") is False and r.get("data") == "data:image/png;base64," + PNG_B64 and r.get("original_bytes") == len(PNG), r)
+check("no max_edge: the answer is as before (no resized, no original_bytes)",
+      set(CI.shared(tw, "claude", "u-6", 0, [str(ROOT)])) == {"success", "mime", "data"})
+check("a max_edge that is no number or not above 0 is ignored; a tiny one is held to the minimum",
+      all(CI.edge_of(v) == 0 for v in ("x", None, "", 0, -5, True, [1])) and CI.edge_of(1) == CI.EDGE_MIN
+      and CI.edge_of(10 ** 9) == CI.EDGE_MAX and CI.edge_of("640") == 640)
+if CI.can_shrink():
+    BIG = make_png(1800, 1800, noise=True)                 # over the 8 MB cap: served only because it is shrunk
+    (ROOT / "huge.png").write_bytes(BIG)
+    CI.CACHE = CI.Lru()
+    hx = codex(ROOT / "huge.png")
+    check("a picture over the cap: still too_large without max_edge", CI.shared(hx, "codex", "ts:" + TS, 0, [str(ROOT)])["code"] == "too_large")
+    r = CI.shared(hx, "codex", "ts:" + TS, 0, [str(ROOT)], max_edge=1024)
+    check("…but served shrunk under the cap when max_edge asks", r.get("success") and r.get("resized") is True
+          and r.get("original_bytes") == len(BIG) and len(r["data"]) * 3 // 4 < CI.LINK_MAX, {k: v for k, v in r.items() if k != "data"})
+    real_shrink = CI.shrink
+    CI.shrink = lambda raw, edge: None                     # sips could not do it
+    check("…and when sips fails, the cap still holds (too_large, not a huge answer)",
+          CI.shared(hx, "codex", "ts:" + TS, 0, [str(ROOT)], max_edge=1024) == {"success": False, "code": "too_large"})
+    r = CI.shared(tw, "claude", "u-5", 0, [str(ROOT)], max_edge=800)
+    check("…a picture under the cap is then served as it is (resized false)", r.get("resized") is False and r.get("mime") == "image/png", r.get("mime"))
+    CI.shrink = real_shrink
+    check("bytes that are not a picture: no JPEG (None), nothing left behind",
+          CI.shrink(b"-----BEGIN DEMO KEY-----", 100) is None)
+r = h._chat_remote({"sid": "s1", "action": "image", "args": {"ref": "u-1", "n": 0, "max_edge": 64}})
+check("the chat action passes max_edge on (a 1×1 picture: as it is)", r.get("success") and r.get("resized") is False, r)
 
 print(f"\nResults: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
