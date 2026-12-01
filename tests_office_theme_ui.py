@@ -420,7 +420,14 @@ def main_window(browser, base, engine):
     if shoot:
         page.screenshot(path=str(SHOTS / "office-style-button.png"))
     n = page.evaluate("window.__saved.length")
-    fr.click('#stylePop [data-sty="wood"]')
+    # a real press: the mouse goes down on the item, then up (WebKit does not focus a clicked button; reported: the styles
+    # could not be picked in the Mac app because the menu closed on the press)
+    box = fr.locator('#stylePop [data-sty="wood"]').bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.wait_for_timeout(250)
+    check("the menu stays open while the mouse is down on a style", not fr.evaluate("document.getElementById('stylePop').hidden"))
+    page.mouse.up()
     page.wait_for_timeout(500)
     saved = page.evaluate("window.__saved")
     check("picking warm wood there switches the office at once and saves it like Settings does (seats kept)",
@@ -431,6 +438,10 @@ def main_window(browser, base, engine):
     fr.keyboard.press("Escape") if hasattr(fr, "keyboard") else page.keyboard.press("Escape")
     page.wait_for_timeout(150)
     check("Esc closes the menu without a change", fr.evaluate("document.getElementById('stylePop').hidden") and fr.evaluate("document.documentElement.dataset.sty") == "wood")
+    fr.click("#styleBtn")
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(400)
+    check("Tab out of the menu closes it", fr.evaluate("document.getElementById('stylePop').hidden"))
     page.close()
 
     page = open_settings(seats, ok=False)

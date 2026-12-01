@@ -3563,7 +3563,7 @@ $('#wall').addEventListener('click', ev => { if (ev.target === ev.currentTarget)
 function styleMenu(open) {
   const pop = $('#stylePop'), btn = $('#styleBtn');
   if (!open) { pop.hidden = true; btn.setAttribute('aria-expanded', 'false'); return; }
-  pop.innerHTML = Object.keys(THEMES).map(id => `<button type="button" role="menuitemradio" data-sty="${id}" aria-checked="${STY.id === id}">` +
+  pop.innerHTML = Object.keys(THEMES).map(id => `<button type="button" role="menuitemradio" tabindex="-1" data-sty="${id}" aria-checked="${STY.id === id}">` +   // arrows move inside, Tab leaves
     `<span class="dot" style="background:${THEMES[id].bg ? THEMES[id].bg[0] : '#222'}"></span>${esc(isZh() ? THEMES[id].name.zh : THEMES[id].name.en)}</button>`).join('');
   pop.hidden = false; btn.setAttribute('aria-expanded', 'true');
   const b = btn.getBoundingClientRect(), t = $('#tools').getBoundingClientRect(), pw = pop.offsetWidth;
@@ -3586,7 +3586,11 @@ $('#stylePop').addEventListener('keydown', ev => {
   else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); const n = items[(i + (ev.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]; if (n) n.focus(); }
 });
 document.addEventListener('click', ev => { if (!$('#stylePop').hidden && !ev.target.closest('#stylePop, #styleBtn')) styleMenu(false); });
-$('#stylePop').addEventListener('focusout', ev => { if (!ev.relatedTarget || !ev.relatedTarget.closest('#stylePop, #styleBtn')) styleMenu(false); });   // Tab out of it: closed
+// Tab out of it: closed. Never on a click inside it: WebKit (the Mac app) does not focus a clicked button, so a click on a
+// style first takes the focus away from the menu (relatedTarget null); closing then left the click nothing to land on
+// (reported: the styles could not be picked). A press keeps the focus where it is, and the check waits for the click.
+$('#stylePop').addEventListener('mousedown', ev => ev.preventDefault());
+$('#stylePop').addEventListener('focusout', () => { setTimeout(() => { const a = document.activeElement; if (!$('#stylePop').hidden && !(a && a.closest && a.closest('#stylePop, #styleBtn'))) styleMenu(false); }, 150); });
 $('#openBoard').onclick = () => openView('board');
 $('#openCal').onclick = () => openView('cal');
 // 一個人的排程，資料頁那一行：「每 20 分鐘，下一次 14:20」
