@@ -277,7 +277,9 @@ def question_context(ids, *, keep: int = 60, path=None) -> dict:
             t["note_events"] = evs
             made = con.execute("SELECT text FROM events WHERE task_id=? AND kind='created' ORDER BY id LIMIT 1", (raw,)).fetchone()
             full = str(made[0] or "") if made else ""
-            t["full_title"] = full if len(full) > len(t.get("title") or "") else (t.get("title") or "")
+            # the whole question only while the title is still the one it was asked with (a title changed later wins)
+            same = full and _clean(full, TITLE_MAX) == (t.get("title") or "")
+            t["full_title"] = full if same and len(full) > len(t.get("title") or "") else (t.get("title") or "")
             out[raw] = t
     finally:
         con.close()

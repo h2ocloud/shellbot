@@ -495,6 +495,16 @@ def run(browser, engine):
     page.evaluate("window.__relLast = {at: Date.now() / 1000 - 60, to: '示範秘書長', count: 5}")
     fr = open_board(page, table=True)
     check("asked a minute ago: off", fr.evaluate("document.querySelector('[data-act=btrel]').disabled"))
+    fr.evaluate("window.__sfRelPollMs = 1500")
+    page.evaluate("() => { window.__relLast = null; }")                    # the wake failed: no task changes at all
+    page.wait_for_function("!document.querySelector('#sfo-overlay iframe').contentDocument.querySelector('[data-act=btrel]').disabled", timeout=25000)
+    check("…with no task changing at all, the table asks again while the button is off and frees it (not after half an hour)",
+          not fr.evaluate("document.querySelector('[data-act=btrel]').disabled"))
+    page.evaluate("window.__relLast = {at: Date.now() / 1000 - 60, to: '示範秘書長', count: 5}")
+    page.close()
+    page = new_page(browser, errors, prefs={"boardView": "table"})
+    page.evaluate("window.__relLast = {at: Date.now() / 1000 - 60, to: '示範秘書長', count: 5}")
+    fr = open_board(page, table=True)
     page.evaluate("() => { window.__relLast = null; window.__tasks.decisions.find(t => t.id === 44).updated_at += 5; window.__tasks.open.find(t => t.id === 44).updated_at += 5; }")
     page.wait_for_function("!document.querySelector('#sfo-overlay iframe').contentDocument.querySelector('[data-act=btrel]').disabled", timeout=25000)
     check("the backend then says no request is out (its wake failed): the button is free again in the same board, without reopening it",
@@ -521,6 +531,13 @@ def run(browser, engine):
             document.querySelector('#bt-row-44 textarea').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true})); }""")
         page.wait_for_timeout(200)
         check("text pastes as text (no save call)", page.evaluate("window.__saved || 0") == 1)
+        prevented = fr.evaluate("""() => { const dt = new DataTransfer(); dt.setData('text/plain', 'A1 表格的一格');
+            dt.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'cell.png', {type: 'image/png'}));
+            const ev = new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true});
+            document.querySelector('#bt-row-44 textarea').dispatchEvent(ev); return ev.defaultPrevented; }""")
+        page.wait_for_timeout(300)
+        check("a copy from a sheet or a note (words and a picture of them) pastes as words, no picture saved",
+              prevented is False and page.evaluate("window.__saved || 0") == 1, (prevented, page.evaluate("window.__saved || 0")))
     else:
         print(f"  (this engine cannot build a paste event with a file: {made}; skipped)")
     page.close()

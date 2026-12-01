@@ -462,7 +462,8 @@
     panel.addEventListener('paste', async e => {
       const ta = e.target, cd = e.clipboardData, a = api();
       if (!a || !cd || !ta || ta.tagName !== 'TEXTAREA' || ta.disabled || !ta.closest('.pend-form')) return;
-      const blobs = [...(cd.items || [])].filter(it => it.kind === 'file' && /^image\//.test(it.type)).map(it => it.getAsFile()).filter(Boolean);
+      if ((cd.getData('text/plain') || '').trim()) return;      // words on the clipboard paste as words
+      const blobs = [...(cd.items || [])].filter(it => it.kind === 'file' && /^image\//.test(it.type)).map(it => it.getAsFile()).filter(f => f && f.size > 0);
       if (!blobs.length && ![...(cd.types || [])].includes('Files')) return;
       e.preventDefault();
       const s0 = ta.selectionStart, s1 = ta.selectionEnd, paths = [];

@@ -3522,7 +3522,8 @@ $('#vBody').addEventListener('click', boardClick); $('#vOver').addEventListener(
 async function boardPaste(ev) {
   const ta = ev.target, cd = ev.clipboardData;
   if (APP || !cd || !ta || ta.tagName !== 'TEXTAREA' || ta.readOnly || ta.disabled || !(ta.closest('.wform') || ta.classList.contains('btbox'))) return;
-  const blobs = [...(cd.items || [])].filter(it => it.kind === 'file' && /^image\//.test(it.type)).map(it => it.getAsFile()).filter(Boolean);
+  if ((cd.getData('text/plain') || '').trim()) return;          // words on the clipboard paste as words (a sheet or a note also puts a picture of them there)
+  const blobs = [...(cd.items || [])].filter(it => it.kind === 'file' && /^image\//.test(it.type)).map(it => it.getAsFile()).filter(f => f && f.size > 0);   // a Finder copy is an empty stub: its path comes from the pasteboard
   if (!blobs.length && ![...(cd.types || [])].includes('Files')) return;
   ev.preventDefault();
   const H = boardHost(); if (!H || typeof H.pastePaths !== 'function') return;
@@ -3564,9 +3565,10 @@ function styleMenu(open) {
   if (!open) { pop.hidden = true; btn.setAttribute('aria-expanded', 'false'); return; }
   pop.innerHTML = Object.keys(THEMES).map(id => `<button type="button" role="menuitemradio" data-sty="${id}" aria-checked="${STY.id === id}">` +
     `<span class="dot" style="background:${THEMES[id].bg ? THEMES[id].bg[0] : '#222'}"></span>${esc(isZh() ? THEMES[id].name.zh : THEMES[id].name.en)}</button>`).join('');
-  const b = btn.getBoundingClientRect(), t = $('#tools').getBoundingClientRect();
-  pop.style.left = Math.max(0, b.left - t.left) + 'px';
   pop.hidden = false; btn.setAttribute('aria-expanded', 'true');
+  const b = btn.getBoundingClientRect(), t = $('#tools').getBoundingClientRect(), pw = pop.offsetWidth;
+  const left = Math.min(Math.max(b.left, 8), window.innerWidth - pw - 8);                // inside the window, over the button
+  pop.style.left = (left - t.left) + 'px'; pop.style.bottom = (t.bottom - b.top + 6) + 'px';
   const cur = pop.querySelector('[aria-checked="true"]'); if (cur) cur.focus();
 }
 async function pickStyle(id) {
@@ -3584,6 +3586,7 @@ $('#stylePop').addEventListener('keydown', ev => {
   else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); const n = items[(i + (ev.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]; if (n) n.focus(); }
 });
 document.addEventListener('click', ev => { if (!$('#stylePop').hidden && !ev.target.closest('#stylePop, #styleBtn')) styleMenu(false); });
+$('#stylePop').addEventListener('focusout', ev => { if (!ev.relatedTarget || !ev.relatedTarget.closest('#stylePop, #styleBtn')) styleMenu(false); });   // Tab out of it: closed
 $('#openBoard').onclick = () => openView('board');
 $('#openCal').onclick = () => openView('cal');
 // 一個人的排程，資料頁那一行：「每 20 分鐘，下一次 14:20」

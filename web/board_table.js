@@ -142,7 +142,11 @@
     function ensureData() {
       const h = host(); if (!h || typeof h.tableData !== 'function' || st.fetching) return;
       const rows = env.rows(), need = rows.filter(r => { const d = st.data.get(r.id); return !d || d.upd !== r.updated_at; });
-      if (!need.length || performance.now() - st.tryAt < RETRY_MS && st.tryAt) return;
+      // While the related request cools down, ask again every 20 s whether it really went out: when its wake failed no task
+      // changes, so nothing else would bring the news, and the button would stay off for half an hour.
+      const relPoll = !!st.rel.last && env.nowS() - st.rel.last.at < REL_COOL_S && performance.now() - (st.relPollAt || 0) > (root.__sfRelPollMs || 20000);   // tests shorten it
+      if ((!need.length && !relPoll) || performance.now() - st.tryAt < RETRY_MS && st.tryAt) return;
+      if (relPoll) st.relPollAt = performance.now();
       st.fetching = true; st.tryAt = performance.now();
       const upd = new Map(rows.map(r => [r.id, r.updated_at]));
       Promise.resolve(h.tableData(rows.map(r => r.id))).then(r => {
@@ -186,7 +190,7 @@
     }
     function rowHtml(r, rel) {
       const d = dataOf(r.id), q = (d && d.title) || r.title || '', next = (d && d.next_step) || r.next_step || '', sent = st.sent.has(r.id);
-      const opts = parseOptions(q + '\n' + next), msg = st.msgs.get(r.id), notes = (d && d.notes) || [], chips = rel.get(r.id) || [];
+      const opts = parseOptions(q + '\n' + next).slice(0, 12), msg = st.msgs.get(r.id), notes = (d && d.notes) || [], chips = rel.get(r.id) || [];
       const bgOn = st.openBg.has(r.id), hasBg = !!next || notes.length;
       const bg = hasBg ? `<details class="btbg" data-id="${r.id}"${bgOn ? ' open' : ''}><summary tabindex="-1">${esc(tr('Background', '背景'))}</summary><div class="btbgb">` +
         (next ? `<p><b>${esc(tr('Next step', '下一步'))}</b> ${esc(next)}</p>` : '') +

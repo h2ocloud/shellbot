@@ -121,6 +121,10 @@ tl = json.loads(app.task_table_data(json.dumps([DL])))["tasks"][str(DL)]
 check("a question longer than a title (200) is kept whole for the table: its last option is there",
       tl["title"] == " ".join(QLONG.split()) and tl["title"].endswith("B 改成每個人自己登入再按。") and len(tl["title"]) > 300, len(tl["title"]))
 check("…while the task's title (lists, notes) is still cut at 200", len(ss.get(DL, events=False)["title"]) <= 200 and len(ss.get(DL, events=False)["title"]) < len(tl["title"]))
+ss.update(DL, actor="示範工程師", title="示範：部署方式改成下週再決定")
+tl2 = json.loads(app.task_table_data(json.dumps([DL])))["tasks"][str(DL)]
+check("a title changed later wins over the text it was asked with (the table never shows an old question)",
+      tl2["title"] == "示範：部署方式改成下週再決定", tl2["title"][:60])
 check("when it was asked (created_at) comes back, so the table can say how long it waited", abs(t1["created_at"] - (NOW - 300 * 60)) < 2, t1["created_at"])
 check("parent and children are the store's: D1's parent is the work task, D3 is D1's child",
       t1["parent_id"] == W1 and t1["children"] == [D3] and r["tasks"][str(D3)]["parent_id"] == D1, (t1["parent_id"], t1["children"]))
