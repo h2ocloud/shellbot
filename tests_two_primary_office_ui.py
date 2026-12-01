@@ -7,6 +7,9 @@
   - both are drawn larger than the others and carry the star / 主要 mark in the person's panel
   - the lobby's floor stays clean with the second desk: no two pieces overlap, the filing cabinet keeps 0.15 from it,
     the desk is on the secretary's rug
+  - the pair has room: the desks are 2.2 or more apart (it was 1.4: the second person sat against the first desk's back), the second
+    person's chair keeps 1.6 and its part-timers' spot 1.0 from the first desk, the first desk and its person are where they
+    always were (nothing changes with one primary); the Christmas tree and its gifts stay clear of the wider rug
   - the first one leaving promotes the second; a third flagged bot does not get a desk
   - office_core.build marks the first `true` and the second `2` from `primaries` (and the first alone from an older `primary`)
 Standalone office.html (demo host), Chromium. Screenshots: qa-shots/two-primary-office.png (3D) and two-primary-office-flat.png.
@@ -105,8 +108,9 @@ with sync_playwright() as pw:
     L = page.evaluate("__office.lobbyLayout()")
     floor = {f["id"]: f for f in L["floor"]}
     s1, s2 = floor.get("seat:sec"), floor.get("seat:sec2")
-    check("both desks are in the lobby, on one row, the second to the LEFT of the first, a chair's width and more apart (the second one's chair stands between them)",
-          s1 and s2 and abs(s1["y0"] - s2["y0"]) < EPS and abs(s1["y1"] - s2["y1"]) < EPS and 1.0 <= s1["x0"] - s2["x1"] <= 1.6, (s1, s2))
+    check("both desks are in the lobby, on one row, the second to the LEFT of the first, 2.2 to 3.2 apart (the second one's chair and part-timers stand between them)",
+          s1 and s2 and abs(s1["y0"] - s2["y0"]) < EPS and abs(s1["y1"] - s2["y1"]) < EPS and 2.2 <= s1["x0"] - s2["x1"] <= 3.2, (s1, s2))
+    check("the first desk is where it always was (9.4, 1.0), one primary or two", abs(s1["x0"] - 9.4) < EPS and abs(s1["y0"] - 1.0) < EPS, s1)
     rug = L["rug"]
     check("…both on the secretary's rug (it grows to the left with two)", s2["x0"] >= rug["x0"] and s1["x1"] <= rug["x1"] and s1["y0"] >= rug["y0"] and s1["y1"] <= rug["y1"], (rug, s1, s2))
     # Where each one sits (office.html geo(): +x of its desk, 0.48 out) and where its part-timers stand (0.66 further): on nobody else's desk.
@@ -118,6 +122,9 @@ with sync_playwright() as pw:
         hit = [(w["id"], n) for n, box in (("person", chair), ("part-timer", helper)) for w in L["floor"] if w["id"] != "seat:" + key and overlap(box, w)]
         check(f"{key}: its person and its part-timers' spot are on no other piece of the lobby, and inside it and the rug",
               not hit and cx + .86 <= L["w"] - 0.1 and cx + .35 <= rug["x1"] and cx - .35 >= rug["x0"], (hit, cx, rug))
+        if key == "sec2":
+            check("the second person has room: the chair keeps 1.6 and the part-timers' spot 1.0 from the first desk (was 0.57 and 0.06)",
+                  s1["x0"] - (cx + .35) >= 1.6 and s1["x0"] - (cx + .86) >= 1.0, (s1["x0"], cx))
     pos = [page.evaluate("k => __office.entScreen(k)", k) for k in ("b:lead", "b:aide")]
     check("the two people are drawn apart on screen", pos[0] and pos[1] and abs(pos[0]["x"] - pos[1]["x"]) + abs(pos[0]["y"] - pos[1]["y"]) > 30, pos)
     ids = list(floor)

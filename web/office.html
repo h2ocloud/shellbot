@@ -46,6 +46,9 @@
       4. draw 用 box／poly／ellipse／wq／fquad 畫；s 是位置（格子座標，大小已對齊桌面），
          a 是主人的顏色與狀態（可以讓配件跟著狀態變，例如監控燈）
       5. 存檔、重新整理就生效：自動配會考慮它，配件庫格子會多一格（縮圖用同一個 draw 畫），自動歸到它那個位置的小標題下。
+      5a. 位子數不用另外記：配件庫放不放得下，看 spotsOf 給的位置（deskRoom）。選了就要看得到（桌上真的畫出來），放不下就說為什麼，不能點了沒反應；
+          桌角的位子被交付物公文堆佔掉、牆上看板被日曆佔掉（這個 bot 在跑 /loop 或 cron）時，配件庫會換掉最早放的那件或講清楚為什麼放不上去。
+          主要 bot 的大桌預設有一盞檯燈：它是一件普通配件（autoItems 在桌角還有位子時放在最前面），可以拿掉、可以被別的配件換掉，不是桌子自己畫的。
       5b. manual: true＝只能在配件庫手動擺、不進自動配（加新配件時用它：已在辦公室的人拿到的配件不會因為多了一件而被重排）；tempAlt: true＝實習生有一小部分機會拿到它（另一個雜湊決定，原本的挑法不動）。
       6. 守則：桌上的畫在 s 這一格裡（桌角約 ±9px 寬、20px 高內；前緣、地上、看板照 s 的大小），桌子朝 'ny'、'nx'
          都要好看（有正面的用 itFace(s, a, …) 立一塊朝著人的板子；小東西用 itC(s) 取中心）；立體圖、平面圖都要畫得出來。
@@ -223,6 +226,7 @@ html.sty-light #legend .lfoot{border-top-color:#e2dacd}   /* ShellBot's close bu
 .items .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .ichip{display:inline-flex;align-items:center;gap:6px;padding:2px 10px 2px 2px;border-radius:99px;background:rgba(59,66,97,.45);font-size:12px;white-space:nowrap}
 .ichip img{width:24px;height:24px;border-radius:7px}
+.ichip.off{opacity:.5;outline:1px dashed var(--mute)}
 .iact{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 .iact button{height:30px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:#24283b;font-size:12.5px;font-weight:600}
 .iact button:hover{border-color:var(--blue)}
@@ -1092,7 +1096,7 @@ const M = {
 };
 const byCreated = (a, b) => (a.created - b.created) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const bots = () => [...M.ents.values()].filter(e => e.kind === 'bot');
-const rugX0 = () => (M.primary2Id ? 6.6 : 8.9);      // 兩位主要 bot 時地毯往左加寬，蓋住第二張桌子
+const rugX0 = () => (M.primary2Id ? 5.5 : 8.9);      // 兩位主要 bot 時地毯往左加寬，蓋住第二張桌子（左邊停在聖誕樹 5.3 的右邊）
 const isPrimId = id => id != null && (id === M.primaryId || id === M.primary2Id);   // 本機的主要 bot（最多兩位）
 const zoneOf = key => M.zones.find(z => z.key === key);
 function overrides() { const o = store.get('seats', {}); return o && typeof o === 'object' ? o : {}; }
@@ -1156,7 +1160,7 @@ function layout() {
   M.LH = LH; M.nT = nT; M.spineX = LW + G / 2;
   setRoom('lobby', { kind: 'lobby', label: tr('Lobby', '大廳'), tx: 0, ty: 0, tw: LW, th: LH, wallH: 66 });
   seat({ key: 'sec', room: 'lobby', lx: 9.4, ly: 1.0, w: 1.05, h: 2.7, face: 'nx', big: true });
-  if (M.primary2Id) seat({ key: 'sec2', room: 'lobby', lx: 6.95, ly: 1.0, w: 1.05, h: 2.7, face: 'nx', big: true });   // 第二位主要 bot：秘書長辦公桌左邊同樣一張桌子（椅子在桌子的 +x 側、後面還要站工讀生，所以和第一張隔 1.4：它的椅子坐在兩張桌子中間），地毯跟著往左加寬；有人坐才有
+  if (M.primary2Id) seat({ key: 'sec2', room: 'lobby', lx: 5.8, ly: 1.0, w: 1.05, h: 2.7, face: 'nx', big: true });   // 第二位主要 bot：秘書長辦公桌左邊同樣一張桌子。兩張桌子的椅子都在桌子的 +x 側、椅子後面還要站工讀生，所以第二張往左退到 5.8（兩張桌子之間 2.55：它的椅子和工讀生站在中間，離第一張桌子還有 1.2；之前隔 1.4，第二位坐在第一張桌子的背面，兩個人和兩張桌子疊在一起）；地毯跟著往左加寬到 5.5；有人坐才有
   for (let i = 0; i < nT; i++) { const t = Math.floor(i / TMAX), j = i % TMAX; seat({ key: 't:' + i, room: 'lobby', lx: 1.6 + j * 1.2, ly: 4.8 + t * 2.3, w: 1.2, h: .75, face: 'ny', shared: true }); }
   // 隔壁電腦：每台一間房，排在大廳前面
   let py = LH + 3.6; const ring = ARRG.active(), PL = [];   // ring：整理位置（office_arrange.js）排過，或正在整理；沒有就是原來的直排
@@ -1965,7 +1969,13 @@ const SLOT_ORDER = ['side', 'front', 'floor', 'wall', 'head', 'body'];   // 配�
 const slotKey = it => it.slot === 'desk' ? (it.spot === 'front' ? 'front' : 'side') : it.slot;
 const hashStr = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; };
 const isTempEnt = e => e.kind === 'temp' || e.kind === 'peertemp';
-function capacityOf(e) { const s = M.seats.get(e.seatKey); if (!s || s.shared) return { side: 1, front: 0, floor: 0, wall: 0, head: 0, body: 0 }; return { side: s.big ? 3 : 2, front: 1, floor: 1, wall: 1, head: 1, body: 1 }; }
+// 這個人的桌子真的放得下幾件（每個位置）：數 spotsOf 給的位置，不另外記一份數字（以前大桌記 3 個桌角、其實只有 2 個位置，第 3 件選了畫不出來）。
+// withPile：再扣掉交付物的公文堆佔掉的桌角（它在 placeItems 佔最後一個）。自動配（autoItems）不看公文堆：有沒有公文不該讓人的配件換掉。
+function deskRoom(e, withPile) {
+  const s = M.seats.get(e.seatKey), g = s && geo(s); if (!g || g.shared) return { side: 1, front: 0, floor: 0, wall: 0, head: 0, body: 0 };
+  const sp = spotsOf(g); return { side: Math.max(0, sp.side.length - (withPile && deliverInfo(e) ? 1 : 0)), front: sp.front ? 1 : 0, floor: sp.floor ? 1 : 0, wall: sp.wall ? 1 : 0, head: 1, body: 1 };
+}
+const capacityOf = e => deskRoom(e, false);
 function itemOverrides() { const o = store.get('items', {}); return o && typeof o === 'object' ? o : {}; }
 function autoItems(e) {  // 自動配：照執掌比對關鍵字；固定種子，同一個人每次都一樣
   if (isTempEnt(e)) {
@@ -1977,6 +1987,8 @@ function autoItems(e) {  // 自動配：照執掌比對關鍵字；固定種子�
   const take = it => { const k = slotKey(it); if ((used[k] || 0) >= cap[k] || out.includes(it.id)) return; used[k] = (used[k] || 0) + 1; out.push(it.id); };
   ITEMS.filter(it => !it.generic && !it.tempOnly && !it.manual).map(it => ({ it, s: it.tags.reduce((a, k) => a + (text.includes(k.toLowerCase()) ? 1 : 0), 0), r: hashStr(e.id + '|' + it.id) })).filter(q => q.s > 0).sort((a, b) => b.s - a.s || a.r - b.r).forEach(q => { if (out.length < n) take(q.it); });
   ITEMS.filter(it => it.generic && !it.tempOnly && !it.manual).sort((a, b) => hashStr(e.id + a.id) - hashStr(e.id + b.id)).forEach(it => { if (out.length < 2) take(it); });
+  const seat = M.seats.get(e.seatKey);
+  if (seat && seat.big && !out.includes('lamp') && (used.side || 0) < cap.side) out.unshift('lamp');   // 主要 bot 的大桌：桌角預設有一盞檯燈，是一件普通配件（以前是桌子自己畫的，拿不掉，還和放在那個桌角的配件疊在一起）；桌角被別的配件佔滿就不放
   return out;
 }
 function itemsOf(e) {
@@ -2025,6 +2037,7 @@ function placeItems(e, g) {
   if (e.loop && sp.wall) { const q = { it: ITEM.calendar, k: 'wall', s: sp.wall }, i = out.findIndex(o => o.k === 'wall'); if (i >= 0) out[i] = q; else out.push(q); }   // 這個人的分頁在跑 /loop 或 cron：桌後牆上掛日曆（有了牆上的看板就換成日曆）
   return out;
 }
+const shownItems = e => { const s = M.seats.get(e.seatKey), g = s && geo(s); return g ? new Set(placeItems(e, g).filter(q => q.s || q.k === 'head' || q.k === 'body').map(q => q.it.id)) : new Set(); };   // 桌子真的畫出來的配件（沒位子的不算）
 function drawWallBoard(x, s, face) { // 牆上看板：桌後角落的小看板（不擋到後一排的人）
   if (face === 'nx') box(x, s.x0 - .05, s.y0, .05, s.y1 - s.y0, s.z, 26, PANEL, EDGE); else box(x, s.x0, s.y0 - .05, s.x1 - s.x0, .05, s.z, 26, PANEL, EDGE);
 }
@@ -2056,10 +2069,7 @@ function drawSeatNear(x, s, g) {
   else if (st === 'decision') ellipse(x, fp.x, fp.y, R.rx, R.ry, alpha(COL.red, .07), alpha(COL.red, .3), 1.2);
   else if (e && hoverKey === e.key) ellipse(x, fp.x, fp.y, R.rx, R.ry, null, 'rgba(192,202,245,.35)', 1.2);
   box(x, g.x, g.y, g.w, g.h, 0, deskH(g), g.big ? BIGDESK : g.shared ? TABLE : DESK, EDGE);
-  if (g.big) { poly(x, wq(g.x + g.w, g.y, g.x + g.w, g.y + g.h, 0, 1, deskH(g) - 3, deskH(g) - 1.5), alpha(COL.yellow, .55));
-    const lp = P(g.x + .3, g.y + .26, deskH(g)); box(x, g.x + .2, g.y + .16, .2, .2, deskH(g), 2, MON); x.strokeStyle = '#4a4f6e'; x.lineWidth = 1.6; x.beginPath(); x.moveTo(lp.x, lp.y - 2); x.lineTo(lp.x + 3, lp.y - 14); x.stroke();
-    const gl = x.createRadialGradient(lp.x + 3, lp.y - 13, 1, lp.x + 3, lp.y - 13, 16); gl.addColorStop(0, alpha(COL.yellow, .35)); gl.addColorStop(1, alpha(COL.yellow, 0)); x.fillStyle = gl; x.fillRect(lp.x - 13, lp.y - 29, 32, 32);
-    poly(x, [{ x: lp.x - 2, y: lp.y - 13 }, { x: lp.x + 8, y: lp.y - 13 }, { x: lp.x + 5.5, y: lp.y - 18 }, { x: lp.x + .5, y: lp.y - 18 }], alpha(COL.yellow, .9)); }
+  if (g.big) poly(x, wq(g.x + g.w, g.y, g.x + g.w, g.y + g.h, 0, 1, deskH(g) - 3, deskH(g) - 1.5), alpha(COL.yellow, .55));   // 大桌近端的一條黃邊（桌子的裝飾；桌上的檯燈是配件，放在桌角，見 autoItems）
   // 配件：牆上看板 → 桌上（在螢幕後面的先畫）→ 螢幕 → 桌上（前面的）→ 人 → 地上
   const its = e && !e.gone ? placeItems(e, g) : []; itemsDrawn += its.length; const ia = e ? { face: g.face, col: e.who.shape ? e.who.color : e.who.cap, st, lit: st !== 'asleep', t: T + e.seed } : null;
   for (const q of its) if (q.k === 'wall') { drawWallBoard(x, q.s, g.face); q.it.draw(x, q.s, ia); }
@@ -2153,8 +2163,8 @@ function renderAreas() {
 /* ══════════ 11. 跟拍面板 ══════════ */
 let panelSig = '', itemsOpen = false;
 function renderItemsCard(e) {
-  const ids = itemsOf(e), temp = isTempEnt(e), edit = e.kind === 'bot', manual = edit && Array.isArray(itemOverrides()[e.id]);
-  const chips = ids.map(id => `<span class="ichip" title="${esc(slotLabel(slotKey(ITEM[id])))}"><img src="${itemThumb(ITEM[id])}" alt="">${esc(itemLabel(ITEM[id]))}</span>`).join('') || `<span class="note">${tr('No accessories', '沒有配件')}</span>`;
+  const ids = itemsOf(e), temp = isTempEnt(e), edit = e.kind === 'bot', manual = edit && Array.isArray(itemOverrides()[e.id]), drawn = edit ? shownItems(e) : null;
+  const chips = ids.map(id => { const off = drawn && !drawn.has(id); return `<span class="ichip${off ? ' off' : ''}" title="${esc(slotLabel(slotKey(ITEM[id])) + (off ? tr(' · not shown: no room on the desk right now', ' · 沒有畫出來：桌上現在沒有位子') : ''))}"><img src="${itemThumb(ITEM[id])}" alt="">${esc(itemLabel(ITEM[id]))}</span>`; }).join('') || `<span class="note">${tr('No accessories', '沒有配件')}</span>`;
   let h = `<h3>${tr('Accessories', '配件')} <em>${manual ? tr('Manually chosen', '自己選的') : tr('Assigned by role', '依執掌自動配')}</em></h3><div class="chips">${chips}</div>`;
   if (APP && edit) h += `<p class="note">${tr('Accessories are changed on the computer.', '配件在電腦上換。')}</p>`;
   else if (!edit) h += `<p class="note">${temp ? tr('Interns wear a CLI-colored hat and keep one small item on the desk.', '實習生：依 CLI 戴不同顏色的帽子，桌上只放一件小東西。') : tr('A bot from the other computer changes accessories there.', '隔壁電腦的 bot，在那台電腦上換配件。')}</p>`;
@@ -2166,9 +2176,17 @@ function renderItemsCard(e) {
 }
 function toggleItem(e, id) {
   if (APP) return;
-  const it = ITEM[id]; if (!it || e.kind !== 'bot') return; const cur = [...itemsOf(e)], k = slotKey(it), cap = capacityOf(e);
+  const it = ITEM[id]; if (!it || e.kind !== 'bot') return; const cur = [...itemsOf(e)], k = slotKey(it), room = deskRoom(e, true), name = itemLabel(it);
   if (cur.includes(id)) cur.splice(cur.indexOf(id), 1);
-  else { if (!cap[k]) { toast(tr('There is no room for ', '這個位子放不下') + itemLabel(it)); return; } const same = cur.filter(i => slotKey(ITEM[i]) === k); if (same.length >= cap[k]) { cur.splice(cur.indexOf(same[0]), 1); toast(`${slotLabel(k)}${tr(' is full; replaced ', '放滿了，換掉')}${itemLabel(ITEM[same[0]])}`); } cur.push(id); }
+  else {
+    // 選了就要看得到，看不到就說為什麼（不能點了沒反應）：位置不夠 → 換掉最早放的；整個位置都被占住 → 不加，講清楚是誰占的
+    if (k === 'wall' && e.loop && id !== 'calendar') { toast(`${name}${tr(' is not shown: this bot runs a /loop or cron, so its wall board always shows the calendar', '放不上去：這個 bot 正在跑 /loop 或排程，牆上看板固定掛行事曆')}`); return; }
+    if (!room[k]) { toast(`${name}${tr(': no room at ', '：')}${slotLabel(k)}${tr(deliverInfo(e) && k === 'side' ? ' (the deliverables pile takes the last corner)' : '', deliverInfo(e) && k === 'side' ? '沒有位子（交付物的公文堆佔掉最後一個桌角）' : '沒有位子')}`); return; }
+    const same = cur.filter(i => slotKey(ITEM[i]) === k), gone = [];
+    while (same.length >= room[k]) { const o = same.shift(); cur.splice(cur.indexOf(o), 1); gone.push(itemLabel(ITEM[o])); }
+    if (gone.length) toast(`${slotLabel(k)}${tr(' is full; replaced ', '放滿了，換掉')}${gone.join(tr(', ', '、'))}`);
+    cur.push(id);
+  }
   const o = itemOverrides(); o[e.id] = cur; store.set('items', o); panelSig = ''; renderPanel(true); schedule();
 }
 const whoChip = key => { if (!key) return '<span style="color:var(--mute)">—</span>'; if (key === 'user') return `<span class="who you">${tr('You', '你')}</span>`; const e = M.ents.get(key); if (!e) return esc(String(key).replace(/^[bp]:/, '')); return `<span class="who"><img src="${avatarURL(e.who, 40)}" alt="">${esc(e.who.name)}</span>`; };
@@ -2249,7 +2267,7 @@ function renderPanel(force) {
   renderBye(e);
   if (e.kind === 'helper') { renderHelperPanel(e, force); return; }
   const last = e.events[e.events.length - 1];
-  const sig = [e.key, e.st, e.who.name, e.who.doing, e.seatKey, JSON.stringify(e.task), loopLine(e.loop), e.events.length, last && last.t, e.stale, tagsOf(e).map(t => t.text).join(), itemsOf(e).join(), itemsOpen].join('|');
+  const sig = [e.key, e.st, e.who.name, e.who.doing, e.seatKey, JSON.stringify(e.task), loopLine(e.loop), e.events.length, last && last.t, e.stale, tagsOf(e).map(t => t.text).join(), itemsOf(e).join(), e.kind === 'bot' ? [...shownItems(e)].join() : '', itemsOpen].join('|');
   if (!force && sig === panelSig) return; panelSig = sig;
   const w = e.who, stt = ST[e.st] || ST.idle, temp = e.kind === 'temp' || e.kind === 'peertemp', peer = e.kind === 'peer' || e.kind === 'peertemp', movable = e.kind === 'bot' && !isPrimId(e.id);
   $('#pAv').src = avatarURL(w, 100);
@@ -3592,7 +3610,7 @@ let lastDrawMs = 0, roomsDrawn = 0, itemsDrawn = 0;
 const HOL = { mode: store.get('holiday', 'auto') === 'off' ? 'off' : 'auto', preview: null, nowMs: null, memo: null, memoAt: -1 };
 let HOLC = null, HDc = null;                                  // HOLC：這一幀的節慶（{id, name, year}）或 null
 const HD = () => HDc || (HDc = SFOfficeHolidayDraw.make({ P, poly, ellipse, box, wq, fquad, hash2, V, RM, FONT, T: () => T }));
-const HOL_TREE = { x: 4.6, y: 2.9 };                          // 大廳的聖誕樹：沙發和秘書長地毯中間的空地（不在長桌前；兩位主要 bot 時地毯往左加寬到 6.6，樹也不碰第二張桌子）
+const HOL_TREE = { x: 4.6, y: 2.9 };                          // 大廳的聖誕樹：沙發和秘書長地毯中間的空地（不在長桌前；兩位主要 bot 時地毯往左加寬到 5.5，第二張桌子在 5.8，樹的右邊緣 5.3 也不碰）
 function holidayActive() {
   if (BOARD_ONLY || !window.SFOfficeHolidays || !window.SFOfficeHolidayDraw) return null;
   const tick = HOL.nowMs == null ? Math.floor(Date.now() / 5000) : HOL.nowMs;
@@ -4473,6 +4491,7 @@ window.__office = {
     for (const f of fp) if (!f.given) floor.push(f);
     const wall = Object.entries(WALL_OBJ).map(([id, o]) => ({ id, x0: o.q[0], x1: o.q[2], z0: o.q[6], z1: o.q[7] }));
     return { w: r.w, h: r.h, floor, fixtures, wall, rug: { x0: rugX0(), x1: 12.6, y0: .5, y1: 4.25 } }; },
+  placed: key => { const e = M.ents.get(key), s = e && M.seats.get(e.seatKey), g = s && geo(s); return g ? placeItems(e, g).map(q => ({ id: q.it.id, k: q.k, spot: !!q.s })) : null; },   // test hook: what the desk really draws for this person (accessory, slot, has a spot)
   deskSpots: key => { const s = M.seats.get(key), g = s && geo(s); return g ? { g: { x: g.x, y: g.y, w: g.w, h: g.h, face: g.face, big: !!g.big }, spots: spotsOf(g), mon: monitorGeo(g) } : null; },
   pause: on => { DEMO.paused = !!on; kick(); }, setTheme: id => applyTheme(id), theme: () => STY.id, themes: () => Object.keys(THEMES), statusColours: () => JSON.stringify([COL, SCREEN, ST]), sunSeen: () => SUN_SEEN.slice(), skyAt: (ms, place) => { SKY.fixMs = ms == null ? null : +ms; SKY.fixPlace = place || null; SKY.memo = null; kick(); }, setWeather: w => { SKY.fixWeather = w === undefined ? undefined : w; SKY.memo = null; kick(); }, sky: () => { const s = skyState(); return { phase: s.phase, sun: s.sun, moon: s.moon, kind: s.kind, place: s.place, top: s.top, asked: SKY.asked }; }, follow: key => startFollow(key), unfollow: () => stopFollow(), setMode: (m, i) => setMode(m, i), setArea: (id, i) => setArea(id, i),
   forceIdle: () => { lastInput = performance.now() - IDLE_AFTER - 1; goal = null; }, isActive: () => active(), busy: () => busy(), cam: () => ({ ...cam }), fitZ: id => fitGoal(id).z, lod: () => lodFar ? 'far' : 'near',
