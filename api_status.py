@@ -535,7 +535,7 @@ class StatusApiMixin:
                                           "loop": st.get("loop"),
                                           "model": st.get("model"),
                                           "activity_at": st.get("activity_at") or 0,
-                                          "spoke_at": st.get("spoke_at") or 0}
+                                          **({"spoke_at": st["spoke_at"] or 0} if "spoke_at" in st else {})}   # not for a plain terminal
                                 cache[sid] = {
                                     "out_ts": out_ts,
                                     "computed_at": now,

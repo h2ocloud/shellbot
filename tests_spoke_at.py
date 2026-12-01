@@ -181,8 +181,12 @@ check("last_at is when it was last working (an hour ago), not the redraw",
       t - 5 <= row["last_at"] <= t + 31 and row["activity"] != "working", (row["last_at"] - NOW, row["activity"]))
 tab2 = Tab("s9", cmd="zsh")
 tab2._last_output_activity_time = NOW - 300
-row = phone_tab(ag.StatusTracker(), tab2, now=NOW)
-check("a plain terminal has no bot: its last output is all there is", abs(row["last_at"] - (NOW - 300)) < 1, row["last_at"])
+tr2, st2 = status(str(TMP / "none.jsonl"), NOW, screen="user@host ~ % ", sid="s9", cmd="zsh")
+check("a plain terminal (its real status: idle) has no bot that speaks: its status carries no spoke_at, so the desktop's ago keeps using its output",
+      st2.get("state") == "idle" and "spoke_at" not in st2, (st2.get("state"), st2.get("spoke_at")))
+row = phone_tab(tr2, tab2, now=NOW)
+check("…and the phone says its last output: all there is (the one time a redraw can still move; docs/mobile-link.md says so)",
+      abs(row["last_at"] - (NOW - 300)) < 1, row["last_at"])
 row = phone_tab(ag.StatusTracker(), Tab("s8"), now=NOW)
 check("an AI tab that was never seen working or speaking: 0, unknown", row["last_at"] == 0, row["last_at"])
 
@@ -200,8 +204,8 @@ def latest_of(lines, state="done"):
 
 st, row = latest_of([rec("user", ASK, call_at), rec("assistant", call("wc -m MEMORY.md"), call_at + 5), rec("user", result(), call_at + 6),
                      rec("assistant", text("[[SF:MEMORY:SAVED]]"), call_at + 9, stop_reason="end_turn")])
-check("the tool call is what the summary says (the old latest line)", st.get("summary", "").startswith("Running") or "wc -m" in st.get("summary", ""),
-      st.get("summary"))
+check("the status's summary (all the desktop's sidebar has when the tab has no task) is the line, not the tool before it",
+      st.get("summary") == "已存好記憶" and st.get("narration") == "已存好記憶" and st.get("action", "").startswith("Running wc"), (st.get("summary"), st.get("narration")))
 check("memory saved: the phone's latest line is 已存好記憶", row["latest"] == "已存好記憶", (row["latest"], row["activity"]))
 os.environ["SHELLFRAME_PROMPT_LANG"] = "en"
 check("…and in English", agent_link.quiet_reply_line("[[SF:MEMORY:SAVED]]") == "Memory saved", agent_link.quiet_reply_line("[[SF:MEMORY:SAVED]]"))

@@ -37,6 +37,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 SHOTS = HERE / "qa-shots"
 os.environ["SHELLFRAME_PROMPT_LANG"] = "zh"
 sys.path.insert(0, str(HERE))
+import agent_detail  # noqa: E402
 import agent_link  # noqa: E402
 import agent_status  # noqa: E402
 import _paste_shapes as ps  # noqa: E402
@@ -85,7 +86,8 @@ DOT = {"working": "sig-working", "done": "sig-done", "idle": "", "unknown": ""}
 def row(events, state="done", ago=120):
     """What api_status.py pushes for a tab: state, dot, summary, task and the clock, from the transcript's events."""
     action, task, narration = STATUS_MOD._detail(events)
-    return {"state": state, "dot": DOT[state], "summary": action or narration or state, "task": task,
+    summary = action or narration or state if BEFORE else agent_detail.summary_of(state, action, narration)   # agent_status._status_for_impl's line
+    return {"state": state, "dot": DOT[state], "summary": summary, "task": task,
             "elapsed": 0, "activity": {}, "loop": None, "model": None, "activity_at": NOW - ago}
 
 
@@ -119,6 +121,10 @@ TABS = [  # sid, label, cmd, the status the page is sent, the line the row shoul
                                        "working", ago=0), "Editing relay.py"),
     ("s308", "舊版電腦的分頁", "claude", dict(row([]), state="done", dot="sig-done", summary="done", task=RAW_HEADER), "研究"),
     ("s309", "Shell", "zsh", dict(row([]), state="unknown", dot="", summary="", task=""), ""),
+    # the reply that ShellBot's memory request is answered with is only a marker: not "Running wc -m …" (a tab that still ran)
+    ("s310", "存記憶", "claude", row([{"kind": "user_msg", "text": agent_link.MEMORY_MARK + "\nSave what is worth keeping."},
+                                   {"kind": "tool_call", "tool": "Bash", "target": "wc -m MEMORY.md"},
+                                   {"kind": "assistant_text", "text": "[[SF:MEMORY:SAVED]]"}]), "已存好記憶"),
 ]
 ROSTER = {"主控": {"label": "主控", "responsibility": "盤點與派工", "cmd": "claude",
                    "bot": {"avatar": {"shape": "star", "color": "purple"}, "memory": True, "primary": True}},

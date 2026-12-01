@@ -41,6 +41,13 @@ def detail(evs, verbs):
     return action, task, narration or quiet or ""
 
 
+def summary_of(state, action, narration):
+    """The one line a status carries for a card that has no better (the sidebar says it when there is no `task`). A tab at
+    work says what it runs; one that is done says what it last said, not the tool it last ran: "Running wc -m …" under
+    a tab that has finished looks like one still at work."""
+    return (narration or action or state) if state == "done" else (action or narration or state)
+
+
 def last_spoke_at(evs):
     """Epoch seconds of the agent's last words or tool call in these events, 0 when they show none: when the bot
     last spoke, not when its transcript file was last written (Claude Code appends records with no timestamp when
@@ -68,12 +75,13 @@ def spoke_of(kept, sid, path, evs):
     return at
 
 
-def note_worked(worked, sid, ret, now):
+def note_worked(worked, sid, ret, now, agent=True):
     """A status result with no `spoke_at` (pi, agy, a new tab: no conversation was read) gets the last time the tab
-    was seen working, not its output time, which a redraw or a resize moves."""
+    was seen working, not its output time, which a redraw or a resize moves. A plain terminal (`agent` False) has no
+    bot that speaks: its result carries no `spoke_at` at all, and the pages keep using its output time for it."""
     if not isinstance(ret, dict):
         return
     if ret.get("state") == "working":
         worked[sid] = now
-    if "spoke_at" not in ret:
+    if agent and "spoke_at" not in ret:
         ret["spoke_at"] = worked.get(sid, 0.0)

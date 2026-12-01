@@ -1650,7 +1650,7 @@ class StatusTracker:
         """
         ret = self._status_for_impl(sid, worker, screen_tail=screen_tail, now=now)
         try:
-            agent_detail.note_worked(self._worked, sid, ret, now or time.time())   # spoke_at for a tab with no conversation read
+            agent_detail.note_worked(self._worked, sid, ret, now or time.time(), _worker_kind(worker.get("cmd", "")) != "other")   # spoke_at, a tab with no conversation read
             self._last_result[sid] = (now or time.time(), ret)
         except Exception:
             pass
@@ -1887,7 +1887,7 @@ class StatusTracker:
             self._detail[sid] = (action, task, narration, path)
             pm = bridge_delivery.latest_prompt_marker(evs)
             self._pmark[sid] = pm = self._pmark.get(sid) if pm is None else pm
-            summary = action or narration or state
+            summary = agent_detail.summary_of(state, action, narration)
             _, since = self._last.get(sid, (state, now))
             return {"state": state, "dot": DOT.get(state, ""), "activity": act,
                     "summary": summary, "action": action, "narration": narration,
