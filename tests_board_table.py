@@ -240,5 +240,13 @@ src = (HERE / "api_tasks.py").read_text(encoding="utf-8")
 check("the tidy's helpers are reused, not copied (one _tidy_send, one _tidy_wake_send)", src.count("def _tidy_send") == 1 and src.count("def _tidy_wake_send") == 1)
 check("the tidy still wakes with its own memory by default", "last: str = \"_tidy_last\"" in src)
 
+board_table._ = lambda en, zh: en
+en_sum = board_table.answers_text([(7, "Release on Thursday or Friday?", "Thursday")])
+en_req = board_table.related_text([{"id": 7, "title": "Release on Thursday or Friday?", "next_step": "", "requester": "demo-eng"}, {"id": 8, "title": "Upgrade the database too?", "next_step": "waits", "requester": "user"}])
+check("in English (the app's language rule: one language, the page's) the summary and the request are in English",
+      en_sum.startswith("(Board batch reply) The user answered 1 question in one go: #7 Release on Thursday or Friday? → ") and "affect each other" in en_sum
+      and en_req.startswith("(Board: related questions) These are all 2 questions") and "(asked by demo-eng)" in en_req and "Related #<M>" in en_req and "Do not answer, close or change" in en_req, (en_sum, en_req[:120]))
+board_table._ = lambda en, zh: zh
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

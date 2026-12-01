@@ -59,7 +59,7 @@ def table_rows(context: dict) -> dict:
 def answers_text(sent: list) -> str:
     """The summary of one round of answers. `sent`: [(id, question, answer)] of the ones that went through, in order."""
     rows = "；".join(f"#{i} {clip(q, QUESTION_CLIP)} → {clip(a, ANSWER_CLIP)}" for i, q, a in sent)
-    return _(f"(Board batch reply) The user answered {len(sent)} questions in one go: {rows}. "
+    return _(f"(Board batch reply) The user answered {len(sent)} {'question' if len(sent) == 1 else 'questions'} in one go: {rows}. "
              "Please check whether these decisions affect each other, and whether anything needs adjusting or handing out again.",
              f"（看板批次回覆）使用者一次回了 {len(sent)} 題：{rows}。請看這些決定之間有沒有互相影響、要不要調整或重新派工。")
 
