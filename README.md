@@ -59,7 +59,7 @@ Terminal-based AI assistants can't receive screenshots from your clipboard. Shel
 | **Two-tier reload** | UI changes → hot reload. Python changes → full restart with session preservation notice. |
 | **Cross-platform** | macOS (WKWebView), Windows (Edge WebView2), Linux (GTK WebView). |
 | **Auto-update** | Startup check + one-click update. TG `/update` and `/update_now` for remote management. |
-| **i18n** | English, 繁體中文 and 日本語; choose in Settings → General → Language. The main window (settings, sidebar, pairing and remote maintenance, accounts) and most of the office follow it; text sent to bots and Telegram is unchanged. With Japanese, some messages the computer writes itself (notification titles, connection steps) are still in English for now. A new install follows the system: Traditional Chinese on a Chinese system, Japanese on a Japanese one, English elsewhere. |
+| **i18n** | English, 繁體中文 and 日本語; choose in Settings → General → Language. The main window (settings, sidebar, pairing and remote maintenance, accounts) and most of the office follow it; text sent to bots and Telegram is unchanged. With Japanese, text sent to bots and Telegram, and what sfctl gets back, stays in English or Chinese, as before. A new install follows the system: Traditional Chinese on a Chinese system, Japanese on a Japanese one, English elsewhere. |
 
 <details>
 <summary>繁體中文</summary>
@@ -111,7 +111,7 @@ Terminal-based AI assistants can't receive screenshots from your clipboard. Shel
 | **兩段式重載** | 改介面 → 熱重載；改 Python → 完整重啟並提示分頁已保留。 |
 | **跨平台** | macOS（WKWebView）、Windows（Edge WebView2）、Linux（GTK WebView）。 |
 | **自動更新** | 啟動時檢查，一鍵更新。Telegram 用 `/update`、`/update_now` 遠端管理。 |
-| **多語系** | 英文、繁體中文和日文，在設定 →「一般」→「語言」切換。主視窗（設定、側欄、配對與遠端維護、帳號）和大部分辦公室都跟著走；送給 bot 和 Telegram 的字不變。 選日文時，電腦自己產生的部分訊息（例如通知標題、連線步驟）暫時還是英文。新安裝時跟著系統：中文系統用繁體中文，日文系統用日文，其他用英文。 |
+| **多語系** | 英文、繁體中文和日文，在設定 →「一般」→「語言」切換。主視窗（設定、側欄、配對與遠端維護、帳號）和大部分辦公室都跟著走；送給 bot 和 Telegram 的字不變。 選日文時，送給 bot、Telegram 的字和 sfctl 拿回去的字照舊是英文或中文。新安裝時跟著系統：中文系統用繁體中文，日文系統用日文，其他用英文。 |
 
 </details>
 
