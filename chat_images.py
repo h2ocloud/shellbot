@@ -220,3 +220,74 @@ def picture(transcript: str, kind: str, ref: str, n: int, limit: int = PREVIEW_M
     if len(b64) * 3 // 4 > limit:
         return {"success": False, "code": "too_large"}
     return {"success": True, "path": "", "data": f"data:{rec.get('mime') or 'image/png'};base64,{b64}"}
+
+
+# ── a picture for another device (POST /link/chat, action "image") ────────
+# Stricter than `picture`: the phone names a picture only by record and index (never a path), the transcript's own
+# copy is preferred and disk is read only for a record that has none (Codex keeps a pasted picture as a file path),
+# and then only a real picture file (its first bytes, not its name) whose real path, links resolved, is in `roots`.
+# The answer never carries a path.
+LINK_MAX = 8 * 1024 * 1024
+_MAGIC = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF87a", "image/gif"),
+          (b"GIF89a", "image/gif"), (b"BM", "image/bmp"))
+
+
+def sniff(head: bytes):
+    """The picture type its first bytes say, or None."""
+    for sig, mime in _MAGIC:
+        if head.startswith(sig):
+            return mime
+    return "image/webp" if head[:4] == b"RIFF" and head[8:12] == b"WEBP" else None
+
+
+def inside(real: str, roots) -> bool:
+    """Is `real` (a resolved path) one of `roots` or under one (each resolved too)?"""
+    for r in roots:
+        r = os.path.realpath(r)
+        if real == r or real.startswith(r.rstrip(os.sep) + os.sep):
+            return True
+    return False
+
+
+def shared(transcript: str, kind: str, ref: str, n, roots=(), limit: int = LINK_MAX) -> dict:
+    """{"success": True, "mime", "data": data: URL} or {"success": False, "code": "missing" | "too_large" |
+    "not_image" | "outside"}."""
+    if isinstance(n, bool) or not isinstance(n, int):
+        try:
+            n = int(n)
+        except (TypeError, ValueError):
+            return {"success": False, "code": "missing"}
+    rec = record(transcript, kind, str(ref or ""), n)
+    if not rec:
+        return {"success": False, "code": "missing"}
+    b64 = rec.get("b64") or ""
+    if b64:
+        if len(b64) * 3 // 4 > limit:
+            return {"success": False, "code": "too_large"}
+        try:
+            raw = base64.b64decode(b64, validate=False)
+        except (ValueError, TypeError):
+            return {"success": False, "code": "not_image"}
+        mime = sniff(raw[:16])
+        if not mime or (rec.get("mime") or mime) not in PREVIEW_IMG.values():
+            return {"success": False, "code": "not_image"}
+        return {"success": True, "mime": mime, "data": f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")}
+    src = os.path.expanduser(rec.get("path") or "")
+    if not src:
+        return {"success": False, "code": "missing"}
+    try:
+        real = os.path.realpath(src)
+        if not inside(real, roots):
+            return {"success": False, "code": "outside"}
+        if os.path.splitext(real)[1].lower() not in PREVIEW_IMG or not os.path.isfile(real):
+            return {"success": False, "code": "missing" if not os.path.exists(real) else "not_image"}
+        if os.path.getsize(real) > limit:
+            return {"success": False, "code": "too_large"}
+        with open(real, "rb") as f:
+            raw = f.read(limit + 1)
+    except OSError:
+        return {"success": False, "code": "missing"}
+    mime = sniff(raw[:16])
+    if not mime or len(raw) > limit:
+        return {"success": False, "code": "not_image" if not mime else "too_large"}
+    return {"success": True, "mime": mime, "data": f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")}

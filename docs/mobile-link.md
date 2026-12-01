@@ -51,6 +51,14 @@ QR／連結內容 = `{fid, name, hosts[], port, code, mode, relay?}` 的 base64u
 - 另一台電腦的對話畫面（v0.46.1 起，桌面版用）：`POST /link/chat {sid, action, args}`，`action` 只能是 `view`（`args: {limit, rev}`）、
   `send`（`{text, clear_draft}`）、`send_now`（`{qid}`）、`answer`（`{n, qid}`）、`login`（`{action, code}`），回的就是這台
   `chat_<action>` 的答案（同 `chat_view` 等）；其他 action 回 `code: "unknown_action"`。要能操作這台的配對才行。舊版電腦回 404。
+- 對話裡使用者貼的圖片（v0.69.0 起，手機和桌面都能用）：`POST /link/chat {"sid", "action": "image", "args": {"ref", "n"}}`。
+  `ref` 和 `n` 就是 `/link/conversation` 那則 turn 的 `ref` 和 `images[].n`，**不收路徑**：只拿得到這個分頁對話紀錄裡真的有的圖。
+  回 `{"success": true, "mime", "data": "data:<mime>;base64,…"}`，不帶路徑；失敗回 `{"success": false, "code"}`：
+  `missing`（沒有這則或這張、或檔案已不在）、`too_large`（超過 8 MB）、`not_image`（內容不是圖片：看前幾個位元組，不看副檔名）、
+  `outside`（檔案不在允許的資料夾）、`no_tab`、`unsupported`（不是 Claude Code／Codex 分頁）。先回紀錄檔裡內嵌的那份；沒有內嵌的
+  （Codex 只記路徑）才讀檔，而且先解開 symlink，只允許 `~/.claude/tmp`（ShellBot 存貼圖的地方）、`~/.codex`、系統暫存資料夾。
+  跟 `/link/chat` 同一套配對驗證（要能操作這台）。舊版電腦回 `code: "unknown_action"`（0.69.0 以前），App 就照舊顯示「圖片」標籤。
+  一次一張，回應可能好幾 MB：看到才要、要過的自己快取（同一個 ref／n 的圖不會變）。
 - 排隊中的訊息（v0.45.3 起）：`POST /link/send` 回 `details.queued` 和 `id` 時，手機可以 `POST /link/send/now {sid, id}`
   立刻送進去（插話，不管分頁在做什麼），或 `POST /link/send/cancel {sid, id}` 收回。已經送進去、正在打進去或已放棄的回
   `{"success": false, "code": "gone"}`。單向配對兩個都不行（403）。
