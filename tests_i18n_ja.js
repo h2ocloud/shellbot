@@ -22,6 +22,11 @@ check('placeholder lookup substitutes one value', context.window.SFJa.lookup('Se
 const fixture = { window: { SF_JA: { 'Move {} to {}': '{1}に{0}を移動' } } };
 vm.runInNewContext(lookupSource, fixture);
 check('placeholder lookup supports reordered values', fixture.window.SFJa.lookup('Move A to B') === 'BにAを移動');
+// a short unit pattern listed first must not take a longer sentence that has its own pattern
+const order = { window: { SF_JA: { '{} min': '{}分', 'waiting {} min': '回答待ち：{}分' } } };
+vm.runInNewContext(lookupSource, order);
+check('the most specific pattern wins, whatever the table order', order.window.SFJa.lookup('waiting 5 min') === '回答待ち：5分'
+  && order.window.SFJa.lookup('5 min') === '5分');
 check('missing lookup falls back to English', context.window.SFJa.lookup('Not translated') === 'Not translated');
 const { pair, pairPick } = context.window.SFJa;
 check('Keep saves a temporary bot', pair('Keep', '記住', 'ja') === 'ボットとして保存');

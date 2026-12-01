@@ -2,10 +2,12 @@
 (function (root) {
   const table = root.SF_JA || {};
   const cache = new Map();
+  // The most specific pattern first (the most fixed text): "waiting {} min" before "{} min", whatever the order of
+  // the table, or "waiting 5 min" would read as "{}"="waiting 5".
   const patterns = Object.keys(table).filter(key => key.includes('{}') && !key.includes('||')).map(key => {
     const parts = key.split('{}').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    return { key, pattern: new RegExp('^' + parts.join('(.+?)') + '$') };
-  });
+    return { key, fixed: key.replace(/\{\}/g, '').length, pattern: new RegExp('^' + parts.join('(.+?)') + '$') };
+  }).sort((a, b) => b.fixed - a.fixed);
 
   function fill(template, values) {
     let next = 0;
