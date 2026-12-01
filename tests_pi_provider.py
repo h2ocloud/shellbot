@@ -45,7 +45,8 @@ def test_detect():
 def test_install_hint():
     ins = U.PROVIDER_SPECS["pi"]["install"]
     assert "npm i -g @earendil-works/pi-coding-agent" == ins["command"]
-    note = ins.get("note", "")
+    import cli_install                   # the note as the install dialog gets it (an English / Chinese pair until then)
+    note = cli_install.for_platform("pi", ins, False).get("note", "")
     assert "22.19" in note, "缺 Node 版本需求"
     assert "pi-computer-use" in note, "缺 computer-use 擴充指令"
     assert "allowScripts" in note, "缺 postinstall 被擋的提醒"
