@@ -26,6 +26,24 @@
   的方式記下來、送到問的人那裡，另外給主要 bot 一份這一輪的總表，讓它看這些決定有沒有互相影響。沒填的留著，關掉看板草稿也還在。
   「請主要 bot 標出相關題目」會請主要 bot 看完所有題目，寫下哪幾題有關、為什麼，表格上就看得到。
 
+- **Paste a picture into a board answer or note: it becomes a path.**
+  Requested: sticky notes should take pictures too, turned into a path. In a card's reply, done or note box, the
+  table's answer boxes and the decisions panel, a pasted picture is saved as a file and its path is typed in where
+  the cursor is (a file copied in Finder is typed as its own path). The pictures are kept in ShellBot's state folder
+  (board-images), not with the terminal's clipboard copies, which are cleared after an hour: a note stays on the
+  card. Text pastes as text.
+
+  **在看板的回覆或留言裡貼圖片，會變成路徑。** 需求：便利貼也要能貼圖片，轉成路徑就好。任務卡的回覆、我做好了、留言，表格的回答格，
+  以及待決定面板，貼上圖片會存成檔案、把路徑打在游標的位置（在 Finder 複製的檔案就打它自己的路徑）。圖片存在 ShellBot 的狀態資料夾
+  （board-images），不跟終端機的剪貼簿暫存放一起（那些一小時就清掉）：留言會一直留在卡上。純文字照常貼上。
+
+- **Switch the office style from inside the office.**
+  Requested: change the style in the office view itself. The tool bar at the bottom of the office has 風格 (Style):
+  night blue, warm wood or nordic light, applied at once and saved as Settings → Office saves it.
+
+  **在辦公室裡就能換風格。** 需求：辦公室畫面裡直接切換風格。辦公室底下的工具列多了「風格」：夜藍、暖木、北歐淺色，選了馬上換，
+  也跟設定 → 辦公室一樣存起來。
+
 - **Phone: pictures in a conversation can be fetched.**
   A paired phone can now ask this computer for a picture the person sent in a tab's conversation, by the message and
   the picture's place in it, never by a file path (`POST /link/chat`, action `image`). The picture comes from the

@@ -125,6 +125,14 @@ kbd{font:600 10.5px var(--mono);padding:1px 5px;border:1px solid var(--line);bor
 .sel::after{content:"";position:absolute;right:12px;top:50%;width:6px;height:6px;border-right:1.5px solid var(--dim);border-bottom:1.5px solid var(--dim);transform:translateY(-70%) rotate(45deg);pointer-events:none}
 .tb{height:36px;min-width:36px;padding:0 11px;border-radius:10px;background:rgba(31,35,53,.92);border:1px solid var(--line);color:var(--ink);font-size:12.5px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;flex:none}
 .tb:hover{border-color:var(--blue)}
+#stylePop{position:absolute;bottom:52px;z-index:30;min-width:150px;padding:6px;border-radius:12px;background:rgba(24,27,40,.98);border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.4);display:flex;flex-direction:column;gap:2px}
+#stylePop[hidden]{display:none}
+#stylePop button{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;font-size:13px;color:var(--ink)}
+#stylePop button:hover,#stylePop button:focus-visible{background:rgba(122,162,247,.16)}
+#stylePop button .dot{width:14px;height:14px;border-radius:4px;border:1px solid rgba(255,255,255,.25)}
+#stylePop button[aria-checked="true"]{color:var(--blue);font-weight:700}
+.sty-light #stylePop{background:rgba(250,248,244,.98);border-color:rgba(60,64,80,.18)}
+.sty-light #stylePop button{color:#2a2d3a}
 .tb.acc{color:var(--purple);border-color:rgba(187,154,247,.5)}
 .tb.add{color:#16161e;background:var(--green);border-color:var(--green)}
 .tb.add:hover{filter:brightness(1.08)}
@@ -782,6 +790,8 @@ body.app .cpst.on{color:var(--green)}
   <button class="tb" id="openCal" title="排程：大廳牆上的日曆，對話裡的 /loop 和這台電腦的排程" aria-label="排程">排程</button>
   <button class="tb" id="opsBtn" hidden data-guide="office-ops">維運</button>
   <button class="tb" id="resetSeats" hidden title="清掉拖曳換過的位子，回到規則排法">還原座位</button>
+  <button class="tb" id="styleBtn" aria-haspopup="menu" aria-expanded="false" title="辦公室風格">風格</button>
+  <div id="stylePop" role="menu" aria-label="辦公室風格" hidden></div>
   <button class="tb" id="zoomOut" title="縮小" aria-label="縮小"><i data-sfi="minus"></i></button>
   <button class="tb" id="zoomIn" title="放大" aria-label="放大"><i data-sfi="plus"></i></button>
   <button class="tb" id="fitAll" title="看整層">全景</button>
@@ -907,6 +917,7 @@ function applyOfficeCopy() {
   spanText('#demoHandoff', 'Demo handoff', '交辦示範');
   attr('#demoHandoff', 'title', 'Run a handoff demo', '立刻演一次交辦');
   text('#openBoard', 'Board', '看板'); attr('#openBoard', 'title', 'Task board: the lobby whiteboard', '任務看板：大廳牆上的白板，記著大家手上的事'); attr('#openBoard', 'aria-label', 'Task board', '任務看板');
+  text('#styleBtn', 'Style', '風格'); attr('#styleBtn', 'title', 'Office style: night blue, warm wood or nordic light', '辦公室風格：夜藍、暖木或北歐淺色'); attr('#stylePop', 'aria-label', 'Office style', '辦公室風格');
   text('#openCal', 'Schedules', '排程'); attr('#openCal', 'title', "Schedules: the lobby calendar, /loop in conversations and this computer's scheduled jobs", '排程：大廳牆上的日曆，對話裡的 /loop 和這台電腦的排程'); attr('#openCal', 'aria-label', 'Schedules', '排程');
   text('#opsBtn', 'Ops', '維運'); attr('#opsBtn', 'title', 'Ops board: this computer\'s CPU, memory, network and disk, and what counts as wrong', '維運戰情：這台電腦的 CPU、記憶體、網路、磁碟，和什麼算異常'); attr('#opsBtn', 'aria-label', 'Ops board', '維運戰情');
   text('#resetSeats', 'Reset seats', '還原座位'); attr('#resetSeats', 'title', 'Clear dragged seats and restore the default layout', '清掉拖曳換過的位子，回到規則排法');
@@ -3528,6 +3539,33 @@ $('#vTidy').addEventListener('click', ev => { const t = view === 'board' && ev.t
 $('#calPop').addEventListener('click', calClick); $('#calPop').addEventListener('input', calInput); $('#calPop').addEventListener('change', calInput);
 $('#vClose').onclick = () => closeView();
 $('#wall').addEventListener('click', ev => { if (ev.target === ev.currentTarget) closeView(); });   // 點蓋板外面（暗掉的辦公室）就關
+// 辦公室裡換風格（Howard 要的：不用跑去設定頁）：底下工具列的「風格」，選了就換、也存起來（跟設定 → 辦公室 → 辦公室風格同一條路：
+// 主頁的 SFOffice.host.setTheme 存進 office.json）。手機 App 唯讀：沒有這顆。只開看板時也沒有。
+function styleMenu(open) {
+  const pop = $('#stylePop'), btn = $('#styleBtn');
+  if (!open) { pop.hidden = true; btn.setAttribute('aria-expanded', 'false'); return; }
+  pop.innerHTML = Object.keys(THEMES).map(id => `<button type="button" role="menuitemradio" data-sty="${id}" aria-checked="${STY.id === id}">` +
+    `<span class="dot" style="background:${THEMES[id].bg ? THEMES[id].bg[0] : '#222'}"></span>${esc(isZh() ? THEMES[id].name.zh : THEMES[id].name.en)}</button>`).join('');
+  const b = btn.getBoundingClientRect(), t = $('#tools').getBoundingClientRect();
+  pop.style.left = Math.max(0, b.left - t.left) + 'px';
+  pop.hidden = false; btn.setAttribute('aria-expanded', 'true');
+  const cur = pop.querySelector('[aria-checked="true"]'); if (cur) cur.focus();
+}
+async function pickStyle(id) {
+  styleMenu(false);
+  if (!THEMES[id] || id === STY.id) return;
+  if (HOST && typeof HOST.setTheme === 'function') { if (!(await HOST.setTheme(id))) toast(tr('Could not change the style', '沒能換風格')); return; }   // saved, and applied through Office.setTheme
+  applyTheme(id); store.set('theme', id);
+}
+if (APP || BOARD_ONLY) $('#styleBtn').hidden = true;
+$('#styleBtn').addEventListener('click', ev => { ev.stopPropagation(); styleMenu($('#stylePop').hidden); });
+$('#stylePop').addEventListener('click', ev => { const b = ev.target.closest('[data-sty]'); if (b) { ev.stopPropagation(); pickStyle(b.dataset.sty); } });
+$('#stylePop').addEventListener('keydown', ev => {
+  const items = [...$('#stylePop').querySelectorAll('[data-sty]')], i = items.indexOf(document.activeElement);
+  if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); styleMenu(false); $('#styleBtn').focus(); }
+  else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); const n = items[(i + (ev.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]; if (n) n.focus(); }
+});
+document.addEventListener('click', ev => { if (!$('#stylePop').hidden && !ev.target.closest('#stylePop, #styleBtn')) styleMenu(false); });
 $('#openBoard').onclick = () => openView('board');
 $('#openCal').onclick = () => openView('cal');
 // 一個人的排程，資料頁那一行：「每 20 分鐘，下一次 14:20」

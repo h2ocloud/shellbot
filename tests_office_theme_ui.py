@@ -402,6 +402,37 @@ def main_window(browser, base, engine):
     check("the weather switch saves settings.office_weather", page.evaluate("window.__cfg.settings.office_weather") is False)
     page.close()
 
+    print(f"[{engine}] the office's own 風格 button")
+    page = browser.new_page(viewport={"width": 1280, "height": 800})
+    page.add_init_script(main_stub(seats))
+    page.goto(base + "/index.html")
+    page.wait_for_function("window.SFOffice", timeout=20000)
+    page.wait_for_timeout(500)
+    page.evaluate("document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'))")
+    page.evaluate("SFOffice.open()")
+    fr = page.wait_for_selector("#sfo-overlay iframe", timeout=10000).content_frame()
+    fr.wait_for_selector("#styleBtn", state="visible", timeout=15000)
+    fr.click("#styleBtn")
+    fr.wait_for_selector("#stylePop:not([hidden])", timeout=3000)
+    opts = fr.evaluate("[...document.querySelectorAll('#stylePop [data-sty]')].map(b => [b.dataset.sty, b.textContent.trim(), b.getAttribute('aria-checked')])")
+    check("風格 in the office's tool bar opens the three styles, in the page's language, the current one checked",
+          [o[0] for o in opts] == THEMES and opts[1][1] == "暖木" and [o[2] for o in opts] == ["true", "false", "false"], opts)
+    if shoot:
+        page.screenshot(path=str(SHOTS / "office-style-button.png"))
+    n = page.evaluate("window.__saved.length")
+    fr.click('#stylePop [data-sty="wood"]')
+    page.wait_for_timeout(500)
+    saved = page.evaluate("window.__saved")
+    check("picking warm wood there switches the office at once and saves it like Settings does (seats kept)",
+          fr.evaluate("document.documentElement.dataset.sty") == "wood" and len(saved) > n and saved[-1].get("theme") == "wood"
+          and saved[-1].get("seats") == seats["seats"], (fr.evaluate("document.documentElement.dataset.sty"), saved[-1:]))
+    check("…and the menu closes", fr.evaluate("document.getElementById('stylePop').hidden"))
+    fr.click("#styleBtn")
+    fr.keyboard.press("Escape") if hasattr(fr, "keyboard") else page.keyboard.press("Escape")
+    page.wait_for_timeout(150)
+    check("Esc closes the menu without a change", fr.evaluate("document.getElementById('stylePop').hidden") and fr.evaluate("document.documentElement.dataset.sty") == "wood")
+    page.close()
+
     page = open_settings(seats, ok=False)
     page.select_option("#setting-office-theme", "nordic")
     page.wait_for_timeout(500)
