@@ -2500,7 +2500,7 @@ async function chatAnswer(btn) {
   chat.askSig = ''; renderAsk(); chat.rev = ''; chatTick(true);
 }
 function chatOpenTab() { const e = chat.key && M.ents.get(chat.key), there = e && (e.kind === 'peer' || e.kind === 'peertemp');
-  if (CHAT && chat.key && !CHAT.open(chat.key)) flash(there ? tr('Cannot open that computer\'s tab: it is unreachable or you do not have permission.', '打不開那台電腦的分頁：連不到，或這台沒有操作它的權限。') : tr('They do not have an open tab to switch to.', '他現在沒有分頁可以切過去。'), true); }
+  if (CHAT && chat.key && !CHAT.open(chat.key)) flash(there ? tr("Cannot open that computer's tab: it is unreachable or you do not have permission.", '打不開那台電腦的分頁：連不到，或這台沒有操作它的權限。') : tr('They do not have an open tab to switch to.', '他現在沒有分頁可以切過去。'), true); }
 $('#pTabs').addEventListener('click', ev => {
   const b = ev.target.closest('button[data-tab]'); if (!b) return;
   panelTab = b.dataset.tab === 'info' ? 'info' : 'chat'; store.set('panelTab', panelTab);
