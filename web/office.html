@@ -724,6 +724,7 @@ body.app .cpst.on{color:var(--green)}
 <link rel="stylesheet" href="icons.css"/>
 <link rel="stylesheet" href="office_objects.css">
 <link rel="stylesheet" href="office_ops.css">
+<script>if (!window.SFOfficeApp) document.write('<link rel="stylesheet" href="board_table.css">');</script><!-- the table view is for answering: not in the phone app, whose asset list does not carry it -->
 </head>
 <body>
 <canvas id="stage" aria-label="Office floor plan: each seat is a bot or an intern (an AI tab that is not a bot)"></canvas>
@@ -844,6 +845,7 @@ body.app .cpst.on{color:var(--green)}
 <script src="office_app_host.js"></script>
 <script src="office_holidays.js"></script>
 <script src="office_holiday_draw.js"></script>
+<script>if (!window.SFOfficeApp) document.write('<script src="board_table.js"><\/script>');</script>
 <script>
 (() => {
 'use strict';
@@ -2940,6 +2942,23 @@ async function submitAct() {
   else { const m = tellMiss(t, a.mode); if (m) toast(tr(`Saved, but could not notify ${m.name}`, `已記下，但沒辦法通知 ${m.name}`)); }
   if (vstate.act === a) { vstate.act = null; renderDetail(true); }
 }
+// ── 表格看法（web/board_table.js）：把所有等你決定的題目排成一張表，一次回答、一次送出；手機 App 唯讀，沒有這個看法 ──
+const isQuestion = t => t.kind === 'decision' && isMe(t.owner_key, t.owner);       // isDecision without the peer test: the table is this computer's only
+const BT = !APP && window.SFBoardTable ? window.SFBoardTable.create({
+  tr, esc, nowS, isZh, hhmm, actorName, store, host: boardHost, whoBtn, lang: () => (isZh() ? 'zh' : 'en'),
+  rows: () => (M.board ? M.board.all.filter(isQuestion) : []), all: () => (M.board ? M.board.all : []), loaded: () => !!M.board,
+  primaryName: () => { const pe = M.primaryId ? M.ents.get('b:' + M.primaryId) : null; return pe && !pe.gone ? pe.who.name : ''; },
+  toast: m => toast(m), openCard: id => openDetail(id), render: force => renderView(!!force),
+  // the asker hears the answer the way a single reply tells them (the same line, the same roster): {told: true | false | null (nobody to tell), name}
+  async tellAsker(row, text) {
+    const tl = tellOf(row, 'reply');
+    if (!tl) { const m = tellMiss(row, 'reply'); return m ? { told: false, name: m.name } : { told: null, name: '' }; }
+    const line = HOST && HOST.board && HOST.board.lineOf ? HOST.board.lineOf('reply', row.id, row.title, text) : `（看板）#${row.id}「${String(row.title || '').slice(0, 40)}」我的回覆：${text}`;
+    let q = null; try { q = await tellChat().send(tl.key, line, false); } catch (err) { q = null; }
+    return { told: !!(q && q.success !== false), name: tl.name };
+  },
+}) : null;
+const tableOn = () => !!(BT && view === 'board' && !vscope && BT.on());
 function renderDetail(force) {
   const ov = $('#vOver'), id = [...vstate.open][0], t = id != null ? findTask(id) : null;
   if (id != null && !t) { vstate.open.clear(); vstate.act = null; }                  // 這件不在板上了（做完、放棄）：卡收起來
@@ -3354,13 +3373,14 @@ function scopeBar() {
   const b = (id, w) => `<button type="button" class="wsc" data-act="scope" data-scope="${esc(id)}" aria-pressed="${(vscope || '') === id}">${esc(w)}</button>`;
   return `<div class="wscope" role="group" aria-label="${esc(tr('Whose board to look at', '看哪一台電腦的白板'))}">${b('', tr('This computer', '這台'))}${ps.map(pe => b(pe.id, tr('Next door: ', '隔壁：') + pe.name)).join('')}</div>`;
 }
+const modeBar = () => (BT && view === 'board' && !vscope ? BT.modeHtml() : '');   // 便利貼／表格：只有這台電腦的白板；隔壁電腦的、手機 App 的只有便利貼（唯讀）
 function switchScope(id) { if ((vscope || '') === id) return; openView(id ? 'board:' + id : 'board'); }
 function syncHead() {                                  // 蓋板右上角：日曆的控制列，或白板的「這台／隔壁」切換加上「整理」；簽章沒變就不碰（開著的小窗、焦點才不會掉）
   if (!view) return;
-  const hs = view === 'cal' ? [CAL.mode, CAL.anchor, dayAt(calNow())].join('#') : ['sw', vscope || '', scopeSig(), tidySig()].join('#');
+  const hs = view === 'cal' ? [CAL.mode, CAL.anchor, dayAt(calNow())].join('#') : ['sw', vscope || '', scopeSig(), tidySig(), modeBar()].join('#');
   if (hs === CAL.headSig) return; CAL.headSig = hs;
   const hx = $('#vHeadX'), tx = $('#vTidy'), act = document.activeElement, was = view === 'board' && (hx.contains(act) || tx.contains(act)) && act.dataset ? act.dataset.act : '';
-  hx.innerHTML = view === 'cal' ? calHead() : scopeBar(); tx.innerHTML = view === 'board' ? tidyHtml() : ''; syncNote();
+  hx.innerHTML = view === 'cal' ? calHead() : modeBar() + scopeBar(); tx.innerHTML = view === 'board' ? tidyHtml() : ''; syncNote();
   if (was) { const t = hx.querySelector(`[data-act="${was}"]`) || tx.querySelector(`[data-act="${was}"]`) || tx.querySelector('[data-act="tidyok"], [data-act="tidy"]'); if (t && !t.disabled) { try { t.focus({ preventScroll: true }); } catch (e) {} } }
 }
 function renderView(force) {
@@ -3370,12 +3390,16 @@ function renderView(force) {
   // 放了，檢視每 3 秒整個重建，點到一半的按鈕、選起來的字、焦點都會掉。時間字（幾分鐘沒動、倒數）由 viewStep 原地改字。
   // 看板另加「各張現在落在哪一欄」（逾期、24 小時內到期是時間算出來的，資料沒變也會換欄）；打開的卡自己有簽章（renderDetail），開卡不重畫整塊白板。
   const people = peopleSig();
-  const sig = view === 'board' ? ['b', vscope || '', viewVer(), laneSig(boardLanes(nowS()), nowS()), people, scopeSig(), tidySig()].join('#') : calSig(people);
+  const tbl = tableOn();                              // 表格看法：它自己的簽章（不含打的字：打字不重畫）；輸入法組字中不重畫（會丟掉正在組的字）
+  const sig = view === 'board' ? ['b', vscope || '', viewVer(), laneSig(boardLanes(nowS()), nowS()), people, scopeSig(), tidySig(), tbl ? BT.sig() : 'n'].join('#') : calSig(people);
   if (view === 'board') renderDetail(force);
-  if (!force && sig === vstate.sig) return; vstate.sig = sig;
+  if (!force && sig === vstate.sig) return;
+  if (tbl && !force && BT.hold()) return;
+  vstate.sig = sig;
   $('#vIcon').innerHTML = VIEW_ICON[view]; $('#vTitle').textContent = viewTitle(); $('#vSub').textContent = viewSub(); syncNote();
-  const body = $('#vBody'), top = body.scrollTop;
-  body.innerHTML = `<div class="vz">${view === 'board' ? boardHtml() : calHtml()}</div>`; body.scrollTop = top; body.dataset.view = view;
+  const body = $('#vBody'), top = body.scrollTop, keep = tbl ? BT.focusInfo(body) : null;
+  body.innerHTML = `<div class="vz">${view === 'board' ? (tbl ? BT.html() : boardHtml()) : calHtml()}</div>`; body.scrollTop = top; body.dataset.view = view;
+  if (tbl) { BT.bind(body); BT.after(body, keep); }
   $('#wall').dataset.view = view;
   syncHead();
   if (view === 'cal') { calAfter(); calPopSync(); } else calPopSync();
@@ -3430,7 +3454,7 @@ function viewStep() {                                           // 每一幀：�
     const sat = $('#vBody .sat'); if (sat && SCHED.data) { const w = hhmm(SCHED.data.at) + ' 更新'; if (sat.textContent !== w) sat.textContent = w; }
     $$('#vBody .age[data-id], #vOver .age[data-id]').forEach(el => { const t = findTask(+el.dataset.id), i = t ? idleOf(t) : 0, w = i ? ageWords(i) : '—'; if (el.textContent !== w) el.textContent = w; });
     const pe = viewPeer(); if (pe) $$('#vBody .wpeer-state').forEach(el => { const w = peerNotice(pe); if (w && el.textContent !== w) el.textContent = w; }); }   // 「X 分鐘前」只改字
-  if (view === 'board') { if (!viewPeer()) for (const id of vstate.open) { const t = findTask(id); if (t) loadDetail(id, t.updated_at); } }
+  if (view === 'board') { if (!viewPeer()) for (const id of vstate.open) { const t = findTask(id); if (t) loadDetail(id, t.updated_at); } if (tableOn()) BT.step($('#vBody')); }
   else { schedPoll(); if (now - CAL.tick >= 400) { CAL.tick = now; calNowLine(); } }
 }
 $('#vBody').addEventListener('click', ev => {
@@ -3450,6 +3474,8 @@ $('#vBody').addEventListener('click', ev => { if (view === 'cal') calClick(ev); 
 $('#vHeadX').addEventListener('click', ev => {
   if (view === 'cal') { calClick(ev); return; }
   const b = view === 'board' && ev.target.closest('[data-act="scope"]'); if (b) { switchScope(b.dataset.scope); return; }
+  const m = view === 'board' && BT && ev.target.closest('[data-act="bmode"]');
+  if (m && BT.setMode(m.dataset.mode)) { CAL.headSig = ''; vstate.sig = ''; renderView(true); const f = $(`#vHeadX [data-act="bmode"][data-mode="${m.dataset.mode}"]`); if (f) { try { f.focus({ preventScroll: true }); } catch (e) {} } }
 });
 $('#vTidy').addEventListener('click', ev => { const t = view === 'board' && ev.target.closest('[data-act^="tidy"]'); if (t && !t.disabled) tidyClick(t.dataset.act); });
 $('#calPop').addEventListener('click', calClick); $('#calPop').addEventListener('input', calInput); $('#calPop').addEventListener('change', calInput);
