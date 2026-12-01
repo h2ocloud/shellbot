@@ -35,7 +35,10 @@ JS, CSS, HTML = "text/javascript; charset=utf-8", "text/css; charset=utf-8", "te
 ASSETS = {"office.html": HTML, "icons.js": JS, "icons.css": CSS, "deliv_draw.js": JS, "office_objects.js": JS,
           "office_objects.css": CSS, "office_arrange.js": JS, "office_ops.js": JS, "office_ops.css": CSS,
           "office_core.js": JS, "chat_rules.js": JS, "bots_kit.js": JS, "office_app_host.js": JS,
-          "office_holidays.js": JS, "office_holiday_draw.js": JS}
+          "office_holidays.js": JS, "office_holiday_draw.js": JS,
+          # the page's words (the bilingual table, the Japanese catalog and its lookup: office.html's tr() needs them,
+          # without them the phone's office stopped at its first word) and the board's table view
+          "i18n.js": JS, "i18n_ja.js": JS, "ja_lookup.js": JS, "board_table.js": JS, "board_table.css": CSS}
 TIMEOUT_S = 8.0
 MAX_BODY = 1 << 20          # an answer bigger than this is refused (a page asking for the whole world)
 MAX_STR = 4096

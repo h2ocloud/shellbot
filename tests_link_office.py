@@ -382,9 +382,10 @@ try:
     check("no path: 404", r.status == 404)
     r = ask(b, pa, "GET", "/link/office/asset?path=icons.js&path=secret.txt")
     check("two paths: the first one counts", r.status == 200 and r.body == FILES["icons.js"])
-    check("the table is the fifteen files of the spec", sorted(link_office.ASSETS) == sorted(
+    check("the table is the twenty files of the spec", sorted(link_office.ASSETS) == sorted(
         ["office.html", "icons.js", "icons.css", "deliv_draw.js", "office_objects.js", "office_objects.css", "office_arrange.js", "office_ops.js",
-         "office_ops.css", "office_core.js", "chat_rules.js", "bots_kit.js", "office_app_host.js", "office_holidays.js", "office_holiday_draw.js"]))
+         "office_ops.css", "office_core.js", "chat_rules.js", "bots_kit.js", "office_app_host.js", "office_holidays.js", "office_holiday_draw.js",
+         "i18n.js", "i18n_ja.js", "ja_lookup.js", "board_table.js", "board_table.css"]))
 
     print("5. /link/ping")
     p1 = ask(b, pa, "GET", "/link/ping").json()
@@ -490,6 +491,15 @@ link_office.WEB = REAL_WEB
 real = {n for n in link_office.ASSETS if (REAL_WEB / n).is_file()}
 check("the table's files that exist in web/ are read (office.html at least)", "office.html" in real and len(link_office.assets_hash()) == 12, real)
 check("a hash over web/ is the same twice", link_office.assets_hash() == link_office.assets_hash())
+# Every file office.html loads must be in the table, or the phone's copy of the page goes without it: the Japanese
+# words (i18n.js, i18n_ja.js, ja_lookup.js) were left out once, and office.html's tr() stopped the phone's office at
+# its first word; the board's table view (board_table.js / .css) was left out too.
+import re as _re  # noqa: E402
+page = (REAL_WEB / "office.html").read_text(encoding="utf-8")
+loads = set(_re.findall(r'<script[^>]*\bsrc="([^"?#]+)"', page)) | set(_re.findall(r'<link[^>]*\bhref="([^"?#]+\.css)"', page))
+check("every script and stylesheet office.html loads is in the table", loads and loads <= set(link_office.ASSETS),
+      sorted(loads - set(link_office.ASSETS)))
+check("…and each of them is in web/", all((REAL_WEB / n).is_file() for n in loads), sorted(n for n in loads if not (REAL_WEB / n).is_file()))
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
