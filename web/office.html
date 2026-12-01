@@ -3539,7 +3539,7 @@ $('#vTidy').addEventListener('click', ev => { const t = view === 'board' && ev.t
 $('#calPop').addEventListener('click', calClick); $('#calPop').addEventListener('input', calInput); $('#calPop').addEventListener('change', calInput);
 $('#vClose').onclick = () => closeView();
 $('#wall').addEventListener('click', ev => { if (ev.target === ev.currentTarget) closeView(); });   // 點蓋板外面（暗掉的辦公室）就關
-// 辦公室裡換風格（Howard 要的：不用跑去設定頁）：底下工具列的「風格」，選了就換、也存起來（跟設定 → 辦公室 → 辦公室風格同一條路：
+// 辦公室裡換風格（回報：要能在辦公室畫面直接換，不用跑去設定頁）：底下工具列的「風格」，選了就換、也存起來（跟設定 → 辦公室 → 辦公室風格同一條路：
 // 主頁的 SFOffice.host.setTheme 存進 office.json）。手機 App 唯讀：沒有這顆。只開看板時也沒有。
 function styleMenu(open) {
   const pop = $('#stylePop'), btn = $('#styleBtn');
