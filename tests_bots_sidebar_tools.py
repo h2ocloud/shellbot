@@ -152,6 +152,19 @@ with sync_playwright() as pw:
     page.evaluate("window.__sfHost.sessions().s206._lastOutputTs = 0")
     page.wait_for_timeout(1700)
 
+    # Measured: Claude Code appends records to a transcript when a session is opened, so its mtime is not when
+    # the bot spoke. A status that carries spoke_at is believed over the file's write time.
+    page.evaluate("""() => { const n = Date.now() / 1000, S = window.__status;
+      window.__keep = [S.s203, S.s204];
+      S.s203 = Object.assign({}, S.s203, { activity_at: n - 120, spoke_at: n - 2 * 86400 });
+      S.s204 = Object.assign({}, S.s204, { activity_at: n - 120, spoke_at: 0 }); }""")
+    page.wait_for_timeout(1700)
+    check("the bot spoke two days ago; its file was touched two minutes ago: two days", ago("s203") == "2 天前", ago("s203"))
+    check("an AI tab never seen speaking: blank, whatever its file did", ago("s204") == "", ago("s204"))
+    page.evaluate("() => { window.__status.s203 = window.__keep[0]; window.__status.s204 = window.__keep[1]; }")
+    page.wait_for_timeout(1700)
+    check("a status without spoke_at (an older computer's): the file's time as before", ago("s203") == "2 小時前", ago("s203"))
+
     print("search")
     check("the box is there, with a hint of what it searches",
           page.get_attribute("#sfb-q", "placeholder") == "搜尋名稱、執掌、最新一句")

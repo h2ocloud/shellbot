@@ -342,7 +342,7 @@ class BotsApiMixin:
                 "closing": closing, "activity": activity, "model": _model_name(res.get("model")),
                 "doing": agent_status.redact(str(res.get("action") or ""), 140) if activity == "working" else "",
                 "latest": agent_status.redact(latest, 140),
-                "last_at": float(now if activity == "working" else (self._last_activity_at(sid, s, out_ts) or 0)),
+                "last_at": float(now if activity == "working" else (res["spoke_at"] if "spoke_at" in res else (0 if self._tab_cli(s) else out_ts))),
                 "blocked": agent_status.redact(self._agent_blocked_for_list(sid), 140),
                 "decision": self._link_decision(sid, activity, res),
                 "model_effort": str((res.get("model") or {}).get("effort") or ""),
