@@ -2961,18 +2961,27 @@ async function submitAct() {
 }
 // ── 表格看法（web/board_table.js）：把所有等你決定的題目排成一張表，一次回答、一次送出；手機 App 唯讀，沒有這個看法 ──
 const isQuestion = t => t.kind === 'decision' && isMe(t.owner_key, t.owner);       // isDecision without the peer test: the table is this computer's only
+// who hears an answer and the line: {sid, line, name} (a tab here: the backend tells it in the same call, so closing the board mid-round loses
+// nothing), {key, line, name} (a paired computer's tab: the page tells it after), {told: false, name} (cannot be told), {told: null} (nobody)
+function tableTellPlan(row, text) {
+  const tl = tellOf(row, 'reply');
+  if (!tl) { const m = tellMiss(row, 'reply'); return m ? { told: false, name: m.name } : { told: null, name: '' }; }
+  const line = HOST && HOST.board && HOST.board.lineOf ? HOST.board.lineOf('reply', row.id, row.title, text) : `（看板）#${row.id}「${String(row.title || '').slice(0, 40)}」我的回覆：${text}`;
+  const C = tellChat(), sid = C && C.sidOf ? C.sidOf(tl.key) : '';
+  return sid ? { sid, line, name: tl.name } : { key: tl.key, line, name: tl.name };
+}
 const BT = !APP && window.SFBoardTable ? window.SFBoardTable.create({
   tr, esc, nowS, isZh, hhmm, actorName, store, host: boardHost, whoBtn, lang: () => (isZh() ? 'zh' : 'en'),
   rows: () => (M.board ? M.board.all.filter(isQuestion) : []), all: () => (M.board ? M.board.all : []), loaded: () => !!M.board,
   primaryName: () => { const pe = M.primaryId ? M.ents.get('b:' + M.primaryId) : null; return pe && !pe.gone ? pe.who.name : ''; },
   toast: m => toast(m), openCard: id => openDetail(id), render: force => renderView(!!force),
   // the asker hears the answer the way a single reply tells them (the same line, the same roster): {told: true | false | null (nobody to tell), name}
+  tellPlan: tableTellPlan,
   async tellAsker(row, text) {
-    const tl = tellOf(row, 'reply');
-    if (!tl) { const m = tellMiss(row, 'reply'); return m ? { told: false, name: m.name } : { told: null, name: '' }; }
-    const line = HOST && HOST.board && HOST.board.lineOf ? HOST.board.lineOf('reply', row.id, row.title, text) : `（看板）#${row.id}「${String(row.title || '').slice(0, 40)}」我的回覆：${text}`;
-    let q = null; try { q = await tellChat().send(tl.key, line, false); } catch (err) { q = null; }
-    return { told: !!(q && q.success !== false), name: tl.name };
+    const p = tableTellPlan(row, text);
+    if (!p.line) return { told: p.told, name: p.name };
+    let q = null; try { q = await tellChat().send(p.key || '', p.line, false); } catch (err) { q = null; }
+    return { told: !!(q && q.success !== false), name: p.name };
   },
 }) : null;
 const tableOn = () => !!(BT && view === 'board' && !vscope && BT.on());

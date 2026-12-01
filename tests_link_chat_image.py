@@ -167,6 +167,11 @@ check("another tab: no_tab; a kind without a transcript: unsupported",
       h._chat_remote({"sid": "nope", "action": "image", "args": {"ref": "u-1", "n": 0}})["code"] == "no_tab"
       and h._chat_remote({"sid": "s2", "action": "image", "args": {"ref": "u-1", "n": 0}})["code"] == "unsupported")
 check("an action it does not know is still refused", h._chat_remote({"sid": "s1", "action": "reveal", "args": {}})["code"] == "unknown_action")
+A.resolve_transcript = lambda worker: str(TMP / "rotated-away" / "gone.jsonl")
+gone = h._chat_remote({"sid": "s1", "action": "image", "args": {"ref": "u-1", "n": 0}})
+check("a transcript that vanished: a plain error, with no path of this computer in it", gone == {"success": False, "code": "error"}
+      and str(TMP) not in json.dumps(gone), gone)
+A.resolve_transcript = lambda worker: tr if worker.get("config_dir") == "/demo/profile" else None
 check("ref and n are the only arguments read (a path given is ignored)",
       h._chat_remote({"sid": "s1", "action": "image", "args": {"ref": "u-1", "n": 0, "path": str(AWAY / "real.png")}})["data"].endswith(PNG_B64))
 

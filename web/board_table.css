@@ -69,3 +69,5 @@
   .btg th{padding:8px 2px 4px}
 }
 @media (prefers-reduced-motion:reduce){.btr.hl>td{transition:none}}
+.btwhy{margin:4px 0 0;font-size:12px;line-height:1.45;color:var(--wsub)}
+.btwhy b{font-weight:600;margin-right:4px}

@@ -162,6 +162,7 @@
       catch (e) { return { success: false, message: String(e) }; }
     },
     has: key => !!targetOf(key),
+    sidOf: key => { const tg = targetOf(key); return tg && tg.sid ? tg.sid : ''; },   // this computer's tab for a person, '' for a paired one's
     // The tab itself, in the main window: the office closes and the sidebar switches to it (a paired
     // computer's tab opens as the sidebar's remote row opens it).
     open(key) {

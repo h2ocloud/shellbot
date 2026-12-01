@@ -105,6 +105,8 @@ STUB_ADD = """
         return (async () => { if (window.__delay) await new Promise(r => setTimeout(r, window.__delay));
           const fail = window.__fail || {}, results = a.map(x => fail[x.id] ? {id: x.id, success: false, code: 'closed', message: fail[x.id], tell: ''}
             : x.text.trim() ? {id: x.id, success: true, code: 'sent', message: 'ok', tell: ''} : {id: x.id, success: false, code: 'empty', message: 'empty'});
+          // the backend tells an asker whose tab is here in the same call (api_tasks._answer_tell → chat_send)
+          for (const r of results) { const x = a.find(y => y.id === r.id); if (r.success && x && x.tell) { window.__sent.push([x.tell.sid, x.tell.line]); window.__toldByBackend = (window.__toldByBackend || 0) + 1; r.told = true; } }
           const ok = results.filter(r => r.success).map(r => r.id);
           for (const k of ['decisions', 'stuck', 'open']) window.__tasks[k] = window.__tasks[k].filter(t => !ok.includes(t.id));
           const sum = !ok.length ? {success: false, code: 'none', message: '', to: ''} : window.__noPrimary ? {success: false, code: 'no_primary', message: '還沒有主要 bot，所以沒有送摘要。', to: ''}
@@ -363,6 +365,8 @@ def run(browser, engine):
     lines = sent(page)
     check("each answer went to its asker's tab, in the board's own wording (the engineer: s701)",
           len(lines) == 2 and all(l[0] == "s701" for l in lines) and lines[0][1].startswith("（看板）#41「示範：上線時間 ① 週四 ② 週五」我的回覆：週四") and "#43" in lines[1][1], lines)
+    check("…told by the backend in the same call as the answers (the page passed the tab and the line), not by the page after it",
+          page.evaluate("window.__toldByBackend") == 2 and all((c.get("tell") or {}).get("sid") == "s701" for c in calls[0]), calls)
     res = fr.inner_text(".btres")
     check("the result line: sent 2, and the summary to the primary bot", "已送出 2 題" in res and "已把這一輪的摘要交給 示範秘書長" in res, res)
     fr.wait_for_function("document.querySelectorAll('.btr').length === 3", timeout=15000)
@@ -477,6 +481,19 @@ def run(browser, engine):
     page.wait_for_function("document.querySelector('#sfo-overlay iframe').contentDocument.querySelectorAll('#bt-row-44 .btchip').length === 1", timeout=25000)
     check("a 「相關 #」 note written later shows up as a chip, both ways (44 → 45 and 45 → 44), without the person doing anything",
           fr.evaluate("[...document.querySelectorAll('#bt-row-44 .btchip, #bt-row-45 .btchip')].map(c => c.closest('.btr').dataset.id + c.textContent.trim())") == ["44相關 #45", "45相關 #44"])
+    why = fr.evaluate("[...document.querySelectorAll('#bt-row-44 .btwhy')].map(p => p.textContent.trim())")
+    check("…and its reason is on the page under the chips, not only in a hover tip (touch screens have none)", why == ["#45 同一份摘要的收件人"], why)
+    page.close()
+
+    print(f"[{engine}] a request whose wake failed does not lock the button")
+    page = new_page(browser, errors, prefs={"boardView": "table"})
+    page.evaluate("window.__relLast = {at: Date.now() / 1000 - 60, to: '示範秘書長', count: 5}")
+    fr = open_board(page, table=True)
+    check("asked a minute ago: off", fr.evaluate("document.querySelector('[data-act=btrel]').disabled"))
+    page.evaluate("() => { window.__relLast = null; window.__tasks.decisions.find(t => t.id === 44).updated_at += 5; window.__tasks.open.find(t => t.id === 44).updated_at += 5; }")
+    page.wait_for_function("!document.querySelector('#sfo-overlay iframe').contentDocument.querySelector('[data-act=btrel]').disabled", timeout=25000)
+    check("the backend then says no request is out (its wake failed): the button is free again in the same board, without reopening it",
+          not fr.evaluate("document.querySelector('[data-act=btrel]').disabled"))
     page.close()
 
     print(f"[{engine}] widths")

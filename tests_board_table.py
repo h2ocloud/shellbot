@@ -158,6 +158,27 @@ check("it lists each sent question: id, short question, the answer",
 check("…and not the skipped or failed ones, and asks whether the decisions affect each other",
       f"#{D2}" not in text and "424242" not in text and "互相影響" in text and "重新派工" in text, text)
 check("the result carries the summary's outcome", res["summary"]["success"] and res["summary"]["code"] == "sent" and res["summary"]["to"] == "示範秘書長", res["summary"])
+
+print("the asker is told in the same call (closing the board mid-round loses nobody)")
+D9 = decision("示範：要不要加夜間備份", 30)
+D10 = decision("示範：週報寄給誰", 20)
+told = []
+app9 = App()
+app9.sessions["s7"] = types.SimpleNamespace(_custom_label="示範工程師")
+app9.chat_send = lambda sid, text, clear=False: (told.append((sid, text)), json.dumps({"success": True, "queued": False}))[1]
+res9 = json.loads(app9.task_answer_all(json.dumps({"answers": [
+    {"id": D9, "text": "要", "tell": {"sid": "s7", "line": "（看板）#9 示範：要不要加夜間備份 我的回覆：要"}},
+    {"id": D10, "text": "寄給組長", "tell": {"sid": "s404", "line": "x"}}]})))
+b9 = {x["id"]: x for x in res9["results"]}
+check("the asker's tab here gets the page's line from the backend, in the same call", told == [("s7", "（看板）#9 示範：要不要加夜間備份 我的回覆：要")]
+      and b9[D9]["told"] is True, (told, b9.get(D9)))
+check("a tab that is not here is not typed into (told false), and the answer still went through",
+      b9[D10]["success"] and b9[D10]["told"] is False and len(told) == 1, b9.get(D10))
+told.clear()
+D11 = decision("示範：要不要換字型", 10)
+json.loads(app9.task_answer_all(json.dumps({"answers": [{"id": D11, "text": "  ", "tell": {"sid": "s7", "line": "x"}},
+                                                          {"id": 424243, "text": "好", "tell": {"sid": "s7", "line": "y"}}]})))
+check("nobody is told for an answer that did not go through (empty, unknown)", told == [], told)
 res2 = json.loads(app.task_answer_all(json.dumps({"answers": [{"id": D1, "text": "再回一次"}]})))
 check("a closed decision answered again fails alone with its reason, and no summary goes", not res2["success"] and res2["failed"] == 1
       and res2["results"][0]["code"] == "closed" and len(app.sent) == 1 and res2["summary"]["code"] == "none", res2)

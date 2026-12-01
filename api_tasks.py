@@ -422,6 +422,15 @@ class TasksApiMixin:
         except (ValueError, TypeError):
             return json.dumps({"success": False, "code": "invalid", "message": _("a list of task numbers", "要給任務編號的清單")}, ensure_ascii=False)
 
+    def _answer_tell(self, sid: str, line: str) -> bool:
+        """Tell the asker of one answer, in its tab on this computer, the line a single reply would type there."""
+        if not sid or sid not in getattr(self, "sessions", {}) or not line.strip() or len(line) > 4000:
+            return False
+        try:
+            return bool(json.loads(self.chat_send(sid, line, False)).get("success"))
+        except Exception:
+            return False
+
     def task_answer_all(self, payload_json) -> str:
         """Send a round of answers from the board's table: {"answers": [{"id": N, "text": "…"}]}. Each one does what a single
         回覆 does (`task_user_act(id, 'done', text)`: the decision is marked done with the answer, the asker's name comes
@@ -458,6 +467,9 @@ class TasksApiMixin:
             r = json.loads(self.task_user_act(tid, "done", text))
             results.append({"id": tid, "success": bool(r.get("success")), "code": r.get("code") or ("sent" if r.get("success") else "error"),
                             "message": r.get("message") or "", "tell": r.get("tell") or ""})
+            tell = row.get("tell") if isinstance(row.get("tell"), dict) else None
+            if r.get("success") and tell:            # the asker's tab here, the page's line: told in this call, not after it
+                results[-1]["told"] = self._answer_tell(str(tell.get("sid") or ""), str(tell.get("line") or ""))
             if r.get("success"):
                 sent.append((tid, question, text))
         n_skip = sum(1 for r in results if r["code"] in ("empty", "duplicate"))

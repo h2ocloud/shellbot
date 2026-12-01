@@ -55,16 +55,22 @@ def last_spoke_at(evs):
     marker, and a round ShellBot started to have the bot save its memory (the request up to the next message):
     nobody said those, and they happen while the tab is otherwise idle. A time that is the file's mtime
     (agent_status._read_tail_events) is no time the conversation gives."""
-    at, skip = 0.0, False
-    for e in evs:
+    # Read from the end and stop at the first round that counts: the status monitor runs this every 0.6 s on a tab at
+    # work, and a full pass over a 300-record tail was measured at 2-3x the rest of the status (long replies).
+    best = 0.0
+    for e in reversed(evs):
         k = e.get("kind")
         if k == "user_msg":
-            skip = agent_link.is_memory_ask(e.get("text"))
-        elif k in _SPOKE_KINDS and not skip and e.get("ts") and not e.get("ts_guess"):
-            if k == "assistant_text" and not agent_link.preview_of(e.get("text"), 20, agent=True):
-                continue
-            at = max(at, float(e["ts"]))
-    return at
+            if best and not agent_link.is_memory_ask(e.get("text")):
+                return best
+            best = 0.0                    # that round was ShellBot's memory request: look at the one before
+            continue
+        if best or k not in _SPOKE_KINDS or not e.get("ts") or e.get("ts_guess"):
+            continue
+        if k == "assistant_text" and not agent_link.preview_of(e.get("text"), 20, agent=True):
+            continue
+        best = float(e["ts"])
+    return best
 
 
 def spoke_of(kept, sid, path, evs):

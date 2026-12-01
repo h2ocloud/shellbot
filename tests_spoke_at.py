@@ -166,6 +166,13 @@ p = transcript("memory4", [rec("assistant", text("週報整理好了"), T0, stop
                            rec("assistant", text("[[SF:MEMORY:SAVED]]"), T2, stop_reason="end_turn")])
 tr, st = status(p, NOW)
 check("…also when the request went in as a paste", abs(float(st.get("spoke_at") or 0) - T0) < 2, (st.get("spoke_at") or 0) - T0)
+CLOSE = "【ShellBot：這個 bot 對話要關閉了，請先寫記憶】\n請做兩件事，做完只回一行 [[SF:MEMORY:SAVED]]："
+p = transcript("memory5", [rec("assistant", text("週報整理好了"), T0, stop_reason="end_turn"), rec("user", CLOSE, T1),
+                           rec("assistant", call("wc -m MEMORY.md"), T1 + 20), rec("user", result(), T1 + 21),
+                           rec("assistant", text("[[SF:MEMORY:SAVED]]"), T2, stop_reason="end_turn")])
+tr, st = status(p, NOW)
+check("the request a bot gets before its tab closes is the same kind of round (its tool call does not count)",
+      abs(float(st.get("spoke_at") or 0) - T0) < 2, (st.get("spoke_at") or 0) - T0)
 
 print("3. a tab with no readable conversation: the last time it was seen working, not its output")
 tr = ag.StatusTracker()

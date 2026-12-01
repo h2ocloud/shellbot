@@ -395,7 +395,12 @@ def is_memory_ask(text) -> bool:
     """A message typed into a tab is ShellBot's own request that a bot save its memory (MEMORY_MARK, bare or
     as the one paste Claude Code wraps a long message in): nobody said it, and what the bot does for it is no
     conversation (preview_of leaves it out for the same reason)."""
-    return _user_words(text)[2].lstrip().startswith(MEMORY_MARK)
+    words = _user_words(text)[2].lstrip()
+    return words.startswith(MEMORY_MARK) or words.startswith(_CLOSE_ASKS)
+
+
+# The request a bot gets before its tab closes (bots.summary_prompt): the same kind of round as MEMORY_MARK's.
+_CLOSE_ASKS = ("[ShellBot: this bot conversation is about to close", "【ShellBot：這個 bot 對話要關閉了")
 
 
 def preview_of(text, limit: int = 140, *, agent: bool = False, lang: str = None) -> str:

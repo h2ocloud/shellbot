@@ -242,12 +242,15 @@ class ChatApiMixin:
         kind = agent_status.worker_kind(getattr(s, "cmd", "") or "")
         if kind not in ("claude", "codex"):
             return json.dumps({"success": False, "code": "unsupported"})
-        path = agent_status.resolve_transcript(self._worker_ctx(sid, s))
-        if not path:
-            return json.dumps({"success": False, "code": "missing"})
-        home = Path.home()
-        roots = (home / ".claude" / "tmp", home / ".codex", Path(tempfile.gettempdir()))
-        return json.dumps(chat_images.shared(str(path), kind, str(ref or ""), n, [str(r) for r in roots]))
+        try:
+            path = agent_status.resolve_transcript(self._worker_ctx(sid, s))
+            if not path:
+                return json.dumps({"success": False, "code": "missing"})
+            home = Path.home()
+            roots = (home / ".claude" / "tmp", home / ".codex", Path(tempfile.gettempdir()))
+            return json.dumps(chat_images.shared(str(path), kind, str(ref or ""), n, [str(r) for r in roots]))
+        except Exception:                               # never an error text: it would carry this computer's paths
+            return json.dumps({"success": False, "code": "error"})
 
     def chat_reveal(self, path: str) -> str:
         """Show a path from a message in Finder (Explorer on Windows), selected."""

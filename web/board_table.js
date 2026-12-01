@@ -150,6 +150,7 @@
           for (const k of Object.keys(r.tasks)) st.data.set(Number(k), Object.assign({}, r.tasks[k], { upd: upd.get(Number(k)) }));
           for (const [id, u] of upd) if (!r.tasks[id]) st.data.set(id, { id, upd: u, notes: [], related: [] });      // gone from the store: do not ask again
           if (r.related_last && Number(r.related_last.at) > 0) st.rel.last = { at: Number(r.related_last.at), to: String(r.related_last.to || ''), count: Number(r.related_last.count) || 0 };
+          else if ('related_last' in r) st.rel.last = null;        // the request never went out (its wake failed): the button is free again
           st.tryAt = 0; bump();
         }
       }).catch(() => {}).then(() => { st.fetching = false; });
@@ -196,7 +197,8 @@
       return `<tr class="btr${sent ? ' sent' : ''}" id="bt-row-${r.id}" data-id="${r.id}">` +
         `<td class="btq"><div class="bth"><span class="nid">#${r.id}</span><span class="btwait" data-id="${r.id}">${esc(waitedWords(ago(r), env.isZh()))}</span>${sent ? `<span class="btdone">${esc(tr('Sent', '已送出'))}</span>` : ''}</div>` +
         `<p class="btt">${esc(q)}</p>${bg}` +
-        (chips.length ? `<div class="btrel" role="group" aria-label="${esc(tr('Related questions', '相關的題目'))}">${chips.map(chipHtml).join('')}</div>` : '') + '</td>' +
+        (chips.length ? `<div class="btrel" role="group" aria-label="${esc(tr('Related questions', '相關的題目'))}">${chips.map(chipHtml).join('')}</div>` +
+          chips.filter(c => c.why).map(c => `<p class="btwhy"><b>#${c.id}</b> ${esc(c.why)}</p>`).join('') : '') + '</td>' +
         `<td class="bta">${picks}<textarea class="btbox" data-id="${r.id}" rows="2" maxlength="${DRAFT_MAX}"${dis} placeholder="${esc(tr('Your decision or answer', '你的決定或回答'))}" aria-label="${esc(tr(`Answer to #${r.id}`, `#${r.id} 的回答`))}"></textarea>` +
         `<div class="btmsg${msg && msg.bad ? ' bad' : ''}" data-id="${r.id}" role="status">${msg ? esc(msg.text) : ''}</div></td></tr>`;
     }
@@ -292,7 +294,9 @@
       st.busy = true; st.result = null; st.msgs.clear();
       for (const ta of body.querySelectorAll('textarea.btbox')) ta.readOnly = true;
       syncFoot(body); const rs = body.querySelector('.btres'); if (rs) rs.textContent = tr('Sending…', '送出中…');
-      let r; try { r = await h.answerAll(items.map(x => ({ id: x.id, text: x.text }))); } catch (e) { r = { success: false, message: String(e) }; }
+      const plans = new Map(items.map(it => [it.id, env.tellPlan ? env.tellPlan(it.row, it.text) : null]));
+      // a tab here is told by the backend in the same call (closing the board mid-round loses nobody); a paired computer's after it
+      let r; try { r = await h.answerAll(items.map(x => { const p = plans.get(x.id); return p && p.sid ? { id: x.id, text: x.text, tell: { sid: p.sid, line: p.line } } : { id: x.id, text: x.text }; })); } catch (e) { r = { success: false, message: String(e) }; }
       r = r || { success: false };
       const by = new Map((r.results || []).map(x => [Number(x.id), x]));
       let told = 0, noTell = [];
@@ -300,7 +304,11 @@
         const x = by.get(it.id);
         if (x && x.success) {
           st.sent.add(it.id); delete drafts()[it.id];
-          let t = null; try { t = await env.tellAsker(it.row, it.text); } catch (e) { t = { told: false, name: '' }; }
+          const p = plans.get(it.id);
+          let t = null;
+          if (p && p.sid) t = { told: !!x.told, name: p.name };
+          else if (p && !p.line) t = { told: p.told, name: p.name };
+          else { try { t = await env.tellAsker(it.row, it.text); } catch (e) { t = { told: false, name: '' }; } }
           if (t && t.told) told++; else if (t && t.told === false) noTell.push(t.name || String(it.row.requester || ''));
         } else if (x && x.code !== 'empty') st.msgs.set(it.id, { text: x.message || tr('It did not work.', '沒有成功。'), bad: true });
         else if (!x) st.msgs.set(it.id, { text: r.message || tr('It did not work. Try again later.', '沒有成功，稍後再試一次。'), bad: true });
