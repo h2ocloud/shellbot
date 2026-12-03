@@ -56,6 +56,14 @@ AGED = {"success": True, "decisions": [dict(A3, idle_s=9 * DAY)], "stuck": [dict
         "open": [A1, A2, A3, YOUNG]}
 NONE = H.TASKS                                  # the youngest of its stuck ones is 25 h
 BLURB = "請 示範秘書長 檢查 3 件 3 天以上沒動的任務：做完的關掉、還在做的補上進度。等你決定的不會被關掉。"
+# Points of the open confirm, on a 7×5 grid inset 4px from its edges, where what is drawn is not the confirm: [x, y, what is there]
+COVERED = """() => { const p = document.querySelector('#vTidy .wtpop'); if (!p) return ['no confirm'];
+    const r = p.getBoundingClientRect(), out = [];
+    for (let i = 0; i < 7; i++) for (let j = 0; j < 5; j++) {
+      const x = r.left + 4 + (r.width - 8) * i / 6, y = r.top + 4 + (r.height - 8) * j / 4, e = document.elementFromPoint(x, y);
+      if (!e || !p.contains(e)) out.push([Math.round(x), Math.round(y), e ? (e.className || e.tagName) + '' : null]);
+    }
+    return out; }"""
 
 # task_tidy for the stand-in: answers what window.__tidyReply says and, like the store, remembers a success for tasks_overview
 TIDY_STUB = """
@@ -170,6 +178,24 @@ def run(browser, base, engine):
     page.keyboard.press("Escape")
     page.wait_for_timeout(300)
     check("a second Esc (the confirm already closed) closes the board, as before", fr.evaluate("__office.view()") is None and page.evaluate("SFOffice.isOpen()"))
+
+    print(f"[{engine}] the confirm is drawn on top of the board under it (reported: in the table the sheet tabs covered its second line)")
+    for mode in ("table", "notes"):
+        fr = board(AGED)
+        fr.click(f'#vHeadX [data-act="bmode"][data-mode="{mode}"]')
+        fr.wait_for_selector("#vBody .btsheets" if mode == "table" else "#vBody .wb", timeout=5000)
+        page.wait_for_timeout(300)
+        btn(fr).click()
+        page.wait_for_timeout(200)
+        hidden = fr.evaluate(COVERED)
+        check(f"{mode}: every point of the confirm shows the confirm (nothing from the board is drawn over it)", hidden == [], hidden[:6])
+        if mode == "table":
+            check("…the table's sheet tabs are still pinned (sticky) above its rows", fr.evaluate("getComputedStyle(document.querySelector('#vBody .btsheets')).position") == "sticky")
+            if shoot:
+                page.screenshot(path=str(shot_dir() / "board_tidy_popover_table.png"))
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(150)
+    fr.evaluate("__office.closeView()")
 
     print(f"[{engine}] 送出")
     fr = board(AGED)

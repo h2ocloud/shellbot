@@ -6,6 +6,20 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.70.2 (2026-12-03)
+
+### Fixes
+
+- **The board's Tidy confirm is no longer covered by the table's tabs.** With the board shown as a table, a click on
+  Tidy opened its confirm under the button, but the row of sheet tabs (waiting for you, urgent, important, doing,
+  not urgent) was drawn on top of it: its second line was hidden behind the tabs. The board's header is now drawn
+  above the board under it, so the whole confirm shows, its buttons included. The sticky-note view and the rest of
+  the board look as before.
+
+  **看板「整理」的確認小窗不再被表格的分頁列蓋住。** 看板用表格看的時候，按「整理」會在按鈕下面開確認小窗，但分頁列
+  （等你決定、緊急、重要、進行中、不急）畫在它上面，第二行字被擋住。現在看板標題列畫在底下內容的上面，整個小窗連按鈕都
+  看得到。便利貼的看法和看板其他地方都跟原本一樣。
+
 ## v0.70.1 (2026-12-01)
 
 ### Fixes

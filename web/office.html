@@ -391,7 +391,7 @@ button.who:hover{background:rgba(122,162,247,.28)}
     repeating-linear-gradient(90deg,rgba(255,255,255,.4) 0 1px,rgba(0,0,0,.06) 1px 2px,rgba(255,255,255,.15) 2px 4px) border-box,
     linear-gradient(145deg,#f0f2f5,#aab0ba 38%,#dde0e5 62%,#9aa1ac) border-box;
   box-shadow:0 30px 80px rgba(0,0,0,.6),inset 0 0 0 1px rgba(0,0,0,.28),0 0 0 1px rgba(255,255,255,.18)}
-#wall[data-view=board] .vhead{border-bottom:0;padding:14px 18px 2px 22px;position:relative;z-index:1}
+#wall[data-view=board] .vhead{border-bottom:0;padding:14px 18px 2px 22px;position:relative;z-index:4}   /* above the board under it (the table's sticky sheet tabs 3, its sticky footer 2, a lifted note 3), so the 「整理」 confirm that hangs below the head is drawn on top: at 1 the sheet tabs covered its second line (reported); below the board's overlay (5) */
 #wall[data-view=board] .vhead .vic{display:none}
 /* the title keeps its width and the 這台／隔壁 switcher takes what is left, wrapping into rows: with five paired computers it
    took the whole row and squeezed 任務看板 into one character a line (reported) */
