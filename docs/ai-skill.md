@@ -730,6 +730,29 @@ sfctl deliver show N
   It is not on the desk and not counted until they accept. Code and configuration files, key-like files and cache folders
   are never offered. Registering yourself is better: it carries your title and note.
 
+## 4.12 The Even Realities glasses endpoint (`experimental_even_agent`; the person sets it up, nothing for you to drive)
+
+`experimental_even_agent` (off by default; Settings → Advanced) keeps `even_agent.py serve` running as a child of the app:
+an OpenAI-compatible endpoint the glasses' phone app (Even Realities "Custom Agent") calls over Tailscale. Every request is
+one headless, read-only Claude (`--restricted`, tools Read/Grep/Glob/WebSearch only, no MCP, no hooks, the model from
+`even_agent.model`, Sonnet by default) with the target bot's name and job as its persona. It never touches a tab, `sfctl`,
+A2A or Frame Link, so it cannot send, pay, publish, delete or dispatch anything. Connections and tokens are managed by the
+person in their own terminal:
+
+```
+sfctl even list                       # id, name, target bot, has a session, last used (never a token)
+sfctl even add --name <N> --target <bot>
+sfctl even remove <id|name>           # also deletes its token and working folder
+sfctl even reset <id|name>            # forget its conversation
+sfctl even token <id|name> [--show]   # copy the token; works only when stdin and stdout are terminals
+sfctl even status | serve | stop
+```
+
+`sfctl even` will not hand you a token: `sfctl even token` refuses when its input or output is not a terminal, and the token
+lives in the system key store (the state file keeps only its sha256). Do not dig it out of the key store, and never ask the
+person to paste it into a message. `sfctl even` runs inside the `sfctl` process and is not one of the app's commands, so Telegram, A2A, the
+local HTTP API and Frame Link cannot reach it. Setup, the Even app's fields and the design are in [`even-agent.md`](even-agent.md).
+
 ## 5. Which build has what
 
 `sfctl version` first, then:
@@ -807,6 +830,7 @@ sfctl deliver show N
 | No new commands: a phone may add `max_edge` to `POST /link/chat` action `image` (a Mac answers a bigger picture as a JPEG that size, with `resized` and `original_bytes`). A Codex tab (CLI 0.147+) shows the person's words and pictures in the chat view and no longer shows Codex's own instructions as replies; `sfctl send` to an idle Codex tab no longer waits behind a table in its last answer | 0.69.1 |
 | No new commands: the interface can be in Japanese (Settings → General → Language: 日本語); text sent to bots and to Telegram stays English or Chinese, as before. The board's table view has a sheet for each lane besides 等你決定 (緊急, 重要, 進行中, 不急): a row there can get a note or be marked done, and Shift+Enter sends the current sheet; the first primary bot gets one summary with the 留言 / 做好了 lines. A phone's office now loads the board's table and the page's words (link_office serves them) | 0.70.0 |
 | No new commands: on a Japanese desktop the computer's own messages in the window and on the phone are Japanese too (usage, accounts, install notes, phone notification titles). What a command gets back stays as before: sfctl, the local HTTP API, a paired computer or phone and Telegram read English (Chinese on a Chinese desktop), so nothing an agent parses changes | 0.70.1 |
+| `sfctl even list, add, remove, reset, token, status, serve, stop` (§4.12): the Even Realities glasses endpoint behind `experimental_even_agent` (off by default): a read-only, Tailscale-only Custom Agent endpoint, one token and one Claude conversation per saved connection; tokens only through a terminal | 0.71.0 |
 
 When a feature is newer than the running build, the command simply does not
 exist and you get `ERR Unknown command`. Report that; do not fall back to

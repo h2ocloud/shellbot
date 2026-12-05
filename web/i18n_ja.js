@@ -719,6 +719,8 @@ window.SF_JA = {
   "Mobile devices": "モバイル端末",
   "Mobile devices: paired phones and tablets. They connect to this machine via the app; this machine cannot control them. Click to expand/collapse": "ペアリング済みのスマートフォンとタブレットです。各端末はアプリからこのコンピューターに接続できます。このコンピューターから端末を操作することはできません。クリックすると一覧が開閉します。",
   "Model badge on sessions (experimental)": "セッションにモデル名のバッジを表示（実験的機能）",
+  "Even Realities glasses endpoint (experimental)": "Even Realities グラスのエンドポイント（実験的機能）",
+  "Answers the glasses' phone app read-only over Tailscale. Add connections and copy their token with sfctl even in a terminal; see docs/even-agent.md. Off by default.": "グラスのスマホアプリからの質問に、Tailscale 経由で読み取り専用で答えます。接続の追加とトークンのコピーはターミナルで sfctl even を使います（docs/even-agent.md を参照）。初期状態ではオフです。",
   "Model: unknown": "モデル：不明",
   "More services": "その他のサービス",
   "Most people pick the first one.": "通常は最初の選択肢を選びます。",

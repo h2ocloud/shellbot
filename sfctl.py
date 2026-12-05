@@ -829,6 +829,12 @@ def _cmd_deliver(args) -> int:
 
 
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "even":
+        # The Even Realities endpoint's connections and tokens: files and the Keychain, handled here and
+        # never sent to the app (so Telegram, A2A, the HTTP API and Frame Link cannot reach them).
+        _load_sf_notify()          # puts the install directory on sys.path
+        import even_cli
+        return even_cli.main(sys.argv[2:])
     parser = argparse.ArgumentParser(
         prog="sfctl",
         description="ShellBot (formerly ShellFrame) remote control — orchestrate sessions from inside a master session.",
@@ -840,6 +846,8 @@ def main():
     sub.add_parser("restart", help="Full app restart (sessions preserved)")
     sub.add_parser("list", help="List all sessions with sid + label + alive state")
     sub.add_parser("orphans", help="sf_* tmux sessions still running with no tab (report only)")
+    sub.add_parser("even", help="Even Realities glasses endpoint: list|add|remove|reset|token|status|serve|stop "
+                                "(run it in your own terminal; see docs/even-agent.md)")
 
     p_state = sub.add_parser(
         "state",

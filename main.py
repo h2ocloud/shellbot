@@ -97,6 +97,7 @@ from api_tasks import TasksApiMixin
 from api_office import OfficeApiMixin
 from api_office_objects import OfficeObjectsApiMixin
 from api_ops import OpsApiMixin
+from api_even import EvenApiMixin
 from api_deliverables import DeliverablesApiMixin
 from api_mentions import MentionsApiMixin
 import tmux_sessions
@@ -262,6 +263,9 @@ DEFAULT_CONFIG = {
         # The office's ops TV (office_ops.py): a lobby-wall TV for this computer's CPU, memory, network and disk,
         # a red dot and one system notification when something stays wrong. Off: no sampler thread runs.
         "experimental_ops": False,
+        # The Even Realities custom-agent endpoint (even_agent.py): while on, the app keeps it running as a child.
+        # It answers the glasses' phone app read-only over Tailscale; connections and tokens: `sfctl even`.
+        "experimental_even_agent": False,
         # The Chat/Terminal switch (the button at the top, Cmd+Shift+M) changes every tab at once, the same as
         # `ui_style`. True: it changes only the tab you are on (web/chat.js: perTab).
         "view_switch_per_tab": False,
@@ -319,6 +323,7 @@ DEFAULT_CONFIG = {
         "self_sediment": False,
         "reflection_file": ""
     },
+    "even_agent": {"port": 18790, "model": "sonnet", "timeout_s": 90},     # the endpoint's own settings (even_agent.py)
     "agent_roster": {},          # plan A: a new user starts with no roles; any AI tab is a temporary bot
     # Optional local HTTP API. Disabled by default. When enabled, exposes the
     # sfctl command surface over loopback so a local agent (e.g. OpenClaw) can
@@ -2069,7 +2074,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
           AccountsApiMixin, BridgesApiMixin, DesktopApiMixin, ExtensionsApiMixin,
           LinkApiMixin, RemoteApiMixin, StatusApiMixin,
           UpdateApiMixin, VoiceApiMixin, TmuxApiMixin, BotsApiMixin, BotsPrimaryApiMixin, BotMemoryApiMixin, ChatApiMixin, PushApiMixin,
-          ConnectApiMixin, TabModelApiMixin, GuideApiMixin, OfficeApiMixin, OfficeObjectsApiMixin, OpsApiMixin, DeliverablesApiMixin, TasksApiMixin, MentionsApiMixin):
+          ConnectApiMixin, TabModelApiMixin, GuideApiMixin, OfficeApiMixin, OfficeObjectsApiMixin, OpsApiMixin, EvenApiMixin, DeliverablesApiMixin, TasksApiMixin, MentionsApiMixin):
     """JS <-> Python bridge."""
 
     def __init__(self):
@@ -3346,6 +3351,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             cfg["settings"] = json.loads(settings_json)
             save_config(cfg)
         self._ops_sync()            # the ops TV's sampler starts or stops with its switch
+        self._even_sync()           # …and the Even Realities endpoint's child process
         # Re-register the global hotkey if the toggle changed, so users
         # don't need to restart for the setting to take effect.
         new_hotkey = cfg["settings"].get("global_hotkey_enabled", True)
@@ -4635,6 +4641,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         except Exception:
             _swallow("Api.cleanup_all:6035")
         self._ops_shutdown()
+        self._even_shutdown()
         if self.bridge:
             self.bridge.stop()
             self.bridge = None
@@ -5762,6 +5769,7 @@ def main():
     api._start_delay_scheduler()
     api._bot_memory_start()
     api._ops_start()
+    api._even_sync()
     # Telegram must not depend on the window rendering: a dialog or a stalled
     # load would otherwise cut off remote access entirely. Started on a thread
     # so a slow network cannot hold up the window either.
