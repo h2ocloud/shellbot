@@ -1,36 +1,55 @@
 # Even Realities glasses endpoint
 
-> 中文摘要：可選功能（`experimental_even_agent`，預設關閉）。讓 Even Realities 眼鏡的手機 App 經 Tailscale
-> 對這台電腦上的某個 bot 提問，回覆顯示在眼鏡上。每個請求只跑一個**唯讀**的 headless Claude（只有
-> Read/Grep/Glob/WebSearch，沒有指令、沒有 MCP、沒有 hook），所以眼鏡通道寄不了信、改不了檔、也派不了工。
-> 連線與 token 用 `sfctl even` 在你自己的終端機管理；電腦睡眠時手機連不到。
+> 中文摘要：可選功能（`experimental_even_agent`，預設關閉）。讓 Even Realities 眼鏡的手機 App 經 Tailscale 對這台電腦上
+> **你開放的 bot** 說話：眼鏡上的話以「（眼鏡）」開頭打進那個 bot **自己正在跑的分頁**，回覆縮短後顯示在眼鏡上，所以可以用語音
+> 交辦工作、切換 bot 和同一個 bot 的不同分頁。做不完的事先回「已交給 X」，之後問「有什麼新消息」。連線、開放名單與 token 用
+> `sfctl even` 在你自己的終端機管理。`--mode readonly` 則是只讀的 headless Claude（寄不了信、改不了檔）。電腦睡眠時手機連不到。
 
-The Even Realities app can talk to a "Custom Agent": an HTTP endpoint that speaks the OpenAI chat format.
-ShellBot can run that endpoint on this computer. What you say through the glasses is answered by a Claude that
-carries one of your bots' names and jobs, and the answer is shown on the glasses.
+The Even Realities app can talk to a "Custom Agent": an HTTP endpoint that speaks the OpenAI chat format. ShellBot
+can run that endpoint on this computer. What you say through the glasses is typed into one of your bots' own tabs,
+and the answer is shown on the glasses.
 
-It is off by default, listens only on this computer's Tailscale address, and is read-only by construction.
+It is off by default and listens only on this computer's Tailscale address.
+
+## Two modes, and what protects you
+
+| | `live` (default) | `readonly` |
+|---|---|---|
+| Where the words go | the allowed bot's running tab, as your own typing | a new headless Claude per request |
+| Can it act (send mail, edit files, run commands, hand work to another bot)? | **yes**, as much as that tab can: tabs run with permissions bypassed | no: only Read, Grep, Glob, WebSearch in an empty folder |
+| Protected by | the token, the Tailscale-only bind, the connection's allow list, the 「（眼鏡）」 mark | the same, plus the flags below |
+
+Live mode is for handing out work by voice, so treat the token like a key to every bot on the allow list. There is no
+confirmation step. What the endpoint does enforce: only the bots (or `tab:<sid>` entries) on the connection's allow
+list are reachable; every line starts with 「（眼鏡）」 so glasses text can never run as a CLI slash command; control
+characters (including ESC, so a pasted end-of-paste sequence cannot escape) are removed; replies are cut to about 300
+characters; the endpoint only ever sends the app three commands built in code (open tabs, type into one allowed tab,
+read that tab's conversation) and wakes a sleeping bot with the phone's wake command.
 
 ## What you need
 
 - Tailscale on this computer **and** on the phone that runs the Even app, signed in to the same tailnet, with the
   phone's VPN switched on (the phone reaches this computer from mobile data too).
-- Claude Code signed in on this computer (the endpoint uses the same login).
+- ShellBot running on this computer, with Bots on (`experimental_bots`) for waking a sleeping bot.
+- For `readonly` connections: Claude Code signed in on this computer.
 - The computer awake: when it sleeps, the phone cannot reach it and the glasses get no answer.
 
 ## Set it up
 
 1. Settings → Advanced → turn on **Even Realities glasses endpoint**. The app now keeps `even_agent.py serve`
    running (restarted if it dies, stopped when you turn the switch off or quit).
-2. In a terminal on this computer, make a connection for a bot:
+2. In a terminal on this computer:
 
    ```
-   sfctl even add --name "Office Mac" --target <bot name>
-   sfctl even token "Office Mac"          # copies the token to the clipboard
-   sfctl even status                      # shows the URL the endpoint listens on
+   sfctl even add --name "Office Mac" --allow "Bot A,Bot B"     # the first bot is where the glasses start
+   sfctl even token "Office Mac"                                  # copies the token to the clipboard
+   sfctl even status                                              # shows the URL the endpoint listens on
+   sfctl even allow "Office Mac" "Bot A,Bot C"                    # change the list later
    ```
 
-   A name cannot be one the Even app reserves (Even Agent, Even AI, Muse, Grok Bot, Hark Pro, Dot) or one already used.
+   An allow entry is a local bot's name or label (case does not matter), or `tab:<sid>` for one open tab. A name
+   cannot be one the Even app reserves (Even Agent, Even AI, Muse, Grok Bot, Hark Pro, Dot) or one already used.
+   For a read-only connection: `sfctl even add --name N --target BOT --mode readonly`.
 3. In the Even app add a Custom Agent with:
    - **Name:** the name you chose
    - **URL:** `http://<this computer's Tailscale IP>:18790/v1/chat/completions` (no trailing slash; plain HTTP is
@@ -39,18 +58,34 @@ It is off by default, listens only on this computer's Tailscale address, and is 
 
    Saving makes the app call `GET /v1/models` on the same address; both routes need the token.
 
-Each connection has its own token, its own bot and its own conversation. The conversation survives restarts of the
-endpoint and of the app. Say 「新對話」 (or `/new`) to start a fresh one. Another phone or another bot is another
-`sfctl even add`.
+Each connection has its own token, allow list and current bot. `sfctl even list` shows them (never a token);
+`remove` deletes the connection, its token and its working folder; `token [--show]` works only in a real terminal (it
+refuses when its input or output is a pipe), so an AI running a command for you cannot get it from `sfctl`.
 
-`sfctl even` commands: `list`, `add`, `remove`, `reset`, `token [--show]`, `status`, `serve` (foreground), `stop`.
-`token` works only in a real terminal (it refuses when its input or output is a pipe), so an AI running a command
-for you cannot read it.
+## Talking to it (live mode)
 
-## Why it is read-only
+Anything that is not a command below goes to the current bot's tab, marked 「（眼鏡）」, with a short instruction to end
+with a plain conclusion of about 200 characters (`even_agent.live_prompt` replaces that text).
 
-The glasses can be driven by anyone who holds the token, and a ShellBot tab runs with permissions bypassed. So the
-endpoint never writes into a tab. Each request starts one new headless Claude with this exact command line:
+| Say | What happens |
+|---|---|
+| 切到 X / 切換到 X (also 找 X, 叫 X) | X becomes the current bot (a name is matched by prefix or part of it; two matches: 「你是說 A 還是 B？」; not on the list: 「眼鏡不能叫 X。」) |
+| 有哪些 bot / bot 列表 | the allowed bots, numbered, awake / busy / asleep |
+| 現在是誰 | the current bot (and pinned tab) |
+| 有哪些分頁 | the current bot's open tabs with their position and title |
+| 切到第 N 個分頁 / 切到分頁 N | pin that tab (N is its position in ShellBot's tab bar; it must belong to an allowed bot) |
+| 回到 X 的主分頁 | clear the pin |
+| 有什麼新消息 / 進度 / X 好了嗎 | the results of work handed over earlier |
+| 新對話 | explained only: the glasses do not clear a bot's conversation |
+
+A sleeping bot is woken (up to 25 s; needs Bots on). If the tab finishes within `even_agent.live_wait_s` (20 s) the
+answer comes back at once. Otherwise the reply is 「已交給 X，正在做」 and the item is kept (in `connections.json`, up
+to 20, surviving restarts) until 「有什麼新消息」 fetches it. A tab that is busy or has an unsent draft queues the line
+the way the chat view does (「正在忙，已排進去」).
+
+## Read-only mode
+
+Each request starts one new headless Claude with this exact command line:
 
 ```
 claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,WebSearch --disable-slash-commands \
@@ -63,14 +98,13 @@ claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,WebSearch --di
 - The first event of the stream is checked before anything else is accepted: the tool list must be a subset of the
   four, there must be no MCP server, and the permission mode must be `default`. Otherwise the process is killed and the
   glasses show a refusal.
-- The process gets only a small environment (no ShellBot, bridge or API variables) and the prompt arrives on stdin.
-- It reads nothing of the bot's folder or memory; only its name and job line are used as the persona.
+- The process gets only a small environment and the prompt arrives on stdin. It reads nothing of the bot's folder or
+  memory; only its name and job line are the persona. The conversation survives restarts (`--resume`);
+  「新對話」 starts a fresh one.
 
-Asked to send a message, pay, publish, delete, run a command or hand work to another bot, it says the glasses channel
-cannot do that. The model defaults to Sonnet (`even_agent.model` in `config.json`; any name containing `opus` is
-ignored), the timeout is 90 s (`even_agent.timeout_s`), the port 18790 (`even_agent.port`) and the reply style can be
-replaced with `even_agent.style_prompt`. Every failure still answers with a short Chinese line so the glasses show
-something.
+The model defaults to Sonnet (`even_agent.model` in `config.json`; any name containing `opus` is ignored), the timeout
+is 90 s (`even_agent.timeout_s`), the port 18790 (`even_agent.port`), the reply style can be replaced with
+`even_agent.style_prompt`. Every failure still answers with a short Chinese line so the glasses show something.
 
 ## Where things are
 
@@ -78,9 +112,9 @@ something.
 
 | File | What |
 |---|---|
-| `connections.json` | id, name, bot, the token's **sha256** and the Claude session id (mode 0600); never the token |
-| `conns/<id>/workspace/` | the working folder of that connection's Claude |
-| `even_agent.log` | time, connection id, route, status, latency, prompt length; never a header, token or text. Rotated at 1 MB |
+| `connections.json` | id, name, mode, allow list, current bot, pending results, the token's **sha256** (mode 0600); never the token. A readonly connection also keeps its target and Claude session id |
+| `conns/<id>/workspace/` | the working folder of a readonly connection's Claude |
+| `even_agent.log` | time, connection id, route, status, latency, text lengths; never a header, a token or any text. Rotated at 1 MB |
 | `even_agent.pid`, `even_agent.addr` | the running process and its address |
 
 On macOS the token itself is in the Keychain (service `ShellFrame Even Agent`, account = connection id), written

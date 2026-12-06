@@ -1259,7 +1259,7 @@
         </div>
         <div class="sx-row">
           <div class="sx-txt"><div class="sx-label" data-i18n="evenAgentLabel">Even Realities glasses endpoint (experimental)</div>
-            <div class="sx-hint" data-i18n="evenAgentHint">Answers the glasses' phone app read-only over Tailscale. Add connections and copy their token with sfctl even in a terminal; see docs/even-agent.md. Off by default.</div></div>
+            <div class="sx-hint" data-i18n="evenAgentHint">Lets the glasses' phone app talk to the bots you allow, in their own tabs, over Tailscale. Add connections and copy their token with sfctl even in a terminal; see docs/even-agent.md. Off by default.</div></div>
           <div class="sx-ctl"><button class="toggle-switch" id="setting-even-agent" data-guide="even-agent"></button></div>
         </div>
         <div class="sx-row sx-multi">
@@ -1714,7 +1714,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       experimentalLoopsHint: 'Right-side panel collecting conversations with an active /loop, cron routine, or scheduler-launched tab — shows next-wake countdown and what each is waiting on. Off by default.',
       modelBadgeLabel: 'Model badge on sessions (experimental)',
       evenAgentLabel: 'Even Realities glasses endpoint (experimental)',
-      evenAgentHint: "Answers the glasses' phone app read-only over Tailscale. Add connections and copy their token with sfctl even in a terminal; see docs/even-agent.md. Off by default.",
+      evenAgentHint: "Lets the glasses' phone app talk to the bots you allow, in their own tabs, over Tailscale. Add connections and copy their token with sfctl even in a terminal; see docs/even-agent.md. Off by default.",
       modelBadgeHint: "Auto-detect and show each tab's model + thinking effort (Claude and Codex) in the session list.",
       usagePaceLabel: 'Token pacing on the usage pill',
       usagePaceHint: 'Adds a "pc" segment next to wk: the weekly quota spread evenly over the window, i.e. how much should be used by today. An up arrow means burning ahead of schedule, a down arrow means quota going unused.',
@@ -1880,7 +1880,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       usagePaceHint: '在 wk 旁邊加一段 pc：把週額度平均攤到整個週期，也就是「今天應該用到幾 %」才會剛好用完。向上的箭頭表示燒太快、向下的箭頭表示額度用不完。滑過膠囊看細節（第幾天／落後或超前幾天的量）。',
       modelBadgeLabel: 'Session 顯示模型標籤（實驗性）',
       evenAgentLabel: 'Even Realities 眼鏡端點（實驗性）',
-      evenAgentHint: '讓眼鏡的手機 App 經 Tailscale 唯讀提問。連線與 token 請在終端機用 sfctl even 新增、複製，說明見 docs/even-agent.md。預設關閉。',
+      evenAgentHint: '讓眼鏡的手機 App 經 Tailscale 對你開放的 bot 分頁說話。連線與 token 請在終端機用 sfctl even 新增、複製，說明見 docs/even-agent.md。預設關閉。',
       modelBadgeHint: '自動偵測每個分頁的模型與 thinking effort（Claude / Codex 都支援），顯示在左側 session 列。偵測屬盡力而為，可能有誤——不想看就在這裡關掉。',
       releaseNotesTitle: '本次更新',
       releaseNotesGotIt: '知道了',

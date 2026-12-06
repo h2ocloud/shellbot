@@ -291,7 +291,8 @@ check("a backend that raises or answers nothing: 200 with the short failure line
 check("401 still comes before the backend", cb.call("POST", "/v1/chat/completions", None,
                                                     {"messages": [{"role": "user", "content": "x"}]})[0] == 401
       and len(fb.seen) == 3)
-check("the default backend is the headless one", isinstance(EA.Agent(store).backend, EA.HeadlessBackend))
+check("the default backend picks per connection: this readonly row gets the headless one",
+      EA.Agent(store).backend._for(row).__class__ is EA.HeadlessBackend)
 
 print("secrets and the log")
 logtext = logf.read_text(encoding="utf-8")

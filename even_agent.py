@@ -11,17 +11,20 @@ token; the endpoint answers with text for the glasses. `GET /v1/models` answers 
 Both routes need the token; a token belongs to one saved connection, a connection to one local bot and one
 persistent Claude session (even_store.py).
 
-Safety is enforced, not requested. Every request runs one headless, read-only Claude:
+Two modes per connection (`mode` in connections.json, even_live.py picks): `live` (the default) types the
+glasses' words into an allow-listed bot's own running tab and brings its answer back, so work can be handed out
+by voice; `readonly` answers from a headless Claude that cannot act:
 
     claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,WebSearch --disable-slash-commands
            --permission-mode default --model <sonnet by default> --output-format stream-json --verbose
 
-`--restricted` ignores every settings file (no user hooks, no bypass default), removes command-running tools
-and WebFetch and confines file tools to the connection's own empty workspace. The stream's `system/init`
-event is then checked (`check_init`): tools must be a subset of the four, no MCP server, permission mode
-`default`; anything else kills the process and the reply is a refusal. The endpoint never touches a tab,
-sfctl, A2A or Frame Link. It listens only on this computer's Tailscale address (100.64.0.0/10), never on
-0.0.0.0, a LAN address or loopback (tests call `make_server` on loopback with a fake runner).
+(`--restricted` ignores every settings file, removes command-running tools and WebFetch and confines file tools to
+the connection's own empty workspace; the stream's `system/init` event is checked, `check_init`, before the answer
+is trusted.) A live tab is NOT read-only: tabs run with permissions bypassed, so what protects it is the token,
+the Tailscale-only bind, the per-connection allow list and the 「（眼鏡）」 mark on every line. The endpoint reaches the
+app only through sfctl's command-file RPC (even_live.py) and never calls A2A or Frame Link. It listens only on this
+computer's Tailscale address (100.64.0.0/10), never on 0.0.0.0, a LAN address or loopback (tests call `make_server`
+on loopback with a fake backend).
 
 Logs hold time, connection id, route, status, latency and prompt length: never a header, a token or text.
 """
@@ -50,7 +53,8 @@ MODEL_ID = "shellframe"
 MAX_BODY = 64 * 1024
 REPLY_CAP = 1500
 ALLOWED_TOOLS = ("Read", "Grep", "Glob", "WebSearch")
-DEFAULT_SETTINGS = {"port": even_store.DEFAULT_PORT, "model": "sonnet", "timeout_s": 90, "style_prompt": ""}
+DEFAULT_SETTINGS = {"port": even_store.DEFAULT_PORT, "model": "sonnet", "timeout_s": 90, "style_prompt": "",
+                    "live_wait_s": 20, "live_prompt": ""}
 LOG_MAX = 1024 * 1024
 RETRY_S = 10
 RECHECK_S = 60
@@ -91,6 +95,15 @@ def load_settings(cfg=None) -> dict:
             out["timeout_s"] = t
     except (TypeError, ValueError):
         pass
+    try:
+        w = float(raw.get("live_wait_s", out["live_wait_s"]))
+        if 3 <= w <= 60:
+            out["live_wait_s"] = w
+    except (TypeError, ValueError):
+        pass
+    lp = raw.get("live_prompt")
+    if isinstance(lp, str) and lp.strip():
+        out["live_prompt"] = lp.strip()[:1000]
     style = raw.get("style_prompt")
     if isinstance(style, str) and style.strip():
         out["style_prompt"] = style.strip()[:2000]
@@ -434,6 +447,11 @@ class Backend:
     def reset(self, conn: dict) -> None:
         """The person said 「新對話」: forget this connection's conversation."""
 
+    def on_reset(self, conn: dict) -> str:
+        """What the glasses are told when the person says 「新對話」 (after `reset`)."""
+        self.reset(conn)
+        return MSG_NEW
+
 
 class HeadlessBackend(Backend):
     """One read-only headless Claude per request (see the module docstring), a persistent session per connection."""
@@ -486,8 +504,11 @@ class Agent:
     def __init__(self, store, runner=None, log=None, settings=None, backend=None):
         self.store = store
         self.log = log or Log()
-        self.backend = backend or HeadlessBackend(store, runner=runner, log=self.log, settings=settings)
         self._settings = settings or (lambda: load_settings())
+        if backend is None:
+            import even_live            # per connection: live tabs, or the read-only headless Claude
+            backend = even_live.default_backend(store, runner=runner, log=self.log, settings=settings)
+        self.backend = backend
         self._locks = {}
         self._locks_lock = threading.Lock()
 
@@ -514,12 +535,12 @@ class Agent:
     def chat(self, conn: dict, text: str) -> str:
         if not text:
             return MSG_EMPTY
-        if text.strip() in RESET_PHRASES:
+        if re.sub(r"[\s。！？!?.,，]+$", "", text.strip()) in RESET_PHRASES:
             try:
-                self.backend.reset(conn)
+                return self.backend.on_reset(conn)
             except Exception as exc:
                 self.log.write(f"conn={conn['id']} reset raised {type(exc).__name__}")
-            return MSG_NEW
+                return MSG_FAIL
         st = self.settings()
         lock = self._lock_for(conn["id"])
         if not lock.acquire(timeout=float(st.get("lock_wait_s", st["timeout_s"]))):

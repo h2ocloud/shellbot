@@ -300,13 +300,45 @@ def check_name(name: str, rows: list):
     return None
 
 
-def create_connection(name: str, target: str, sd=None, cfg=None):
-    """A new connection for a local bot: (row, token). The row holds only the token's sha256; the
-    token is saved by `save_token` and returned once, for the caller to hold in memory."""
+def parse_allow(allow, cfg=None) -> list:
+    """The connection's allow list from "A,B" or a list: bot names resolved to local bots (their role), `tab:<sid>`
+    kept as it is. ValueError names the first entry that is neither."""
+    items = allow.split(",") if isinstance(allow, str) else list(allow or [])
+    out = []
+    for raw in items:
+        item = " ".join(str(raw or "").split())
+        if not item:
+            continue
+        if item.startswith("tab:"):
+            if not re.fullmatch(r"tab:[A-Za-z0-9_-]{1,20}", item):
+                raise ValueError(f"not a tab entry: {item}")
+            entry = item
+        else:
+            entry = resolve_bot(item, cfg)
+            if entry is None:
+                raise ValueError(f"not one of this computer's bots: {item}")
+        if entry not in out:
+            out.append(entry)
+    if not out:
+        raise ValueError("the allow list is empty")
+    return out
+
+
+def create_connection(name: str, target=None, sd=None, cfg=None, mode=None, allow=None):
+    """A new connection: (row, token). `live` (default when `allow` is given) types into the allowed bots' tabs;
+    `readonly` (the default with only a `target`) is the headless read-only Claude for one bot. The row holds only
+    the token's sha256; the token is saved by `save_token` and returned once, for the caller to hold in memory."""
     store = Store(sd)
-    role = resolve_bot(target, cfg)
-    if role is None:
-        raise ValueError("the target must be one of this computer's bots")
+    mode = mode or ("live" if allow else "readonly")
+    if mode not in ("live", "readonly"):
+        raise ValueError("mode must be live or readonly")
+    role, allowed = "", []
+    if mode == "readonly":
+        role = resolve_bot(target, cfg)
+        if role is None:
+            raise ValueError("the target must be one of this computer's bots")
+    else:
+        allowed = parse_allow(allow, cfg)
     token = new_token()
     clean = " ".join(str(name or "").split())
 
@@ -319,7 +351,9 @@ def create_connection(name: str, target: str, sd=None, cfg=None):
         while conn_id in used:
             conn_id = secrets.token_hex(4)
         row = {"id": conn_id, "name": clean, "target": role, "token_sha256": hash_token(token),
-               "session_id": "", "created": int(time.time()), "last_used": 0}
+               "session_id": "", "created": int(time.time()), "last_used": 0, "mode": mode}
+        if mode == "live":
+            row.update(allow=allowed, current={"target": allowed[0], "pin": ""}, pending=[])
         rows.append(row)
         return row
 
@@ -331,6 +365,22 @@ def create_connection(name: str, target: str, sd=None, cfg=None):
         raise
     private_dir(workspace_dir(store.dir, row["id"]))
     return row, token
+
+
+def set_allow(key: str, allow, sd=None, cfg=None):
+    """Replace a live connection's allow list; the current bot moves to the first one if it is no longer allowed."""
+    store = Store(sd)
+    row = store.find(key)
+    if row is None:
+        raise ValueError("no such connection")
+    if (row.get("mode") or ("readonly" if row.get("target") else "live")) != "live":
+        raise ValueError("only a live connection has an allow list")
+    entries = parse_allow(allow, cfg)
+    cur = dict(row.get("current") or {})
+    if cur.get("target") not in entries:
+        cur = {"target": entries[0], "pin": ""}
+    store.update(row["id"], allow=entries, current=cur)
+    return entries
 
 
 def remove_connection(key: str, sd=None) -> bool:

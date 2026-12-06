@@ -5,7 +5,9 @@ Handled inside the sfctl process (files and the Keychain), never through the app
 passes through any of them.
 
     sfctl even list                          id, name, target, session, last used (no tokens)
-    sfctl even add --name N --target BOT     a new connection for one of this computer's bots
+    sfctl even add --name N --allow "A,B"    a live connection: the glasses talk to those bots' own tabs
+    sfctl even add --name N --target BOT --mode readonly    the read-only headless Claude for one bot
+    sfctl even allow <id|name> "A,B"         replace a live connection's allow list
     sfctl even remove <id|name>              the connection, its Keychain item and its working folder
     sfctl even reset <id|name>               forget its conversation
     sfctl even token <id|name> [--show]      copy the token; refuses unless stdin and stdout are terminals
@@ -22,6 +24,7 @@ import time
 from pathlib import Path
 
 import even_agent
+import even_live
 import even_store
 
 
@@ -74,7 +77,12 @@ def main(argv, sd=None) -> int:
     sub.add_parser("list")
     p = sub.add_parser("add")
     p.add_argument("--name", required=True)
-    p.add_argument("--target", required=True, help="one of this computer's bots (its name)")
+    p.add_argument("--allow", default=None, help='live: the bots the glasses may reach, "A,B" (the first is the start)')
+    p.add_argument("--target", default=None, help="readonly: the one bot (its name)")
+    p.add_argument("--mode", choices=("live", "readonly"), default=None)
+    p = sub.add_parser("allow")
+    p.add_argument("key", metavar="id|name")
+    p.add_argument("allow", metavar="A,B")
     for name in ("remove", "reset"):
         sub.add_parser(name).add_argument("key", metavar="id|name")
     p = sub.add_parser("token")
@@ -91,17 +99,37 @@ def main(argv, sd=None) -> int:
         if not rows:
             print("(no connections)")
         for r in rows:
-            print(f"{r['id']}  {r.get('name', '')}  -> {r.get('target', '')}  "
-                  f"session={'yes' if r.get('session_id') else 'no'}  last used {_ago(r.get('last_used'))}")
+            mode = even_live.mode_of(r)
+            if mode == "live":
+                cur = (r.get("current") or {}).get("target", "")
+                where = f"allow=[{', '.join(r.get('allow') or [])}] current={cur} pending={len(r.get('pending') or [])}"
+            else:
+                where = f"-> {r.get('target', '')}  session={'yes' if r.get('session_id') else 'no'}"
+            print(f"{r['id']}  {r.get('name', '')}  {mode}  {where}  last used {_ago(r.get('last_used'))}")
         return 0
     if a.cmd == "add":
         try:
-            row, _token = even_store.create_connection(a.name, a.target, sd)       # the token stays in the store
+            if not (a.allow or a.target):
+                print("ERR give --allow \"A,B\" (live) or --target BOT --mode readonly")
+                return 1
+            row, _token = even_store.create_connection(a.name, a.target, sd, mode=a.mode, allow=a.allow)   # the token stays in the store
         except (ValueError, RuntimeError) as exc:
             print(f"ERR {exc}")
             return 1
-        print(f"OK added {row['id']} ({row['name']} -> {row['target']})")
+        print(f"OK added {row['id']} ({row['name']}, {row['mode']}: "
+              f"{', '.join(row.get('allow') or [row.get('target', '')])})")
         print(f"run `sfctl even token {row['id']}` in a terminal to copy the token")
+        return 0
+    if a.cmd == "allow":
+        row = _pick(store, a.key)
+        if row is None:
+            return 1
+        try:
+            entries = even_store.set_allow(row["id"], a.allow, sd)
+        except ValueError as exc:
+            print(f"ERR {exc}")
+            return 1
+        print(f"OK {row['id']}: allow = {', '.join(entries)}")
         return 0
     if a.cmd == "remove":
         row = _pick(store, a.key)

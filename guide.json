@@ -493,8 +493,8 @@
         "zh": "Even Realities 眼鏡"
       },
       "body": {
-        "en": "Lets the glasses' phone app ask a bot questions over Tailscale, read-only. Add a connection and copy its token with sfctl even in a terminal. Off by default.",
-        "zh": "讓眼鏡的手機 App 經 Tailscale 對一個 bot 提問，全程唯讀。連線與 token 在終端機用 sfctl even 新增、複製。預設關閉。"
+        "en": "Lets the glasses' phone app talk to the bots you allow, in their own tabs, over Tailscale. Add a connection and copy its token with sfctl even in a terminal. Off by default.",
+        "zh": "讓眼鏡的手機 App 經 Tailscale，對你開放的 bot 在它自己的分頁說話。連線與 token 在終端機用 sfctl even 新增、複製。預設關閉。"
       }
     },
     {
