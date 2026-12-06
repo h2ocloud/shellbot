@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="pending.css"/>
 <link rel="stylesheet" href="deliverables.css"/>
 <link rel="stylesheet" href="settings.css"/>
+<link rel="stylesheet" href="even_panel.css"/>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { height: 100%; background: #1a1b26; overflow: hidden; font-family: -apple-system, "Segoe UI", system-ui, sans-serif; color: #a9b1d6; }
@@ -1259,9 +1260,10 @@
         </div>
         <div class="sx-row">
           <div class="sx-txt"><div class="sx-label" data-i18n="evenAgentLabel">Even Realities glasses endpoint (experimental)</div>
-            <div class="sx-hint" data-i18n="evenAgentHint">Lets the glasses' phone app talk to the bots you allow, in their own tabs, over Tailscale. Add connections and copy their token with sfctl even in a terminal; see docs/even-agent.md. Off by default.</div></div>
+            <div class="sx-hint" data-i18n="evenAgentHint">Lets the glasses' phone app talk to the bots you allow, in their own tabs, over Tailscale (and your local network if you turn that on). Add connections and copy their tokens and URLs below, or use sfctl even in a terminal; see docs/even-agent.md. Off by default.</div></div>
           <div class="sx-ctl"><button class="toggle-switch" id="setting-even-agent" data-guide="even-agent"></button></div>
         </div>
+        <div class="sx-row sx-stack ev-panel" id="even-panel" style="display:none"></div>
         <div class="sx-row sx-multi">
           <div class="sx-txt"><div class="sx-label" data-i18n="apiServerTitle">Local HTTP API</div>
             <div class="sx-hint" data-i18n="apiServerHint">Loopback HTTP/JSON control surface for local agents (OpenClaw etc.) — list/peek/send/delegate with Bearer token auth. Toggle takes effect immediately, no restart.</div></div>
@@ -1542,6 +1544,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 <script src="board.js"></script>
 <script src="deliv_draw.js"></script>
 <script src="deliverables.js"></script>
+<script src="even_panel.js"></script>
 <script src="pending.js"></script>
 <script>
 (function() {
@@ -1714,7 +1717,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       experimentalLoopsHint: 'Right-side panel collecting conversations with an active /loop, cron routine, or scheduler-launched tab — shows next-wake countdown and what each is waiting on. Off by default.',
       modelBadgeLabel: 'Model badge on sessions (experimental)',
       evenAgentLabel: 'Even Realities glasses endpoint (experimental)',
-      evenAgentHint: "Lets the glasses' phone app talk to the bots you allow, in their own tabs, over Tailscale. Add connections and copy their token with sfctl even in a terminal; see docs/even-agent.md. Off by default.",
+      evenAgentHint: "Lets the glasses' phone app talk to the bots you allow, in their own tabs, over Tailscale (and your local network if you turn that on). Add connections and copy their tokens and URLs below, or use sfctl even in a terminal; see docs/even-agent.md. Off by default.",
       modelBadgeHint: "Auto-detect and show each tab's model + thinking effort (Claude and Codex) in the session list.",
       usagePaceLabel: 'Token pacing on the usage pill',
       usagePaceHint: 'Adds a "pc" segment next to wk: the weekly quota spread evenly over the window, i.e. how much should be used by today. An up arrow means burning ahead of schedule, a down arrow means quota going unused.',
@@ -1880,7 +1883,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       usagePaceHint: '在 wk 旁邊加一段 pc：把週額度平均攤到整個週期，也就是「今天應該用到幾 %」才會剛好用完。向上的箭頭表示燒太快、向下的箭頭表示額度用不完。滑過膠囊看細節（第幾天／落後或超前幾天的量）。',
       modelBadgeLabel: 'Session 顯示模型標籤（實驗性）',
       evenAgentLabel: 'Even Realities 眼鏡端點（實驗性）',
-      evenAgentHint: '讓眼鏡的手機 App 經 Tailscale 對你開放的 bot 分頁說話。連線與 token 請在終端機用 sfctl even 新增、複製，說明見 docs/even-agent.md。預設關閉。',
+      evenAgentHint: '讓眼鏡的手機 App 經 Tailscale（打開後也可走區網）對你開放的 bot 分頁說話。連線、token 和網址可以在下面新增、複製，也可以在終端機用 sfctl even，說明見 docs/even-agent.md。預設關閉。',
       modelBadgeHint: '自動偵測每個分頁的模型與 thinking effort（Claude / Codex 都支援），顯示在左側 session 列。偵測屬盡力而為，可能有誤——不想看就在這裡關掉。',
       releaseNotesTitle: '本次更新',
       releaseNotesGotIt: '知道了',
@@ -7280,6 +7283,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       'on', s.experimental_groups === true,
     );
     document.getElementById('setting-even-agent').classList.toggle('on', s.experimental_even_agent === true);
+    if (window.SFEven) SFEven.sync(s.experimental_even_agent === true);      // the panel under the switch (web/even_panel.js)
     document.getElementById('groups-editor').style.display =
       s.experimental_groups === true ? 'block' : 'none';
     if (s.experimental_groups === true) refreshGroupsEditor();
@@ -7385,7 +7389,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       this.classList.toggle('on');
       config.settings = config.settings || {};
       config.settings.experimental_even_agent = this.classList.contains('on');
+      if (window.SFEven) SFEven.sync(config.settings.experimental_even_agent);
       await pywebview.api.save_settings(JSON.stringify(config.settings));
+      if (window.SFEven && config.settings.experimental_even_agent) SFEven.refresh();      // the child starts a moment after the save
     });
 
   document.getElementById('setting-experimental-loops')

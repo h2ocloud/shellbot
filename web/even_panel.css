@@ -1,0 +1,64 @@
+/* The Even Realities endpoint's panel under its switch in Settings → Advanced (web/even_panel.js). The settings card's own
+ * palette: card #24283b, field #1a1b26, border #3b4261, text #c0caf5, muted #787c99; green / amber / red as the rest of the app. */
+#modal-settings .ev-panel { display: block; padding: 4px 0 16px; border-top: 0; }
+.ev-panel .ev-sec { margin-top: 14px; }
+.ev-panel .ev-h { font-size: 13px; font-weight: 600; color: #c0caf5; margin: 0 0 6px; }
+.ev-panel .ev-hint { margin-top: 6px; font-size: 12px; line-height: 1.55; color: #787c99; max-width: 680px; }
+.ev-panel .ev-muted { color: #787c99; font-size: 12px; }
+.ev-panel .ev-empty { padding: 10px 12px; font-size: 12px; color: #787c99; background: #1a1b26; border-radius: 8px; }
+
+.ev-panel .ev-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 12px; border-radius: 8px; background: #1a1b26; border: 1px solid #3b4261; font-size: 12.5px; }
+.ev-panel .ev-status .ev-dot { width: 8px; height: 8px; border-radius: 50%; background: #565f89; flex: none; }
+.ev-panel .ev-status.ok .ev-dot { background: #9ece6a; }
+.ev-panel .ev-status.bad .ev-dot { background: #f7768e; }
+.ev-panel .ev-status .ev-st { color: #c0caf5; }
+.ev-panel .ev-status .ev-port { margin-left: auto; color: #787c99; font-size: 12px; }
+
+.ev-panel .ev-url { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto auto; align-items: center; gap: 8px 10px; padding: 7px 10px; margin-bottom: 6px; background: #1a1b26; border-radius: 8px; }
+.ev-panel .ev-url.dim { opacity: .55; }
+.ev-panel .ev-url.dim .ev-btn { opacity: 1; }
+.ev-panel .ev-ulabel { font-size: 12px; color: #a9b1d6; }
+.ev-panel .ev-uval { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: #7dcfff; user-select: text; -webkit-user-select: text; cursor: text; overflow-wrap: anywhere; }
+.ev-panel .ev-btn { font-size: 12px; padding: 4px 11px; border: 1px solid #3b4261; border-radius: 6px; white-space: nowrap; }
+.ev-panel .ev-btn.btn-primary { border-color: transparent; }
+.ev-panel .ev-del:hover { color: #f7768e; border-color: #f7768e; }
+
+.ev-panel .ev-chip { font-size: 11px; padding: 2px 8px; border-radius: 10px; white-space: nowrap; background: rgba(86, 95, 137, .25); color: #a9b1d6; }
+.ev-panel .ev-chip.ok { background: rgba(158, 206, 106, .16); color: #9ece6a; }
+.ev-panel .ev-chip.bad { background: rgba(247, 118, 142, .14); color: #f7768e; }
+
+.ev-panel .ev-lanrow { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding-top: 12px; border-top: 1px solid #2f354d; }
+.ev-panel .ev-lantxt { min-width: 0; }
+.ev-panel .ev-lanrow .toggle-switch { flex: none; margin-top: 2px; }
+
+.ev-panel .ev-conn { padding: 9px 12px; margin-bottom: 8px; background: #1a1b26; border-radius: 8px; }
+.ev-panel .ev-chead { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.ev-panel .ev-cname { font-size: 13px; color: #c0caf5; }
+.ev-panel .ev-bots { font-size: 12px; color: #a9b1d6; }
+.ev-panel .ev-used { margin-left: auto; }
+.ev-panel .ev-cbtns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ev-panel .ev-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed #3b4261; }
+.ev-panel .ev-edbtns { display: flex; gap: 6px; margin-left: auto; }
+.ev-panel .ev-pick { font-size: 12.5px; color: #c0caf5; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+
+.ev-panel .ev-add { margin-top: 10px; padding: 10px 12px; border: 1px dashed #3b4261; border-radius: 8px; }
+.ev-panel .ev-addh { font-size: 12px; color: #a9b1d6; margin-bottom: 8px; }
+.ev-panel .ev-addrow { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.ev-panel .ev-name { width: 200px; }
+.ev-panel .ev-addrow select { max-width: 340px; }
+.ev-panel .ev-picks { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 10px; }
+
+.ev-panel .ev-help { margin-top: 14px; font-size: 12px; color: #a9b1d6; }
+.ev-panel .ev-help > summary { cursor: pointer; color: #7aa2f7; font-size: 12.5px; }
+.ev-panel .ev-helpbody { margin-top: 6px; line-height: 1.7; }
+.ev-panel .ev-helpbody ol { margin: 4px 0 0; padding-left: 20px; }
+
+.ev-toast { display: none; position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 700; max-width: 70vw; padding: 7px 14px; font-size: 12px;
+  color: #c0caf5; background: #1f2335; border: 1px solid #3b4261; border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); pointer-events: none; }
+.ev-toast.bad { color: #f7768e; }
+
+@media (max-width: 760px) {
+  .ev-panel .ev-url { grid-template-columns: minmax(0, 1fr) auto; }
+  .ev-panel .ev-ulabel { grid-column: 1 / -1; }
+  .ev-panel .ev-used { margin-left: 0; }
+}

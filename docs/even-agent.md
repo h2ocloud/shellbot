@@ -2,14 +2,17 @@
 
 > 中文摘要：可選功能（`experimental_even_agent`，預設關閉）。讓 Even Realities 眼鏡的手機 App 經 Tailscale 對這台電腦上
 > **你開放的 bot** 說話：眼鏡上的話以「（眼鏡）」開頭打進那個 bot **自己正在跑的分頁**，回覆縮短後顯示在眼鏡上，所以可以用語音
-> 交辦工作、切換 bot 和同一個 bot 的不同分頁。做不完的事先回「已交給 X」，之後問「有什麼新消息」。連線、開放名單與 token 用
-> `sfctl even` 在你自己的終端機管理。`--mode readonly` 則是只讀的 headless Claude（寄不了信、改不了檔）。電腦睡眠時手機連不到。
+> 交辦工作、切換 bot 和同一個 bot 的不同分頁。做不完的事先回「已交給 X」，之後問「有什麼新消息」。開關底下的面板可以直接複製
+> 要填的網址（Tailscale 位址／名稱、區網位址／名稱），新增、複製、重新產生、刪除 token，並編輯每條連線可以叫哪些 bot；
+> 想在同一個 Wi-Fi 上直接連，打開面板裡的「也在區網上接收」（區網是不加密的 HTTP，只在信任的網路上開）。`sfctl even` 是同樣事情的終端機版。
+> `--mode readonly` 則是只讀的 headless Claude（寄不了信、改不了檔）。電腦睡眠時手機連不到。
 
 The Even Realities app can talk to a "Custom Agent": an HTTP endpoint that speaks the OpenAI chat format. ShellBot
 can run that endpoint on this computer. What you say through the glasses is typed into one of your bots' own tabs,
 and the answer is shown on the glasses.
 
-It is off by default and listens only on this computer's Tailscale address.
+It is off by default. It listens on this computer's Tailscale address, and also on its private LAN addresses only when you
+turn the LAN switch on (see Networking).
 
 ## Two modes, and what protects you
 
@@ -17,7 +20,7 @@ It is off by default and listens only on this computer's Tailscale address.
 |---|---|---|
 | Where the words go | the allowed bot's running tab, as your own typing | a new headless Claude per request |
 | Can it act (send mail, edit files, run commands, hand work to another bot)? | **yes**, as much as that tab can: if your bots' tabs run with permissions bypassed (common), the glasses can make them act as freely as you can | no: only Read, Grep, Glob, WebSearch in an empty folder |
-| Protected by | the token, the Tailscale-only bind, the connection's allow list, the 「（眼鏡）」 mark | the same, plus the flags below |
+| Protected by | the token, the bind (Tailscale, plus the LAN only when you turn that on), the connection's allow list, the 「（眼鏡）」 mark | the same, plus the flags below |
 
 Live mode is for handing out work by voice, so treat the token like a key to every bot on the allow list. There is no
 confirmation step. What the endpoint does enforce: only the bots (or `tab:<sid>` entries) on the connection's allow
@@ -29,7 +32,8 @@ read that tab's conversation) and wakes a sleeping bot with the phone's wake com
 ## What you need
 
 - Tailscale on this computer **and** on the phone that runs the Even app, signed in to the same tailnet, with the
-  phone's VPN switched on (the phone reaches this computer from mobile data too).
+  phone's VPN switched on (the phone reaches this computer from mobile data too). Tailscale is required even when you also
+  use the LAN switch: the endpoint listens only while this computer has a Tailscale address.
 - ShellBot running on this computer, with Bots on (`experimental_bots`) for waking a sleeping bot.
 - For `readonly` connections: Claude Code signed in on this computer.
 - The computer awake: when it sleeps, the phone cannot reach it and the glasses get no answer.
@@ -37,8 +41,25 @@ read that tab's conversation) and wakes a sleeping bot with the phone's wake com
 ## Set it up
 
 1. Settings → Advanced → turn on **Even Realities glasses endpoint**. The app now keeps `even_agent.py serve`
-   running (restarted if it dies, stopped when you turn the switch off or quit).
-2. In a terminal on this computer:
+   running (restarted if it dies, stopped when you turn the switch off or quit). A panel opens under the switch.
+2. In the panel:
+   - **Status**: "running, listening on Tailscale (and the local network)" or "not running" with the reason (switch off,
+     no Tailscale address, cannot bind the port), and the port.
+   - **URLs for the glasses app**: one row per address the glasses' app can use, each with the full URL, a Copy button and a
+     chip (Ready / Local network receiving is off / Endpoint not running): this computer's Tailscale address and its
+     MagicDNS name (when Tailscale has one), every private LAN address on an interface that is up (10.x, 172.16-31.x,
+     192.168.x; never a public, CGNAT, loopback or link-local address), and `<LocalHostName>.local` on a Mac. Tailscale URLs need the Tailscale
+     app on the iPhone, signed in to the same tailnet with its VPN on; LAN URLs need the same Wi-Fi; the computer must not be asleep.
+   - **Also listen on the local network**: off by default (see Networking and its warning).
+   - **Connections**: one row each (name, live or read-only, the bots it may call, last used) with **Copy token**
+     (straight to the clipboard; the page never sees it), **Regenerate token** (asks first: the old token stops working and
+     the glasses need the new one pasted), **Bots it may call** (checkboxes of this computer's own bots, at least one) and
+     **Delete** (asks first; also removes the Keychain item). **Add a connection**: a name, live (default) or
+     read-only (one bot), the bots; the token is copied when it is made. If the computer has no clipboard tool, the panel says
+     so and does nothing else; a token is never shown in the page. A running endpoint accepts a new or regenerated token and
+     rejects a deleted or replaced one at once, with no restart.
+   - **How to fill in the glasses app** (collapsed): the three fields below.
+3. The same, in a terminal on this computer (`sfctl even` needs a real terminal for `token`):
 
    ```
    sfctl even add --name "Office Mac" --allow "Bot A,Bot B"     # the first bot is where the glasses start
@@ -47,13 +68,13 @@ read that tab's conversation) and wakes a sleeping bot with the phone's wake com
    sfctl even allow "Office Mac" "Bot A,Bot C"                    # change the list later
    ```
 
-   An allow entry is a local bot's name or label (case does not matter), or `tab:<sid>` for one open tab. A name
-   cannot be one the Even app reserves (Even Agent, Even AI, Muse, Grok Bot, Hark Pro, Dot) or one already used.
-   For a read-only connection: `sfctl even add --name N --target BOT --mode readonly`.
-3. In the Even app add a Custom Agent with:
+   An allow entry is a local bot's name or label (case does not matter), or `tab:<sid>` for one open tab (a tab entry
+   made in a terminal is kept when the panel edits the bots). A name cannot be one the Even app reserves (Even Agent,
+   Even AI, Muse, Grok Bot, Hark Pro, Dot) or one already used. For a read-only connection:
+   `sfctl even add --name N --target BOT --mode readonly`.
+4. In the Even app add a Custom Agent with:
    - **Name:** the name you chose
-   - **URL:** `http://<this computer's Tailscale IP>:18790/v1/chat/completions` (no trailing slash; plain HTTP is
-     fine for a 100.x address)
+   - **URL:** one of the URLs from the panel, `http://<host>:18790/v1/chat/completions` (no trailing slash)
    - **Token:** paste from the clipboard
 
    Saving makes the app call `GET /v1/models` on the same address; both routes need the token.
@@ -138,9 +159,23 @@ only). `SHELLFRAME_EVEN_TOKEN_BACKEND=file` forces the file backend.
 
 ## Networking
 
-The endpoint binds only the Tailscale IPv4 address (`tailscale ip -4`, else the interface list, 100.64.0.0/10), never
-`0.0.0.0`, a LAN address or loopback. If Tailscale is not up yet (right after boot) it retries every 10 s; it checks
-the address every minute and rebinds if it changed. From the LAN address of the same computer the port is refused.
+By default the endpoint binds only the Tailscale IPv4 address (`tailscale ip -4`, else the interface list,
+100.64.0.0/10), never the all-interfaces address, a LAN address or loopback. If Tailscale is not up yet (right after boot)
+it retries every 10 s. From the LAN address of the same computer the port is refused.
+
+**The LAN switch** (`even_agent.lan` in `config.json`, off by default; the panel's 「也在區網上接收」) adds a listener on each
+private LAN IPv4 address of this computer (10/8, 172.16/12, 192.168/16) on an interface that is up, each bound to that
+specific address (never `0.0.0.0` or `::`; never a public, link-local or CGNAT address other than Tailscale's own). Turning it on asks first, because the local network is **plain HTTP: anyone on the same Wi-Fi can see what
+you say and your token**; turn it on only on a network you trust. It takes effect within about five seconds, with no restart:
+the endpoint reads its settings every five seconds, and re-checks the addresses every minute (so a Wi-Fi that changes network
+is followed) or at once when the switch changes. Tailscale stays required: with no Tailscale address nothing is listened on.
+An address that cannot be bound is skipped and retried; it does not take the other listeners down. `sfctl even status` shows
+the first (Tailscale) address.
+
+The panel's own methods are `js_api` methods of the app's window only: they are not in `sfctl`, the command-file RPC, the
+local HTTP API, Frame Link or any phone or office allow list, and their log lines carry a connection id and an outcome only
+(no token, URL or address). The clipboard step uses `pbcopy` (macOS), `wl-copy` / `xclip` (Linux) or `clip` (Windows); the
+Windows path is untested.
 
 A computer that is not the one with the bots (a second Mac, say) runs its own endpoint with its own connections and
 tokens; the two never talk to each other, and this one reaches only this computer's bots.
