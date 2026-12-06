@@ -112,6 +112,9 @@ utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1280
 IP_O = (f"1: lo    inet {LOOP}/8 scope host lo\n2: eth0    inet {LAN1}/24 brd x scope global eth0\n"
         f"3: tailscale0    inet {TS_IP}/32 scope global tailscale0\n4: eth1    inet {PUBLIC}/24 scope global eth1\n")
 IPCONFIG = f"Ethernet adapter Ethernet:\n   IPv4 Address. . . . . . . . . . . : {LAN1}\n   IPv4 Address. . . . . . . . . . . : {LAN2}\n"
+# what `ipconfig` says on Windows for the same up interfaces as IFCONFIG (it lists connected adapters only)
+IPCONFIG_UP = (f"Ethernet adapter Ethernet:\n   IPv4 Address. . . . . . . . . . . : {LAN1}\n\n"
+               f"Ethernet adapter Bridge:\n   IPv4 Address. . . . . . . . . . . : {LAN3}\n")
 
 
 class Out:
@@ -125,6 +128,8 @@ def fake_run_factory(ts_ip=TS_IP, dns="Office-Mac.tailnet-demo.ts.net.", hostnam
             log.append(list(argv))
         if argv[0] == "ifconfig":
             return Out(ifconfig)
+        if argv[0] == "ipconfig":                    # Windows takes this path in private_lan_ips
+            return Out(IPCONFIG_UP if ifconfig == IFCONFIG else "")
         if argv[0] == "scutil":
             return Out(hostname + "\n") if hostname else Out("", 1)
         if argv[1:] == ["ip", "-4"]:
