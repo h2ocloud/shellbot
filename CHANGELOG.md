@@ -6,6 +6,29 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.71.0 (2026-12-06)
+
+### Added
+
+- **Even Realities glasses can talk to the bots you allow, over Tailscale.** Requested: a Custom Agent endpoint the
+  Even app can reach from the phone, including away from the same Wi-Fi, so speech on the glasses is typed into a live
+  bot tab and the reply is shown on the glasses. The endpoint is off by default (Settings → Advanced → Even Realities
+  glasses endpoint). It listens only on this computer's Tailscale address, port 18790, and speaks the OpenAI chat
+  format (`GET /v1/models`, `POST /v1/chat/completions`) with a Bearer token per saved connection. In the default
+  `live` mode, what you say is sent to an allow-listed local bot's own tab, marked 「（眼鏡）」, and a short reply comes
+  back; you can switch bots and a bot's tabs by voice, and a long task first answers that it was handed over. `sfctl
+  even` in a terminal on this computer adds a connection, copies its token (only when stdin and stdout are a terminal),
+  and shows the URL. `--mode readonly` answers from a headless Claude that can only read. The computer must stay
+  awake. Docs: `docs/even-agent.md`.
+
+  **Even Realities 眼鏡可以經 Tailscale，對你開放的 bot 說話。** 需求：要有一個 Even App 從手機連得到的 Custom Agent 端點，
+  離開同一個 Wi-Fi 也能用，眼鏡上說的話打進正在跑的 bot 分頁，回覆顯示在眼鏡上。功能預設關閉（設定 →「進階」→ Even
+  Realities 眼鏡端點）。只聽這台電腦的 Tailscale 位址、埠 18790，走 OpenAI 聊天格式（`GET /v1/models`、`POST
+  /v1/chat/completions`），每個儲存的連線有自己的 Bearer token。預設的 `live` 模式把你說的話送到開放名單裡本機 bot 自己的
+  分頁，前面標「（眼鏡）」，回覆會縮短；可以用語音切換 bot 和同一個 bot 的分頁，做不完的事先回「已交給」。在這台電腦的終端機
+  用 `sfctl even` 新增連線、複製 token（輸入和輸出都必須是終端機），並查看網址。`--mode readonly` 則由只能讀的 headless
+  Claude 回答。電腦睡眠時連不到。說明見 `docs/even-agent.md`。
+
 ## v0.70.2 (2026-12-03)
 
 ### Fixes

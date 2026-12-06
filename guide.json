@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "reviewed_for": "0.70",
+  "reviewed_for": "0.71",
   "tours": {
     "first_run": [
       "new-tab",
@@ -485,7 +485,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.70.2",
+      "since": "0.71.0",
       "flag": "experimental_even_agent",
       "open": "settings:advanced",
       "title": {
