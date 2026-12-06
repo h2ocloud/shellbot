@@ -16,7 +16,7 @@ It is off by default and listens only on this computer's Tailscale address.
 | | `live` (default) | `readonly` |
 |---|---|---|
 | Where the words go | the allowed bot's running tab, as your own typing | a new headless Claude per request |
-| Can it act (send mail, edit files, run commands, hand work to another bot)? | **yes**, as much as that tab can: tabs run with permissions bypassed | no: only Read, Grep, Glob, WebSearch in an empty folder |
+| Can it act (send mail, edit files, run commands, hand work to another bot)? | **yes**, as much as that tab can: if your bots' tabs run with permissions bypassed (common), the glasses can make them act as freely as you can | no: only Read, Grep, Glob, WebSearch in an empty folder |
 | Protected by | the token, the Tailscale-only bind, the connection's allow list, the 「（眼鏡）」 mark | the same, plus the flags below |
 
 Live mode is for handing out work by voice, so treat the token like a key to every bot on the allow list. There is no
@@ -78,10 +78,25 @@ with a plain conclusion of about 200 characters (`even_agent.live_prompt` replac
 | 有什麼新消息 / 進度 / X 好了嗎 | the results of work handed over earlier |
 | 新對話 | explained only: the glasses do not clear a bot's conversation |
 
-A sleeping bot is woken (up to 25 s; needs Bots on). If the tab finishes within `even_agent.live_wait_s` (20 s) the
-answer comes back at once. Otherwise the reply is 「已交給 X，正在做」 and the item is kept (in `connections.json`, up
-to 20, surviving restarts) until 「有什麼新消息」 fetches it. A tab that is busy or has an unsent draft queues the line
-the way the chat view does (「正在忙，已排進去」).
+A bot with several tabs gets its line in the tab ShellBot itself calls the bot's own (its binding, else the tab titled with its name); say
+「有哪些分頁」 and 「切到第 N 個分頁」 to talk to another one, 「回到 X 的主分頁」 to go back.
+
+A sleeping bot is woken with the phone's wake command, and the reply is 「已叫醒 X，等它開好（大約半分鐘）再說一次」: nothing is
+typed into a tab that has only just opened (a starting CLI would take the line as the answer to its startup dialog), so say it
+again after about half a minute. If the tab turns out to have been awake, the line goes in as usual.
+
+If the tab finishes within `even_agent.live_wait_s` (20 s) the answer comes back at once. Otherwise the reply is
+「已交給 X，正在做」 and the item is kept (in `connections.json`, up to 20, surviving restarts) until 「有什麼新消息」
+fetches it. The answer is read from the tab's transcript (the newest 400 turns): the part from our tagged line up to the next
+line anyone typed, ending with plain text and not with a tool call (text before a tool call is a progress note, not the
+answer). If the next glasses line joined the same turn, both get the same final text, marked 「（和下一句一起回）」; a line
+typed at the computer or sent from Telegram after ours is never taken for our answer. A line that never shows up in the
+transcript is reported 「做完了，內容太長或太久，請在電腦上看」 (or 還在做 while the tab works) and dropped.
+
+A line the app queues instead of typing in (the app says why) is answered with the reason: an unsent draft in the input box,
+a decision waiting on you, a Telegram message in flight, or 「現在不能接」. 「有什麼新消息」 shows 「還在排隊（原因）」; the app
+gives a queued send up after 30 minutes, so after 31 the item becomes 「等太久沒送進去，請再說一次」 and is dropped. A tab that is
+only busy working does not queue the line: it is typed in as your own typing would be.
 
 ## Read-only mode
 

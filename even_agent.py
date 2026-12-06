@@ -20,7 +20,7 @@ by voice; `readonly` answers from a headless Claude that cannot act:
 
 (`--restricted` ignores every settings file, removes command-running tools and WebFetch and confines file tools to
 the connection's own empty workspace; the stream's `system/init` event is checked, `check_init`, before the answer
-is trusted.) A live tab is NOT read-only: tabs run with permissions bypassed, so what protects it is the token,
+is trusted.) A live tab is NOT read-only: if your bots' tabs run with permissions bypassed (common), the glasses can make them act as freely as you can, so what protects it is the token,
 the Tailscale-only bind, the per-connection allow list and the 「（眼鏡）」 mark on every line. The endpoint reaches the
 app only through sfctl's command-file RPC (even_live.py) and never calls A2A or Frame Link. It listens only on this
 computer's Tailscale address (100.64.0.0/10), never on 0.0.0.0, a LAN address or loopback (tests call `make_server`

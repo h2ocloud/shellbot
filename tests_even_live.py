@@ -49,8 +49,9 @@ class FakeApp:
     def __init__(self):
         self.t = 5000.0
         self.tabs = {}
-        self.sent, self.cmds = [], []
-        self.queue_next = self.send_fail = self.down = self.wake_unknown = False
+        self.sent, self.cmds, self.limits = [], [], []
+        self.queue_next = self.send_fail = self.down = self.wake_unknown = self.wake_existed = False
+        self.queue_reason = "draft"
         self.reply_delay = 3.0
         self.reply = lambda text: "Reply: " + text.split("\n")[0]
         self.next_sid = 20
@@ -77,13 +78,14 @@ class FakeApp:
             return {"success": True, "details": {"sessions": rows}}
         if cmd == "conversation":
             tab = self.tabs.get(args["sid"])
-            return {"success": True, "details": {"turns": list(tab["turns"])}} if tab else {"success": False, "message": "No such session"}
+            self.limits.append(args.get("limit"))
+            return {"success": True, "details": {"turns": list(tab["turns"])[-int(args.get("limit") or 80):]}} if tab else {"success": False, "message": "No such session"}
         if cmd == "send":
             self.sent.append(dict(args))
             if self.send_fail:
                 return {"success": False, "code": "draft", "message": "draft"}
             if self.queue_next:
-                return {"success": True, "details": {"queued": True, "position": 1, "reason": "draft"}}
+                return {"success": True, "details": {"queued": True, "position": 1, "reason": self.queue_reason}}
             tab = self.tabs[args["sid"]]
             tab["turns"].append({"kind": "user_msg", "ts": self.t, "text": args["text"]})
             tab["agent_state"] = "working"
@@ -96,7 +98,7 @@ class FakeApp:
             self.next_sid += 1
             self.tabs[sid] = dict(sid=sid, position=9, label=args["role"], alive=True, agent_state="done", turns=[], due=None)
             CFG["bots_sessions"][sid] = {"bot": args["role"]}
-            return {"success": True, "details": {"sid": sid}}
+            return {"success": True, "details": {"sid": sid, **({"existed": True} if self.wake_existed else {})}}
         return {"success": False, "message": f"Unknown command: {cmd}"}
 
     def user_texts(self):
@@ -240,9 +242,11 @@ check("「X 好了嗎」 for something that is no bot is an ordinary message", (
 sd, row, token, app, lb = make()
 app.queue_next = True
 r = ask(lb, row, "while busy")
-check("a send the app queues: 「正在忙，已排進去」 at once, pending 'queued'", r == "Alpha Bot 正在忙，已排進去，空下來就會做。之後問『有什麼新消息』。"
-      and ES.Store(sd).find(row["id"])["pending"][0]["state"] == "queued" and app.t == 5000.0, r)
-check("news for a queued item: 還在排隊", ask(lb, row, "進度") == "Alpha Bot：還在排隊")
+check("a send the app queues (a draft): the reason in words at once, pending 'queued' with its reason",
+      r == "Alpha Bot 的輸入框有你還沒送出的字，這句排在後面；清掉後才會送。" and app.t == 5000.0
+      and ES.Store(sd).find(row["id"])["pending"][0]["state"] == "queued"
+      and ES.Store(sd).find(row["id"])["pending"][0]["reason"] == "draft", r)
+check("news for a queued item: 還在排隊 with the reason", ask(lb, row, "進度") == "Alpha Bot：還在排隊（輸入框有未送出的字）")
 app.send_fail = True
 check("a send the app refuses (a draft, say): a short sentence, no crash", ask(lb, row, "x").startswith("送給 Alpha Bot 沒成功"))
 app.send_fail = False
@@ -257,12 +261,123 @@ print("waking a bot")
 sd, row, token, app, lb = make(allow="Gamma,Alpha")
 app.reply_delay = 1
 r = ask(lb, row, "wake me")
-check("a sleeping bot is woken with bots_wake and then gets the message", ("bots_wake", {"role": "Gamma"}) in app.cmds
-      and app.sent and app.sent[0]["sid"].startswith("s2") and r.startswith("Reply:"), (r, app.cmds))
+check("a bot that was asleep is woken, and NOTHING is typed into the tab that just opened",
+      ("bots_wake", {"role": "Gamma"}) in app.cmds and not app.sent and r == "已叫醒 Gamma，等它開好（大約半分鐘）再說一次。"
+      and app.t == 5000.0 and "send" not in [c for c, _ in app.cmds], (r, app.cmds))
+sd, row, token, app, lb = make(allow="Gamma,Alpha")
+app.wake_existed = True
+app.reply_delay = 1
+r = ask(lb, row, "it was awake after all")
+check("when the app says the bot was already awake (existed), the line goes to that tab as usual",
+      app.sent and app.sent[0]["sid"].startswith("s2") and r.startswith("Reply:"), (r, app.cmds))
 sd, row, token, app, lb = make(allow="Gamma,Alpha")
 app.wake_unknown = True
 r = ask(lb, row, "wake me")
 check("an app without bots_wake: 「在休息中，請先在電腦上叫醒」, nothing sent", r == "Gamma 在休息中，請先在電腦上叫醒。" and not app.sent, r)
+
+print("reading our answer: segments, interim text, merges, long turns")
+
+
+def U(tag, text="hello"):
+    return {"kind": "user_msg", "ts": 1, "text": f"（眼鏡）{text}\n\n（…）（眼鏡編號 {tag}）"}
+
+
+def A(text):
+    return {"kind": "assistant_text", "ts": 2, "text": text}
+
+
+TC = {"kind": "tool_call", "ts": 3, "target": "x"}
+
+
+def item(tag, sent_at, state="sent", reason="", sid="s1"):
+    return {"sid": sid, "role": "Alpha", "name": "Alpha Bot", "sent_at": sent_at, "text_hash": tag, "state": state, "reason": reason}
+
+
+def news_with(items, turns, working=False, allow="Alpha,Beta"):
+    sd, row, token, app, lb = make(allow=allow)
+    ES.Store(sd).update(row["id"], pending=[dict(i, sent_at=app.t - i["sent_at"]) for i in items])   # sent_at = age here
+    app.tabs["s1"]["turns"] = turns
+    app.tabs["s1"]["agent_state"] = "working" if working else "done"
+    return sd, row, app, lb, ask(lb, row, "有什麼新消息")
+
+
+S = L.read_segment
+check("read_segment: a line that is not in the turns is None", S([A("x")], "nope") is None)
+sd_, row_, app_, lb_, r = news_with([item("aaaa1111", 100), item("bbbb2222", 50)],
+                                    [U("aaaa1111"), TC, A("answer one"), U("bbbb2222"), TC, TC, A("answer two")])
+check("two pending items on one tab: each gets its own reply, the older first",
+      r == "Alpha Bot：answer one\nAlpha Bot：answer two" and not ES.Store(sd_).find(row_["id"])["pending"], r)
+sd_, row_, app_, lb_, r = news_with([item("aaaa1111", 100)], [U("aaaa1111"), TC, {"kind": "user_msg", "ts": 9, "text": "typed at the computer"}, A("reply to the computer line")])
+check("a line typed at the computer after ours is not reported as our answer", "reply to the computer line" not in r and r == "Alpha Bot：" + L.MSG_NO_TEXT, r)
+sd_, row_, app_, lb_, r = news_with([item("aaaa1111", 100)], [U("aaaa1111"), A("our own answer"), {"kind": "user_msg", "ts": 9, "text": "from telegram"}, A("answer to telegram")])
+check("…and when ours has its own text, a later line's answer is not used either", r == "Alpha Bot：our own answer", r)
+long_turns = [U("aaaa1111")] + [TC] * 150 + [{"kind": "assistant_text", "ts": 5, "text": "progress"}] + [TC] * 150 + [A("the final answer")]
+sd_, row_, app_, lb_, r = news_with([item("aaaa1111", 100)], long_turns)
+check("a segment of more than 60 turns (300 tool calls) still finds our line and its answer", r == "Alpha Bot：the final answer", r)
+check("the transcript is asked for the app's maximum, 400 turns", app_.limits and set(app_.limits) == {400}, app_.limits)
+turns = [U("aaaa1111", "first"), TC, U("bbbb2222", "second"), TC, A("both done")]
+sd_, row_, app_, lb_, r = news_with([item("aaaa1111", 100), item("bbbb2222", 50)], turns)
+check("a mid-turn merge: the first line (no text of its own) gets the next one's final text, marked; the second gets it plain",
+      r == "Alpha Bot：（和下一句一起回）both done\nAlpha Bot：both done", r)
+sd_, row_, app_, lb_, r = news_with([item("aaaa1111", 100)], [U("aaaa1111"), A("let me look first"), TC])
+check("interim text followed by a tool call is not an answer: still working, kept",
+      r.startswith("Alpha Bot：還在做") and len(ES.Store(sd_).find(row_["id"])["pending"]) == 1, r)
+sd_, row_, app_, lb_, r = news_with([item("aaaa1111", 100)], [U("aaaa1111"), A("done text")], working=True)
+check("a working tab is not done even if text exists", r.startswith("Alpha Bot：還在做"))
+sd_, row_, app_, lb_, r = news_with([item("aaaa1111", 100)], [U("aaaa1111"), A("early note"), TC, A("late answer")])
+check("the reply is the segment's last text (no tool call after it)", r == "Alpha Bot：late answer", r)
+
+print("an item whose line is no longer in the transcript, and queue expiry")
+sd_, row_, app_, lb_, r = news_with([item("gone0001", 120)], [A("something unrelated")])
+check("a sent item gone from the window on an idle tab: never 排隊 — 「內容太長或太久」, dropped",
+      r == "Alpha Bot：做完了，內容太長或太久，請在電腦上看。" and not ES.Store(sd_).find(row_["id"])["pending"], r)
+sd_, row_, app_, lb_, r = news_with([item("gone0001", 400)], [A("x")], working=True)
+check("…on a working tab: 還在做, dropped (past the grace period)", r.startswith("Alpha Bot：還在做") and not ES.Store(sd_).find(row_["id"])["pending"], r)
+sd_, row_, app_, lb_, r = news_with([item("gone0001", 10)], [A("x")], working=True)
+check("…but a line sent seconds ago to a working tab is kept (the tab writes it when its turn takes it)",
+      r.startswith("Alpha Bot：還在做") and len(ES.Store(sd_).find(row_["id"])["pending"]) == 1, r)
+for reason, words in (("draft", "輸入框有未送出的字"), ("decision", "在等你做決定"), ("telegram", "在處理 Telegram 的訊息"), ("model", "現在不能接"), ("queued", "現在不能接")):
+    sd_, row_, app_, lb_, r = news_with([item("qqqq0001", 100, state="queued", reason=reason)], [A("x")])
+    check(f"a queued item ({reason}) shows 還在排隊 with its reason", r == f"Alpha Bot：還在排隊（{words}）" and len(ES.Store(sd_).find(row_["id"])["pending"]) == 1, r)
+sd_, row_, app_, lb_, r = news_with([item("qqqq0001", 1861, state="queued", reason="draft")], [A("x")])
+check("a queued item older than the app's 30 min plus 60 s and still not typed in: 「等太久沒送進去」, dropped",
+      r == "Alpha Bot：等太久沒送進去，請再說一次。" and not ES.Store(sd_).find(row_["id"])["pending"], r)
+sd_, row_, app_, lb_, r = news_with([item("qqqq0001", 1700, state="queued", reason="draft")], [A("x")])
+check("…and just before that it is still waiting", r.startswith("Alpha Bot：還在排隊"))
+sd_, row_, app_, lb_, r = news_with([item("qqqq0001", 2000, state="queued", reason="draft")], [U("qqqq0001"), A("it went in late")])
+check("a queued item the app did type in after all is answered normally", r == "Alpha Bot：it went in late", r)
+for reason, want in (("draft", "Alpha Bot 的輸入框有你還沒送出的字，這句排在後面；清掉後才會送。"), ("decision", "Alpha Bot 在等你在電腦上做決定，這句排在後面。"),
+                     ("telegram", "Alpha Bot 正在處理 Telegram 的訊息，這句排在後面。"), ("model", "Alpha Bot 現在不能接，這句排在後面。"), ("", "Alpha Bot 現在不能接，這句排在後面。")):
+    sd_, row_, token_, app_, lb_ = make()
+    app_.queue_next, app_.queue_reason = True, reason
+    r = ask(lb_, row_, "hi")
+    check(f"queued for {reason or 'no reason'}: the wording follows the app's reason, stored in the pending item",
+          r == want and ES.Store(sd_).find(row_["id"])["pending"][0]["reason"] == reason, r)
+
+print("a bot with several tabs: the app's own tab, not the first in the tab bar")
+cfg_saved = CFG["bots_sessions"]
+CFG["bots_sessions"] = {"s2": {"bot": "Alpha"}, "s1": {"bot": "Alpha"}, "s3": {"bot": "Beta"}, "s9": {"bot": "M4Staff"}}
+sd_, row_, token_, app_, lb_ = make()
+app_.reply_delay = 1
+ask(lb_, row_, "which tab")
+check("with several tabs the line goes to bot_names.bot_tab (binding order), even when another comes first in the tab bar",
+      app_.sent[-1]["sid"] == "s2", [a["sid"] for a in app_.sent])
+CFG["bots_sessions"] = cfg_saved
+
+print("polling cost, tab titles")
+sd_, row_, token_, app_, lb_ = make(wait=20)
+app_.reply_delay = 40
+ask(lb_, row_, "a long one")
+convs = [c for c, _ in app_.cmds if c == "conversation"]
+lists = [c for c, _ in app_.cmds if c == "list"]
+check("while the tab works and our line is seen, the transcript is not read again (list is)", len(convs) <= 2 and len(lists) >= 15, (len(convs), len(lists)))
+app_.tabs["s8"] = dict(sid="s8", position=6, label="Notes", alive=True, agent_state="done", turns=[], due=None)
+n = len(app_.sent)
+app_.reply_delay = 1
+ask(lb_, row_, "找 Notes 的內容")
+check("找 / 叫 followed by an open tab's title that is no bot is an ordinary message", len(app_.sent) == n + 1)
+check("切到 an open tab that is not allowed: 眼鏡不能叫", ask(lb_, row_, "切到 Notes") == "眼鏡不能叫 Notes。")
+check("找 a real bot that is not allowed: 眼鏡不能叫", ask(lb_, row_, "找 M4") == "眼鏡不能叫 M4。")
 
 print("connections, modes, log")
 sd, row, token, app, lb = make()

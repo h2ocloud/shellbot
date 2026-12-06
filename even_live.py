@@ -12,8 +12,8 @@ is still a separate process; it reaches the running app only through the same co
 
 Guardrails the owner chose: every line is marked 「（眼鏡）」 (so it can never start with a slash and run a CLI
 command), only bots on the connection's `allow` list (or `tab:<sid>` entries) are reachable, replies are short.
-The tab itself is NOT read-only here (tabs run with permissions bypassed): whoever holds the token can make an
-allowed bot act. `mode: readonly` keeps the headless read-only Claude (even_agent.HeadlessBackend).
+The tab itself is NOT read-only here: if your bots' tabs run with permissions bypassed (common), the glasses can make
+them act as freely as you can, so whoever holds the token can make an allowed bot act. `mode: readonly` keeps the headless read-only Claude (even_agent.HeadlessBackend).
 
 Voice commands (switching bot or tab, lists, "any news") are answered here and never typed into a tab. A turn
 that is not finished within `even_agent.live_wait_s` is answered 「已交給 X」 and kept in the connection's
@@ -31,7 +31,10 @@ import even_store as ES
 MARK = "（眼鏡）"
 TEXT_CAP = 2000
 PENDING_MAX = 20
-WAKE_WAIT_S = 25.0
+QUEUE_GIVE_UP_S = 1800.0 + 60.0     # the app gives up a queued send after tab_delivery.QUEUE_MAX_WAIT (30 min)
+MISSING_GRACE_S = 30.0              # a line sent to an idle tab is in the transcript within seconds
+MISSING_GRACE_WORKING_S = 300.0     # a working tab takes a typed line when its turn reaches it
+CONVO_LIMIT = 400                   # the app's maximum for `conversation`
 SHAPE_LIMIT, SHAPE_AT = 300, 280
 MORE_ON_COMPUTER = "…（完整內容在電腦上）"
 NEWS_CAP = 1500
@@ -44,6 +47,21 @@ MSG_DOWN = "ShellBot 沒有回應，請確認電腦上的 ShellBot 開著。"
 MSG_RESET = "眼鏡不會清掉 bot 的對話；要換對話請說『有哪些分頁』再切。"
 MSG_NO_NEWS = "沒有新消息。"
 MSG_NONE_ALLOWED = "這個連線沒有開放任何 bot。"
+MSG_TOO_LONG = "做完了，內容太長或太久，請在電腦上看。"
+MSG_NO_TEXT = "做完了，沒有文字回覆，請在電腦上看。"
+MSG_MERGED = "（和下一句一起回）"
+
+
+def queued_reply(name, reason) -> str:
+    """What to say when the app queued the line instead of typing it in, by the app's own reason."""
+    return {"draft": f"{name} 的輸入框有你還沒送出的字，這句排在後面；清掉後才會送。",
+            "decision": f"{name} 在等你在電腦上做決定，這句排在後面。",
+            "telegram": f"{name} 正在處理 Telegram 的訊息，這句排在後面。"}.get(
+        reason, f"{name} 現在不能接，這句排在後面。")
+
+
+def queued_note(reason) -> str:
+    return {"draft": "輸入框有未送出的字", "decision": "在等你做決定", "telegram": "在處理 Telegram 的訊息"}.get(reason, "現在不能接")
 
 
 class AppDown(Exception):
@@ -185,6 +203,46 @@ def _or(names):
     return "、".join(names[:-1]) + " 還是 " + names[-1] if len(names) > 1 else names[0]
 
 
+# ── reading our answer out of a transcript ────────────────────────────────
+def read_segment(turns, tag):
+    """What the tab's transcript says about the line tagged `tag`. None when the line is not in `turns`.
+    Else {"finished", "reply", "merged"}: our segment runs from the tagged user turn to the NEXT user turn
+    (exclusive). It is finished when it ends with assistant text or a later user turn exists; the reply is its
+    last assistant text, and only when no tool call follows that text (text before a tool call is a progress
+    note, not the answer). A segment with no text because the next glasses line joined the same turn mid-turn
+    takes the following segment's final text (merged). A line typed at the computer or sent from Telegram after
+    ours is never taken for our answer."""
+    idx = next((i for i in range(len(turns) - 1, -1, -1)
+                if turns[i].get("kind") == "user_msg" and tag in str(turns[i].get("text") or "")), None)
+    if idx is None:
+        return None
+    segs, cur = [], []
+    for t in turns[idx + 1:]:
+        if t.get("kind") == "user_msg":
+            segs.append((cur, t))
+            cur = []
+        else:
+            cur.append(t)
+    segs.append((cur, None))
+
+    def one(i):
+        body, nxt = segs[i]
+        texts = [x for x in body if x.get("kind") == "assistant_text" and str(x.get("text") or "").strip()]
+        finished = bool(nxt) or bool(body and body[-1].get("kind") == "assistant_text")
+        if not texts:
+            return finished, "", nxt
+        last = max(j for j, x in enumerate(body) if x.get("kind") == "assistant_text" and str(x.get("text") or "").strip())
+        interim = any(x.get("kind") == "tool_call" for x in body[last + 1:])
+        return finished, ("" if interim else str(body[last].get("text") or "")), nxt
+
+    finished, reply, nxt = one(0)
+    if not reply and finished and nxt is not None and str(nxt.get("text") or "").startswith(MARK) \
+            and not any(x.get("kind") == "assistant_text" for x in segs[0][0]):
+        f2, r2, _ = one(1)
+        return {"finished": f2, "reply": (MSG_MERGED + r2) if r2 else "", "merged": True}
+    return {"finished": finished, "reply": reply, "merged": False}
+
+
 # ── what the app has open ──────────────────────────────────────────────────
 class World:
     """The open tabs and this computer's bots at one moment."""
@@ -201,6 +259,12 @@ class World:
 
     def role_of(self, sid) -> str:
         return self._roles.get(sid, "")
+
+    def bot_tab(self, role) -> str:
+        """The tab the app itself calls the bot's own (bot_names.bot_tab: its binding first, else a tab titled with its
+        name), or ""."""
+        titles = [{"sid": t["sid"], "title": t.get("label") or ""} for t in self.tabs]
+        return bot_names.bot_tab(role, self.roster, titles, self.bindings)
 
     def tabs_of(self, role):
         return [t for t in self.tabs if self._roles.get(t["sid"]) == role]
@@ -343,8 +407,9 @@ class LiveBackend(EA.Backend):
             if home:
                 return f"已回到 {t.name} 的主分頁。"
             return f"已切到 {t.name}。{state_word(world, t.sids)}。"
-        known = [(world.label(r), r) for r in world.roster] + [(r, r) for r in world.roster] + \
-                [(tb.get("label") or tb["sid"], tb["sid"]) for tb in world.tabs]
+        known = [(world.label(r), r) for r in world.roster] + [(r, r) for r in world.roster]
+        if strict:                        # 切到 also knows the open tabs' titles; 找 / 叫 only bots, so a plain sentence stays one
+            known += [(tb.get("label") or tb["sid"], tb["sid"]) for tb in world.tabs]
         if match_names(name, known):
             return f"眼鏡不能叫 {name}。"
         return f"找不到 {name}。" if strict else None
@@ -378,26 +443,23 @@ class LiveBackend(EA.Backend):
         pin = self._pin(row, world)
         if pin and (t.kind == "tab" and f"tab:{pin}" == t.key or world.role_of(pin) == t.role):
             return pin
-        return t.sids[0] if t.sids else ""
+        main = world.bot_tab(t.role) if t.kind == "bot" else ""
+        return main if main in t.sids else (t.sids[0] if t.sids else "")
 
     def _wake(self, world, t):
-        """The tab of a sleeping bot, or a sentence to say instead."""
+        """(sid, "") when the bot's tab can take the line now, else ("", what to say). A tab `bots_wake` has just
+        opened is never typed into: readiness is not exposed over RPC, and a booting CLI would take the paste and
+        Enter as the answer to its startup dialog (the app's own brief races it too)."""
         res = self._call("bots_wake", {"role": t.role}, 30.0)
         if "Unknown command" in str(res.get("message", "")):
             return "", f"{t.name} 在休息中，請先在電腦上叫醒。"
-        sid = (res.get("details") or {}).get("sid") or ""
+        details = res.get("details") or {}
+        sid = details.get("sid") or ""
         if not res.get("success") or not sid:
             return "", f"{t.name} 現在叫不醒。"
-        deadline = self.now() + WAKE_WAIT_S
-        seen = None
-        while self.now() < deadline:
-            tab = next((x for x in (self._call("list").get("details") or {}).get("sessions", []) if x["sid"] == sid and x.get("alive", True)), None)
-            if tab and tab.get("agent_state") != "working":
-                seen = seen or self.now()
-                if self.now() - seen >= 3.0:
-                    return sid, ""
-            self.sleep(POLL_S)
-        return "", f"{t.name} 還在開機，請稍後再說一次。"
+        if details.get("existed"):
+            return sid, ""
+        return "", f"已叫醒 {t.name}，等它開好（大約半分鐘）再說一次。"
 
     def _send(self, row, world, text):
         targets = targets_of(row, world)
@@ -418,23 +480,26 @@ class LiveBackend(EA.Backend):
         tag = hashlib.sha256(f"{sent_at}|{clean}".encode("utf-8")).hexdigest()[:8]
         st = self.settings()
         prompt = st.get("live_prompt") or DEFAULT_PROMPT
+        # the tag stays at the end: `conversation` hands a user line over whole (agent_status._content_text has no cap)
         payload = f"{MARK}{clean}\n\n{prompt}（眼鏡編號 {tag}）"
         res = self._call("send", {"sid": sid, "text": payload, "submit": True, "person": True, "what": "glasses"}, 20.0)
         if not res.get("success"):
             self.log.write(f"conn={row['id']} live send refused sid={sid} code={res.get('code', '')}")
             return f"送給 {t.name} 沒成功，請稍後再試。"
         item = {"sid": sid, "role": t.key, "name": t.name, "sent_at": sent_at, "text_hash": tag, "state": "sent"}
-        if (res.get("details") or {}).get("queued"):
-            item["state"] = "queued"
+        details = res.get("details") or {}
+        if details.get("queued"):
+            item.update(state="queued", reason=str(details.get("reason") or ""))
             self._remember(row["id"], item)
-            return f"{t.name} 正在忙，已排進去，空下來就會做。之後問『有什麼新消息』。"
+            self.log.write(f"conn={row['id']} live queued sid={sid} reason={item['reason']}")
+            return queued_reply(t.name, item["reason"])
         deadline = sent_at + float(st.get("live_wait_s", 20))
-        last = None
+        last, seen = None, False
         while True:
-            state, reply = self._read(sid, tag)
+            state, reply, seen, _ = self._poll(sid, tag, seen)
             if state == "done" and reply == last:
                 self.log.write(f"conn={row['id']} live done sid={sid}")
-                return shape_live(reply) or f"{t.name} 做完了，沒有文字回覆。"
+                return shape_live(reply) or MSG_NO_TEXT
             if state == "gone":
                 return f"{t.name} 的分頁不見了。"
             last = reply if state == "done" else None
@@ -444,21 +509,24 @@ class LiveBackend(EA.Backend):
         self._remember(row["id"], item)
         return f"已交給 {t.name}，正在做。之後問『有什麼新消息』或『{t.name} 好了嗎』。"
 
-    def _read(self, sid, tag):
-        """("queued" | "working" | "done", the last assistant text after our line)."""
-        conv = self._call("conversation", {"sid": sid, "limit": 60})
-        turns = (conv.get("details") or {}).get("turns") or [] if conv.get("success") else []
-        idx = next((i for i in range(len(turns) - 1, -1, -1)
-                    if turns[i].get("kind") == "user_msg" and tag in str(turns[i].get("text") or "")), None)
-        if idx is None:
-            return "queued", ""
-        said = [str(x.get("text") or "") for x in turns[idx + 1:] if x.get("kind") == "assistant_text" and str(x.get("text") or "").strip()]
+    def _poll(self, sid, tag, seen):
+        """One look at the tab: (state, reply, seen, working). `list` first (cheap); the transcript is read only while the
+        tab is not working or our line has not been seen yet. States: "gone", "missing" (our line is not in the
+        newest turns), "working", "done"."""
         tab = next((x for x in (self._call("list").get("details") or {}).get("sessions", []) if x["sid"] == sid), None)
-        if tab is None:
-            return "gone", ""
-        if tab.get("agent_state") == "working" or not said:
-            return "working", ""
-        return "done", said[-1]
+        if tab is None or not tab.get("alive", True):
+            return "gone", "", seen, False
+        working = tab.get("agent_state") == "working"
+        if working and seen:
+            return "working", "", True, True
+        conv = self._call("conversation", {"sid": sid, "limit": CONVO_LIMIT})
+        turns = (conv.get("details") or {}).get("turns") or [] if conv.get("success") else []
+        seg = read_segment(turns, tag)
+        if seg is None:
+            return "missing", "", seen, working
+        if working or not seg["finished"]:
+            return "working", "", True, working
+        return "done", seg["reply"], True, False
 
     # -- pending results
     def _remember(self, conn_id, item):
@@ -481,16 +549,26 @@ class LiveBackend(EA.Backend):
         shown = {id(p) for p in pending}
         for p in sorted(pending, key=lambda p: p.get("sent_at", 0)):
             who = p.get("name") or p.get("role")
-            state, reply = self._read(p["sid"], p["text_hash"])
+            queued = p.get("state") == "queued"
+            state, reply, _, working = self._poll(p["sid"], p["text_hash"], False)
+            age = self.now() - float(p.get("sent_at", 0))
+            mins = max(1, int(age // 60))
             if state == "done":
-                lines.append(f"{who}：{shape_live(reply) or '做完了。'}")
+                lines.append(f"{who}：{shape_live(reply) or MSG_NO_TEXT}")
             elif state == "gone":
                 lines.append(f"{who}：分頁已關閉。")
-            elif state == "queued":
-                lines.append(f"{who}：還在排隊")
+            elif state == "missing" and queued:
+                if self.now() - float(p.get("sent_at", 0)) > QUEUE_GIVE_UP_S:
+                    lines.append(f"{who}：等太久沒送進去，請再說一次。")
+                else:
+                    lines.append(f"{who}：還在排隊（{queued_note(p.get('reason'))}）")
+                    keep.append(p)
+            elif state == "missing" and age < (MISSING_GRACE_WORKING_S if working else MISSING_GRACE_S):
+                lines.append(f"{who}：還在做（{mins} 分鐘）")          # a working tab writes our line when its turn takes it
                 keep.append(p)
+            elif state == "missing":                    # sent, but our line is not in the newest turns: never 排隊
+                lines.append(f"{who}：還在做（{mins} 分鐘）" if working else f"{who}：{MSG_TOO_LONG}")
             else:
-                mins = max(1, int((self.now() - float(p.get("sent_at", 0))) // 60))
                 lines.append(f"{who}：還在做（{mins} 分鐘）")
                 keep.append(p)
         rest = [p for p in (row.get("pending") or []) if id(p) not in shown]
