@@ -257,7 +257,10 @@
       return !!ok;
     } catch (_) { return false; }
   }
-  const confirmIt = (msg, ok) => (root.SFDialog ? root.SFDialog.confirm(msg, { ok, cancel: t('Cancel', '取消') }) : Promise.resolve(false));
+  const confirmIt = (msg, ok) => {
+    if (typeof SFDialog === 'undefined') return Promise.resolve(false);
+    return SFDialog.confirm(msg, { ok, cancel: t('Cancel', '取消') });
+  };
 
   async function onLan() {
     const want = !(state && state.lan === true);
