@@ -20,8 +20,8 @@ sfctl version
 ```
 
 ```
-OK ShellBot v0.70.1
-   version: 0.70.1
+OK ShellBot v0.71.1
+   version: 0.71.1
    experimental: {"experimental_a2a": true, "experimental_bots": true, "experimental_groups": true, "experimental_loops": false, "experimental_office": false}
 ```
 
@@ -733,7 +733,7 @@ sfctl deliver show N
 ## 4.12 The Even Realities glasses endpoint (`experimental_even_agent`; the person sets it up, nothing for you to drive)
 
 `experimental_even_agent` (off by default; Settings → Advanced) keeps `even_agent.py serve` running as a child of the app:
-an OpenAI-compatible endpoint the glasses' phone app (Even Realities "Custom Agent") calls over Tailscale. A saved
+an OpenAI-compatible endpoint the glasses' phone app (Even Realities "Custom Agent") calls over Tailscale (and the private LAN addresses, only while the person turned that switch on). A saved
 connection is either `live` (default) or `readonly`. In **live** mode what the person says is typed into the allowed
 bot's own tab as an ordinary message that starts with 「（眼鏡）」, followed by one line saying it came from speech
 recognition and that the reply is shown on glasses (end with a plain conclusion of about 200 characters, no tables or
@@ -742,7 +742,7 @@ same command files as `sfctl` (`list`, `send` with `person`, `conversation`, and
 sleeping bot); it is a separate process, not an AI, and it does not go through A2A or Frame Link. **Readonly** answers
 from a headless Claude with only Read, Grep, Glob and WebSearch and never touches a tab.
 
-Connections and tokens are managed by the person in their own terminal:
+Connections and tokens are managed by the person in the panel under the switch (Settings → Advanced), or in their own terminal:
 
 ```
 sfctl even list                       # id, name, mode, allow list, current bot, pending count (never a token)
@@ -838,7 +838,7 @@ A2A, the local HTTP API and Frame Link cannot reach it. Setup, voice commands an
 | No new commands: a phone may add `max_edge` to `POST /link/chat` action `image` (a Mac answers a bigger picture as a JPEG that size, with `resized` and `original_bytes`). A Codex tab (CLI 0.147+) shows the person's words and pictures in the chat view and no longer shows Codex's own instructions as replies; `sfctl send` to an idle Codex tab no longer waits behind a table in its last answer | 0.69.1 |
 | No new commands: the interface can be in Japanese (Settings → General → Language: 日本語); text sent to bots and to Telegram stays English or Chinese, as before. The board's table view has a sheet for each lane besides 等你決定 (緊急, 重要, 進行中, 不急): a row there can get a note or be marked done, and Shift+Enter sends the current sheet; the first primary bot gets one summary with the 留言 / 做好了 lines. A phone's office now loads the board's table and the page's words (link_office serves them) | 0.70.0 |
 | No new commands: on a Japanese desktop the computer's own messages in the window and on the phone are Japanese too (usage, accounts, install notes, phone notification titles). What a command gets back stays as before: sfctl, the local HTTP API, a paired computer or phone and Telegram read English (Chinese on a Chinese desktop), so nothing an agent parses changes | 0.70.1 |
-| `sfctl even list, add, allow, remove, reset, token, status, serve, stop` (§4.12): the Even Realities glasses endpoint behind `experimental_even_agent` (off by default): a Tailscale-only Custom Agent endpoint, one token per saved connection; `live` types the glasses' words (marked 「（眼鏡）」) into allow-listed bots' own tabs, `readonly` answers from a headless read-only Claude; tokens only through a terminal | 0.71.0 |
+| `sfctl even list, add, allow, remove, reset, token, status, serve, stop` (§4.12): the Even Realities glasses endpoint behind `experimental_even_agent` (off by default): a Custom Agent endpoint on Tailscale (plus the LAN when switched on), one token per saved connection; `live` types the glasses' words (marked 「（眼鏡）」) into allow-listed bots' own tabs, `readonly` answers from a headless read-only Claude; tokens only through a terminal or the settings panel | 0.71.0 |
 
 When a feature is newer than the running build, the command simply does not
 exist and you get `ERR Unknown command`. Report that; do not fall back to

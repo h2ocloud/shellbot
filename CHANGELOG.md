@@ -6,6 +6,59 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.71.1 (2026-12-06)
+
+### Added
+
+- **A panel under the Even Realities switch: copy the URLs, make and copy tokens, no terminal.** Requested: with the
+  endpoint on, Settings → Advanced now shows what is needed to fill in the glasses' app. A status line says whether the
+  endpoint is running and listening on Tailscale (and the local network), or why not (switch off, no Tailscale address,
+  cannot bind) with the port. One row per address lists the full URL with a Copy button and a chip: this computer's
+  Tailscale address and MagicDNS name, each private LAN address (10.x, 172.16-31.x, 192.168.x on an interface that is
+  up; never a public, CGNAT, loopback or link-local one) and the Mac's `.local` name. Each connection has Copy token
+  (straight to the clipboard, the page never sees it), Regenerate token (asks first), the bots it may call, and Delete
+  (asks first, also removes the Keychain item), and a form adds one (name, live or read-only, bots) and copies its token.
+  A running endpoint accepts a new or regenerated token and rejects a deleted one at once. With no clipboard tool the
+  panel says so; a token is never shown. The panel refreshes when it opens and every 5 s while visible, and asks nothing
+  while hidden. `sfctl even` stays as the terminal route. Tests: `tests_even_panel.py`, `tests_even_panel_ui.py`
+  (screenshots `qa-shots/even-panel-*`).
+
+  **Even Realities 開關底下多了面板：複製網址、產生與複製 token，不用開終端機。** 需求：端點開著時，設定 →「進階」直接
+  顯示填眼鏡 App 需要的東西。狀態列說端點有沒有在跑、是不是在 Tailscale（和區網）上接收，沒在跑就說原因（開關關著、沒有
+  Tailscale 位址、綁不上），並顯示埠號。每個位址一列，附完整網址、複製鈕和狀態標籤：這台電腦的 Tailscale 位址與 MagicDNS
+  名稱、每個私有區網位址（介面啟用中的 10.x、172.16-31.x、192.168.x；不含公開、CGNAT、loopback、link-local 位址）、Mac 的
+  `.local` 名稱。每條連線有「複製 token」（直接進剪貼簿，頁面看不到）、「重新產生 token」（先確認）、可叫的 bot、
+  「刪除」（先確認，同時移除鑰匙圈項目），也能用表單新增（名稱、即時或唯讀、bot）並複製 token。執行中的端點立刻接受新的
+  或重新產生的 token，立刻拒絕已刪除的。沒有剪貼簿工具時面板會明說，token 絕不顯示在畫面上。面板開啟時更新，顯示期間每
+  5 秒更新一次，隱藏時完全不查。`sfctl even` 仍可在終端機使用。測試：`tests_even_panel.py`、`tests_even_panel_ui.py`
+  （截圖 `qa-shots/even-panel-*`）。
+
+- **「也在區網上接收」: an opt-in switch so the glasses' app can reach this computer on the same Wi-Fi.** Requested: URLs
+  for different environments, not only Tailscale. The endpoint still listens only on the Tailscale address by default.
+  With the switch on (`even_agent.lan` in `config.json`, off by default) it also listens on each private LAN address of
+  this computer, each bound to that specific address (never the all-interfaces address, never a public address). Turning
+  it on asks first, because the local network is plain HTTP and anyone on the same Wi-Fi could read what you say and your
+  token. It takes effect within about five seconds without restarting ShellBot, and a Wi-Fi that changes network is
+  followed by the existing address re-check. Tests: `tests_even_panel.py` (the bind set with the switch on and off, with
+  faked addresses).
+
+  **「也在區網上接收」：選擇性開啟，讓眼鏡 App 在同一個 Wi-Fi 上也連得到這台電腦。** 需求：不同環境要有不同網址，不只
+  Tailscale。預設仍只聽 Tailscale 位址。開關打開後（`config.json` 的 `even_agent.lan`，預設關閉），也會聽這台電腦每個私有
+  區網位址，各自綁在那個指定位址上（絕不綁全部介面位址，也不綁公開位址）。打開前會先確認，因為區網是不加密的 HTTP，同一個
+  Wi-Fi 上的人看得到你說的話和 token。約五秒內生效，不必重啟 ShellBot；Wi-Fi 換網路由既有的位址重查跟上。測試：
+  `tests_even_panel.py`（開關開、關時的綁定位址，用假的位址清單）。
+
+### Fixes
+
+- **「有什麼新消息」 now keeps following a long job on a tab that is still working.** Symptom: a line sent to a working
+  tab that did not show up in the transcript within 5 minutes was answered 「還在做」 once and then dropped, so the next
+  ask said there was nothing waiting. Cause: that branch reported the item without keeping it. Fix: it is kept, up to 2
+  hours; after that the reply is 「做完了，內容太長或太久，請在電腦上看。」 and the item is dropped. Test: `tests_even_live.py`.
+
+  **「有什麼新消息」現在會持續追蹤還在做的長工作。** 症狀：送給還在忙的分頁、5 分鐘內都沒出現在對話紀錄裡的句子，只回答
+  一次「還在做」就被丟掉，下次再問變成沒有等著的事。原因：那個分支只回報、沒有保留。修法：保留最多 2 小時，之後回「做完了，
+  內容太長或太久，請在電腦上看。」並丟掉。測試：`tests_even_live.py`。
+
 ## v0.71.0 (2026-12-06)
 
 ### Added

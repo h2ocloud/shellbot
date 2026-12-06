@@ -30,6 +30,7 @@
   },
   "no_guide": {},
   "added_without_guide": {
+    "0.71.1": "The panel under the Even Realities switch (URLs to copy, tokens, the local-network switch) is part of the even-agent entry, which points at that switch and now describes the panel.",
     "0.70.1": "Messages the computer writes itself now follow the Japanese setting too; nothing new on screen to point at.",
     "0.70.0": "Japanese is one more choice in Settings → General → Language, which the settings entry covers; the board's sheets are tabs inside the table view, which the board-table entry already describes.",
     "0.69.1": "A smaller copy of a picture is something the phone app asks for over the link (max_edge); nothing new on the desktop's screen to point at.",
@@ -493,8 +494,8 @@
         "zh": "Even Realities 眼鏡"
       },
       "body": {
-        "en": "Lets the glasses' phone app talk to the bots you allow, in their own tabs, over Tailscale. Add a connection and copy its token with sfctl even in a terminal. Off by default.",
-        "zh": "讓眼鏡的手機 App 經 Tailscale，對你開放的 bot 在它自己的分頁說話。連線與 token 在終端機用 sfctl even 新增、複製。預設關閉。"
+        "en": "Lets the glasses' phone app talk to the bots you allow, in their own tabs, over Tailscale (and your local network if you turn that on). Under the switch: the URLs to copy, and each connection's token to create, copy, regenerate or delete. Off by default.",
+        "zh": "讓眼鏡的手機 App 經 Tailscale（打開後也可走區網），對你開放的 bot 在它自己的分頁說話。開關下面有可以複製的網址，和每條連線 token 的新增、複製、重新產生、刪除。預設關閉。"
       }
     },
     {
