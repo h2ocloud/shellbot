@@ -332,7 +332,13 @@ sd_, row_, app_, lb_, r = news_with([item("gone0001", 120)], [A("something unrel
 check("a sent item gone from the window on an idle tab: never 排隊 — 「內容太長或太久」, dropped",
       r == "Alpha Bot：做完了，內容太長或太久，請在電腦上看。" and not ES.Store(sd_).find(row_["id"])["pending"], r)
 sd_, row_, app_, lb_, r = news_with([item("gone0001", 400)], [A("x")], working=True)
-check("…on a working tab: 還在做, dropped (past the grace period)", r.startswith("Alpha Bot：還在做") and not ES.Store(sd_).find(row_["id"])["pending"], r)
+check("…on a working tab past the grace period: 還在做, and KEPT, so a later ask still follows it",
+      r.startswith("Alpha Bot：還在做") and len(ES.Store(sd_).find(row_["id"])["pending"]) == 1, r)
+r = ask(lb_, row_, "有什麼新消息")
+check("…and asking again still says 還在做 (the item was not dropped)", r.startswith("Alpha Bot：還在做"), r)
+sd_, row_, app_, lb_, r = news_with([item("gone0001", 7300)], [A("x")], working=True)
+check("…but a working tab whose line is still missing after 2 hours: 「做完了，內容太長或太久」, dropped",
+      r == "Alpha Bot：做完了，內容太長或太久，請在電腦上看。" and not ES.Store(sd_).find(row_["id"])["pending"], r)
 sd_, row_, app_, lb_, r = news_with([item("gone0001", 10)], [A("x")], working=True)
 check("…but a line sent seconds ago to a working tab is kept (the tab writes it when its turn takes it)",
       r.startswith("Alpha Bot：還在做") and len(ES.Store(sd_).find(row_["id"])["pending"]) == 1, r)

@@ -34,6 +34,7 @@ PENDING_MAX = 20
 QUEUE_GIVE_UP_S = 1800.0 + 60.0     # the app gives up a queued send after tab_delivery.QUEUE_MAX_WAIT (30 min)
 MISSING_GRACE_S = 30.0              # a line sent to an idle tab is in the transcript within seconds
 MISSING_GRACE_WORKING_S = 300.0     # a working tab takes a typed line when its turn reaches it
+MISSING_KEEP_MAX_S = 7200.0         # a working tab whose transcript still lacks our line: kept this long, then given up
 CONVO_LIMIT = 400                   # the app's maximum for `conversation`
 SHAPE_LIMIT, SHAPE_AT = 300, 280
 MORE_ON_COMPUTER = "…（完整內容在電腦上）"
@@ -566,8 +567,11 @@ class LiveBackend(EA.Backend):
             elif state == "missing" and age < (MISSING_GRACE_WORKING_S if working else MISSING_GRACE_S):
                 lines.append(f"{who}：還在做（{mins} 分鐘）")          # a working tab writes our line when its turn takes it
                 keep.append(p)
+            elif state == "missing" and working and age < MISSING_KEEP_MAX_S:
+                lines.append(f"{who}：還在做（{mins} 分鐘）")          # past the grace, still working: kept, so a later ask follows it
+                keep.append(p)
             elif state == "missing":                    # sent, but our line is not in the newest turns: never 排隊
-                lines.append(f"{who}：還在做（{mins} 分鐘）" if working else f"{who}：{MSG_TOO_LONG}")
+                lines.append(f"{who}：{MSG_TOO_LONG}")
             else:
                 lines.append(f"{who}：還在做（{mins} 分鐘）")
                 keep.append(p)

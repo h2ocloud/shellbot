@@ -691,12 +691,13 @@ check("main.py wires the mixin, the setting and the app's start and end",
       "EvenApiMixin" in src and "self._even_sync()" in src and "self._even_shutdown()" in src and "api._even_sync()" in src)
 tree_even = ast.parse((HERE / "api_even.py").read_text(encoding="utf-8"))
 methods = [m.name for c in tree_even.body if isinstance(c, ast.ClassDef) for m in c.body if isinstance(m, ast.FunctionDef)]
-check("the mixin adds no public Api method (nothing the page or a phone can call)",
-      methods and all(m.startswith("_") for m in methods), methods)
+check("the mixin's public methods are exactly the panel's js_api names (tests_even_panel.py checks nothing else can reach them)",
+      sorted(m for m in methods if not m.startswith("_")) == sorted(
+          f"even_panel_{n}" for n in ("state", "set_lan", "copy_url", "copy_token", "regenerate", "create", "set_bots", "remove")), methods)
 sidecars = {n: (HERE / n).read_text(encoding="utf-8") for n in ("frame_link.py", "api_link.py", "api_server.py",
                                                                 "api_remote.py", "link_ops.py", "bridge_telegram.py", "a2a_host.py")}
 check("Frame Link, the HTTP API, A2A, Telegram and the sfctl dispatcher never mention the endpoint or its CLI",
-      not any(re.search(r"even_(agent|cli|store|supervisor)|_even_|\"even\"|'even'", t) for t in sidecars.values()),
+      not any(re.search(r"even_(agent|cli|store|supervisor|panel)|_even_|\"even\"|'even'", t) for t in sidecars.values()),
       [n for n, t in sidecars.items() if re.search(r"even_(agent|cli|store)|_even_|\"even\"", t)])
 sf = (HERE / "sfctl.py").read_text(encoding="utf-8")
 check("sfctl handles `even` itself, before the command parser, and never sends it to the app",

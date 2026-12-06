@@ -264,7 +264,8 @@ DEFAULT_CONFIG = {
         # a red dot and one system notification when something stays wrong. Off: no sampler thread runs.
         "experimental_ops": False,
         # The Even Realities custom-agent endpoint (even_agent.py): while on, the app keeps it running as a child.
-        # It answers the glasses' phone app read-only over Tailscale; connections and tokens: `sfctl even`.
+        # It answers the glasses' phone app over Tailscale (and the private LAN while even_agent.lan is on); connections and
+        # tokens: the panel under this switch in Settings → Advanced, or `sfctl even`.
         "experimental_even_agent": False,
         # The Chat/Terminal switch (the button at the top, Cmd+Shift+M) changes every tab at once, the same as
         # `ui_style`. True: it changes only the tab you are on (web/chat.js: perTab).
@@ -323,7 +324,7 @@ DEFAULT_CONFIG = {
         "self_sediment": False,
         "reflection_file": ""
     },
-    "even_agent": {"port": 18790, "model": "sonnet", "timeout_s": 90},     # the endpoint's own settings (even_agent.py)
+    "even_agent": {"port": 18790, "model": "sonnet", "timeout_s": 90},     # the endpoint's own settings (even_agent.py); `lan` (off unless true): also the private LAN addresses
     "agent_roster": {},          # plan A: a new user starts with no roles; any AI tab is a temporary bot
     # Optional local HTTP API. Disabled by default. When enabled, exposes the
     # sfctl command surface over loopback so a local agent (e.g. OpenClaw) can

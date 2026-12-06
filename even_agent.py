@@ -21,10 +21,12 @@ by voice; `readonly` answers from a headless Claude that cannot act:
 (`--restricted` ignores every settings file, removes command-running tools and WebFetch and confines file tools to
 the connection's own empty workspace; the stream's `system/init` event is checked, `check_init`, before the answer
 is trusted.) A live tab is NOT read-only: if your bots' tabs run with permissions bypassed (common), the glasses can make them act as freely as you can, so what protects it is the token,
-the Tailscale-only bind, the per-connection allow list and the 「（眼鏡）」 mark on every line. The endpoint reaches the
-app only through sfctl's command-file RPC (even_live.py) and never calls A2A or Frame Link. It listens only on this
-computer's Tailscale address (100.64.0.0/10), never on 0.0.0.0, a LAN address or loopback (tests call `make_server`
-on loopback with a fake backend).
+the bind (Tailscale, plus the LAN only when the person turned it on), the per-connection allow list and the 「（眼鏡）」 mark on every line. The endpoint reaches the
+app only through sfctl's command-file RPC (even_live.py) and never calls A2A or Frame Link. It listens on this
+computer's Tailscale address (100.64.0.0/10) and, only while the person has turned the LAN switch on
+(`even_agent.lan` in config.json, off by default), also on each private LAN IPv4 address of this computer (10/8,
+172.16/12, 192.168/16), each on its own address. Never on the all-interfaces address, loopback, link-local, CGNAT
+other than Tailscale's own, or a public address (tests call `make_server` on loopback with a fake backend).
 
 Logs hold time, connection id, route, status, latency and prompt length: never a header, a token or text.
 """
@@ -54,10 +56,11 @@ MAX_BODY = 64 * 1024
 REPLY_CAP = 1500
 ALLOWED_TOOLS = ("Read", "Grep", "Glob", "WebSearch")
 DEFAULT_SETTINGS = {"port": even_store.DEFAULT_PORT, "model": "sonnet", "timeout_s": 90, "style_prompt": "",
-                    "live_wait_s": 20, "live_prompt": ""}
+                    "live_wait_s": 20, "live_prompt": "", "lan": False}
 LOG_MAX = 1024 * 1024
 RETRY_S = 10
 RECHECK_S = 60
+TICK_S = 5                  # serve looks at the settings (the LAN switch, the port) at least this often; addresses on RECHECK_S
 
 MSG_EMPTY = "沒有收到文字。"
 MSG_NEW = "已開始新對話。"
@@ -101,6 +104,7 @@ def load_settings(cfg=None) -> dict:
             out["live_wait_s"] = w
     except (TypeError, ValueError):
         pass
+    out["lan"] = raw.get("lan") is True              # also listen on the private LAN addresses; only a real true counts
     lp = raw.get("live_prompt")
     if isinstance(lp, str) and lp.strip():
         out["live_prompt"] = lp.strip()[:1000]
@@ -156,14 +160,18 @@ def parse_interface_text(text: str):
     return None
 
 
+def _tailscale_clis(which=shutil.which) -> list:
+    """The Tailscale command line tools that exist here, the one on PATH first, each once."""
+    out = []
+    for cli in [which("tailscale")] + [p for p in TAILSCALE_CLIS if os.path.exists(p)]:
+        if cli and cli not in out:
+            out.append(cli)
+    return out
+
+
 def resolve_tailscale_ip(run=subprocess.run, which=shutil.which):
     """This computer's Tailscale IPv4, or None: the CLI first, then the interface list."""
-    clis = [which("tailscale")] + [p for p in TAILSCALE_CLIS if os.path.exists(p)]
-    seen = set()
-    for cli in clis:
-        if not cli or cli in seen:
-            continue
-        seen.add(cli)
+    for cli in _tailscale_clis(which):
         try:
             r = run([cli, "ip", "-4"], capture_output=True, text=True, timeout=8)
         except Exception:
@@ -180,6 +188,104 @@ def resolve_tailscale_ip(run=subprocess.run, which=shutil.which):
         if hit:
             return hit
     return None
+
+
+_DNS_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+def _host_name_ok(name: str) -> bool:
+    return 0 < len(name) <= 253 and all(_DNS_LABEL.fullmatch(part) for part in name.split("."))
+
+
+def tailscale_dns_name(run=subprocess.run, which=shutil.which):
+    """This computer's MagicDNS name (`Self.DNSName` of `tailscale status --json`, no trailing dot), or None."""
+    for cli in _tailscale_clis(which):
+        try:
+            r = run([cli, "status", "--json"], capture_output=True, text=True, timeout=8)
+            data = json.loads(getattr(r, "stdout", "") or "")
+            name = str(((data or {}).get("Self") or {}).get("DNSName") or "").strip().rstrip(".")
+        except Exception:
+            continue
+        if name and _host_name_ok(name):
+            return name
+    return None
+
+
+# ── this computer's private LAN addresses ──────────────────────────────────
+_LAN_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))   # RFC 1918, nothing else
+_IF_HEAD = re.compile(r"^(\S+?):\s+flags=\w+<([^>]*)>")
+_IF_INET = re.compile(r"^\s+inet\s+(\d{1,3}(?:\.\d{1,3}){3})\b")
+_IP_O_LINE = re.compile(r"^\d+:\s+\S+\s+inet\s+(\d{1,3}(?:\.\d{1,3}){3})/")
+_IPCONFIG = re.compile(r"IPv4[^:\n]*:\s*(\d{1,3}(?:\.\d{1,3}){3})")
+
+
+def is_private_lan_ip(text) -> bool:
+    """True for an RFC 1918 IPv4 address only: not CGNAT, loopback, link-local, a documentation range or a public one."""
+    try:
+        addr = ipaddress.ip_address(str(text).strip())
+    except ValueError:
+        return False
+    return addr.version == 4 and any(addr in net for net in _LAN_NETS)
+
+
+def parse_up_ipv4(text: str) -> list:
+    """Every IPv4 address on an interface that is up, from `ifconfig -a` (an interface without UP in its flags, or
+    with `status: inactive`, is skipped), `ip -4 -o addr show up` or `ipconfig` output."""
+    found, block_up, block = [], False, []
+
+    def flush():
+        if block_up:
+            found.extend(block)
+        block.clear()
+
+    for line in (text or "").splitlines():
+        head = _IF_HEAD.match(line)
+        if head:
+            flush()
+            block_up = "UP" in head.group(2).split(",")
+            continue
+        if block_up and re.match(r"^\s+status:\s*inactive", line):
+            block_up = False
+            continue
+        m = _IF_INET.match(line)
+        if m:
+            block.append(m.group(1))
+            continue
+        m = _IP_O_LINE.match(line) or _IPCONFIG.search(line)
+        if m:
+            found.append(m.group(1))
+    flush()
+    return found
+
+
+def private_lan_ips(run=subprocess.run) -> list:
+    """This computer's private LAN IPv4 addresses on interfaces that are up (see is_private_lan_ip), each once."""
+    for argv in ((["ipconfig"],) if os.name == "nt" else (["ifconfig", "-a"], ["ip", "-4", "-o", "addr", "show", "up"])):
+        try:
+            r = run(argv, capture_output=True, text=True, timeout=8)
+        except Exception:
+            continue
+        ips = parse_up_ipv4(getattr(r, "stdout", "") or "")
+        if ips:
+            out = []
+            for ip in ips:
+                if is_private_lan_ip(ip) and ip not in out:
+                    out.append(ip)
+            return out
+    return []
+
+
+def local_host_name(run=subprocess.run, platform=None):
+    """The name other computers on the same network reach this one by (`<name>.local`), where that is the platform's
+    convention: macOS's LocalHostName. None elsewhere (Windows has no mDNS name by default; Linux depends on Avahi)."""
+    if (platform or sys.platform) != "darwin":
+        return None
+    try:
+        r = run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True, timeout=5)
+        name = (getattr(r, "stdout", "") or "").strip()
+    except Exception:
+        return None
+    return name + ".local" if name and re.fullmatch(r"[A-Za-z0-9-]{1,63}", name) else None
 
 
 # ── the runner: one read-only headless Claude per request ─────────────────
@@ -649,10 +755,10 @@ class _Server(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
-def make_server(host: str, port: int, store, runner=None, log=None, settings=None, backend=None) -> ThreadingHTTPServer:
-    """A bound, not started, server. The `serve` command passes only the Tailscale address; tests pass
-    loopback and a fake runner or a fake backend."""
-    agent = Agent(store, runner=runner, log=log, settings=settings, backend=backend)
+def make_server(host: str, port: int, store, runner=None, log=None, settings=None, backend=None, agent=None) -> ThreadingHTTPServer:
+    """A bound, not started, server. The `serve` command passes only the addresses it may listen on (one shared
+    `agent`, so a connection's lock holds across listeners); tests pass loopback and a fake runner or a fake backend."""
+    agent = agent or Agent(store, runner=runner, log=log, settings=settings, backend=backend)
     srv = _Server((host, port), make_handler(agent))
     srv.agent = agent
     return srv
@@ -720,8 +826,24 @@ def stop_running(sd: Path, say=print) -> bool:
     return True
 
 
-def serve(sd: Path, port_override=None, say=print, stop=None, resolve=None) -> int:
-    """Run until SIGTERM/SIGINT (or until `stop`, an Event, is set: tests). `resolve` replaces the address lookup (tests)."""
+def listen_set(ts_ip, lan_ips, lan_on: bool) -> list:
+    """The addresses `serve` may listen on: the Tailscale one, then (only with the LAN switch on) each private LAN
+    address, once each. No Tailscale address (or an unspecified one) means nothing is listened on."""
+    try:
+        if not ts_ip or ipaddress.ip_address(ts_ip).is_unspecified:
+            return []
+    except ValueError:
+        return []
+    out = [ts_ip]
+    for ip in (lan_ips if lan_on else []):
+        if is_private_lan_ip(ip) and ip not in out:
+            out.append(ip)
+    return out
+
+
+def serve(sd: Path, port_override=None, say=print, stop=None, resolve=None, lan_resolve=None, settings=None, bind=None) -> int:
+    """Run until SIGTERM/SIGINT (or until `stop`, an Event, is set: tests). `resolve` and `lan_resolve` replace the
+    address lookups, `settings` the settings read, `bind(host, port)` the server factory (tests)."""
     sd = even_store.private_dir(Path(sd))
     store = even_store.Store(sd)
     log = Log(sd / "even_agent.log")
@@ -732,6 +854,16 @@ def serve(sd: Path, port_override=None, say=print, stop=None, resolve=None) -> i
     pid_file(sd).write_text(f"{os.getpid()}\n", encoding="utf-8")
     stop = stop or threading.Event()
     resolve = resolve or resolve_tailscale_ip
+    lan_resolve = lan_resolve or private_lan_ips
+    read_settings = settings or load_settings
+    agent = None
+
+    def _bind(host, port):
+        nonlocal agent
+        if bind is not None:
+            return bind(host, port)
+        agent = agent or Agent(store, log=log)
+        return make_server(host, port, store, log=log, agent=agent)
 
     def _bye(*_):
         stop.set()
@@ -743,39 +875,80 @@ def serve(sd: Path, port_override=None, say=print, stop=None, resolve=None) -> i
             except (ValueError, OSError):
                 pass
     log.write(f"even_agent started pid={os.getpid()}")
-    server, thread, bound = None, None, None
-    waited_for = ""
+    servers = {}                         # address -> its server
+    bound_port, last_lan, last_port, last_look, waited_for, want = None, None, None, None, "", []
+
+    def _close(host):
+        srv = servers.pop(host)
+        try:
+            srv.shutdown(); srv.server_close()
+        except Exception:
+            pass
+
+    def _write_addr():
+        if servers:
+            port = bound_port
+            addr_file(sd).write_text("".join(f"{h}:{port}\n" for h in servers), encoding="utf-8")
+        else:
+            addr_file(sd).unlink(missing_ok=True)
+
     try:
         while not stop.is_set():
-            port = int(port_override or load_settings()["port"])
-            ip = resolve()
-            if server is not None and (ip != bound[0] or port != bound[1]):
-                log.write("address or port changed: rebinding")
-                server.shutdown(); server.server_close(); server = None
-                addr_file(sd).unlink(missing_ok=True)
-            if server is None:
-                if ip is None:
+            try:
+                st = read_settings()
+            except Exception:
+                st = dict(DEFAULT_SETTINGS)
+            port = int(port_override or st["port"])
+            lan_on = bool(st.get("lan"))
+            now = time.monotonic()
+            retry = len(servers) < len(want)                  # something wanted is not bound yet
+            if (lan_on != last_lan or port != last_port or last_look is None
+                    or now - last_look >= (RETRY_S if retry or not servers else RECHECK_S)):
+                last_look = now
+                ts_ip = resolve()
+                want = listen_set(ts_ip, lan_resolve() if lan_on and ts_ip else [], lan_on)
+                changed = False
+                if servers and port != bound_port:
+                    log.write("port changed: rebinding")
+                    for host in list(servers):
+                        _close(host)
+                    changed = True
+                for host in list(servers):
+                    if host not in want:
+                        _close(host)
+                        changed = True
+                        log.write("an address went away or the LAN switch is off: no longer listening on it")
+                if not want:
                     if waited_for != "ip":
                         log.write("no Tailscale address yet; retrying")
                         waited_for = "ip"
-                else:
+                for i, host in enumerate(want):
+                    if host in servers:
+                        continue
                     try:
-                        server = make_server(ip, port, store, log=log)
-                        bound = (ip, port)
-                        thread = threading.Thread(target=server.serve_forever, daemon=True)
+                        srv = _bind(host, port)
+                        thread = threading.Thread(target=srv.serve_forever, daemon=True)
                         thread.start()
-                        addr_file(sd).write_text(f"{ip}:{port}\n", encoding="utf-8")
-                        log.write(f"listening on {ip}:{port}")
+                        servers[host] = srv
+                        bound_port = port
+                        changed = True
+                        log.write(f"listening on {host}:{port}" if i == 0 else f"listening on a LAN address, port {port}")
                         waited_for = ""
                     except OSError as exc:
-                        server = None
-                        if waited_for != f"bind{port}":
-                            log.write(f"cannot bind {ip}:{port} ({exc.__class__.__name__}); retrying")
-                            waited_for = f"bind{port}"
-            stop.wait(RECHECK_S if server is not None else RETRY_S)
+                        key = f"bind{host}{port}"
+                        if waited_for != key:
+                            log.write(f"cannot bind {'the Tailscale address' if i == 0 else 'a LAN address'}:{port} "
+                                      f"({exc.__class__.__name__}); retrying")
+                            waited_for = key
+                bound_port = port if servers else None
+                last_lan, last_port = lan_on, port
+                if changed or not servers:
+                    _write_addr()
+            retry = len(servers) < len(want)
+            stop.wait(min(TICK_S, RETRY_S if retry or not servers else RECHECK_S))
     finally:
-        if server is not None:
-            server.shutdown(); server.server_close()
+        for host in list(servers):
+            _close(host)
         kill_all_active()
         for f in (addr_file(sd),):
             f.unlink(missing_ok=True)

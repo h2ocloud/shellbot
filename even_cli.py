@@ -17,8 +17,6 @@ passes through any of them.
 """
 import argparse
 import os
-import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -36,18 +34,7 @@ def _tty() -> bool:
 
 
 def copy_to_clipboard(text: str) -> bool:
-    if sys.platform == "darwin":
-        argv = ["pbcopy"]
-    elif os.name == "nt":
-        argv = ["clip"]
-    else:
-        argv = next((a for a in (["wl-copy"], ["xclip", "-selection", "clipboard"]) if shutil.which(a[0])), None)
-    if not argv:
-        return False
-    try:
-        return subprocess.run(argv, input=text, text=True, timeout=10).returncode == 0
-    except Exception:
-        return False
+    return even_store.copy_to_clipboard(text)
 
 
 def _ago(ts) -> str:
@@ -173,7 +160,8 @@ def main(argv, sd=None) -> int:
             pass
         print(f"setting experimental_even_agent: {'on' if _setting_on() else 'off'}")
         print(f"endpoint: {'running pid ' + str(inst[0]) if inst else 'not running'}")
-        print(f"listening: {'http://' + addr + '/v1/chat/completions' if addr else '-'}")
+        for line in (addr or "").splitlines()[:1] or ["-"]:           # the first line is the Tailscale address
+            print(f"listening: {'http://' + line + '/v1/chat/completions' if line != '-' else '-'}")
         print(f"connections: {len(store.load())}")
         return 0
     if a.cmd == "serve":              # the same command line the app's supervisor starts, so `stop` knows it

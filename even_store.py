@@ -243,6 +243,44 @@ def delete_token(sd: Path, conn_id: str) -> None:
         pass
 
 
+# ── the clipboard (the token goes there, never to the page) ────────────────
+def clipboard_argv():
+    """The command that puts stdin on the clipboard here (pbcopy, clip, wl-copy or xclip), or None. Windows is untested."""
+    if sys.platform == "darwin":
+        return ["pbcopy"]
+    if os.name == "nt":
+        return ["clip"]
+    return next((a for a in (["wl-copy"], ["xclip", "-selection", "clipboard"]) if shutil.which(a[0])), None)
+
+
+def clipboard_available() -> bool:
+    return clipboard_argv() is not None
+
+
+def copy_to_clipboard(text: str) -> bool:
+    argv = clipboard_argv()
+    if not argv:
+        return False
+    try:
+        return subprocess.run(argv, input=text, text=True, timeout=10).returncode == 0
+    except Exception:
+        return False
+
+
+def regenerate_token(key: str, sd=None):
+    """A new token for an existing connection: (row, token). The new token is saved first, then the hash is swapped,
+    so a failed save leaves the old token working; after the swap the old one is rejected on the next request."""
+    store = Store(sd)
+    row = store.find(key)
+    if row is None:
+        raise ValueError("no such connection")
+    token = new_token()
+    save_token(store.dir, row["id"], token)
+    if not store.update(row["id"], token_sha256=hash_token(token)):
+        raise ValueError("no such connection")
+    return store.find(row["id"]), token
+
+
 # ── bots (this machine's own definitions) ──────────────────────────────────
 def read_config() -> dict:
     """The app's config.json, read only. {} when it is missing or unreadable."""
