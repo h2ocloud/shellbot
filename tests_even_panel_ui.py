@@ -11,6 +11,8 @@
   - no clipboard tool: the error says so; no token is ever in the page (the stand-in's clipboard holds a generated one)
   - polling: every 5 s while the panel is visible, none after the settings window is closed
   - the helper 「眼鏡 App 怎麼填」 is collapsed
+  - the Tailscale guide (run_guide): missing / needs sign-in / stopped / running (collapsed, expandable) / running without MagicDNS with its
+    hint, Check again forcing a fresh read, the buttons sending fixed ids, the QR when the page's QR library is there
   - screenshots (neutral fake names and addresses): qa-shots/even-panel-<name>-<zh|en>.png
 Run in Chromium and, when playwright has it, WebKit (the Mac app's engine; the screenshots are the last engine's).
 Needs playwright; SKIP without it. Run: .venv/bin/python tests_even_panel_ui.py
@@ -56,6 +58,7 @@ window.__cfg = %(cfg)s; window.__sessions = %(sessions)s; window.__bots = %(bots
 window.__clipboard = null; window.__noclip = false;
 window.__conns = [{id: 'c0ffee01', name: 'Office Mac', mode: 'live', allow: [{role: 'alpha', label: 'Alpha Bot'}, {role: 'beta', label: 'Beta Bot'}], last_used: Math.floor(Date.now() / 1000) - 600}];
 window.__lan = false;
+window.__ts = %(tsstate)s; window.__opened = [];
 const R = v => Promise.resolve(typeof v === 'string' ? v : JSON.stringify(v));
 const TS = %(ts)s, LANS = %(lans)s, BOTLIST = %(botlist)s, TOKEN = %(token)s;
 function panelState() {
@@ -66,7 +69,7 @@ function panelState() {
   LANS.forEach(l => rows.push({id: 'lan_ip:' + l, kind: 'lan_ip', host: l, url: 'http://' + l + ':18790/v1/chat/completions', state: !lan ? 'lan_off' : (run ? 'usable' : 'down')}));
   rows.push({id: 'lan_name', kind: 'lan_name', host: 'Demo-Mac.local', url: 'http://Demo-Mac.local:18790/v1/chat/completions', state: !lan ? 'lan_off' : (run ? 'usable' : 'down')});
   return {on, lan, status: {state: run ? 'running' : 'stopped', reason: run ? '' : 'off', port: 18790, tailscale: run, lan: run && lan},
-          urls: rows, connections: window.__conns, bots: BOTLIST, reserved: ['Even Agent', 'Even AI', 'Muse', 'Grok Bot', 'Hark Pro', 'Dot'], clipboard: !window.__noclip};
+          tailscale: window.__ts, urls: rows, connections: window.__conns, bots: BOTLIST, reserved: ['Even Agent', 'Even AI', 'Muse', 'Grok Bot', 'Hark Pro', 'Dot'], clipboard: !window.__noclip};
 }
 window.pywebview = { api: new Proxy({}, { get: (t, prop) => {
   if (prop === 'then') return undefined;
@@ -90,6 +93,7 @@ window.pywebview = { api: new Proxy({}, { get: (t, prop) => {
       case 'connect_list': return R({success: true, services: [], clis: []});
       case 'marketplace_list': return R({plugins: []});
       case 'even_panel_state': return R(panelState());
+      case 'even_panel_open': window.__opened.push(args[0]); return R(['download', 'ios', 'admin_dns', 'app'].includes(args[0]) ? {ok: true} : {ok: false, code: 'bad_target', error: ''});
       case 'even_panel_set_lan': window.__lan = args[0] === true; return R({ok: true, lan: window.__lan});
       case 'even_panel_copy_url': { const r = panelState().urls.find(u => u.id === args[0]); if (!r) return R({ok: false, code: 'gone', error: ''});
         window.__clipboard = r.url; return R({ok: true}); }
@@ -117,19 +121,20 @@ window.pywebview = { api: new Proxy({}, { get: (t, prop) => {
 """
 
 
-def build_stub(lang, on=False):
+def build_stub(lang, on=False, ts=None):
     cfg = {"settings": {"language": lang, "sidebar_open": True, "ui_style": "cli", "experimental_bots": True, "experimental_even_agent": on},
            "presets": [{"name": "Claude", "cmd": CLAUDE, "icon": "C"}], "agent_roster": {},
            "idle_reaper": {"enabled": False, "idle_sec": 1800, "summary_grace_sec": 120}}
     return STUB % {"cfg": json.dumps(cfg), "sessions": json.dumps(SESSIONS), "bots": json.dumps(BOTS_STATE), "ts": json.dumps(TS_IP),
-                   "lans": json.dumps([LAN1, LAN2]), "botlist": json.dumps(BOTS), "token": json.dumps(TOKEN)}
+                   "lans": json.dumps([LAN1, LAN2]), "botlist": json.dumps(BOTS), "token": json.dumps(TOKEN),
+                   "tsstate": json.dumps(ts or {"state": "running", "magicdns": True})}
 
 
-def open_page(browser, lang, on=False):
+def open_page(browser, lang, on=False, ts=None):
     page = browser.new_page(viewport={"width": 1180, "height": 1500}, device_scale_factor=2)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.add_init_script(build_stub(lang, on))
+    page.add_init_script(build_stub(lang, on, ts))
     page.goto((HERE / "web" / "index.html").as_uri())
     page.wait_for_function("document.querySelectorAll('#sidebar-sessions .sb-item[data-sid]').length >= 2", timeout=20000)
     page.wait_for_timeout(500)
@@ -219,7 +224,7 @@ def run(browser, engine, lang, shots):
           and page.evaluate("getComputedStyle(document.querySelector('.ev-uval')).userSelect") in ("text", "auto"))
     check("a dimmed row's copy button still works", page.locator('[data-ev-url="lan_name"] [data-act="copy-url"]').is_enabled())
     check("the hint line under the rows names the iPhone's Tailscale app, the same Wi-Fi and sleep",
-          all(w in page.inner_text("#even-panel .ev-hint") for w in ((("Tailscale App", "Wi-Fi", "睡眠")) if zh else (("Tailscale app", "Wi-Fi", "asleep")))))
+          all(w in page.inner_text("#even-panel [data-w=urlsHint]") for w in ((("Tailscale App", "Wi-Fi", "睡眠")) if zh else (("Tailscale app", "Wi-Fi", "asleep")))))
     check("the helper is collapsed", page.evaluate("document.getElementById('ev-help').open") is False)
     page.click('[data-ev-url="lan_name"] [data-act="copy-url"]')
     page.wait_for_timeout(300)
@@ -374,6 +379,104 @@ def run(browser, engine, lang, shots):
     page.close()
 
 
+def run_guide(browser, engine, lang, shots):
+    """The Tailscale install / connect guide at the top of the panel, one state at a time (the stand-in's `tailscale` block)."""
+    zh = lang == "zh-TW"
+    tag = "zh" if zh else "en"
+    W = (lambda zh_, en_: zh_ if zh else en_)
+    print(f"[{engine}/{tag}] Tailscale guide: missing")
+    page, errors = open_page(browser, lang, on=True, ts={"state": "missing", "magicdns": False})
+    open_advanced(page)
+    page.wait_for_selector("#ev-ts .ev-step")
+    steps = page.evaluate("[...document.querySelectorAll('#ev-ts .ev-step')].map(s => [s.dataset.step, s.classList.contains('done'), s.classList.contains('cur')])")
+    check("three steps; step 1 is the current one, nothing is done", steps == [["1", False, True], ["2", False, False], ["3", False, False]], steps)
+    txt = page.inner_text("#ev-ts")
+    check("the step titles and buttons (install / sign in and connect / iPhone, download page, open Tailscale, App Store page, check again)",
+          all(w in txt for w in (("這台電腦安裝 Tailscale", "登入並連上", "iPhone 也裝 Tailscale", "打開下載頁", "打開 Tailscale", "打開 App Store 頁", "重新偵測") if zh else
+                                 ("Install Tailscale on this computer", "Sign in and connect", "Install Tailscale on the iPhone too", "Open the download page",
+                                  "Open Tailscale", "Open the App Store page", "Check again"))), txt)
+    check("the sign-in hint: the account you will also use on the iPhone",
+          W("你也會在 iPhone 上用的那個帳號", "the account you will also use on the iPhone") in txt, txt)
+    check("the iPhone step says: App Store, same account, VPN on",
+          all(w in txt for w in (("App Store", "同一個帳號", "VPN") if zh else ("App Store", "same account", "VPN"))), txt)
+    check("the guide is above the URL rows", page.evaluate("document.getElementById('ev-ts').compareDocumentPosition(document.getElementById('ev-urls')) & Node.DOCUMENT_POSITION_FOLLOWING") > 0)
+    have_qr = page.evaluate("typeof qrcode === 'function'")
+    check("the QR of the App Store link is drawn when the page's QR library is there, and is simply left out when it is not (no error)",
+          (page.locator('#ev-ts [data-step="3"] .ev-qr svg').count() == 1) if have_qr else (page.locator("#ev-ts .ev-qr").count() == 0), have_qr)
+    for oid, label in (("download", W("打開下載頁", "Open the download page")), ("app", W("打開 Tailscale", "Open Tailscale")), ("ios", W("打開 App Store 頁", "Open the App Store page"))):
+        page.click(f'#ev-ts [data-open="{oid}"]')
+        page.wait_for_timeout(120)
+    check("the buttons send fixed ids to even_panel_open, nothing else", page.evaluate("window.__opened") == ["download", "app", "ios"], page.evaluate("window.__opened"))
+    check("no URL is in any even_panel_open call", all(c[1] in (["download"], ["app"], ["ios"], ["admin_dns"]) for c in page.evaluate("window.__calls") if c[0] == "even_panel_open"))
+    check("no MagicDNS hint while Tailscale is missing", not page.locator("#ev-magic").is_visible())
+    shoot(page, "ts-missing", tag, shots)
+
+    print(f"[{engine}/{tag}] Tailscale guide: needs sign-in, then Check again")
+    page.evaluate("window.__ts = {state: 'needs_login', magicdns: false}")
+    n = count(page, "even_panel_state")
+    page.click('#ev-ts [data-act="redetect"]')
+    page.wait_for_timeout(500)
+    forced = [c[1] for c in page.evaluate("window.__calls") if c[0] == "even_panel_state"]
+    check("Check again asks the state again with force=true", count(page, "even_panel_state") > n and forced[-1] == [True], forced[-3:])
+    steps = page.evaluate("[...document.querySelectorAll('#ev-ts .ev-step')].map(s => [s.dataset.step, s.classList.contains('done'), s.classList.contains('cur')])")
+    check("step 1 is now done (✓), step 2 is the current one",
+          steps == [["1", True, False], ["2", False, True], ["3", False, False]] and page.inner_text('#ev-ts [data-step="1"] .ev-num') == "✓", steps)
+    check("the step 2 text says Tailscale is installed but not signed in",
+          W("還沒登入", "not signed in") in page.inner_text('#ev-ts [data-step="2"]'), page.inner_text('#ev-ts [data-step="2"]'))
+    shoot(page, "ts-needs-login", tag, shots)
+    page.evaluate("window.__ts = {state: 'stopped', magicdns: false}")
+    page.click('#ev-ts [data-act="redetect"]')
+    page.wait_for_timeout(400)
+    check("stopped: step 2 says it is not connected",
+          W("還沒連上", "not connected") in page.inner_text('#ev-ts [data-step="2"]') and page.locator('#ev-ts [data-step="1"].done').count() == 1)
+
+    print(f"[{engine}/{tag}] Tailscale guide: running collapses to one line")
+    page.evaluate("window.__ts = {state: 'running', magicdns: true}")
+    page.click('#ev-ts [data-act="redetect"]')
+    page.wait_for_timeout(400)
+    check("one line: Tailscale is connected ✓, with the iPhone reminder",
+          W("Tailscale 已連上 ✓", "Tailscale is connected ✓") in page.inner_text("#ev-ts summary") and "iPhone" in page.inner_text("#ev-ts summary"), page.inner_text("#ev-ts summary"))
+    check("collapsed by default: the steps are not visible, and there is no MagicDNS hint",
+          page.evaluate("document.getElementById('ev-tsrun').open") is False and not page.locator("#ev-ts .ev-step").first.is_visible()
+          and not page.locator("#ev-magic").is_visible())
+    shoot(page, "ts-running", tag, shots)
+    page.click("#ev-tsrun > summary")
+    page.wait_for_timeout(200)
+    check("it expands again: steps 1 and 2 are ✓, the iPhone step is current, with its App Store button",
+          page.evaluate("[...document.querySelectorAll('#ev-ts .ev-step')].map(s => s.classList.contains('done'))") == [True, True, False]
+          and page.locator('#ev-ts [data-step="3"] [data-open="ios"]').is_visible())
+    shoot(page, "ts-running-open", tag, shots)
+    page.evaluate("window.__ts = {state: 'running', magicdns: true}")
+    page.click('#ev-ts [data-act="redetect"]')
+    page.wait_for_timeout(300)
+    check("a redraw keeps it expanded", page.evaluate("document.getElementById('ev-tsrun').open") is True)
+
+    print(f"[{engine}/{tag}] Tailscale guide: running without MagicDNS")
+    page.click("#ev-tsrun > summary")                      # collapse it again so the picture shows the usual one line
+    page.evaluate("window.__ts = {state: 'running', magicdns: false}")
+    page.click('#ev-ts [data-act="redetect"]') if page.locator('#ev-ts [data-act="redetect"]').is_visible() else page.evaluate("SFEven.refresh()")
+    page.wait_for_timeout(400)
+    check("the hint with its button shows",
+          page.locator("#ev-magic").is_visible() and W("到 Tailscale 管理頁打開 MagicDNS", "MagicDNS on the Tailscale admin page") in page.inner_text("#ev-magic")
+          and page.locator('#ev-magic [data-open="admin_dns"]').is_visible(), page.inner_text("#ev-magic"))
+    page.click('#ev-magic [data-open="admin_dns"]')
+    page.wait_for_timeout(150)
+    check("the button opens the admin DNS page by id", page.evaluate("window.__opened")[-1] == "admin_dns")
+    shoot(page, "ts-no-magicdns", tag, shots)
+    check("no page errors", not errors, errors)
+    page.close()
+
+    print(f"[{engine}/{tag}] a state without a Tailscale block shows no guide")
+    page, errors = open_page(browser, lang, on=True)
+    page.evaluate("window.__ts = null")
+    open_advanced(page)
+    page.evaluate("SFEven.refresh()")
+    page.wait_for_timeout(400)
+    check("no guide and no hint", not page.locator("#ev-ts").is_visible() and not page.locator("#ev-magic").is_visible())
+    check("no page errors", not errors, errors)
+    page.close()
+
+
 def main():
     try:
         from playwright.sync_api import sync_playwright
@@ -393,6 +496,7 @@ def main():
             try:
                 for lang in ("zh-TW", "en"):
                     run(browser, engine, lang, shots=(engine == engines[-1]))
+                    run_guide(browser, engine, lang, shots=(engine == engines[-1]))
             finally:
                 browser.close()
     print(f"\n{passed} passed, {failed} failed")

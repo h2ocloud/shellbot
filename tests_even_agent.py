@@ -693,7 +693,7 @@ tree_even = ast.parse((HERE / "api_even.py").read_text(encoding="utf-8"))
 methods = [m.name for c in tree_even.body if isinstance(c, ast.ClassDef) for m in c.body if isinstance(m, ast.FunctionDef)]
 check("the mixin's public methods are exactly the panel's js_api names (tests_even_panel.py checks nothing else can reach them)",
       sorted(m for m in methods if not m.startswith("_")) == sorted(
-          f"even_panel_{n}" for n in ("state", "set_lan", "copy_url", "copy_token", "regenerate", "create", "set_bots", "remove")), methods)
+          f"even_panel_{n}" for n in ("state", "set_lan", "copy_url", "copy_token", "regenerate", "create", "set_bots", "remove", "open")), methods)
 sidecars = {n: (HERE / n).read_text(encoding="utf-8") for n in ("frame_link.py", "api_link.py", "api_server.py",
                                                                 "api_remote.py", "link_ops.py", "bridge_telegram.py", "a2a_host.py")}
 check("Frame Link, the HTTP API, A2A, Telegram and the sfctl dispatcher never mention the endpoint or its CLI",

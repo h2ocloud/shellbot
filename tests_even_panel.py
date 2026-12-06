@@ -10,6 +10,7 @@ import http.client
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -122,7 +123,21 @@ class Out:
         self.stdout, self.returncode = text, code
 
 
-def fake_run_factory(ts_ip=TS_IP, dns="Office-Mac.tailnet-demo.ts.net.", hostname="Office-Mac", ifconfig=IFCONFIG, log=None):
+TAILNET = "tailnet-demo.ts.net"
+ACCOUNT = "someone@example.invalid"
+PEER_NAME = "peer-box-demo"
+
+
+def status_json(backend="Running", ts_ip=TS_IP, dns="Office-Mac.tailnet-demo.ts.net.", suffix=TAILNET):
+    """A `tailscale status --json` shape with the things the panel must never keep (tailnet, account, peers) filled in."""
+    data = {"BackendState": backend, "MagicDNSSuffix": suffix or "", "CurrentTailnet": {"Name": ACCOUNT, "MagicDNSSuffix": suffix or ""},
+            "Self": {"DNSName": dns or "", "TailscaleIPs": [ts_ip] if ts_ip else [], "UserID": 7},
+            "User": {"7": {"LoginName": ACCOUNT}}, "Peer": {"nodekey:abc": {"HostName": PEER_NAME, "TailscaleIPs": [ip(100, 64, 8, 8)]}}}
+    return json.dumps(data)
+
+
+def fake_run_factory(ts_ip=TS_IP, dns="Office-Mac.tailnet-demo.ts.net.", hostname="Office-Mac", ifconfig=IFCONFIG, log=None,
+                     backend="Running", suffix=TAILNET):
     def run(argv, **kw):
         if log is not None:
             log.append(list(argv))
@@ -135,7 +150,7 @@ def fake_run_factory(ts_ip=TS_IP, dns="Office-Mac.tailnet-demo.ts.net.", hostnam
         if argv[1:] == ["ip", "-4"]:
             return Out((ts_ip or "") + "\n")
         if argv[1:] == ["status", "--json"]:
-            return Out(json.dumps({"Self": {"DNSName": dns}}) if dns is not None else json.dumps({"Self": {}}))
+            return Out(status_json(backend, ts_ip, dns, suffix))
         raise OSError("unexpected command")
     return run
 
@@ -170,8 +185,66 @@ check("LocalHostName + .local on macOS, nothing elsewhere",
       EA.local_host_name(fake_run_factory(), "darwin") == "Office-Mac.local" and EA.local_host_name(fake_run_factory(), "linux") is None
       and EA.local_host_name(fake_run_factory(hostname=None), "darwin") is None)
 facts = EP.gather(fake_run_factory(), which, "darwin")
-check("gather puts the four together", facts == {"ts_ip": TS_IP, "ts_name": "Office-Mac.tailnet-demo.ts.net", "lan_ips": [LAN1, LAN3],
-                                                  "lan_name": "Office-Mac.local"}, facts)
+check("gather puts them together, with the Tailscale state", facts == {"ts_ip": TS_IP, "ts_name": "Office-Mac.tailnet-demo.ts.net", "lan_ips": [LAN1, LAN3],
+                                                  "lan_name": "Office-Mac.local", "tailscale": {"state": "running", "magicdns": True}}, facts)
+
+print("the Tailscale guide's detection")
+NO_APP = lambda p: False
+APP = lambda p: p == "/Applications/Tailscale.app"
+which_none = lambda name: None
+TSS = lambda **kw: EP.tailscale_state(fake_run_factory(**kw), which, NO_APP)
+check("missing: no CLI on PATH, none at the known places, no app", EP.tailscale_state(fake_run_factory(), which_none, NO_APP) == {"state": "missing", "magicdns": False})
+check("the app alone (no CLI) is not missing: stopped, the CLI cannot be asked",
+      EP.tailscale_state(fake_run_factory(), which_none, APP) == {"state": "stopped", "magicdns": False})
+check("a Windows install folder counts as installed", EP.tailscale_state(fake_run_factory(), which_none, lambda p: p.endswith("Tailscale") and "Program Files" in p)["state"] == "stopped")
+check("running: Running with a 100.64/10 address, MagicDNS on", TSS() == {"state": "running", "magicdns": True})
+check("running without MagicDNS: the flag is false (no suffix, or no DNSName)",
+      TSS(suffix="") == {"state": "running", "magicdns": False} and TSS(dns="") == {"state": "running", "magicdns": False})
+check("stopped: Stopped / NoState / Starting / an unknown backend state, and Running without a Tailscale address",
+      all(TSS(backend=b)["state"] == "stopped" for b in ("Stopped", "NoState", "Starting", "Weird", "")) and TSS(ts_ip=None)["state"] == "stopped"
+      and TSS(ts_ip=LAN1)["state"] == "stopped")
+check("needs_login: NeedsLogin and NeedsMachineAuth", TSS(backend="NeedsLogin") == {"state": "needs_login", "magicdns": False}
+      and TSS(backend="NeedsMachineAuth")["state"] == "needs_login")
+
+
+def run_fails(argv, **kw):
+    raise OSError("daemon not running")
+
+
+def run_times_out(argv, **kw):
+    raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+
+
+def run_garbage(argv, **kw):
+    return Out("The Tailscale daemon is not running\n", 1)
+
+
+check("a CLI that fails, times out or prints no JSON: stopped (the app is installed)",
+      all(EP.tailscale_state(r, which, NO_APP) == {"state": "stopped", "magicdns": False} for r in (run_fails, run_times_out, run_garbage)))
+timeouts = []
+EP.tailscale_state(lambda argv, **kw: (timeouts.append(kw.get("timeout")), Out(status_json()))[1], which, NO_APP)
+check("the status command is asked with a 3 s timeout", timeouts == [3], timeouts)
+ans = TSS()
+check("only the state and the flag come back: no tailnet, account, address or peer in the answer",
+      set(ans) == {"state", "magicdns"} and all(x not in json.dumps(ans) for x in (TAILNET, ACCOUNT, PEER_NAME, TS_IP, "Office")), ans)
+check("gather: a CLI that will not answer but an up Tailscale address is running (App Store build)",
+      EP.gather(fake_run_factory(ts_ip=TS_IP, backend="Weird"), which, "darwin")["tailscale"]["state"] == "running")
+check("gather: NeedsLogin stays needs_login; nothing up and a failing CLI is stopped",
+      EP.gather(fake_run_factory(backend="NeedsLogin", ts_ip=None), which, "darwin")["tailscale"]["state"] == "needs_login"
+      and EP.gather(run_fails, which, "darwin")["tailscale"]["state"] == "stopped")
+EP._FACTS.update(at=None, data=None)
+calls = []
+fr = fake_run_factory(log=calls)
+orig_gather = EP.gather
+EP.gather = lambda: orig_gather(fr, which, "darwin")
+EP.net_facts(now=lambda: 100.0)
+n_first = len([c for c in calls if c[1:] == ["status", "--json"]])
+EP.net_facts(now=lambda: 101.0)
+check("net_facts caches the Tailscale state with the other facts; force=True asks again",
+      len([c for c in calls if c[1:] == ["status", "--json"]]) == n_first and (EP.net_facts(force=True, now=lambda: 101.0) is not None)
+      and len([c for c in calls if c[1:] == ["status", "--json"]]) > n_first)
+EP.gather = orig_gather
+EP._FACTS.update(at=None, data=None)
 
 print("the URL rows and their chips")
 PORT = 18790
@@ -466,10 +539,47 @@ check("no URL, host or address is in the log", "http://" not in log_text and ":/
 check("no token is in any answer given to the page", all(t not in o for o in outputs for t in tokens), "a token leaked")
 check("…not even as a field named token or its hash", all('"token' not in o and ES.hash_token(tokens[0]) not in o for o in outputs))
 
+print("the guide's buttons: even_panel_open takes four fixed ids and nothing else")
+opened, started = [], []
+good_opener = lambda url: (opened.append(url), json.dumps({"success": True}))[1]
+fake_popen = lambda argv, **kw: started.append(list(argv))
+check("download / ios / admin_dns open their fixed URL through the app's opener",
+      [EP.open_target(w, good_opener) for w in ("download", "ios", "admin_dns")] == [{"ok": True}] * 3
+      and opened == ["https://tailscale.com/download", "https://apps.apple.com/app/tailscale/id1470499037", "https://login.tailscale.com/admin/dns"], opened)
+check("app on macOS: `open -a Tailscale`", EP.open_target("app", good_opener, fake_popen, "Darwin") == {"ok": True}
+      and started == [["/usr/bin/open", "-a", "Tailscale"]], started)
+started.clear()
+check("app on Windows: the installed app's exe, or a clear error when it is not there",
+      EP.open_target("app", good_opener, fake_popen, "Windows", lambda p: p.endswith("tailscale-ipn.exe")) == {"ok": True}
+      and started and started[0][0].endswith("tailscale-ipn.exe")
+      and EP.open_target("app", good_opener, fake_popen, "Windows", NO_APP)["code"] == "no_app"
+      and EP.open_target("app", good_opener, fake_popen, "Linux")["code"] == "no_app")
+opened.clear(); started.clear()
+bad = ["", "app ", "APP", "https://evil.example.invalid/", "http://" + TAILNET, "../x", "download;ios", None, 7, ["app"], {"x": 1}, "open", "tailscale"]
+res = [EP.open_target(b, good_opener, fake_popen, "Darwin") for b in bad]
+check("anything else is refused and opens or starts nothing", all(r["ok"] is False and r["code"] == "bad_target" for r in res) and not opened and not started, res)
+check("a failing opener or a failing launch is an error, not a crash",
+      EP.open_target("ios", lambda u: json.dumps({"success": False}))["code"] == "open_failed"
+      and EP.open_target("ios", lambda u: "not json")["code"] == "open_failed"
+      and EP.open_target("app", good_opener, lambda *a, **k: (_ for _ in ()).throw(OSError("x")), "Darwin")["code"] == "open_failed")
+check("the ids are exactly download, ios, admin_dns, app", sorted(EP.OPEN_IDS) == ["admin_dns", "app", "download", "ios"])
+api_opened = []
+api.open_url = lambda url: (api_opened.append(url), json.dumps({"success": True}))[1]
+check("through the api: a fixed id opens the fixed URL; a URL passed as the id opens nothing",
+      json.loads(api.even_panel_open("download")) == {"ok": True} and api_opened == ["https://tailscale.com/download"]
+      and json.loads(api.even_panel_open("https://tailscale.com/download"))["code"] == "bad_target" and api_opened == ["https://tailscale.com/download"])
+js_src = (HERE / "web" / "even_panel.js").read_text(encoding="utf-8")
+check("the page's QR link is the same App Store URL as the fixed one", f"IOS_URL = '{EP.OPEN_URLS['ios']}'" in js_src)
+check("the page never passes a URL to even_panel_open (only data-open ids)", "even_panel_open', o.dataset.open" in js_src
+      and not re.search(r"even_panel_open['\"],\s*['\"]http", js_src))
+check("state carries the Tailscale block", json.loads(api.even_panel_state(False)).get("tailscale") in (None, {"state": "running", "magicdns": True},
+      {"state": "stopped", "magicdns": False}, {"state": "missing", "magicdns": False}, {"state": "needs_login", "magicdns": False}))
+
 print("no way to the panel's methods from outside the app's own window")
 METHODS = sorted(n for n in dir(api_even.EvenApiMixin) if n.startswith("even_panel_"))
 public = sorted(n for n in vars(api_even.EvenApiMixin) if not n.startswith("_") and callable(vars(api_even.EvenApiMixin)[n]))
-check("the public methods of the mixin are exactly the panel's eight", public == METHODS and len(METHODS) == 8, public)
+check("the public methods of the mixin are exactly the panel's nine (even_panel_open among them)",
+      public == METHODS and len(METHODS) == 9 and "even_panel_open" in METHODS, public)
 allowed_files = {"api_even.py", "even_panel.py"}
 hits = []
 for p in sorted(HERE.glob("*.py")):

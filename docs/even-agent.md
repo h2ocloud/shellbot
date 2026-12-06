@@ -157,6 +157,27 @@ On macOS the token itself is in the Keychain (service `ShellFrame Even Agent`, a
 through `security -i` so it never appears in a process list. Elsewhere it is `tokens/<id>` (0600; Windows: your user
 only). `SHELLFRAME_EVEN_TOKEN_BACKEND=file` forces the file backend.
 
+## Tailscale first
+
+The glasses' app reaches this computer through Tailscale, so the panel starts with a guide for it (the top of the panel,
+under the switch). It reads `tailscale status --json` (3 s timeout; only the state and whether MagicDNS is on are kept, never
+the tailnet name, account or peers) and shows one of: not installed, installed but not connected, needs sign-in, running.
+
+- **Not running:** a three-step checklist, the current step highlighted. 1. Install Tailscale on this computer (Open the
+  download page). 2. Sign in and connect (Open Tailscale; sign in with the account you will also use on the iPhone).
+  3. Install Tailscale on the iPhone from the App Store, sign in to the same account and turn its VPN on (Open the App Store
+  page; a QR code of the link is drawn with the QR library the app page already loads for pairing, and left out if that is
+  missing). **Check again** re-reads the state at once.
+- **Running:** the guide folds into one line (「Tailscale 已連上 ✓」) with the iPhone reminder; click it to open the steps again.
+  The Tailscale IP row appears. The Tailscale-name row needs MagicDNS: when it is off, a hint says so and its button opens the
+  admin DNS page (`https://login.tailscale.com/admin/dns`).
+
+The buttons call `even_panel_open(id)` with one of `download`, `ios`, `admin_dns`, `app`. The URLs and the launch action
+(`open -a Tailscale` on macOS; the installed app on Windows, untested) are fixed in `even_panel.py`; a page cannot pass a URL.
+Like the other panel methods it is not reachable from `sfctl`, the command-file RPC, the local HTTP API, Frame Link or any
+phone or office list. If the CLI does not answer (the Mac App Store build has none) but a Tailscale address is up, the state
+is taken as running.
+
 ## Networking
 
 By default the endpoint binds only the Tailscale IPv4 address (`tailscale ip -4`, else the interface list,

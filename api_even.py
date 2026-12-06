@@ -78,3 +78,7 @@ class EvenApiMixin:
 
     def even_panel_remove(self, conn_id) -> str:
         return _json(even_panel.remove, str(conn_id))
+
+    def even_panel_open(self, which) -> str:
+        """The guide's buttons: `which` is a fixed id (download, ios, admin_dns, app); the URL or action is chosen in Python."""
+        return _json(even_panel.open_target, which, self.open_url)

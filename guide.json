@@ -30,6 +30,7 @@
   },
   "no_guide": {},
   "added_without_guide": {
+    "0.71.2": "The Tailscale install and connect guide sits at the top of the panel under the Even Realities switch, which the even-agent entry points at and now mentions.",
     "0.71.1": "The panel under the Even Realities switch (URLs to copy, tokens, the local-network switch) is part of the even-agent entry, which points at that switch and now describes the panel.",
     "0.70.1": "Messages the computer writes itself now follow the Japanese setting too; nothing new on screen to point at.",
     "0.70.0": "Japanese is one more choice in Settings → General → Language, which the settings entry covers; the board's sheets are tabs inside the table view, which the board-table entry already describes.",
@@ -494,8 +495,8 @@
         "zh": "Even Realities 眼鏡"
       },
       "body": {
-        "en": "Lets the glasses' phone app talk to the bots you allow, in their own tabs, over Tailscale (and your local network if you turn that on). Under the switch: the URLs to copy, and each connection's token to create, copy, regenerate or delete. Off by default.",
-        "zh": "讓眼鏡的手機 App 經 Tailscale（打開後也可走區網），對你開放的 bot 在它自己的分頁說話。開關下面有可以複製的網址，和每條連線 token 的新增、複製、重新產生、刪除。預設關閉。"
+        "en": "Lets the glasses' phone app talk to the bots you allow, in their own tabs, over Tailscale (or your local network if you turn that on). Under the switch: a Tailscale setup guide, the URLs to copy, and each connection's token. Off by default.",
+        "zh": "讓眼鏡的手機 App 經 Tailscale（打開後也可走區網），對你開放的 bot 在它自己的分頁說話。開關下面有 Tailscale 安裝與串接引導、可以複製的網址，和每條連線 token 的新增、複製、重新產生、刪除。預設關閉。"
       }
     },
     {

@@ -6,6 +6,37 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.71.2 (2026-12-06)
+
+### Added
+
+- **A Tailscale install and connect guide at the top of the Even panel.** Requested: the panel can only show the
+  Tailscale address and name once Tailscale is up, so a computer without it, or with it stopped or signed out, left the
+  person stuck. The panel now reads Tailscale's state (not installed, installed but not connected, needs sign-in, running;
+  `tailscale status --json` with a 3 s timeout, cached with the other address facts, only the state and whether MagicDNS
+  is on are kept: never the tailnet, the account or the peers). Until it is running, a three-step checklist shows the
+  current step highlighted and finished ones ticked: install Tailscale on this computer (Open the download page), sign in
+  and connect (Open Tailscale; use the account you will also use on the iPhone), and install it on the iPhone from the App
+  Store with the same account and its VPN on (Open the App Store page, plus a QR code of that link when the page's QR
+  library is available). Check again re-reads the state at once. Once running, the guide folds into one line, 「Tailscale
+  已連上 ✓」, with the iPhone reminder and can be opened again; when MagicDNS is off, a hint explains why there is no
+  Tailscale name row and opens the admin DNS page. The buttons call a new `even_panel_open` with one of four fixed ids
+  (`download`, `ios`, `admin_dns`, `app`); the URLs and the launch action live in Python and a page can never hand it a
+  URL. Like the other panel methods it is not in `sfctl`, the command-file RPC, the local HTTP API, Frame Link or any
+  phone or office list. English, Chinese and Japanese. Tests: `tests_even_panel.py`, `tests_even_panel_ui.py`
+  (screenshots `qa-shots/even-panel-ts-*`).
+
+  **Even 面板最上方多了 Tailscale 安裝與串接引導。** 需求：Tailscale 開著，面板才拿得到通道位址與名稱；電腦沒裝、沒開
+  或沒登入時，使用者就卡住了。現在面板會讀 Tailscale 的狀態（沒安裝、已安裝但沒連上、需要登入、已連上；用
+  `tailscale status --json`，逾時 3 秒，和其他位址資訊共用快取，只保留狀態與 MagicDNS 開關，絕不留 tailnet、帳號或其他
+  裝置）。還沒連上時顯示三步清單，目前步驟高亮、完成的打勾：這台電腦安裝 Tailscale（「打開下載頁」）、登入並連上
+  （「打開 Tailscale」；請用也會在 iPhone 上用的帳號）、iPhone 也從 App Store 安裝並登入同一帳號、打開 VPN（「打開 App
+  Store 頁」，頁面有 QR 函式庫時附該連結的 QR code）。「重新偵測」立刻重讀狀態。連上後引導收成一行「Tailscale 已連上
+  ✓」並附 iPhone 提醒，可再展開；MagicDNS 沒開時，提示說明為什麼沒有 Tailscale 名稱列，並可打開管理頁的 DNS 設定。按鈕
+  呼叫新的 `even_panel_open`，只收四個固定 id（`download`、`ios`、`admin_dns`、`app`），網址與啟動動作都在 Python 端，頁面
+  無法傳入任何網址。和其他面板方法一樣，它不在 `sfctl`、命令檔 RPC、本機 HTTP API、Frame Link 或任何手機／辦公室白名單內。
+  支援中、英、日。測試：`tests_even_panel.py`、`tests_even_panel_ui.py`（截圖 `qa-shots/even-panel-ts-*`）。
+
 ## v0.71.1 (2026-12-06)
 
 ### Added

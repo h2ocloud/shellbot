@@ -6,7 +6,11 @@
  *                the full URL as selectable text, 複製, and a chip: usable / LAN receiving is off / endpoint not running
  *   LAN switch   「也在區網上接收」; turning it on asks first (the LAN is plain HTTP)
  *   connections  one row each (name, mode, bots, last used) with Copy token, Regenerate, Bots, Delete, and an add form
- * plus a collapsed 「眼鏡 App 怎麼填」 helper.
+ * plus a collapsed 「眼鏡 App 怎麼填」 helper, and at the very top a Tailscale guide (state.tailscale.state: missing /
+ * stopped / needs_login / running): a three-step checklist (install, sign in and connect, install on the iPhone) while
+ * Tailscale is not up, one collapsed line 「Tailscale 已連上 ✓」 once it is. Its buttons call even_panel_open(id) with a
+ * fixed id (download, app, ios, admin_dns): the page never hands Python a URL. The iPhone step's QR code of the App Store
+ * link uses the qrcode-generator the page already loads for pairing (no new dependency); without it the QR is left out.
  *
  * This file never holds a token: the Python side (the even_panel_* js_api methods) puts one on the clipboard and answers
  * ok or an error. With no clipboard tool the answer is an error that says so; nothing is shown instead. A URL is not a
@@ -23,8 +27,9 @@
   const t = (en, zh) => SFJa.pair(en, zh);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const POLL_MS = 5000;
+  const IOS_URL = 'https://apps.apple.com/app/tailscale/id1470499037';      // only for the QR; the button opens it through Python by id
 
-  let panel = null, state = null, visible = false, timer = 0, busy = false, editing = '', lastSig = {}, toastEl = null, toastTimer = 0;
+  let panel = null, state = null, visible = false, timer = 0, busy = false, editing = '', lastSig = {}, toastEl = null, toastTimer = 0, tsOpen = false;
   let form = { name: '', mode: 'live', bots: [] };
 
   // ── words ──
@@ -41,6 +46,8 @@
     one_bot: () => t('A read-only connection takes exactly one bot.', '唯讀連線只能選一個 bot。'),
     bad_bot: () => t('That bot is not one of this computer\'s bots.', '這個 bot 不是這台電腦的 bot。'),
     save_failed: () => t('Could not save. Try again.', '儲存失敗，請再試一次。'),
+    open_failed: () => t('Could not open it.', '打不開。'),
+    no_app: () => t('The Tailscale app was not found on this computer.', '這台電腦找不到 Tailscale App。'),
   };
   const errText = r => (r && ERR[r.code] ? ERR[r.code]() : (r && r.error) || t('Something went wrong.', '出了點問題。'));
 
@@ -98,8 +105,9 @@
 
   function shell() {
     panel.innerHTML =
+      '<div class="ev-ts" id="ev-ts"></div>' +
       '<div class="ev-status" id="ev-status" role="status"></div>' +
-      '<div class="ev-sec"><div class="ev-h" data-w="urlsH"></div><div id="ev-urls"></div><div class="ev-hint" data-w="urlsHint"></div></div>' +
+      '<div class="ev-sec"><div class="ev-h" data-w="urlsH"></div><div id="ev-urls"></div><div class="ev-hint ev-magic" id="ev-magic"></div><div class="ev-hint" data-w="urlsHint"></div></div>' +
       '<div class="ev-sec ev-lanrow"><div class="ev-lantxt"><div class="ev-h" data-w="lanH"></div><div class="ev-hint" data-w="lanHint"></div></div>' +
       '<button class="toggle-switch" id="ev-lan" type="button" aria-label="LAN"></button></div>' +
       '<div class="ev-sec"><div class="ev-h" data-w="connH"></div><div id="ev-conns"></div>' +
@@ -134,6 +142,70 @@
   }
 
   function chipHtml(kind, label, tone) { return '<span class="ev-chip ' + tone + '" data-kind="' + kind + '">' + esc(label) + '</span>'; }
+
+  // ── the Tailscale guide ──
+  function qrSvg(text) {
+    try {
+      if (typeof root.qrcode !== 'function') return '';
+      const q = root.qrcode(0, 'M'); q.addData(text); q.make();
+      return q.createSvgTag({ cellSize: 3, margin: 0, scalable: true });
+    } catch (_) { return ''; }
+  }
+  function tsStep(n, done, current, title, body) {
+    return '<li class="ev-step' + (done ? ' done' : '') + (current ? ' cur' : '') + '" data-step="' + n + '">' +
+      '<span class="ev-num">' + (done ? '✓' : n) + '</span><div class="ev-stepbody"><div class="ev-steptitle">' + esc(title) + '</div>' + body + '</div></li>';
+  }
+  const openBtn = (id, label) => '<button class="btn btn-ghost ev-btn" type="button" data-open="' + id + '">' + esc(label) + '</button>';
+  function iphoneStep(done, current) {
+    const qr = qrSvg(IOS_URL);
+    return tsStep(3, done, current, t('Install Tailscale on the iPhone too', 'iPhone 也裝 Tailscale'),
+      '<div class="ev-stepdesc">' + esc(t('Install it from the App Store, sign in to the same account, and turn the VPN on.',
+        '從 App Store 安裝，登入同一個帳號，並把 VPN 打開。')) + '</div>' +
+      '<div class="ev-stepact">' + openBtn('ios', t('Open the App Store page', '打開 App Store 頁')) +
+      (qr ? '<span class="ev-qr" title="' + esc(t('Scan with the iPhone camera', '用 iPhone 相機掃描')) + '">' + qr + '</span>' : '') + '</div>');
+  }
+  function drawTs() {
+    const el = panel.querySelector('#ev-ts');
+    const ts = state && state.tailscale;
+    const sig = JSON.stringify([ts, tsOpen, SFJa.pair('en', 'zh')]);
+    if (lastSig.ts === sig) return;
+    lastSig.ts = sig;
+    if (!ts || !ts.state) { el.innerHTML = ''; el.style.display = 'none'; return; }
+    el.style.display = '';
+    const redetect = '<button class="btn btn-ghost ev-btn" type="button" data-act="redetect">' + esc(t('Check again', '重新偵測')) + '</button>';
+    if (ts.state === 'running') {
+      el.className = 'ev-ts ok';
+      el.innerHTML = '<details class="ev-tsrun" id="ev-tsrun"' + (tsOpen ? ' open' : '') + '><summary><span class="ev-tsok">' + esc(t('Tailscale is connected ✓', 'Tailscale 已連上 ✓')) +
+        '</span><span class="ev-tsnote">' + esc(t('The iPhone needs Tailscale too: same account, VPN on.', 'iPhone 也要裝 Tailscale、登入同一個帳號、開 VPN。')) + '</span></summary>' +
+        '<ol class="ev-steps">' +
+        tsStep(1, true, false, t('Tailscale is installed on this computer', '這台電腦已安裝 Tailscale'), '') +
+        tsStep(2, true, false, t('Signed in and connected', '已登入並連上'), '') +
+        iphoneStep(false, true) + '</ol><div class="ev-stepact">' + redetect + '</div></details>';
+      return;
+    }
+    const missing = ts.state === 'missing';
+    el.className = 'ev-ts todo';
+    const why = ts.state === 'needs_login' ? t('Tailscale is installed but not signed in yet.', 'Tailscale 已安裝，但還沒登入。')
+      : t('Tailscale is installed but not connected. Open it and turn it on.', 'Tailscale 已安裝，但還沒連上。打開它並按連線。');
+    el.innerHTML = '<div class="ev-h">' + esc(t('Set up Tailscale to get the address for the glasses', '先設好 Tailscale，才拿得到眼鏡要填的網址')) + '</div>' +
+      '<ol class="ev-steps">' +
+      tsStep(1, !missing, missing, t('Install Tailscale on this computer', '這台電腦安裝 Tailscale'),
+        '<div class="ev-stepact">' + openBtn('download', t('Open the download page', '打開下載頁')) + '</div>') +
+      tsStep(2, false, !missing, t('Sign in and connect', '登入並連上'),
+        '<div class="ev-stepdesc">' + (missing ? '' : esc(why) + ' ') + esc(t('Sign in with the account you will also use on the iPhone.', '用你也會在 iPhone 上用的那個帳號登入。')) + '</div>' +
+        '<div class="ev-stepact">' + openBtn('app', t('Open Tailscale', '打開 Tailscale')) + '</div>') +
+      iphoneStep(false, false) + '</ol><div class="ev-stepact">' + redetect + '</div>';
+  }
+
+  function drawMagic() {
+    const el = panel.querySelector('#ev-magic');
+    const ts = state && state.tailscale;
+    const show = !!(ts && ts.state === 'running' && !ts.magicdns);
+    if (!show) { el.innerHTML = ''; el.style.display = 'none'; return; }
+    el.style.display = '';
+    el.innerHTML = '<span>' + esc(t('Want a name URL? Turn on MagicDNS on the Tailscale admin page.', '想用名稱網址：到 Tailscale 管理頁打開 MagicDNS')) + '</span> ' +
+      openBtn('admin_dns', t('Open the admin DNS page', '打開管理頁'));
+  }
 
   function drawStatus() {
     const s = state.status;
@@ -207,8 +279,10 @@
 
   function render() {
     if (!panel || !state) return;
+    drawTs();
     drawStatus();
     drawUrls();
+    drawMagic();
     drawConns();
     const lan = panel.querySelector('#ev-lan');
     lan.classList.toggle('on', state.lan === true);
@@ -272,12 +346,15 @@
   }
 
   async function onClick(ev) {
+    const o = ev.target.closest && ev.target.closest('[data-open]');
+    if (o) { const r = await call('even_panel_open', o.dataset.open); if (!r.ok) toast(errText(r), true); return; }
     const b = ev.target.closest && ev.target.closest('[data-act]');
     if (!b || busy) return;
     const act = b.dataset.act, id = b.dataset.id || '';
     busy = true;
     try {
-      if (act === 'copy-url') await copyUrl(id);
+      if (act === 'redetect') { await refresh(true); toast(t('Checked again', '已重新偵測')); }
+      else if (act === 'copy-url') await copyUrl(id);
       else if (act === 'copy-token') {
         const r = await call('even_panel_copy_token', id);
         toast(r.ok ? t('Token copied', 'token 已複製') : errText(r), !r.ok);
@@ -326,6 +403,7 @@
     if (!panel || panel.dataset.ready) return;
     panel.dataset.ready = '1';
     panel.addEventListener('click', onClick);
+    panel.addEventListener('toggle', ev => { if (ev.target && ev.target.id === 'ev-tsrun') tsOpen = ev.target.open; }, true);
     panel.addEventListener('input', onInput);
     panel.addEventListener('change', onInput);
     shell();

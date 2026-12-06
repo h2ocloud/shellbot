@@ -160,10 +160,10 @@ def parse_interface_text(text: str):
     return None
 
 
-def _tailscale_clis(which=shutil.which) -> list:
+def _tailscale_clis(which=shutil.which, exists=os.path.exists) -> list:
     """The Tailscale command line tools that exist here, the one on PATH first, each once."""
     out = []
-    for cli in [which("tailscale")] + [p for p in TAILSCALE_CLIS if os.path.exists(p)]:
+    for cli in [which("tailscale")] + [p for p in TAILSCALE_CLIS if exists(p)]:
         if cli and cli not in out:
             out.append(cli)
     return out

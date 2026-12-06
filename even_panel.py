@@ -10,6 +10,9 @@ Log lines carry a connection id and an outcome only: no token, URL or address.
 clipboard (they replace `even_store.copy_to_clipboard` / `clipboard_available`), fake command output (`run`) and a
 temp state folder. Docs: docs/even-agent.md.
 """
+import json
+import os
+import platform as _platform
 import shutil
 import subprocess
 import threading
@@ -28,13 +31,82 @@ NAME_CODES = (("must not be empty", "name_empty"), ("longer than", "name_long"),
               ("already exists", "name_taken"))
 
 
+# ── Tailscale: installed? signed in? up? ───────────────────────────────────
+STATUS_TIMEOUT_S = 3
+TS_APPS = ("/Applications/Tailscale.app", r"C:\Program Files\Tailscale", r"C:\Program Files (x86)\Tailscale")
+TS_WIN_APPS = (r"C:\Program Files\Tailscale\tailscale-ipn.exe", r"C:\Program Files (x86)\Tailscale\tailscale-ipn.exe")
+OPEN_URLS = {"download": "https://tailscale.com/download",
+             "ios": "https://apps.apple.com/app/tailscale/id1470499037",
+             "admin_dns": "https://login.tailscale.com/admin/dns"}
+OPEN_IDS = tuple(OPEN_URLS) + ("app",)
+
+
+def tailscale_state(run=subprocess.run, which=shutil.which, exists=os.path.exists) -> dict:
+    """{state, magicdns}. state: missing (no CLI, no app) | stopped (installed, but `status --json` fails or the backend is
+    Stopped / NoState / Starting) | needs_login (NeedsLogin / NeedsMachineAuth) | running (Running with a Tailscale address).
+    Only the state and the MagicDNS flag leave this function: never the tailnet name, the account or the peers."""
+    clis = even_agent._tailscale_clis(which, exists)
+    if not clis and not any(exists(p) for p in TS_APPS):
+        return {"state": "missing", "magicdns": False}
+    for cli in clis:
+        try:
+            r = run([cli, "status", "--json"], capture_output=True, text=True, timeout=STATUS_TIMEOUT_S)
+            data = json.loads(getattr(r, "stdout", "") or "")
+            backend = str((data or {}).get("BackendState") or "")
+            me = (data or {}).get("Self") or {}
+            ips = [str(x) for x in (me.get("TailscaleIPs") or [])]
+            magic = bool(str((data or {}).get("MagicDNSSuffix") or "").strip() and str(me.get("DNSName") or "").strip())
+        except Exception:
+            continue
+        if backend in ("NeedsLogin", "NeedsMachineAuth"):
+            return {"state": "needs_login", "magicdns": False}
+        if backend == "Running" and any(even_agent.is_tailscale_ip(ip) for ip in ips):
+            return {"state": "running", "magicdns": magic}
+        return {"state": "stopped", "magicdns": False}
+    return {"state": "stopped", "magicdns": False}
+
+
+def _fail(error, code="error", **extra) -> dict:
+    return dict({"ok": False, "code": code, "error": str(error)}, **extra)
+
+
+def open_target(which, open_url, popen=subprocess.Popen, platform=None, exists=os.path.exists) -> dict:
+    """The panel's links and buttons. `which` is one of OPEN_IDS; the URL or the action is fixed here, never taken from the page.
+    `open_url(url)` is the app's own opener (it answers a JSON string); `popen` starts the Tailscale app."""
+    which = which if isinstance(which, str) else ""
+    if which in OPEN_URLS:
+        try:
+            ok = json.loads(open_url(OPEN_URLS[which])).get("success") is True
+        except Exception:
+            ok = False
+        return {"ok": True} if ok else _fail("could not open the page", "open_failed")
+    if which != "app":
+        return _fail("unknown target", "bad_target")
+    system = platform or _platform.system()
+    try:
+        if system == "Darwin":
+            popen(["/usr/bin/open", "-a", "Tailscale"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif system == "Windows":
+            exe = next((p for p in TS_WIN_APPS if exists(p)), None)
+            if exe is None:
+                return _fail("the Tailscale app was not found", "no_app")
+            popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            return _fail("this computer has no Tailscale app to open", "no_app")
+    except Exception:
+        return _fail("could not open the Tailscale app", "open_failed")
+    return {"ok": True}
+
+
 # ── this computer's addresses ──────────────────────────────────────────────
 def gather(run=subprocess.run, which=shutil.which, platform=None) -> dict:
-    """{ts_ip, ts_name, lan_ips, lan_name}: what is true of this computer's network right now (None / [] when not)."""
-    return {"ts_ip": even_agent.resolve_tailscale_ip(run, which),
-            "ts_name": even_agent.tailscale_dns_name(run, which),
-            "lan_ips": even_agent.private_lan_ips(run),
-            "lan_name": even_agent.local_host_name(run, platform)}
+    """{ts_ip, ts_name, lan_ips, lan_name, tailscale}: what is true of this computer's network right now (None / [] when not)."""
+    ts_ip, ts_name = even_agent.resolve_tailscale_ip(run, which), even_agent.tailscale_dns_name(run, which)
+    ts = tailscale_state(run, which)
+    if ts["state"] == "stopped" and ts_ip:
+        ts = {"state": "running", "magicdns": bool(ts_name)}      # the CLI would not say (App Store build, timeout) but the address is up
+    return {"ts_ip": ts_ip, "ts_name": ts_name, "lan_ips": even_agent.private_lan_ips(run),
+            "lan_name": even_agent.local_host_name(run, platform), "tailscale": ts}
 
 
 def net_facts(force=False, now=time.monotonic) -> dict:
@@ -124,7 +196,7 @@ def snapshot(sd=None, cfg=None, facts=None, running=None) -> dict:
     port = addrs[0][1] if (running and addrs) else st["port"]
     bound = [h for h, _ in addrs] if running else []
     store = even_store.Store(sd)
-    return {"on": on, "lan": st["lan"], "status": status(on, running, facts, port, bound),
+    return {"on": on, "lan": st["lan"], "tailscale": facts.get("tailscale"), "status": status(on, running, facts, port, bound),
             "urls": candidates(facts, port, bound, running, st["lan"]),
             "connections": _connection_rows(store, cfg),
             "bots": [{"role": r, "label": str(e.get("label") or r)} for r, e in even_store.local_bots(cfg).items()],
@@ -138,10 +210,6 @@ def _log(sd, line: str) -> None:
         even_agent.Log(even_store.state_dir(sd) / "even_agent.log").write("panel " + line)
     except Exception:
         pass
-
-
-def _fail(error, code="error", **extra) -> dict:
-    return dict({"ok": False, "code": code, "error": str(error)}, **extra)
 
 
 def _name_code(text: str) -> str:
