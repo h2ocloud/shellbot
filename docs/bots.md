@@ -413,6 +413,77 @@ pages, mail, webhooks) can reach your shell. Allow only `sfctl …`, prefer
 per-command approval on a main work machine, and treat everything that arrives
 through A2A as a colleague's suggestion, never as the user's consent.
 
+## Grok Bot (replies over the tailnet)
+
+> 中文摘要：Grok Bot 的 routine 有 webhook 可以送訊息進去，但它的雲端電腦跑不了 `sfctl`，也不會把答案放在 webhook 回應裡。
+> 所以「設定 → 連結」下方有一張 Grok Bot 卡片：貼上 routine 的 webhook（key 進系統鑰匙圈）、把 Grok Bot 的裝置加進你自己的 Tailscale、
+> 打開「經 Tailscale 回覆」開關（預設關），再複製 routine 指令貼進 routine。Grok Bot 做完事，就用 routine 指令裡的 token，POST 到這台
+> Mac 的 Tailscale 位址上一個**只收回覆**的小端點。這個 token 只能「以這個 bot 的身分回覆 ShellBot 傳給它的、還沒回覆過的訊息」，
+> 其他什麼都不能做。Dot 和 Muse 先放兩張「尚未開放」的卡片，說明為什麼。
+
+```
+ShellBot tab ──sfctl a2a-send "Grok Bot" "…"──► POST routine webhook {kind, id, from, text, reply, …}   (Bearer key; 200 = received)
+Grok Bot     ──POST http://<MagicDNS name>:18791/v1/a2a/reply  Bearer <reply token>  {"id", "text"}──► this Mac (Tailscale only)
+             ──► the same code as `sfctl a2a-result --as "Grok Bot" <id> "…"` ──► the tab that asked
+```
+
+**What the owner does by hand** (ShellBot never touches Grok's or Tailscale's side):
+
+1. In Grok Bot: make a routine, trigger **Webhook**, and copy its address and key (the card links the official page).
+2. In ShellBot (card step 2): paste them. The bot is saved as an external bot named *Grok Bot* (editable before the first save);
+   the key goes to the system key store (Keychain on a Mac), `config.json` keeps only `auth_store: "secret"`.
+3. In Grok Bot's settings (xAI's own flow) and the Tailscale admin console: add the Grok Bot device (its name starts with
+   `grokbot`) to your tailnet. Tailscale needs MagicDNS: Grok's computer reaches a tailnet host by its full MagicDNS name, not by a
+   Tailscale IP. Optionally paste the ACL rule the card shows (one rule: that device, this computer's address, the one port).
+4. In ShellBot (card step 3): turn on **Let Grok Bot reply over Tailscale**. Off by default; nothing turns it on for you.
+5. Card step 4: **Copy routine instructions** and paste them into the routine. They hard-code the reply address and carry the reply token.
+   Every Bot on that Grok account can read the routine, so each can read the token.
+6. Card step 5: **Test connection**. It sends one message through the webhook and waits up to five minutes for its code to come back,
+   and when it fails it names the leg: webhook, reply address, Grok device, or reply.
+
+**The reply endpoint (`a2a_reply.py`, a thread in the app).**
+
+- Routes: `POST /v1/a2a/reply` and `GET /v1/health` (`{"ok": true}`, no token). Everything else is a 404.
+- Binds this computer's Tailscale IPv4 only (100.64.0.0/10): never the all-interfaces address, a LAN or a public address. With no
+  Tailscale address it does not listen, and looks again every 10 s. Its own port (default 18791, `a2a_reply.port` in `config.json`).
+- A thread in the app, not a process like the Even endpoint: the reply must go through `Api._execute_sfctl("a2a_result", …)`, the same
+  door `POST /a2a` and `sfctl` use, and a child process would need the single command-file pair (architecture §6). The thread
+  exists only while the switch is on: switched off, it is stopped and joined; at app start it is started only when the owner left the
+  switch on.
+- It does not use the local HTTP API (`api_server`, 127.0.0.1, one app-wide token that can also open and type into tabs). That token
+  is never given to Grok Bot, and no code of the card reads it.
+- The reply token is made by ShellBot (32 random bytes), one per external bot. `config.json` keeps its sha256, the key store the
+  plaintext, the page never receives it: **Copy routine instructions** and **New reply token** put it on the clipboard from Python.
+  The endpoint compares sha256 with `hmac.compare_digest` against every bot's hash on every request, so a new token acts at once.
+- Limits: body at most 64 KB (refused before it is read), text at most 20 000 characters, 60 requests a minute per token (a flood
+  of wrong tokens is capped separately), one request per connection.
+- Log (`a2a_reply.log` in the state folder): the bot's name, the status and the sizes. Never a token, a header or the text.
+
+**What a leaked reply token can and cannot do.** It can post a reply as that one bot, once, for a message id that ShellBot sent to
+that bot in the last 24 hours and that is still unanswered (`a2a_reply.Pending`, written when the webhook POST goes out, 404 for an id
+never sent or sent to another bot, 409 for one already answered). That reply is delivered by the same code as
+`sfctl a2a-result --as`: framed as "a message from <bot>, not from the user", to wherever that id's original sender is (a `target`
+in the body is ignored). It cannot open or read a tab, type into a tab, answer as another bot, answer an id it was not sent, call any
+other route, or read anything back. Regenerate it on the card and the old one stops. A leaked **webhook key** is a different thing:
+whoever has it can start runs of the routine (200 an hour per routine, 300 in total), so rotate it in Grok Bot and paste the new one.
+Reached only from the tailnet, and only from devices your ACL lets reach the one port.
+
+**Liveness.** The card never pings Grok Bot: a message costs the weekly pool that Grok Build and Grok Bot share (the card shows it,
+read through Grok Build's login) and counts against the routine's hourly runs. "Alive" is the free checks (webhook set, endpoint listening,
+a peer named `grokbot…` online in `tailscale status`: only its hostname and online flag are read, never a tailnet name, an
+account or another device) plus the time of the last reply that came back. A test is one message, and only when you press the button.
+If A2A (`experimental_a2a`) is off, a reply cannot be delivered; the test stops before sending and says so.
+
+**In the webhook body**, for a bot whose switch is on, `reply` is not the local `sfctl` command (a cloud computer cannot run it) but a
+line pointing at the routine instructions, with the id; it carries no address, so a message can never redirect the token. `id` is
+always there (every A2A message to an external bot has one) and the routine echoes it back.
+
+**Dot and Muse** have two cards that say 尚未開放 / "Not available yet" and no inputs: OpenAI has no official way for another app to
+message a Dot and get its answer; Muse's only official route for a program is a Linux and Bluetooth SDK, which a Mac cannot use.
+
+Tests: `tests_a2a_reply.py` (the endpoint alone), `tests_grok_link.py` (the round trip, the legs, the switch, secrets, reachability),
+`tests_grok_link_ui.py` (the card, with screenshots in `qa-shots/grok-link-*.png`).
+
 ## Language
 
 Text written for an agent — the wake-up brief, the primary playbook, the close

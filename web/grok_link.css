@@ -1,0 +1,56 @@
+/* The Grok Bot card and the Dot / Muse cards under the catalog in Settings → Connect (web/grok_link.js).
+ * The settings card's own palette: card #24283b, field #1a1b26, border #3b4261, text #c0caf5, muted #787c99; green / amber / red as the rest of the app. */
+.gl { display: block; margin-top: 22px; padding-top: 16px; border-top: 1px solid #2f354d; }
+.gl .gl-head h3 { font-size: 15px; font-weight: 600; color: #c0caf5; margin: 0 0 4px; }
+.gl .gl-intro { font-size: 12px; line-height: 1.55; color: #787c99; max-width: 680px; margin: 0 0 12px; }
+.gl .gl-card { padding: 12px 14px; margin-bottom: 10px; background: #1a1b26; border: 1px solid #2f354d; border-radius: 10px; }
+.gl .gl-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.gl .gl-name { font-size: 14px; font-weight: 600; color: #c0caf5; }
+.gl .gl-hint { margin-top: 5px; font-size: 12px; line-height: 1.55; color: #787c99; max-width: 680px; }
+.gl .gl-muted { font-size: 12px; color: #787c99; }
+.gl .gl-h { font-size: 12.5px; font-weight: 600; color: #c0caf5; }
+.gl .gl-status { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.gl .gl-pool { margin-top: 6px; font-size: 12px; color: #a9b1d6; min-height: 0; }
+.gl .gl-chip { font-size: 11px; padding: 2px 9px; border-radius: 10px; white-space: nowrap; background: rgba(86, 95, 137, .25); color: #a9b1d6; }
+.gl .gl-chip.ok { background: rgba(158, 206, 106, .16); color: #9ece6a; }
+.gl .gl-chip.bad { background: rgba(247, 118, 142, .14); color: #f7768e; }
+.gl .gl-chip.warn { background: rgba(224, 175, 104, .16); color: #e0af68; }
+.gl .gl-steps { list-style: none; margin: 12px 0 0; padding: 0; counter-reset: gl; }
+.gl .gl-step { padding: 10px 0; border-top: 1px solid #24283b; }
+.gl .gl-st { display: flex; align-items: center; gap: 9px; font-size: 13px; color: #c0caf5; }
+.gl .gl-n { flex: none; width: 20px; height: 20px; border-radius: 50%; background: #2f354d; color: #a9b1d6; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; }
+.gl .gl-body { margin: 6px 0 0 29px; }
+.gl .gl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 6px; }
+.gl .gl-link { background: none; border: 0; padding: 0; font: inherit; font-size: 12.5px; color: #7aa2f7; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; margin-right: 12px; }
+.gl .gl-btn { font-size: 12px; padding: 4px 11px; border: 1px solid #3b4261; border-radius: 6px; white-space: nowrap; }
+.gl .gl-btn.btn-primary { border-color: transparent; }
+.gl .gl-btn:disabled { opacity: .45; cursor: not-allowed; }
+.gl .gl-danger:hover { color: #f7768e; border-color: #f7768e; }
+.gl .gl-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px 12px; max-width: 700px; }
+.gl .gl-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #a9b1d6; }
+.gl .gl-form input { background: #24283b; border: 1px solid #3b4261; border-radius: 6px; color: #c0caf5; font-size: 12.5px; padding: 6px 9px; }
+.gl .gl-form input:disabled { opacity: .6; }
+.gl .gl-switch { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; margin-top: 12px; padding: 9px 12px; background: #24283b; border-radius: 8px; max-width: 700px; }
+.gl .gl-switch .toggle-switch { flex: none; margin-top: 2px; }
+.gl .gl-switch .toggle-switch:disabled { opacity: .45; cursor: not-allowed; }
+.gl .gl-acl { margin-top: 12px; max-width: 700px; }
+.gl .gl-pre { margin: 6px 0 0; padding: 8px 10px; background: #24283b; border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.5; color: #7dcfff; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.gl .gl-warn { margin-top: 8px; padding: 7px 10px; font-size: 12px; line-height: 1.5; color: #e0af68; background: rgba(224, 175, 104, .1); border-radius: 8px; max-width: 700px; }
+.gl .gl-legs { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 6px; padding: 0; font-size: 12px; color: #787c99; }
+.gl .gl-legs li { display: inline-flex; align-items: center; gap: 6px; }
+.gl .gl-leg-dot { width: 18px; height: 18px; border-radius: 50%; background: #2f354d; color: #a9b1d6; font-size: 10.5px; display: inline-flex; align-items: center; justify-content: center; }
+.gl .gl-legs li.ok { color: #9ece6a; } .gl .gl-legs li.ok .gl-leg-dot { background: rgba(158, 206, 106, .2); color: #9ece6a; }
+.gl .gl-legs li.bad { color: #f7768e; } .gl .gl-legs li.bad .gl-leg-dot { background: rgba(247, 118, 142, .2); color: #f7768e; }
+.gl .gl-legs li.cur { color: #c0caf5; } .gl .gl-legs li.cur .gl-leg-dot { background: #7aa2f7; color: #1a1b26; }
+.gl .gl-bar { height: 4px; max-width: 420px; background: #2f354d; border-radius: 3px; overflow: hidden; }
+.gl .gl-bar i { display: block; height: 100%; background: #7aa2f7; }
+.gl .gl-bar.ok i { background: #9ece6a; } .gl .gl-bar.bad i { background: #f7768e; }
+.gl .gl-testmsg { margin-top: 7px; font-size: 12.5px; line-height: 1.55; color: #a9b1d6; max-width: 680px; }
+.gl .gl-testmsg.ok { color: #9ece6a; } .gl .gl-testmsg.bad { color: #f7768e; }
+.gl .gl-foot { margin-top: 10px; padding-top: 10px; border-top: 1px solid #24283b; }
+.gl .gl-foot:empty { display: none; }
+.gl .gl-soonrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.gl .gl-soon { opacity: .75; margin-bottom: 0; }
+.gl-toast { display: none; position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 700; max-width: 70vw; padding: 7px 14px; font-size: 12px;
+  color: #c0caf5; background: #1f2335; border: 1px solid #3b4261; border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); pointer-events: none; }
+.gl-toast.bad { color: #f7768e; }

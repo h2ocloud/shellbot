@@ -576,6 +576,22 @@
       }
     },
     {
+      "id": "grok-link",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.71.2",
+      "open": "settings:connect",
+      "title": {
+        "en": "Grok Bot, in the cloud",
+        "zh": "Grok Bot（雲端 bot）"
+      },
+      "body": {
+        "en": "Under the catalog in Settings → Connect: paste a Grok Bot routine's webhook, add its device to your Tailscale, copy the routine instructions and test. Replies come back over Tailscale only, through a switch that is off until you turn it on.",
+        "zh": "設定 → 連結 的目錄下方：貼上 Grok Bot routine 的 webhook、把它的裝置加進你的 Tailscale、複製 routine 指令並測試。回覆只走 Tailscale，而且要你自己打開開關才會啟用。"
+      }
+    },
+    {
       "id": "app-bots",
       "surfaces": [
         "ios"

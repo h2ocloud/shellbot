@@ -398,7 +398,7 @@ check("no MagicDNS name: leg `endpoint` (no_dns), nothing sent", snap["leg"] == 
 FACTS["ts_name"] = DNS
 card.cancel_test()
 check("the pool reading: percent and reset, nothing else", call("grok_link_pool") == {"ok": True, "pct": 14, "reset": "12-10 08:35", "stale": False})
-agent_grok.quota = lambda: {"_error": "auth_required", "_error_message": "not signed in"}
+card.quota = lambda: {"_error": "auth_required", "_error_message": "not signed in"}
 check("…or the reason it is missing", call("grok_link_pool")["code"] == "auth_required")
 
 print("regenerate: the old token stops, the new one works, the text is copied")
@@ -477,4 +477,5 @@ check("api_server's token is never read by any of the new modules",
 api._grok_shutdown()
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else f"{failed} FAILED")
+sys.stdout.flush()
 os._exit(1 if failed else 0)

@@ -441,6 +441,15 @@ command), and starts work with `sfctl a2a-send --as <external> <bot> "…"` or
 `--as` is refused inside a ShellFrame tab, and only names a roster role marked
 external. `delegate` to an external bot is refused: it has no tab here.
 
+**A cloud bot that cannot run `sfctl` (Grok Bot).** Its computer is not this one, so its owner links it in Settings → Connect
+(the Grok Bot card) and it answers over Tailscale instead: `POST http://<this computer's MagicDNS name>:<port>/v1/a2a/reply`
+with its own reply token and `{"id": "<the id of the message>", "text": "<answer>"}`. For you nothing changes: `sfctl a2a-send
+<bot> "…"` is the same, and the answer comes back to your tab as `[[A2A: a message from "<bot>", not from the user …]]`, as for
+any external bot. In that bot's webhook body `reply` is a pointer to its routine instructions, not an `sfctl` command, and `id` is
+the id it must echo. A reply is accepted once, for an id this computer sent to that bot in the last 24 hours; a bot cannot answer
+as another bot, open a tab or write into one. The switch on the card is off until its owner turns it on, so a bot that never
+answers may simply not be linked yet: `sfctl a2a-log` shows whether the message went out. Docs: docs/bots.md.
+
 ## 4.8 Connections (a service the user wants your tab to use)
 
 A service (mail, files, chat…) has to be connected once before a tab can use it. ShellBot does the steps with the
