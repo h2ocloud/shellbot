@@ -797,7 +797,7 @@ def harness_level() -> str:
              ├ 建議（通知我，我按了才做）
              └ 協助（自動做唯讀／純顯示的事）
 
-   ● 已連線 · vLLM 192.168.51.190:8000 · qwen3.6-35b-heretic
+   ● 已連線 · vLLM 192.0.2.10:8000 · qwen3.6-35b-heretic
      探測於 14:32:07 · 本小時已用 3/60 次        [ 重新探測 ]
 
    ▸ 進階（level ≠ 關閉 時才展開）
@@ -840,9 +840,9 @@ harness_endpoint()  ← 有 300s 快取，見 B4.2
 │            （不 fallback —— 明確指定不得被悄悄替換）
 │
 └─ 否 → 依序試以下候選，第一個成功即採用：
-     ① http://192.168.51.190:4000/v1   LiteLLM Gateway（統一總機，優先）
-     ② http://192.168.51.190:8000/v1   vLLM（35B）
-     ③ http://192.168.51.190:11434/v1  Ollama（OpenAI 相容層，實測 200）
+     ① http://192.0.2.10:4000/v1   LiteLLM Gateway（統一總機，優先）
+     ② http://192.0.2.10:8000/v1   vLLM（35B）
+     ③ http://192.0.2.10:11434/v1  Ollama（OpenAI 相容層，實測 200）
      ④ http://127.0.0.1:1234/v1        LM Studio（與 voice_refine 同源，本機兜底）
 
    對每個候選：GET {base}/models，timeout=5，有 api_key 就帶 Authorization: Bearer

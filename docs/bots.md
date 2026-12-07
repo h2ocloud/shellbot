@@ -106,12 +106,20 @@ the bot runs on:
 - A CLI that picks its model inside it (Antigravity) or a command ShellBot does not know has only the
   default, and the field is greyed: there is no flag to pin on.
 - **pi** has no list of its own in the table: it lists what pi defines on that computer (`models.json` under
-  `PI_CODING_AGENT_DIR`, else `~/.pi/agent`), shown as `id · provider`. Only the ids and provider names are read;
-  the file also holds each provider's key, and nothing else from it is kept or shown. The pin is `--model <id>`
-  and never `--provider`, so it stays on the provider the command starts on: its own `--provider`, else the one
-  its launcher (an `sf-pi-…` script) passes. A model is kept only when that provider has it — another provider's
-  id is refused at save, as is one models.json does not define, because pi exits on an id it cannot place and a
-  pin is applied at every wake. A provider models.json does not define (pi's built-in ones) takes any id shape.
+  `PI_CODING_AGENT_DIR`, else `~/.pi/agent`), one row per **(provider, id)**: the key is pi's own
+  `provider/id`, the label `id · provider` (or the name from the local overlay, below), so one id on two
+  providers is two rows. Only the ids and provider names are read; the file also holds each provider's key,
+  and nothing else from it is kept or shown. A row is a pair, never a string split at a `/`: an id (or a
+  provider) may contain one. A `provider/id` pin drops the command's own `--provider` (the key says it); a
+  pin stored as a bare id (how older pins are) still works, is shown as its row, and keeps the command as it
+  was: `--model <id>` and no `--provider`, on the provider the command starts on (its own `--provider`, else
+  the one its launcher, an `sf-pi-…` script, passes). A model is kept only when that provider has it —
+  another provider's `provider/id` or id is refused at save, as is one models.json does not define, because pi
+  exits on an id it cannot place and a pin is applied at every wake. A provider models.json does not define
+  (pi's built-in ones) takes any id shape. A bare id two providers have, on a command that names none, is
+  accepted (pi takes the one that has credentials) but not shown as a row: pick the row to be exact.
+  The list can be kept current from the provider gateways with `sfctl pi-sync` (docs/ai-skill.md), and
+  `models.overlay.json` next to `models.json` renames or hides rows (`hidden: true`).
 - **pi and a conversation taken back up:** a pin is what a new conversation starts on. A pi tab relaunched on
   its conversation stays on the model that conversation was last switched to with `/model`
   (`agent_pi.keep_model`), even when the bot's pin is another; never switched, it stays on the pin it started

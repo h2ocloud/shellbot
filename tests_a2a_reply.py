@@ -285,7 +285,7 @@ check("waiting() counts the open ones of one bot", p2.waiting("Alpha Bot") == AR
 
 print("binding: the Tailscale address only")
 check("listen_address takes a Tailscale IPv4 and nothing else",
-      AR.listen_address(TS_IP) == TS_IP and all(AR.listen_address(x) is None for x in (LAN, LOOP, ALL, PUBLIC, LINKLOCAL, ip(100, 128, 0, 1), "::", "::1", "", None, "x", "100.64.1.1/10")))
+      AR.listen_address(TS_IP) == TS_IP and all(AR.listen_address(x) is None for x in (LAN, LOOP, ALL, PUBLIC, LINKLOCAL, ip(100, 128, 0, 1), "::", "::1", "", None, "x", ip(100, 64, 1, 1) + "/10")))
 
 
 class FakeServer:

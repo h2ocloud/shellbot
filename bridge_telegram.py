@@ -20,6 +20,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
+import sf_config as _sf_config
 from usage_probe import detect_ai as _detect_ai
 
 # Cross-platform temp dir — keep /tmp on Unix for continuity with existing
@@ -36,7 +37,7 @@ def _blog(msg: str):
     try:
         if not msg.endswith('\n'):
             msg = msg + '\n'
-        with open(_LOG_FILE, 'a', encoding='utf-8') as f:
+        with _sf_config.open_private(_LOG_FILE, 'a') as f:     # 0600; an older log is tightened on first write
             f.write(time.strftime("%m-%d %H:%M:%S ") + msg)   # when: a 409 or a second [restore] is read by its time
         _log_write_count += 1
         if _log_write_count % 200 == 0:  # check size every 200 writes
@@ -503,9 +504,8 @@ def _update_settings(patch: dict) -> bool:
             cfg["settings"] = settings
             cfg_file.parent.mkdir(parents=True, exist_ok=True)
             # 原子寫入：main.py 隨時可能在讀 config.json，寫一半的檔會被當成壞檔。
-            tmp = cfg_file.with_suffix(".json.tg.tmp")
-            tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding='utf-8')
-            _os.replace(tmp, cfg_file)
+            # 0600 and a unique temp name (config.json holds tokens; main.py's writer does the same)
+            _sf_config.write_private_atomic(cfg_file, json.dumps(cfg, ensure_ascii=False, indent=2))
             _SETTINGS_CACHE["ts"] = 0.0  # invalidate so the write is seen at once
             return True
         except Exception as e:

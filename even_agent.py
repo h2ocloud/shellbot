@@ -50,6 +50,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import even_store
+import sf_config
 
 MODEL_ID = "shellframe"
 MAX_BODY = 64 * 1024
@@ -130,7 +131,7 @@ class Log:
             try:
                 if self.path.exists() and self.path.stat().st_size > LOG_MAX:
                     os.replace(self.path, str(self.path) + ".1")
-                with open(self.path, "a", encoding="utf-8") as fh:
+                with sf_config.open_private(self.path, "a") as fh:      # 0600, like the debug log (the folder is 0700 as well)
                     fh.write(f"{stamp} {line}\n")
             except OSError:
                 pass

@@ -31,6 +31,7 @@ import time
 import traceback
 
 import restart_wait
+import sf_config
 import win_instance
 
 FAULT_MAX = 8 * 1024 * 1024     # faulthandler is switched off past this (see _fault_guard)
@@ -96,7 +97,7 @@ def _faulthandler():
     try:
         path = os.path.join(_dir, "shellframe_fault.log")
         rotate_kept(path, keep=2)
-        _fault_file = open(path, "w", encoding="utf-8")
+        _fault_file = sf_config.open_private(path, "w")     # 0600: stack dumps
         _fault_file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} pid={os.getpid()}\n")
         _fault_file.flush()
         faulthandler.enable(file=_fault_file, all_threads=True)
@@ -320,7 +321,7 @@ def _trail(path, line):
                     os.replace(path, path + ".1")
             except OSError:
                 pass
-            with open(path, "a", encoding="utf-8") as f:
+            with sf_config.open_private(path, "a") as f:        # 0600, an older file tightened once
                 f.write(f"{_stamp()} {line}\n")
     except Exception:
         pass

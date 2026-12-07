@@ -53,3 +53,79 @@ def state_dir() -> Path:
     if _running_tests():
         return config_dir() / "state"
     return Path.home() / ".local" / "state" / "shellframe"
+
+
+# ── Files that hold secrets or private text: 0600 ────────────────────────────
+# config.json carries bot tokens, the API token and the Frame Link peer secrets; the debug,
+# bridge and js_api logs carry what the app saw. The default umask leaves them 0644, so any
+# other account on the computer could read them. A file is created 0600 here, and one that
+# already exists is tightened the first time this process opens it. Windows has no such mode
+# (chmod only toggles read-only there), so every call is a best-effort no-op that never raises.
+PRIVATE_MODE = 0o600
+_tightened = set()
+_tightened_lock = threading.Lock()
+
+
+def tighten(path) -> bool:
+    """chmod 0600 an existing file; a missing file is skipped. Never raises. True when it is 0600 now."""
+    if sys.platform == "win32":
+        return False
+    try:
+        if (os.stat(path).st_mode & 0o777) == PRIVATE_MODE:
+            return True
+        os.chmod(path, PRIVATE_MODE)
+        return True
+    except OSError:
+        return False
+
+
+def tighten_once(path) -> None:
+    """tighten(), but only the first time this process meets `path` and its rotated `.1`."""
+    key = os.fspath(path)
+    with _tightened_lock:
+        if key in _tightened:
+            return
+        _tightened.add(key)
+    tighten(key)
+    tighten(key + ".1")
+
+
+def open_private(path, mode: str = "a", encoding: str = "utf-8"):
+    """open() for a log or state file that is private: created 0600 (os.open, so it is never
+    readable by others even for an instant), an older file tightened once. mode 'a' or 'w'."""
+    if mode not in ("a", "w"):
+        raise ValueError(mode)
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if mode == "a" else os.O_TRUNC) | getattr(os, "O_BINARY", 0)
+    fd = os.open(os.fspath(path), flags, PRIVATE_MODE)
+    try:
+        f = os.fdopen(fd, mode, encoding=encoding)
+    except BaseException:
+        os.close(fd)
+        raise
+    tighten_once(path)
+    return f
+
+
+def write_private_atomic(path, text: str, *, fsync: bool = True) -> None:
+    """Replace `path` with `text`, atomically and 0600: a unique temp file in the same folder
+    (mkstemp creates it 0600 with O_EXCL, so two writers never share one name), flushed, then
+    os.replace. The old file is untouched when anything fails; the temp file is removed."""
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            if fsync:
+                try:
+                    os.fsync(f.fileno())
+                except OSError:
+                    pass
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    tighten(path)

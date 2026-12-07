@@ -57,9 +57,9 @@ VIEW = {"success": True, "readable": True, "provider": "claude", "activity": "do
                   {"kind": "assistant_text", "ts": 1794190843, "text": "你好，有什麼要做的？"}]}
 # Two paired computers: desk-b (this one may control it) and desk-c (one-way: it controls this one).
 LINK = {"enabled": True, "running": True, "frame_id": "me", "frame_name": "desk-here", "addresses": [], "peers": [
-    {"id": "pb1", "name": "desk-b", "host": "10.0.0.2", "port": 8767, "kind": "", "reachable": True,
+    {"id": "pb1", "name": "desk-b", "host": "192.0.2.2", "port": 8767, "kind": "", "reachable": True,
      "mode": "duplex", "can_control": True, "via_relay": False},
-    {"id": "pc1", "name": "desk-c", "host": "10.0.0.3", "port": 8767, "kind": "", "reachable": True,
+    {"id": "pc1", "name": "desk-c", "host": "192.0.2.3", "port": 8767, "kind": "", "reachable": True,
      "mode": "slave", "can_control": False, "via_relay": False}]}
 REMOTE_TABS = [{"sid": "s1", "label": "總管", "agent_state": "idle", "cmd": "claude"},
                {"sid": "s2", "label": "週報", "agent_state": "working", "cmd": "claude"},

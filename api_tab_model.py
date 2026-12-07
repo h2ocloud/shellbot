@@ -101,6 +101,9 @@ class TabModelApiMixin:
     def _tm_key_of(models: list, name: str) -> str:
         """The key of the list's model that `name` (what the tab reports, e.g. "Opus 5.5") is: the longest label inside it."""
         n = tab_model.norm(name)
+        by_id = [c for c in models if c["key"] and c.get("id") and tab_model.norm(c["id"]) == n]   # pi: rows are (provider, id); the tab reports the id
+        if by_id:
+            return by_id[0]["key"] if len(by_id) == 1 else ""             # the same id under two providers: which one is not said
         hit = [c for c in models if c["key"] and tab_model.norm(c["label"]) and tab_model.norm(c["label"]) in n]
         return max(hit, key=lambda c: len(tab_model.norm(c["label"])))["key"] if hit else ""
 

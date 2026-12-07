@@ -578,8 +578,8 @@ def main():
         class _FakeOut:
             def __init__(self, text): self.stdout = text.encode()
         real_run = frame_link.subprocess.run
-        sample = ("inet 192.168.51.140 netmask 0xffffff00\n"
-                  "inet 100.102.111.127 --> 100.102.111.127 netmask 0xffffffff\n"
+        sample = ("inet 192.0.2.5 netmask 0xffffff00\n"
+                  "inet 100.64.1.2 --> 100.64.1.2 netmask 0xffffffff\n"
                   "inet 100.20.5.7 netmask 0xff000000\n"          # public 100.x, not CGNAT
                   "inet 127.0.0.1 netmask 0xff000000\n")
         frame_link.subprocess.run = lambda *a, **k: _FakeOut(sample)
@@ -588,7 +588,7 @@ def main():
         finally:
             frame_link.subprocess.run = real_run
         check("mesh address discovery finds the 100.64/10 address",
-              mesh == ["100.102.111.127"])
+              mesh == ["100.64.1.2"])
 
         frame_link.subprocess.run = lambda *a, **k: (_ for _ in ()).throw(OSError("no such tool"))
         try:

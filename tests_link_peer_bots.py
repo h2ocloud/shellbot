@@ -204,7 +204,7 @@ class FakeLink:
         return ans(rev) if callable(ans) else ans
 
 
-def peer(name, mode="duplex", kind="", host="10.0.0.2"):
+def peer(name, mode="duplex", kind="", host="192.0.2.2"):
     return {"name": name, "mode": mode, "kind": kind, "host": host, "port": 8767 if host else 0}
 
 

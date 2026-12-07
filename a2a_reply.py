@@ -91,11 +91,7 @@ class Pending:
         try:
             p = self.path()
             p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(".tmp")
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(json.dumps(data))
-            os.replace(tmp, p)
+            sf_config.write_private_atomic(p, json.dumps(data), fsync=False)       # 0600 from creation, a unique temp file
         except OSError:
             pass
 

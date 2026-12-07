@@ -251,7 +251,7 @@ check("a session summary, a skill and a topic file have no tidy-up",
 # ── the cabinet ──────────────────────────────────────────────────────────────
 print("the cabinet: list")
 pe = staff.Personnel()
-HOSTS = {"demo-local": "192.168.1.20", "demo-cloud": "api.example.test"}
+HOSTS = {"demo-local": "192.0.2.20", "demo-cloud": "api.example.test"}
 lst = pe.list(ctx(pi_hosts=lambda: HOSTS))
 rows = {i["id"]: i for i in lst["items"]}
 tags = {k: [t["id"] for t in v["tags"]] for k, v in rows.items()}

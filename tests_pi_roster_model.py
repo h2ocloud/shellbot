@@ -9,8 +9,9 @@ it cannot place, while a bot's pin is applied at every wake. So:
   - a model is kept only when the provider the command starts on (its own --provider, else its launcher's)
     has it; another provider's id, or an unknown one, is refused at save with the ones it may take.
     A provider models.json does not define (pi's built-in ones) takes any id shape
-  - the pin is `--model <id>` only, never --provider: it stays on the command's provider, so a launcher
-    that passes its own --api-key keeps its key on its own provider
+  - a bare id (how pins were stored) is pinned as `--model <id>` only, never --provider: it stays on the
+    command's provider, so a launcher that passes its own --api-key keeps its key on its own provider.
+    (A `provider/id` key, the picker's, is covered by tests_pi_sync.py)
   - pi is recognised by the program the command runs (`pi`, `sf-pi…`), not by "pi-" anywhere in it
   - a relaunched conversation stays on its last /model (agent_pi.keep_model); a new one starts on the pin
 Demo data only. Run: .venv/bin/python tests_pi_roster_model.py
@@ -84,8 +85,8 @@ print("models.json: ids and provider names only")
 check("the computer's models, in order", M.pi_models() == [("local", "model-a"), ("local", "model-b"), ("other", "model-x")],
       M.pi_models())
 got = M.choices("pi", zh=True)
-check("the picker: CLI default, then 'id · provider', then Other",
-      [c["key"] for c in got] == ["", "model-a", "model-b", "model-x", M.CUSTOM]
+check("the picker: CLI default, then 'id · provider' keyed by provider/id (pi's own --model syntax), then Other",
+      [c["key"] for c in got] == ["", "local/model-a", "local/model-b", "other/model-x", M.CUSTOM]
       and got[1]["label"] == "model-a · local" and got[3]["label"] == "model-x · other", got)
 check("nothing else from the file is kept: no key, no address",
       SECRET not in json.dumps(got) + json.dumps(M.pi_models()) + json.dumps(M._PI_CACHE)
@@ -119,9 +120,9 @@ ok = lambda cmd, m: M.check(cmd, m)
 check("an id of the launcher's provider: listed", ok("sf-pi-local", "model-b")["ok"] and ok("sf-pi-local", "model-b")["kind"] == "listed")
 r = ok("sf-pi-local", "model-x")
 check("another provider's id is refused (pi would look for it under the launcher's)",
-      r["ok"] is False and r["code"] == "unknown_model" and r["keys"] == ["model-a", "model-b"], r)
+      r["ok"] is False and r["code"] == "unknown_model" and r["keys"] == ["local/model-a", "local/model-b"], r)
 r = ok("sf-pi-local", "model-bb")
-check("an unknown id is refused, the close one offered", r["ok"] is False and r["suggestion"] == "model-b", r)
+check("an unknown id is refused, the close one offered (as the picker's key)", r["ok"] is False and r["suggestion"] == "local/model-b", r)
 check("no provider named: any id models.json defines", ok("pi", "model-x")["ok"] and ok("sf-pi-plain", "model-a")["ok"])
 check("…and not one it does not", ok("pi", "gpt-5")["ok"] is False)
 check("a provider models.json does not define (pi's built-in): any id shape", ok("sf-pi-builtin", "big-model-1")["kind"] == "known"
@@ -137,7 +138,9 @@ again = M.apply(M.apply(cmd, "model-a"), "model-a")
 check("pinned again: still one --model", shlex.split(again).count("--model") == 1 and again.endswith("--model model-a"), again)
 check("cleared: no pin left", "--model" not in M.apply(cmd, ""), M.apply(cmd, ""))
 check("current_model reads it", M.current_model(cmd) == "model-b")
-check("the pin the editor shows", M.pinned("sf-pi-local", "model-b")["ok"] and M.pinned("sf-pi-local", "model-b")["label"] == "model-b")
+check("the pin the editor shows: the picker's row (a bare id is shown as its provider/id), labelled as the row is",
+      M.pinned("sf-pi-local", "model-b")["ok"] and M.pinned("sf-pi-local", "model-b")["model"] == "local/model-b"
+      and M.pinned("sf-pi-local", "model-b")["label"] == "model-b · local", M.pinned("sf-pi-local", "model-b"))
 
 print("a relaunched conversation and the pin")
 
@@ -166,10 +169,10 @@ check("a refusal lists the ids this command may take", "model-a" in words and "m
 os.environ["SHELLFRAME_PROMPT_LANG"] = "en"
 words_en = api_bots.BotsApiMixin._model_words("sf-pi-local", "model-x", M.check("sf-pi-local", "model-x"))
 os.environ["SHELLFRAME_PROMPT_LANG"] = "zh"
-check("…and in English, the same ids", 'Unknown model "model-x"' in words_en and "(model-a, model-b)" in words_en
-      and 'Did you mean "model-b"?' in words_en, words_en)
-check("the in-tab switch lists the same ids, by id (what pi's picker matches)",
-      [c["key"] for c in tab_model.models_for("sf-pi-local")] == ["model-a", "model-b", "model-x"],
+check("…and in English, the same keys", 'Unknown model "model-x"' in words_en and "(local/model-a, local/model-b)" in words_en
+      and 'Did you mean "local/model-b"?' in words_en, words_en)
+check("the in-tab switch lists the same rows, by provider/id (what pi's picker search matches)",
+      [c["key"] for c in tab_model.models_for("sf-pi-local")] == ["local/model-a", "local/model-b", "other/model-x"],
       tab_model.models_for("sf-pi-local"))
 
 print(f"\n{passed} passed, {failed} failed")

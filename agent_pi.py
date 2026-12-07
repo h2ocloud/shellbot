@@ -130,6 +130,16 @@ def _without_pins(tokens):
     return out
 
 
+def _flag_value(tokens, name):
+    """The value of --name <v> / --name=<v> in *tokens*, or ""."""
+    for i, t in enumerate(tokens):
+        if t.startswith(name + "="):
+            return t.split("=", 1)[1]
+        if t == name and i + 1 < len(tokens):
+            return tokens[i + 1]
+    return ""
+
+
 def _launcher_passes_key(exe):
     """Whether the launcher script *exe* gives pi a key on its command line. A launcher that cannot
     be read, or is not a text script, counts as one that does: the safe side."""
@@ -144,7 +154,8 @@ def keep_model(cmd, path):
     - plain `pi` that pins no model: unchanged, pi puts a conversation back on its model itself
     - a launcher, or a command that pins one: earlier --model/--provider go, and
       - same provider as at the start: `--model <id>` (pi takes the last one given), and
-        `--provider <p>` again when the command had one
+        `--provider <p>` again when the command had one; `--model <provider>/<id>` when the pin was a
+        `provider/id` (agent_model), which carries its provider itself
       - another provider: `--provider <p> --model <id>`, unless the command or its launcher passes
         `--api-key`: pi ties that key to the provider the command line ends on, so the launcher's
         key would go to the other provider. Left as it is, with a note saying why.
@@ -169,7 +180,12 @@ def keep_model(cmd, path):
         return cmd, ""
     if not last["provider"] or last["provider"] == first["provider"]:
         had = _flag(tokens, "--provider") and last["provider"]
-        extra = (["--provider", last["provider"]] if had else []) + ["--model", last["model"]]
+        if last["provider"] and not had and any(c[2] for c in agent_model.pi_resolve(_flag_value(tokens, "--model"))):
+            # the pin was a `provider/id` (the picker's key: it replaced the command's --provider): keep it
+            # qualified, or an id two providers have would be left to pi to place on one of them
+            extra = ["--model", agent_model.pi_key(last["provider"], last["model"])]
+        else:
+            extra = (["--provider", last["provider"]] if had else []) + ["--model", last["model"]]
     elif _flag(tokens, "--api-key") or (not plain and _launcher_passes_key(tokens[0])):
         return cmd, (f"stays on its launcher's model: last on {last['provider']}/{last['model']}, "
                      "and the launcher's --api-key would go to that provider")

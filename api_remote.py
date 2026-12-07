@@ -18,6 +18,7 @@ from sf_log import _dlog
 from pathlib import Path
 
 import agent_cursor
+import cmd_poll
 import agent_grok
 import agent_pi
 import agent_status
@@ -157,9 +158,14 @@ class RemoteApiMixin:
 
         def watcher():
             main._dlog("sfctl", f"watcher started cmd_file={self._CMD_FILE} cmd_dir={self._CMD_DIR}")
-            while True:
+            watch = cmd_poll.FolderWatch(self._CMD_DIR, self._CMD_FILE)
+            stop = getattr(self, "_cmd_watcher_stop", None)       # an Event a test sets; the app never does
+            while not (stop is not None and stop.is_set()):
                 try:
-                    time.sleep(0.5)
+                    time.sleep(cmd_poll.TICK_S)
+                    if not watch.due():                           # idle: a stat, not a listing (cmd_poll)
+                        continue
+                    watch.listing_started()
                     paths = _command_paths()
                     if not paths:
                         continue
@@ -183,13 +189,18 @@ class RemoteApiMixin:
 
                         cmd = cmd_data.get("cmd", "")
                         args = cmd_data.get("args", {})
-                        main._dlog("sfctl", f"exec cmd={cmd!r}")
+                        # Logged before it runs (a `restart` may end the process): every command but the
+                        # read-only queries, which are logged afterwards only when they fail (cmd_poll).
+                        if not cmd_poll.is_read_only(cmd):
+                            main._dlog("sfctl", f"exec cmd={cmd!r}")
                         try:
                             result = self._execute_sfctl(cmd, args)
                         except Exception as e:
                             import traceback
                             main._dlog("sfctl", f"execute crashed cmd={cmd!r}: {e}\n{traceback.format_exc()}")
                             result = {"success": False, "message": f"sfctl crashed: {e}"}
+                        if cmd_poll.is_read_only(cmd) and not cmd_poll.is_quiet(cmd, result):
+                            main._dlog("sfctl", f"exec cmd={cmd!r} failed")
 
                         try:
                             result_file = str(cmd_data.get("result_file") or self._RESULT_FILE)

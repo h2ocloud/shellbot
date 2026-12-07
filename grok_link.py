@@ -247,9 +247,7 @@ class Card:
         try:
             p = Path(self._state_path) if self._state_path else sf_config.state_dir() / "grok_link.json"
             p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data), encoding="utf-8")
-            os.replace(tmp, p)
+            sf_config.write_private_atomic(p, json.dumps(data), fsync=False)       # 0600, a unique temp file
         except OSError:
             pass
 

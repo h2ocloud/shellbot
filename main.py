@@ -54,6 +54,7 @@ import agent_model
 import agent_prompts
 import sf_lang
 import tab_delivery
+import delay_queue
 import agent_status
 import launch_cmd
 import win_shell
@@ -152,6 +153,7 @@ APP_DISPLAY_NAME = "ShellBot"
 CONFIG_DIR = sf_config.config_dir()        # a test run gets a folder of its own
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_FILE = CONFIG_DIR / "config.json"
+sf_config.tighten(CONFIG_FILE)             # holds tokens and peer secrets: an older 0644 file becomes 0600 (a missing one is skipped)
 ACCOUNT_MANAGER = account_manager.AccountManager(
     root=CONFIG_DIR / "account-profiles"
 )
@@ -631,14 +633,42 @@ def _read_config_json():
             text = CONFIG_FILE.read_text(encoding='utf-8')
             cfg = json.loads(text)
             _LAST_GOOD_CONFIG_TEXT = text
+            _cfg_read.fallback = False
             return cfg
         except Exception:
             if attempt < 2:
                 time.sleep(0.05)
+    _cfg_read.fallback = True
     if _LAST_GOOD_CONFIG_TEXT is not None:
         _dlog("config", "config.json unreadable; using the last good copy instead of defaults")
         return json.loads(_LAST_GOOD_CONFIG_TEXT)
     return None
+
+
+# load_config() is called from about forty places, some of them loops. A parsed and migrated copy
+# is kept while config.json is the same file: (path, mtime_ns, size, inode) unchanged. It is kept
+# only for a file that has not been written in the last _CFG_SETTLE_NS: a rewrite inside one
+# timestamp tick with the same size would look unchanged. A caller always gets a deep copy, and
+# the entry is what was read from disk, never a caller's dict.
+_CFG_SETTLE_NS = 2 * 10 ** 9
+_CFG_CACHE = None                      # (key, cfg) or None
+_CFG_CACHE_LOCK = threading.Lock()     # never held while anything else runs
+_cfg_read = threading.local()          # _read_config_json() says here whether it fell back to the last good copy
+
+
+def _cfg_key():
+    try:
+        st = CONFIG_FILE.stat()
+    except OSError:
+        return None
+    return (str(CONFIG_FILE), st.st_mtime_ns, st.st_size, st.st_ino), st.st_mtime_ns
+
+
+def _cfg_forget():
+    """config.json was written (or may have been): the next load_config() reads it."""
+    global _CFG_CACHE
+    with _CFG_CACHE_LOCK:
+        _CFG_CACHE = None
 
 
 def load_config():
@@ -647,10 +677,23 @@ def load_config():
     read: saving the copy read without the lock could write back a stale one over what another
     thread saved in between (measured: a bot saved through update_config was dropped by a reader
     thread whose preset migration had read the file just before)."""
+    global _CFG_CACHE
+    probe = _cfg_key()                         # before the read: a write after it only makes the entry stale-looking
+    if probe:
+        with _CFG_CACHE_LOCK:
+            hit = _CFG_CACHE
+        if hit is not None and hit[0] == probe[0]:
+            cfg = copy.deepcopy(hit[1])
+            sf_lang.set_ui_language((cfg.get("settings") or {}).get("language", ""))
+            return cfg
+    _cfg_read.fallback = False
     pending = []
     cfg = _load_config_pass(pending.append)
     sf_lang.set_ui_language((cfg.get("settings") or {}).get("language", ""))
     if not pending:
+        if probe and not _cfg_read.fallback and time.time_ns() - probe[1] > _CFG_SETTLE_NS:
+            with _CFG_CACHE_LOCK:
+                _CFG_CACHE = (probe[0], copy.deepcopy(cfg))
         return cfg
     with _CONFIG_LOCK:
         return _load_config_pass(save_config)
@@ -797,17 +840,11 @@ def save_config(cfg):
 
 def _save_config_locked(cfg):
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = CONFIG_FILE.with_suffix(".json.tmp")
-    data = json.dumps(cfg, indent=2, ensure_ascii=False)
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(data)
-        f.write("\n")
-        f.flush()
-        try:
-            os.fsync(f.fileno())
-        except OSError:
-            _swallow("save_config:520")
-    os.replace(tmp, CONFIG_FILE)
+    data = json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"
+    try:
+        sf_config.write_private_atomic(CONFIG_FILE, data)   # unique temp file, 0600 from creation, os.replace
+    finally:
+        _cfg_forget()
 
 
 TMUX_PREFIX = "sf_"  # tmux session name prefix
@@ -2632,22 +2669,10 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
 
 
     # ── 延遲送出佇列（TG /delay）──────────────────────────────────────────
+    # The list, its lock and the send-then-remove rule live in delay_queue.py.
     @staticmethod
     def _load_delays() -> list:
-        try:
-            return json.loads(DELAYS_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            return []
-
-    @staticmethod
-    def _save_delays(items: list):
-        try:
-            SF_STATE_DIR.mkdir(parents=True, exist_ok=True)
-            tmp = DELAYS_FILE.with_suffix(".tmp")
-            tmp.write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(DELAYS_FILE)
-        except Exception as e:
-            _dlog("delay", f"save failed: {e}")
+        return delay_queue.load(DELAYS_FILE)
 
     def delay_add(self, sid: str, text: str, delay_sec: int,
                   chat_id: int = 0, label: str = "") -> dict:
@@ -2655,68 +2680,72 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             return {"success": False, "message": sf_lang.pick(
                 "sid or content is missing", "缺 sid 或內容")}
         delay_sec = max(1, int(delay_sec))
-        items = self._load_delays()
         did = uuid.uuid4().hex[:6]
-        items.append({
-            "id": did, "sid": sid, "text": text,
-            "due_ts": time.time() + delay_sec, "created_ts": time.time(),
-            "chat_id": int(chat_id or 0), "label": label or sid,
-        })
-        self._save_delays(items)
-        return {"success": True, "id": did, "due_ts": time.time() + delay_sec}
+        now = time.time()
+        if not delay_queue.add(DELAYS_FILE, {
+                "id": did, "sid": sid, "text": text,
+                "due_ts": now + delay_sec, "created_ts": now,
+                "chat_id": int(chat_id or 0), "label": label or sid}):
+            _dlog("delay", "save failed")
+            return {"success": False, "message": sf_lang.pick(
+                "The schedule could not be saved", "排程寫入失敗")}
+        return {"success": True, "id": did, "due_ts": now + delay_sec}
 
     def delay_list(self) -> list:
-        return sorted(self._load_delays(), key=lambda x: x.get("due_ts", 0))
+        return delay_queue.listing(DELAYS_FILE)
 
     def delay_cancel(self, did: str) -> dict:
-        items = self._load_delays()
-        kept = [x for x in items if x.get("id") != did]
-        if len(kept) == len(items):
+        res = delay_queue.cancel(DELAYS_FILE, did)
+        if res is False:
             return {"success": False, "message": sf_lang.pick(
                 f"Scheduled item {did} was not found", f"找不到排程 {did}")}
-        self._save_delays(kept)
+        if res is None:
+            return {"success": False, "message": sf_lang.pick(
+                "The schedule could not be saved", "排程寫入失敗")}
         return {"success": True}
+
+    def _delay_send(self, entry: dict) -> str:
+        """One delayed prompt into its tab: "sent", "gone" (no such live tab) or an exception
+        (the queue keeps the prompt and tries again). _send_text_to_session's bool is not used:
+        its non-tmux path returns False after a successful write."""
+        s = self.sessions.get(entry.get("sid", ""))
+        if not (s and s.alive):
+            return "gone"
+        s._startup_trust_pending = False
+        self._send_text_to_session(s, entry.get("text", ""), submit=True)
+        return "sent"
+
+    def _delay_notify(self, entry: dict, outcome: str):
+        chat_id = entry.get("chat_id")
+        if not (chat_id and self.bridge):
+            return
+        label = entry.get("label", entry.get("sid", ""))
+        note = {"sent": f"⏰ 已送出排程 prompt → {label}",
+                "queued": f"⏰ 排程 prompt 已交給 {label} 的排隊送出",
+                "gone": f"⚠️ 排程到點但分頁不在了（{label}），未送出",
+                "gave_up": f"⚠️ 排程 prompt 送不進 {label}，試了 {delay_queue.MAX_ATTEMPTS} 次後放棄"}.get(outcome)
+        if not note:
+            return
+        try:
+            from bridge_telegram import tg_api
+            tg_api(self.bridge.config.bot_token, "sendMessage",
+                   {"chat_id": chat_id, "text": note}, timeout=5)
+        except Exception:
+            _swallow("_start_delay_scheduler:notify")
+
+    def _delay_tick(self) -> dict:
+        return delay_queue.tick(DELAYS_FILE, self._delay_send, self._delay_notify,
+                                log=lambda m: _dlog("delay", m))
 
     def _start_delay_scheduler(self):
         if getattr(self, "_delay_started", False):
             return
         self._delay_started = True
 
-        def _fire(entry):
-            sid = entry.get("sid", "")
-            s = self.sessions.get(sid)
-            label = entry.get("label", sid)
-            ok = False
-            if s and s.alive:
-                try:
-                    s._startup_trust_pending = False
-                    self._send_text_to_session(s, entry.get("text", ""), submit=True)
-                    ok = True
-                except Exception as e:
-                    _dlog("delay", f"fire failed sid={sid}: {e}")
-            chat_id = entry.get("chat_id")
-            if chat_id and self.bridge:
-                try:
-                    from bridge_telegram import tg_api
-                    note = (f"⏰ 已送出排程 prompt → {label}" if ok
-                            else f"⚠️ 排程到點但分頁不在了（{label}），未送出")
-                    tg_api(self.bridge.config.bot_token, "sendMessage",
-                           {"chat_id": chat_id, "text": note}, timeout=5)
-                except Exception:
-                    _swallow("_start_delay_scheduler:notify")
-
         def _loop():
             while True:
                 try:
-                    items = self._load_delays()
-                    if items:
-                        now = time.time()
-                        due = [x for x in items if x.get("due_ts", 0) <= now]
-                        if due:
-                            keep = [x for x in items if x.get("due_ts", 0) > now]
-                            self._save_delays(keep)
-                            for entry in due:
-                                _fire(entry)
+                    self._delay_tick()
                 except Exception as e:
                     _dlog("delay", f"scheduler loop error: {e}")
                 time.sleep(5)

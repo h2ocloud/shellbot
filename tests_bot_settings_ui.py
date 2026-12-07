@@ -368,11 +368,11 @@ def run(browser, engine):
     check("OpenCode has no list of its own: the default and Other", [o[0] for o in model_options(page)] == ["", "__custom__"])
     page.select_option("#sfb-ed-cmd", value="pi")
     page.wait_for_timeout(300)
-    check("pi: the models this computer's pi defines, by id",
+    check("pi: the models this computer's pi defines, one row per provider/id",
           not page.locator("#sfb-ed-model").is_disabled()
-          and [o[0] for o in model_options(page)] == ["", "local-fast", "local-think", "__custom__"], model_options(page))
-    page.select_option("#sfb-ed-model", value="local-think")
-    check("…sent as --model", "--model local-think" in page.inner_text("#sfb-ed-model-note"), page.inner_text("#sfb-ed-model-note"))
+          and [o[0] for o in model_options(page)] == ["", "local/local-fast", "local/local-think", "__custom__"], model_options(page))
+    page.select_option("#sfb-ed-model", value="local/local-think")
+    check("…sent as --model", "--model local/local-think" in page.inner_text("#sfb-ed-model-note"), page.inner_text("#sfb-ed-model-note"))
     page.locator(".sfb-modal .modal").screenshot(path=str(SHOTS / f"botset-model-pi{tag}.png"))
     page.select_option("#sfb-ed-cmd", value="agy")
     page.wait_for_timeout(300)

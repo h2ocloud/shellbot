@@ -37,7 +37,9 @@ import shlex
 import shutil
 
 import launch_cmd
+import pi_sync
 import sf_config
+from sf_log import _dlog
 
 # provider -> what its CLI takes. One table; everything below is derived from it.
 #   flag    the command-line flag that pins a model
@@ -83,9 +85,11 @@ _TABLE = {
     # and without this entry those tokens decided the provider, so pinning a model
     # rewrote `cursor-agent --model grok-4` into `… --model grok-4 -m <model>`.
     # Only the subscription model is offered; the others spend prepaid credit.
-    # pi: its list is the machine's own (models.json, `pi_models`), not this table's. Only a model of
-    # the provider the command starts on is pinned: pi exits on an id it cannot place, and a pin is
-    # applied at every wake, so a wrong one would be a bot that dies each time it opens.
+    # pi: its list is the machine's own (models.json, `pi_models`), not this table's. A pi model is a
+    # (provider, id) pair: the picker's key is "<provider>/<id>" (pi's own `--model provider/id`), and a
+    # bare id (how older pins are stored) still works. Only a model of the provider the command starts on
+    # is pinned: pi exits on an id it cannot place, and a pin is applied at every wake, so a wrong one
+    # would be a bot that dies each time it opens.
     "pi": {
         "flag": "--model",
         "models": [],
@@ -144,27 +148,38 @@ def provider_of(cmd: str) -> str:
 # ── pi: the machine's own model list ──────────────────────────────────────
 LAUNCHER_PEEK = 64 * 1024
 _PI_CACHE = {"key": None, "models": []}
+_PI_OVERLAY = {"key": None, "overlay": {}}
 _PROVIDER_FLAG = re.compile(r"--provider(?:=|\s+)[\"']?([A-Za-z0-9][\w.\-]*)")
+_PI_PROVIDER_ARG = re.compile(r"(?:^|\s)--provider(?:=|\s+)(?:\"[^\"]*\"|'[^']*'|\S+)")
+PI_REFRESH_HOURS = 6                         # the opt-in background refresh (settings.pi_sync_auto) runs when models.json is older
 
 
 def _pi_dir() -> str:
-    return os.environ.get("PI_CODING_AGENT_DIR") or os.path.expanduser("~/.pi/agent")
+    return pi_sync.pi_dir()
+
+
+def _sig(path: str):
+    """(path, mtime_ns, size): a file read again only when this changes; None when it is not there."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (path, st.st_mtime_ns, st.st_size)
 
 
 def pi_models() -> list:
-    """[(provider, id)] that pi's models.json defines, in its order; [] when there is none.
-    Only provider names and ids are taken: the file also holds each provider's key, and nothing
-    else from it is kept, shown or logged. Read again only when the file changes."""
-    path = os.path.join(_pi_dir(), "models.json")
-    try:
-        key = (path, os.path.getmtime(path))
-    except OSError:
+    """[(provider, id)] that pi's models.json defines, in its order (hidden ones included: a hidden id is only
+    left out of the picker); [] when there is none. Only provider names and ids are taken: the file also holds
+    each provider's key, and nothing else from it is kept, shown or logged. Read again only when the file's
+    (mtime_ns, size) changes."""
+    key = _sig(os.path.join(_pi_dir(), "models.json"))
+    if key is None:
         return []
     if _PI_CACHE["key"] == key:
         return _PI_CACHE["models"]
     out = []
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(key[0], encoding="utf-8") as f:
             providers = (json.load(f) or {}).get("providers") or {}
         for prov, spec in providers.items() if isinstance(providers, dict) else ():
             for m in (spec.get("models") or []) if isinstance(spec, dict) else ():
@@ -175,6 +190,67 @@ def pi_models() -> list:
         out = []
     _PI_CACHE.update(key=key, models=out)
     return out
+
+
+def pi_overlay() -> dict:
+    """The local overlay (models.overlay.json, docs/ai-skill.md "sfctl pi-sync"): {key: {name, reasoning, input,
+    hidden}}; {} when there is none. A broken one counts as none and the reason is logged once (a code, never the
+    file's content); `sfctl pi-sync` refuses it instead."""
+    key = _sig(pi_sync.overlay_path())
+    if key is None:
+        _PI_OVERLAY.update(key=None, overlay={})
+        return {}
+    if _PI_OVERLAY["key"] == key:
+        return _PI_OVERLAY["overlay"]
+    try:
+        ov = pi_sync.load_overlay(key[0])
+    except pi_sync.ConfigError as e:
+        _dlog("pi", f"models.overlay.json ignored: {e.code}")
+        ov = {}
+    _PI_OVERLAY.update(key=key, overlay=ov)
+    return ov
+
+
+def pi_hidden(provider: str, mid: str) -> bool:
+    return pi_sync.overlay_for(pi_overlay(), provider, mid).get("hidden") is True
+
+
+def pi_key(provider: str, mid: str) -> str:
+    """The picker's key for a pi model: pi's own `provider/id`."""
+    return f"{provider}/{mid}"
+
+
+def pi_resolve(model: str) -> list:
+    """[(provider, id, qualified)] the (provider, id) pairs models.json defines that *model* can mean: first those
+    whose `provider/id` it is exactly (qualified), then those whose id it is (a bare id, how older pins are
+    stored). Whole-string comparisons against the known pairs, never a split at the first `/`: an id may contain
+    one (`vendor/model`), and so may a provider. pi decides the same way: the named provider first."""
+    pairs = pi_models()
+    out = [(p, i, True) for p, i in pairs if pi_key(p, i) == model]
+    return out + [(p, i, False) for p, i in pairs if i == model]
+
+
+def pi_label(provider: str, mid: str) -> str:
+    return f"{pi_sync.overlay_for(pi_overlay(), provider, mid).get('name') or mid} · {provider}"
+
+
+def _pi_allowed(cmd: str, model: str) -> list:
+    """pi_resolve(model) narrowed to the provider *cmd* starts on (all of them when it names none)."""
+    prov = pi_provider(cmd)
+    return [c for c in pi_resolve(model) if not prov or c[0] == prov]
+
+
+def picker_key(cmd: str, model: str) -> str:
+    """The key the picker lists for a stored model, so a pin stored as a bare id shows as its row. Only pi differs:
+    its rows are `provider/id`. A bare id that two providers have, on a command that names none, stays as it is
+    (nothing says which row it means: pi takes the one that has credentials)."""
+    model = ("" if model is None else str(model)).strip()
+    if not model or provider_of(cmd) != "pi":
+        return model
+    cands = _pi_allowed(cmd, model)
+    q = [c for c in cands if c[2]]
+    pick = q or cands
+    return pi_key(pick[0][0], pick[0][1]) if len({(c[0], c[1]) for c in pick}) == 1 else model
 
 
 _CODEX_CACHE = {"key": None, "models": []}
@@ -191,6 +267,27 @@ def _global_codex_ref() -> str:
         return str(((cfg.get("accounts") or {}).get("global") or {}).get("codex") or "").strip()
     except (OSError, ValueError, AttributeError, TypeError):
         return ""
+
+
+_SETTINGS = {"key": None, "settings": {}}
+
+
+def _setting(name: str, default=False):
+    """settings.<name> of config.json, read directly (this module never imports main); *default* when the file is
+    missing or unreadable. Parsed again only when the file's (mtime_ns, size) changes: the picker's list is asked
+    for every second for a shown tab."""
+    key = _sig(str(sf_config.config_file()))
+    if key is None:
+        return default
+    if _SETTINGS["key"] != key:
+        try:
+            with open(key[0], encoding="utf-8") as f:
+                st = (json.load(f) or {}).get("settings") or {}
+            st = st if isinstance(st, dict) else {}
+        except (OSError, ValueError, AttributeError, TypeError):
+            st = {}
+        _SETTINGS.update(key=key, settings=st)
+    return _SETTINGS["settings"].get(name, default)
 
 
 def _codex_dirs(account_ref=None) -> list:
@@ -288,10 +385,10 @@ def pi_provider(cmd: str) -> str:
     return m.group(1) if m else ""
 
 
-def _pi_ids(cmd: str) -> list:
-    """The ids a pi command may be pinned to: its provider's, or every one when it names none."""
+def _pi_keys(cmd: str) -> list:
+    """The picker keys (`provider/id`) a pi command may be pinned to: its provider's, or every one when it names none."""
     prov = pi_provider(cmd)
-    return [i for p, i in pi_models() if not prov or p == prov]
+    return [pi_key(p, i) for p, i in pi_models() if not prov or p == prov]
 
 
 def flag_for(cmd: str) -> str:
@@ -311,7 +408,16 @@ def apply(cmd: str, model: str) -> str:
     """Return *cmd* with *model* pinned; unchanged when the provider is unknown.
 
     Replaces an existing flag rather than appending a second one — two `--model`
-    flags is a launch error on some CLIs and silently ambiguous on others."""
+    flags is a launch error on some CLIs and silently ambiguous on others.
+
+    pi: a model given as `provider/id` (a key `pi_models()` defines) names its provider itself, so the
+    command's own `--provider X` / `--provider=X` is dropped: a `--provider` beside a `provider/id` that
+    says another one is a conflict, and `check()` has already refused a provider other than the one the
+    command (or its launcher) starts on, so what is dropped is the same provider said twice. A bare id keeps
+    the command as it was (`--model <id>` only, on the command's provider). Which of the two a string is
+    is decided against the known pairs of the command's own provider (`_pi_allowed`), never by splitting
+    at the first `/`: with a provider `vendor` that has `model-y` and `prov-a` that has `vendor/model-y`,
+    `vendor/model-y` on `--provider prov-a` is the id, and keeps its `--provider`."""
     cmd = (cmd or "").strip()
     model = ("" if model is None else str(model)).strip()
     flag = flag_for(cmd)
@@ -320,6 +426,8 @@ def apply(cmd: str, model: str) -> str:
     stripped = re.sub(re.escape(flag) + r"[= ]+\S+\s*", "", cmd).strip()
     if not model:
         return stripped
+    if provider_of(cmd) == "pi" and any(c[2] for c in _pi_allowed(cmd, model)):
+        stripped = _PI_PROVIDER_ARG.sub(" ", stripped).strip()
     return f"{stripped} {flag} {shlex.quote(model)}".strip()
 
 
@@ -335,7 +443,11 @@ CUSTOM = "__custom__"            # the last item of a picker's list: not a model
 
 
 def label_of(provider: str, key: str, account_ref=None) -> str:
-    """The name a person reads for a model key; the key itself when the table has no name for it."""
+    """The name a person reads for a model key; the key itself when the table has no name for it. pi: the
+    picker's label ("<name or id> · <provider>") for a key (or a bare id) that names one pair, else the key."""
+    if provider == "pi":
+        pairs = {(c[0], c[1]) for c in ([c for c in pi_resolve(key) if c[2]] or pi_resolve(key))}
+        return pi_label(*next(iter(pairs))) if len(pairs) == 1 else key
     if provider == "codex":
         hit = next((m["label"] for m in codex_models(account_ref=account_ref) if m["key"] == key), "")
         if hit:
@@ -348,18 +460,20 @@ def choices(provider: str, zh: bool = False, account_ref=None) -> list:
     ""), then the table's models, and last "Other (custom)" (key CUSTOM, "custom": true: a text
     box, checked by `check`). A CLI that takes no model pin on its command line (Antigravity, a
     command ShellBot does not know) has only "CLI default": grey the field out. pi lists the models
-    its models.json defines on this computer ("id · provider"); Codex the ones its own menu lists
+    its models.json defines on this computer, one row per (provider, id): key "provider/id", label
+    "<overlay name or id> · provider", the ids the overlay hides left out (a hidden id is still accepted by
+    `check`: an old pin keeps working); Codex the ones its own menu lists
     (models_cache.json), the table only when Codex has no such file."""
     out = [{"key": "", "label": "CLI 預設" if zh else "CLI default"}]
     spec = _TABLE.get(provider)
     if not spec:
         return out
     if provider == "pi":
-        seen = set()
+        if _setting("pi_sync_auto"):               # opt-in: a background sync when models.json is old (never on this thread)
+            pi_sync.refresh_async(PI_REFRESH_HOURS, log=lambda m: _dlog("pi", m))
         for prov, mid in pi_models():
-            if mid not in seen:
-                seen.add(mid)
-                out.append({"key": mid, "label": f"{mid} · {prov}"})
+            if not pi_hidden(prov, mid):
+                out.append({"key": pi_key(prov, mid), "label": pi_label(prov, mid), "id": mid, "provider": prov})
     listed = [m for m in codex_models(account_ref=account_ref) if m["listed"]] if provider == "codex" else []
     out += ([{"key": m["key"], "label": m["label"]} for m in listed] if listed
             else [{"key": k, "label": lab} for k, lab in spec["models"]])
@@ -408,10 +522,11 @@ def check(cmd: str, model: str, account_ref=None) -> dict:
       ok, kind "listed"    one of the table's models
       ok, kind "known"     not in the picker, but a key or id shape this CLI takes
       code "model_fixed"   this command takes no model pin (Antigravity, an unknown command)
-      pi: a model of the provider the command starts on, as this computer's models.json defines it
-          ("listed"); refused otherwise (`keys`: the ids it may take), since pi exits on one it
-          cannot place. A provider models.json does not define (pi's built-in ones) takes any id
-          shape ("known").
+      pi: a model of the provider the command starts on, as this computer's models.json defines it, given
+          as `provider/id` or as a bare id ("listed"; a bare id two providers have, on a command that
+          names none, is ok too but carries `ambiguous`: their names); refused otherwise (`keys`: the
+          `provider/id` it may take), since pi exits on one it cannot place. A provider models.json does
+          not define (pi's built-in ones) takes any id shape ("known").
       code "bad_model"     not one short word of letters, digits and . _ : / - [ ] (`suggestion` as below)
       code "unknown_model" a word the table does not know (`suggestion`: the likely one)
       codex: `hidden` true when Codex's own menu keeps that model off (models_cache.json): still ok,
@@ -428,13 +543,21 @@ def check(cmd: str, model: str, account_ref=None) -> dict:
     if len(model) > MODEL_MAX or not _SHAPE.fullmatch(model):
         return dict(out, ok=False, code="bad_model", kind="", suggestion=suggest(provider, model))
     if provider == "pi":
-        prov, ids = pi_provider(cmd), _pi_ids(cmd)
-        if model in ids:
-            return dict(out, kind="listed")
+        prov, keys = pi_provider(cmd), _pi_keys(cmd)
+        cands = _pi_allowed(cmd, model)
+        if cands:
+            if any(c[2] for c in cands) or len({c[0] for c in cands}) == 1:
+                return dict(out, kind="listed")
+            return dict(out, kind="listed", ambiguous=sorted({c[0] for c in cands}))   # a bare id two providers have
         if prov and prov not in {p for p, _ in pi_models()} and any(p.fullmatch(model) for p in _shapes("pi")):
             return dict(out, kind="known")
-        close = difflib.get_close_matches(model, ids, n=1, cutoff=0.6)
-        return dict(out, ok=False, code="unknown_model", kind="", suggestion=close[0] if close else "", keys=ids)
+        want = {}                                  # what may have been typed -> the key to offer instead
+        for p_, i_ in pi_models():
+            if not prov or p_ == prov:
+                want[pi_key(p_, i_)] = pi_key(p_, i_)
+                want.setdefault(i_, pi_key(p_, i_))
+        close = difflib.get_close_matches(model, list(want), n=1, cutoff=0.6)
+        return dict(out, ok=False, code="unknown_model", kind="", suggestion=want[close[0]] if close else "", keys=keys)
     kind = _kind(provider, model, account_ref=account_ref)
     if kind:
         hidden = provider == "codex" and any(m["key"] == model and not m["listed"]
@@ -445,8 +568,9 @@ def check(cmd: str, model: str, account_ref=None) -> dict:
 
 def pinned(cmd: str, model: str, account_ref=None) -> dict:
     """What a role's command will run on: the role's `model`, else the one already pinned in its
-    command, and whether the check knows it. {"model", "label", "ok", "code", "kind", "provider", "suggestion"}.
+    command (pi: as its picker key, `picker_key`), and whether the check knows it. {"model", "label", "ok", "code", "kind", "provider", "suggestion"}.
     A stored key that fails the check is what the editor flags as "may not take effect"."""
     model = ("" if model is None else str(model)).strip() or current_model(cmd)
     res = check(cmd, model, account_ref=account_ref)
+    model = picker_key(cmd, model)                              # pi: a pin stored as a bare id is shown as its picker row
     return dict(res, model=model, label=label_of(res["provider"], model, account_ref=account_ref) if model else "")

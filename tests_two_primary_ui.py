@@ -59,7 +59,7 @@ STATE = {"enabled": True, "roster": ROSTER, "primary": "demo-lead", "primaries":
 CFG = {"settings": {"experimental_bots": True, "language": "zh-TW", "sidebar_open": True},
        "presets": [{"name": "Claude", "cmd": "claude", "icon": "C"}], "agent_roster": {}}
 LINK = {"enabled": True, "running": True, "frame_id": "me", "frame_name": "desk-here", "addresses": [], "peers": [
-    {"id": "pb1", "name": "desk-b", "host": "10.0.0.2", "port": 8767, "kind": "", "reachable": True,
+    {"id": "pb1", "name": "desk-b", "host": "192.0.2.2", "port": 8767, "kind": "", "reachable": True,
      "mode": "duplex", "can_control": True, "via_relay": False}]}
 REMOTE_TABS = [{"sid": "s1", "label": "遠端一", "agent_state": "idle", "cmd": "claude"},
                {"sid": "s2", "label": "遠端二", "agent_state": "idle", "cmd": "claude"},

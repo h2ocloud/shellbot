@@ -1,16 +1,24 @@
 """ShellFrame logging primitives — shared by main.py and the Api mixin
 modules (api_history / api_schedules) without circular imports.
 
-Extracted from main.py in the God-class 分批拆解 (v0.23.0). Behavior is
-byte-identical: best-effort append to the debug log, auto-truncate at 1MB,
-never raises.
+Extracted from main.py in the God-class 分批拆解 (v0.23.0). `_dlog` appends one
+timestamped line to the debug log through a standard RotatingFileHandler: one open
+file kept behind one lock (the old version opened, stat'ed and, past 1 MB, read the
+whole file back for every line, and two threads could drop each other's lines),
+rotating to `.1` at 1 MB, created 0600. Best-effort: it never raises.
 """
 
+import logging
+import logging.handlers
 import os
 import sys
 import tempfile as _tempfile
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
+
+import sf_config
 
 IS_WIN = sys.platform == "win32"
 
@@ -23,7 +31,6 @@ def _debug_log_path() -> str:
     """The app's log; a test process writes its own, in its run's folder (run_tests.sh
     removes it), so a test's lines never land in the log of the ShellBot running on that
     computer, where they read as the app's own (an unreadable config, a Traceback)."""
-    import sf_config
     if sf_config._running_tests():
         root = os.environ.get("SHELLFRAME_TEST_ROOT")
         return str(Path(root) / f"shellframe_debug-{os.getpid()}.log") if root \
@@ -33,25 +40,102 @@ def _debug_log_path() -> str:
 
 DEBUG_LOG = _debug_log_path()
 
-_LOG_MAX_BYTES = 1 * 1024 * 1024  # 1MB — auto-truncate to prevent unbounded growth
+_LOG_MAX_BYTES = 1 * 1024 * 1024  # 1MB — rotate to .1 past this, so the log cannot grow without bound
+_LOG_BACKUPS = 1
+_ROLL_RETRY_S = 60.0              # after a rename that failed (a file held open on Windows)
+
+
+class PrivateRotatingHandler(logging.handlers.RotatingFileHandler):
+    """RotatingFileHandler that creates its file 0600, writes quietly, and follows its path.
+
+    * The file is opened with os.open(…, 0o600), and an older file is tightened once.
+    * Before each line it checks that the path still names the open file. A log deleted while
+      the app runs (a cleaner, a second process that rotated it) gets a fresh file instead of
+      lines written into an unlinked one. A log truncated in place needs nothing: the file is
+      opened for append, and the rollover test seeks to the real end.
+    * A failure is never printed (logging would write a traceback to stderr for each line)."""
+
+    def _open(self):
+        return sf_config.open_private(self.baseFilename, "a", self.encoding or "utf-8")
+
+    def _stale(self) -> bool:
+        """True when the file at baseFilename is not the one this handler holds open."""
+        if self.stream is None or IS_WIN:      # Windows cannot rename or delete a file that is open
+            return False
+        try:
+            on_disk = os.stat(self.baseFilename)
+        except OSError:
+            return True
+        try:
+            held = os.fstat(self.stream.fileno())
+        except (OSError, ValueError):
+            return True
+        return (on_disk.st_ino, on_disk.st_dev) != (held.st_ino, held.st_dev)
+
+    def emit(self, record):
+        try:
+            if self._stale():
+                try:
+                    self.stream.close()
+                except Exception:
+                    pass
+                self.stream = None
+            super().emit(record)
+        except Exception:
+            pass
+
+    # A rollover that cannot rename the file (Windows: another process, such as the MCP server
+    # writing this same log, holds it open) used to drop the line, and every later one too, since
+    # the file stays past the limit. Now the line is appended anyway and the rename is tried again
+    # after _ROLL_RETRY_S.
+    _roll_retry_at = 0.0
+
+    def shouldRollover(self, record):
+        if time.monotonic() < self._roll_retry_at:
+            return False
+        return super().shouldRollover(record)
+
+    def doRollover(self):
+        try:
+            super().doRollover()
+        except OSError:
+            self._roll_retry_at = time.monotonic() + _ROLL_RETRY_S
+
+    def handleError(self, record):    # logging's default prints the traceback to stderr
+        pass
+
+
+_log_lock = threading.RLock()
+_handler = None
+_handler_path = None
+
+
+def _handler_for(path: str):
+    """The one handler for `path`: a changed DEBUG_LOG (a test points it at its own folder, after
+    importing this module) closes the old file and opens the new one. Call with _log_lock held."""
+    global _handler, _handler_path
+    if _handler is not None and _handler_path == path:
+        return _handler
+    if _handler is not None:
+        try:
+            _handler.close()
+        except Exception:
+            pass
+    _handler = PrivateRotatingHandler(path, mode="a", maxBytes=_LOG_MAX_BYTES, backupCount=_LOG_BACKUPS,
+                                      encoding="utf-8", delay=True)
+    _handler.setFormatter(logging.Formatter("%(message)s"))
+    _handler_path = path
+    return _handler
 
 
 def _dlog(category: str, msg: str):
     """Append a timestamped line to the debug log. Best-effort, never raises.
-    Auto-truncates when file exceeds _LOG_MAX_BYTES (keeps last half)."""
+    Rotates to `<log>.1` past _LOG_MAX_BYTES; the log and its rotated file are 0600."""
     try:
         ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
-        with open(DEBUG_LOG, 'a', encoding='utf-8') as f:
-            f.write(f"{ts} [{category}] {msg}\n")
-        # Lazy size check (not every call — amortized via file size)
-        try:
-            if os.path.getsize(DEBUG_LOG) > _LOG_MAX_BYTES:
-                with open(DEBUG_LOG, 'r', encoding='utf-8') as f:
-                    content = f.read()
-                with open(DEBUG_LOG, 'w', encoding='utf-8') as f:
-                    f.write(content[len(content) // 2:])
-        except Exception:
-            pass
+        record = logging.makeLogRecord({"msg": f"{ts} [{category}] {msg}", "args": ()})
+        with _log_lock:
+            _handler_for(DEBUG_LOG).handle(record)
     except Exception:
         pass
 

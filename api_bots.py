@@ -830,7 +830,7 @@ class BotsApiMixin:
         lists, by_cmd = {}, {}
         for cmd in cmds:
             prov = agent_model.provider_of(cmd)
-            by_cmd[cmd] = {"provider": prov, "pinnable": bool(prov), "pinned": agent_model.current_model(cmd),
+            by_cmd[cmd] = {"provider": prov, "pinnable": bool(prov), "pinned": agent_model.picker_key(cmd, agent_model.current_model(cmd)),
                            "flag": agent_model.flag_for(cmd),
                            "reason": "" if prov else ("unknown" if agent_status.worker_kind(cmd) == "other" else "fixed")}
             lists.setdefault(prov, agent_model.choices(prov, zh))

@@ -801,6 +801,49 @@ person to paste it into a message. `sfctl even` runs inside the `sfctl` process 
 A2A, the local HTTP API and Frame Link cannot reach it. Setup, voice commands and the Even app's fields:
 [`even-agent.md`](even-agent.md).
 
+## 4.13 pi's model lists (`sfctl pi-sync`; for a person or a setup script, nothing for you to drive)
+
+pi takes its custom models from `<agent dir>/models.json` (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), a list per provider
+that goes stale when a gateway adds or drops a model. `sfctl pi-sync` rebuilds only that list from the gateway:
+
+```
+sfctl pi-sync [--provider NAME ...] [--prune] [--dry-run] [--json]
+```
+
+- For each provider (those named, else every one that has a `baseUrl`, a `models` list and an OpenAI-compatible `api`) it asks
+  `GET {baseUrl}/models` (3 s; `/v1` is part of the `baseUrl`, never added) with the `apiKey` and `headers` already in that
+  provider's entry, resolved the way pi does: `$NAME` / `${NAME}` is an environment variable, anything else is literal. A value
+  that starts with `!` is a shell command in pi; `pi-sync` does **not** run it: that provider fails with `key_command`.
+- It replaces `providers.<p>.models` and nothing else (the `baseUrl`, key, headers, `compat` and the rest of the file are as
+  they were). An id that is already there keeps its other fields (`contextWindow`, `cost`…); the gateway's `name`, `reasoning`
+  and `input` fill only what is missing. Without `--prune` a local id the gateway no longer lists stays; `--prune` drops it.
+- The file is written atomically (a unique tmp file in the same folder, mode 0600, `os.replace`) after a `.bak` copy, and not
+  at all when nothing changed, when anything failed, or when the file changed while the gateways were asked (`conflict`).
+  A key, a header or a URL is never printed or logged; failures are a provider name and a code: `auth`, `timeout`, `http_<n>`,
+  `bad_json`, `empty`, `unreachable`, `key_command`, `key_missing`, `no_base_url`, `bad_url`, `unsupported_api`, `conflict`.
+- Exit codes (stable, so a setup script can call it): `0` all ok, `1` at least one provider failed (the others are still
+  written), `2` usage or configuration error (nothing written: no or unreadable `models.json`, an unknown `--provider`, a broken
+  overlay). `--dry-run` prints `+added -removed ~kept` per provider and writes nothing; `--json` prints
+  `{"ok", "dry_run", "prune", "providers": [{"provider", "status", "added", "removed", "kept", "error"}]}`.
+- It runs inside the `sfctl` process, like `sfctl even`: no ShellBot needs to be running, and it is not one of the app's commands.
+
+The optional overlay `<agent dir>/models.overlay.json` is the local say on how models are shown (the gateway's names are often
+out of date). Absent means none; a broken one fails `pi-sync` with exit 2, and the model picker then lists as if there were none:
+
+```
+{"models": {"<id or provider/id>": {"name": "Shown name", "reasoning": true, "input": ["text", "image"], "hidden": true}}}
+```
+
+A `provider/id` entry beats a bare-id entry, field by field. `name`, `reasoning` and `input` win over the gateway's and are
+written into `models.json`; a `hidden` id is not added by `pi-sync`, is left out of ShellBot's model picker, and is removed by
+`--prune`. Ids are matched as whole strings (an id may contain a `/`).
+
+ShellBot's pi model picker lists one row per **(provider, id)**: key `provider/id` (pi's own `--model provider/id`), label
+`<name or id> · provider`. A bot pinned to `provider/id` has the command's own `--provider` dropped; a bot pinned to a bare id (how
+older pins are stored) keeps working and is shown as its row. `settings.pi_sync_auto` (off unless set in `config.json`; no switch
+in Settings) lets the picker start one background `pi-sync` (no `--prune`, 3 s per gateway, at most one at a time, one try per ten
+minutes) when `models.json` is older than six hours; a failure keeps the last good list.
+
 ## 5. Which build has what
 
 `sfctl version` first, then:
@@ -882,6 +925,7 @@ A2A, the local HTTP API and Frame Link cannot reach it. Setup, voice commands an
 | No new commands: the person can open a card on the board (「＋ 開卡」). Such a card is marked 「使用者開的」 / "opened by the user" in `sfctl task show`, `mine` and the wake-up brief, and `sfctl task show N` prints its detail, budget (a share of the weekly quota of the account you run on), urgency and done-when; an awake owner gets one 「看板」 line when it is made (§4.9) | 0.72.0 |
 | No new commands: Settings → Connect has a Grok Bot card (its routine webhook, a reply switch, off by default, and a connection test); with the switch on, Grok Bot answers over Tailscale (`POST /v1/a2a/reply`, its own reply token, only for an id this computer sent it in the last 24 h). Every external bot's message, hand-off and result now says 「外部 bot」 / "external bot" in its header, and `[[`/`]]` in its words are full-width. Dot and Muse cards say they are not available yet | 0.73.0 |
 | `sfctl deliver judge <id> keep or skip "<reason>"` (§4.11): a suggestion for a candidate deliverable, asked for by the person's 「一鍵判讀」 button (one message to the first primary bot; the clean-up of duplicates and vanished files is done without you); the person applies the suggestions with 「照建議處理」 | 0.74.0 |
+| `sfctl pi-sync [--provider NAME ...] [--prune] [--dry-run] [--json]` (§4.13): rebuilds the model list of pi's `models.json` from each provider's gateway (the app need not be running); pi's model picker lists one row per (provider, id), key `provider/id`, and an older bare-id pin keeps working. No other new commands: `config.json` and the logs are private to the account (0600), the debug log rotates, and `sfctl list` and the other read-only commands no longer write a log line | 0.75.0 |
 
 When a feature is newer than the running build, the command simply does not
 exist and you get `ERR Unknown command`. Report that; do not fall back to

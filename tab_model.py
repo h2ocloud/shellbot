@@ -313,8 +313,13 @@ def opencode_current(lines):
 
 
 # Pi
-_PI_ROW = re.compile(r"^\s*(?P<cur>→)?\s*(?P<id>\S+)\s+\[(?P<prov>[^\]]+)\](?P<now>\s*✓)?\s*$")
-_PI_FOOT = re.compile(r"\s{2,}(?P<model>\S+)(?:\s+•\s+(?P<level>thinking off|[a-z]+))?\s*$")
+# A row is `→ ✓ <id> (<name>) [<provider>] · default`: the → is the cursor, the ✓ the model in use (before the id
+# in current pi, after the provider in older ones), the (name) shown only when it says more than the id, the
+# "· default" badge for the saved default. The search box matches "<provider>/<id>" too (pi's model-search).
+_PI_ROW = re.compile(r"^\s*(?P<cur>→)?\s*(?:(?P<now0>✓)\s+)?(?P<id>\S+)(?:\s+\((?P<name>.*?)\))?\s+\[(?P<prov>[^\]]+)\]"
+                     r"(?:\s*(?P<now>✓))?(?:\s+·\s+default)?\s*$")
+# the footer's right end is `[(<provider>) ]<model>[ • <level>]`: pi puts the provider first when more than one is available
+_PI_FOOT = re.compile(r"\s{2,}(?:\((?P<prov>[^)\s]+)\)\s+)?(?P<model>\S+)(?:\s+•\s+(?P<level>thinking off|[a-z]+))?\s*$")
 _PI_MODEL = re.compile(r"^\s*Model:\s*(?P<id>\S+)\s*$")
 
 
@@ -327,17 +332,20 @@ def pi_selector(lines):
     for ln in lines[at + 1:]:
         m = _PI_ROW.match(ln)
         if m:
-            rows.append({"id": m.group("id"), "provider": m.group("prov"), "now": bool(m.group("now")), "cursor": bool(m.group("cur"))})
+            rows.append({"id": m.group("id"), "provider": m.group("prov"), "now": bool(m.group("now") or m.group("now0")),
+                         "cursor": bool(m.group("cur"))})
     return {"rows": rows}
 
 
 def pi_footer(lines):
-    """The footer's right end: {"model", "level"} (`level` None for a model with no thinking, "off" when off)."""
+    """The footer's right end: {"model", "level"} (`level` None for a model with no thinking, "off" when off), and
+    "provider" when pi shows it (more than one provider available)."""
     for ln in reversed([x for x in lines if x.strip()]):
         m = _PI_FOOT.search(ln)
         if m and "/" in ln:
             lvl = m.group("level")
-            return {"model": m.group("model"), "level": "off" if lvl == "thinking off" else lvl}
+            return dict({"model": m.group("model"), "level": "off" if lvl == "thinking off" else lvl},
+                        **({"provider": m.group("prov")} if m.group("prov") else {}))
         break
     return None
 
@@ -552,16 +560,22 @@ def _drive_pi(io, model, effort) -> dict:
         sel = _until(io, lambda: pi_selector(io.lines()), WAIT_OPEN)
         if not sel:
             return _result(False, "no_menu", "Pi's model selector did not open.", "Pi 的模型選擇器沒有跳出來。")
+        # The key is `provider/id` (agent_model.pi_resolve, against the pairs models.json defines: an id may hold a "/"
+        # itself) or a bare id / any typed text. The search box takes either; the row taken is the exact one.
+        pairs = [(p, i) for p, i, q in agent_model.pi_resolve(model) if q]
         io.send({"text": model})
         io.sleep(0.5)
         rows = (pi_selector(io.lines()) or {"rows": []})["rows"]
-        hit = [r for r in rows if r["id"].lower() == model.lower()] or rows
+        if pairs:
+            hit = [r for r in rows if any(r["provider"] == p and r["id"].lower() == i.lower() for p, i in pairs)]
+        else:
+            hit = [r for r in rows if r["id"].lower() == model.lower()] or rows
         if not hit:
             close()
             return _result(False, "no_match", f'Pi\'s list has nothing like "{model}".', f"Pi 的清單裡找不到像「{model}」的。")
         if len(hit) > 1:
             close()
-            have = ", ".join(r["id"] for r in hit[:5])
+            have = ", ".join(f"{r['provider']}/{r['id']}" for r in hit[:5])
             return _result(False, "ambiguous", f'Several models match "{model}": {have}. Type more of the name.',
                            f"「{model}」對到好幾個模型：{have}。請多打一點。")
         target, cur = rows.index(hit[0]), next((i for i, r in enumerate(rows) if r["cursor"]), 0)
@@ -573,7 +587,8 @@ def _drive_pi(io, model, effort) -> dict:
         io.sleep(0.4)
         ft = pi_footer(io.lines())
         conf = pi_confirm(io.lines())
-        if not (conf or ft) or (ft and norm(ft["model"]) != norm(hit[0]["id"])):
+        if not (conf or ft) or (ft and (norm(ft["model"]) != norm(hit[0]["id"])
+                                        or (ft.get("provider") and ft["provider"] != hit[0]["provider"]))):
             return _result(False, "no_confirm", "Pi did not show the new model.", "Pi 的畫面沒有顯示新的模型。")
         name = hit[0]["id"]
     if effort:

@@ -148,6 +148,104 @@ check(f"排程面板的程式與測試（{sched_files} 個檔案）不寫死 Lau
       if label_hits else f"只掃到 {sched_files} 個排程檔案（檔名規則對不上？）")
 check("…這條規則認得 label，放過示範名稱",
       bool(LABEL_LITERAL_RE.search("x = 'com.example.job'")) and not LABEL_LITERAL_RE.search("demo.backup demo.punch-in"))
+# 私有／CGNAT 位址。這是公開 repo：文件或程式裡一個看起來像某台真實主機的內網位址
+# （RFC 1918：10/8、172.16/12、192.168/16；CGNAT：100.64/10，Tailscale 用的就是這段），
+# 等於把那個人的網路拓樸貼出來。要舉例就用保留給文件的範圍（RFC 5737：192.0.2/24、
+# 198.51.100/24、203.0.113/24；RFC 3849 的 IPv6 2001:db8::/32）。
+# 放行的長相：後面接 `/前綴長度`、主機位元全為 0 的網段常數（例如描述 Tailscale 網段本身的那個；
+# 帶前綴的主機位址，例如介面位址寫成 …5/24，照樣算）、0.0.0.0、
+# 迴路位址、文件範圍——它們本來就不屬於上面四段。輸出只印「檔:行」，不印位址。
+_OCT = r"(\d{1,3})"
+IPV4_RE = re.compile(r"(?<![\w.])" + r"\.".join([_OCT] * 4) + r"(?![\w])(?!\.\d)(/\d{1,2})?")
+
+
+def is_private_or_cgnat(a, b):
+    return a == 10 or (a == 172 and 16 <= b <= 31) or (a == 192 and b == 168) or (a == 100 and 64 <= b <= 127)
+
+
+def _is_network(octets, prefix):
+    """True for a range written with its prefix (host bits all zero); a host in CIDR form (an interface
+    address such as …5/24) is still a host and still counts."""
+    if prefix > 32:
+        return False
+    value = (octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]
+    return value & ((1 << (32 - prefix)) - 1) == 0
+
+
+def private_hits(text):
+    """[(lineno, n)]:the lines of `text` that hold n private / CGNAT addresses written as one host."""
+    out = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        n = 0
+        for m in IPV4_RE.finditer(line):
+            octets = [int(m.group(i)) for i in (1, 2, 3, 4)]
+            if max(octets) > 255:                         # not an address (a version string)
+                continue
+            if m.group(5) and _is_network(octets, int(m.group(5)[1:])):     # a range such as 100.64.0.0/10, not a host
+                continue
+            if is_private_or_cgnat(octets[0], octets[1]):
+                n += 1
+        if n:
+            out.append((lineno, n))
+    return out
+
+
+# 刻意要有私有／CGNAT 位址的測試資料：解析 `ifconfig` 輸出找 Tailscale 位址的那一段，值必須落在
+# 100.64/10 才測得到。檔名 -> 允許的位址個數（超過就是新的位址混進來，要看過）。
+PRIVATE_IP_ALLOWED = {
+    "tests_frame_link.py": 3,
+}
+
+
+def tracked_text_files():
+    """Every git-tracked file that reads as UTF-8, whatever its suffix (a .yml, an .sh, a plist)."""
+    try:
+        out = subprocess.run(["git", "ls-files"], cwd=HERE, capture_output=True, text=True, timeout=20)
+        names = out.stdout.splitlines() if out.returncode == 0 and out.stdout.strip() else []
+    except Exception:
+        names = []
+    for rel in names:
+        if any(rel == d or rel.startswith(d + "/") for d in SKIP_DIRS):
+            continue
+        try:
+            yield rel, (HERE / rel).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+
+
+ip_hits, ip_per_file = [], {}
+for rel, text in tracked_text_files():
+    found = private_hits(text)
+    count = sum(n for _, n in found)
+    if count and count <= PRIVATE_IP_ALLOWED.get(rel, 0):
+        continue
+    for lineno, n in found:
+        ip_hits.append(f"{rel}:{lineno}")
+        ip_per_file[rel] = ip_per_file.get(rel, 0) + n
+check("沒有私有／CGNAT 位址（RFC 1918、100.64/10）寫在公開 repo 裡", not ip_hits,
+      "\n".join(ip_hits) + "\n改成文件保留範圍（例如 192.0.2.10）或拿掉；刻意的測試資料請加進 PRIVATE_IP_ALLOWED")
+
+
+def _ip(*parts):
+    return ".".join(str(p) for p in parts)
+
+
+check("…這條規則認得私有與 CGNAT 位址（含寫成 CIDR 的主機位址）",
+      bool(private_hits("host " + _ip(10, 1, 2, 3))) and bool(private_hits("x=" + _ip(172, 16, 0, 1)))
+      and bool(private_hits(_ip(172, 31, 255, 254))) and bool(private_hits("(" + _ip(192, 168, 0, 9) + ":8000)"))
+      and bool(private_hits(_ip(100, 64, 0, 1))) and bool(private_hits(_ip(100, 127, 255, 254)))
+      and bool(private_hits(_ip(192, 168, 1, 5) + "/24")) and bool(private_hits(_ip(100, 101, 2, 3) + "/10")))
+check("…放行網段常數、文件範圍、0.0.0.0、迴路、公開位址與版本字串",
+      not any(private_hits(t) for t in (
+          _ip(100, 64, 0, 0) + "/10", _ip(10, 0, 0, 0) + "/8", _ip(172, 16, 0, 0) + "/12", _ip(192, 168, 0, 0) + "/16",
+          _ip(192, 168, 1, 0) + "/24",
+          _ip(192, 0, 2, 10), _ip(198, 51, 100, 7), _ip(203, 0, 113, 9), _ip(0, 0, 0, 0), _ip(127, 0, 0, 1),
+          _ip(8, 8, 8, 8), _ip(100, 63, 0, 1), _ip(100, 128, 0, 1), _ip(172, 15, 0, 1), _ip(172, 32, 0, 1),
+          _ip(192, 169, 0, 1), _ip(10, 0, 19041, 1), "v" + _ip(10, 4, 5) + " build", "1." + _ip(10, 1, 2, 3) + ".9")))
+check("…而且輸出只有「檔:行」（不含位址）", all(re.fullmatch(r"[^\s:]+:\d+", h) for h in ip_hits) or not ip_hits)
+check("…允許清單裡的檔案真的在 repo 裡，也真的需要它（沒用到就刪掉）",
+      all(any(rel == f and sum(n for _, n in private_hits(t)) > 0 for rel, t in tracked_text_files()) for f in PRIVATE_IP_ALLOWED))
+
 check(f"規範文件存在（{GUIDE}）", (HERE / GUIDE).exists())
 # AI 代理人（例如 superpowers 這類工作流程）會把自己的工作計畫、規格寫在 docs/superpowers/ 底下：
 # 任務清單、本機路徑、怎麼回報給誰。那是寫它的那台電腦上的筆記，不是文件；.gitignore 擋一般的

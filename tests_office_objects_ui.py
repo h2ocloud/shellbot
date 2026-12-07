@@ -122,7 +122,7 @@ class Host(api_office_objects.OfficeObjectsApiMixin):
                       bot_states=lambda: {"chief": {"state": "awake", "sid": "s700", "position": 1},
                                           "eng": {"state": "awake", "sid": "s701", "position": 2}},
                       open_tasks=lambda: TASKS, schedules=lambda: SCHEDULES, groups=lambda: {},
-                      pi_hosts=lambda: {"demo-local": "192.168.1.20"})
+                      pi_hosts=lambda: {"demo-local": "192.0.2.20"})
 
     def open_local_file(self, path):
         OPENED.append(path)

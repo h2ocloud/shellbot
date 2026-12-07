@@ -86,7 +86,7 @@
 ### 設定（`settings.harness.*`，設定頁新增一區）
 ```
 harness_enabled      : bool（預設關）
-harness_base_url     : str  例 http://192.168.51.190:4000/v1（OpenAI 相容）
+harness_base_url     : str  例 http://192.0.2.10:4000/v1（OpenAI 相容）
 harness_api_key      : str  （存 config；UI 遮罩顯示）
 harness_model        : str  預設 "auto" → 走 D 的探測鏈
 harness_timeout_s    : int  預設 30
