@@ -6,7 +6,7 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
-## v0.71.2 (2026-12-06)
+## v0.71.2 (2026-12-07)
 
 ### Fixes
 
