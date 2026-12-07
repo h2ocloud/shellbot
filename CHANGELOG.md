@@ -6,6 +6,55 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.73.0 (2026-12-07)
+
+### Changes
+
+- **An external bot's words can no longer pass for ours.** A bot outside ShellBot (a cloud bot behind a webhook) reads web
+  pages and mail, so its words could carry a fake `[[A2A…]]` header, an `[[SF:…]]` marker or a Telegram reply mark, and the
+  tab that received it could read the rest as work handed out by one of our own bots. Every message, hand-off, blocked
+  notice and result from an external bot (the new reply endpoint, the local API's `/a2a`, `sfctl --as`) now has `[[` / `]]`
+  made full-width (［［ ］］) and a `<<TG_REPLY_` opener made 《《, and its header says 「外部 bot」 / "external bot" before
+  the name (the name's quotes are unchanged, so the chat view and the phone still show who sent it). Messages between our
+  own tabs are untouched. Tests: `tests_grok_link.py` (a reply holding a fake header, SF markers and a Telegram mark: one
+  header, nothing bracketed after it, no marker found).
+
+  **外部 bot 的內容不會再被當成我們自己的。** ShellBot 外面的 bot（webhook 後面的雲端 bot）會讀網頁和信，它的內容可能夾帶
+  假的 `[[A2A…]]` 標頭、`[[SF:…]]` 標記或 Telegram 回覆記號，收到的分頁可能把後半段當成我們自己的 bot 派的工作。現在外部
+  bot 送來的訊息、交接、被擋通知和結果（新的回覆入口、本機 API 的 `/a2a`、`sfctl --as`）裡的 `[[` / `]]` 一律換成全形
+  （［［ ］］）、`<<TG_REPLY_` 換成《《，標頭也在名字前寫明「外部 bot」（名字的引號不變，對話介面和手機照樣顯示是誰送的）。
+  我們自己分頁之間的訊息不動。測試：`tests_grok_link.py`（回覆內文帶假標頭、SF 標記和 Telegram 記號：只認到一個標頭、
+  標頭之後沒有雙括號、找不到標記）。
+
+### Added
+
+- **Link Grok Bot from Settings → Connect, with its answers coming back over Tailscale.** Requested: Grok Bot (xAI's
+  cloud agent, sharing the weekly usage pool with Grok Build) can be reached through its routine webhook, but its answers
+  had no way back, because it cannot run `sfctl` on this computer. The Grok Bot card walks through it: make a routine with a
+  Webhook trigger, paste its address and key (the key goes to the system key store, masked on screen and in logs), add the
+  Grok device to your Tailscale network (the card shows whether it is there and online), copy the routine instructions,
+  and test the connection (one message out, waiting up to 5 minutes for its answer, naming the leg that failed). It also
+  shows the shared Grok pool's use this week. Answers arrive at a narrow endpoint of its own: off until you turn on the
+  switch on the card; on this computer's Tailscale address only, never a LAN or public one; its own reply token (kept as a
+  hash, copied only into the routine text, can be regenerated); a reply only as that bot, only once, only for a message
+  this computer sent it in the last 24 hours, never aimed at another tab; nothing can be opened, typed or read with it;
+  64 KB, 20 000 characters, 60 a minute and 16 connections at most. The card gives a Tailscale ACL snippet to allow only
+  the Grok device to that one port; ShellBot never changes your Tailscale settings. No automatic checks run (each would
+  spend the shared pool). Dot and Muse get cards saying they are not available yet (no official way in for a third-party
+  app; Muse's only SDK needs Linux and Bluetooth). Tests: `tests_a2a_reply.py`, `tests_grok_link.py` (the whole round trip
+  against a fake routine), `tests_grok_link_ui.py` (both engines).
+
+  **在「設定 → 連結」串接 Grok Bot，回覆經 Tailscale 回來。** 需求：Grok Bot（xAI 的雲端 agent，和 Grok Build 共用每週用量池）
+  可以經它的 routine webhook 送過去，但它不能在這台電腦上跑 `sfctl`，回覆沒有路回來。Grok Bot 卡片一步步帶：建一個 Webhook
+  觸發的 routine、貼上位址和 key（key 存進系統鑰匙圈，畫面和 log 都遮住）、把 Grok 裝置加進你的 Tailscale（卡片顯示它在不在、
+  在不在線）、複製 routine 指令、測試連線（送一句、最多等 5 分鐘回覆，失敗時指出是哪一段）。卡片也顯示 Grok 共用額度本週
+  用量。回覆進到一個專用的窄入口：卡片上的開關打開前不會啟動；只聽這台的 Tailscale 位址，不聽區網或公網；有自己的回覆 token
+  （只存雜湊、只複製進 routine 指令、可重新產生）；只能以那個 bot 的身分、只能回一次、只能回這台 24 小時內送給它的訊息、
+  不能指定到別的分頁；不能開分頁、打字或讀任何東西；上限 64 KB、20 000 字、每分鐘 60 次、同時 16 條連線。卡片提供一段
+  Tailscale ACL，只放 Grok 裝置連到那一個埠；ShellBot 不會動你的 Tailscale 設定。不做自動定期檢查（每次都會花共用額度）。
+  Dot 和 Muse 的卡片標「尚未開放」（官方沒有給第三方的入口；Muse 唯一的 SDK 要 Linux 和藍牙）。測試：`tests_a2a_reply.py`、
+  `tests_grok_link.py`（對假 routine 跑完整來回）、`tests_grok_link_ui.py`（兩種瀏覽器引擎）。
+
 ## v0.72.0 (2026-12-07)
 
 ### Added

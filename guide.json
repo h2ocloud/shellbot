@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "reviewed_for": "0.72",
+  "reviewed_for": "0.73",
   "tours": {
     "first_run": [
       "new-tab",
@@ -595,7 +595,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.71.2",
+      "since": "0.73.0",
       "open": "settings:connect",
       "title": {
         "en": "Grok Bot, in the cloud",
