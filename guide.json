@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "reviewed_for": "0.71",
+  "reviewed_for": "0.72",
   "tours": {
     "first_run": [
       "new-tab",
@@ -340,7 +340,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.71.2",
+      "since": "0.72.0",
       "title": {
         "en": "Open a card yourself",
         "zh": "自己開一張卡"
