@@ -20,8 +20,8 @@ sfctl version
 ```
 
 ```
-OK ShellBot v0.71.1
-   version: 0.71.1
+OK ShellBot v0.72.0
+   version: 0.72.0
    experimental: {"experimental_a2a": true, "experimental_bots": true, "experimental_groups": true, "experimental_loops": false, "experimental_office": false}
 ```
 
@@ -545,7 +545,7 @@ sfctl a2a-send <bot> "…" --for-task N          # a message about it: noted on 
 sfctl task update N --waiting-on <bot>         # waiting on someone without a hand-off (sets waiting; none clears)
 sfctl task note N "標題列好了，等確認"           # something happened, nothing else changed
 sfctl task done N "已寄出"                      # or: drop N "why"
-sfctl task show N                             # the task and everything that happened to it
+sfctl task show N                             # the task and everything that happened to it (a card the user opened: also its detail, budget, urgency and done-when)
 sfctl task list [--owner <bot>|user] [--decisions] [--all]
 sfctl task stuck                              # open tasks nothing happened to for too long
 sfctl task tidy [--days N] [--dry-run] [--force]   # ask the first primary bot to check tasks idle 3+ days (--days 0: every open task) and close what is resolved
@@ -566,6 +566,19 @@ each other: for each pair write one line with `sfctl task note <N> "相關 #<M>�
 on both tasks if it helps). The table draws a note that starts with 相關 # / Related # as a chip with the reason. Do not answer,
 close or change those decisions, and do not ask the user; say in one line when you are done. Such a request is made at most once
 in 30 minutes.
+
+**Cards the user opens themselves.** The board's 「＋ 開卡」 button lets the user write a card: you do not run any command for it, but you
+may be handed one. It is marked 「使用者開的」 / "opened by the user" in `sfctl task show`, `mine` and your wake-up brief, and an awake
+bot gets one line when it is made (「看板」/ "Board": the number, the title, the budget, the due time and the done-when, and to run
+`sfctl task show N` for the rest). `sfctl task show N` prints, under the task's line: **detail** (what the user wrote; a path in it is a
+picture they pasted: open it), **budget** (a share of the weekly quota of the account you run on, e.g. 「預算 5%」), **urgency**, and
+**done when** (「要截圖」, 「要部署」, 「先給我看」…). Read all of it before you start, keep to the budget and treat the done-when as
+the definition of finished: do not close the card before it is met, and say in the `done` result how it was met. A card with no owner
+named by the user is handed to the first primary bot with 「主要 bot 分派」 / "hand it out": decide who should do it and run
+`sfctl task update N --owner <bot>` (the owner is written back; the budget is then read for that bot's account). The budget is **not**
+enforced: nothing stops you. ShellBot only reads the weekly quota when work starts (the owner first sets it `doing`) and when the card is
+done, shows the difference as 「約用了 N%」 (approximate; unknown across a weekly reset or another account) and, if the work went past the
+budget, marks the card red and tells the user once. If you can see you will not make it in budget, `note` it and say so before going on.
 
 **When to use it** (if you never do, nobody can follow your work):
 - At the start of a conversation, and after your context was compacted: `sfctl task mine`, and carry on from there. A
@@ -848,6 +861,7 @@ A2A, the local HTTP API and Frame Link cannot reach it. Setup, voice commands an
 | No new commands: the interface can be in Japanese (Settings → General → Language: 日本語); text sent to bots and to Telegram stays English or Chinese, as before. The board's table view has a sheet for each lane besides 等你決定 (緊急, 重要, 進行中, 不急): a row there can get a note or be marked done, and Shift+Enter sends the current sheet; the first primary bot gets one summary with the 留言 / 做好了 lines. A phone's office now loads the board's table and the page's words (link_office serves them) | 0.70.0 |
 | No new commands: on a Japanese desktop the computer's own messages in the window and on the phone are Japanese too (usage, accounts, install notes, phone notification titles). What a command gets back stays as before: sfctl, the local HTTP API, a paired computer or phone and Telegram read English (Chinese on a Chinese desktop), so nothing an agent parses changes | 0.70.1 |
 | `sfctl even list, add, allow, remove, reset, token, status, serve, stop` (§4.12): the Even Realities glasses endpoint behind `experimental_even_agent` (off by default): a Custom Agent endpoint on Tailscale (plus the LAN when switched on), one token per saved connection; `live` types the glasses' words (marked 「（眼鏡）」) into allow-listed bots' own tabs, `readonly` answers from a headless read-only Claude; tokens only through a terminal or the settings panel | 0.71.0 |
+| No new commands: the person can open a card on the board (「＋ 開卡」). Such a card is marked 「使用者開的」 / "opened by the user" in `sfctl task show`, `mine` and the wake-up brief, and `sfctl task show N` prints its detail, budget (a share of the weekly quota of the account you run on), urgency and done-when; an awake owner gets one 「看板」 line when it is made (§4.9) | 0.72.0 |
 
 When a feature is newer than the running build, the command simply does not
 exist and you get `ERR Unknown command`. Report that; do not fall back to

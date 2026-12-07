@@ -6,6 +6,34 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.72.0 (2026-12-07)
+
+### Added
+
+- **Open a card on the board yourself.** Requested in daily use: until now only bots could open cards (`sfctl task add`),
+  so work for a bot had to be asked for in a tab and then written down by it. The board has a 「＋ 開卡」 button in both
+  views. Only "what needs doing" is required; optional: a detail box (a pasted picture is saved as the board's pictures
+  are), who gets it (a bot, or 「主要 bot 分派」 so the first primary bot assigns it), a token budget as a share of the
+  weekly quota (1 / 3 / 5 / 10 % or your own, with that bot's account, this week's use and the reset day shown as you pick),
+  a due time (today 18:00, tomorrow, this Friday, next Monday or your own), how urgent (urgent / important / not urgent,
+  the board's lanes) and what counts as done. The card is tagged 「你開的」 in the sticky notes and the table. An awake owner
+  gets one line at once, a sleeping one finds it in its wake-up brief, and `sfctl task show` prints the detail, budget,
+  urgency and done-when. The budget is kept, shown and handed over, not metered: the account's weekly use is read when work
+  starts and when it ends and the difference is shown as approximate; over budget marks the card red and tells you once, and
+  never stops a bot. The task store goes to schema 3 (new columns only, the old file backed up first; checked on a copy of a
+  real store: every task and deliverable kept). The phone's board stays read-only and does not load the form. Tests:
+  `tests_board_card.py`, `tests_board_new.js`, `tests_board_new_ui.py` (both engines), `tests_state_store.py`.
+
+  **自己在看板上開卡。** 日常使用中提出：之前只有 bot 能開卡（`sfctl task add`），要交給 bot 的工作得先在分頁裡講、再由它記下來。
+  看板兩種看法都有「＋ 開卡」。只有「要做什麼」必填；其他可選：細節（貼上的圖照看板的圖片存法保存）、交給誰（一個 bot，或「主要
+  bot 分派」由第一位主要 bot 分派）、Token 預算（週額度的百分比：1／3／5／10% 或自訂，選的時候顯示那個 bot 的帳號、本週已用和
+  重置日）、預期交件（今天 18:00、明天、這週五、下週一或自訂）、急不急（緊急／重要／不急，對到看板的欄）、怎樣算做完。卡片在
+  便利貼和表格都標「你開的」。負責的 bot 醒著會馬上收到一行，睡著的在叫醒簡報裡看到；`sfctl task show` 會印出細節、預算、
+  急不急和完成標準。預算這版只存、顯示、交給 bot，不計量：開工和完工各讀一次帳號週用量，差值標「約」；超過預算時卡片標紅、
+  通知你一次，不會停掉 bot。任務庫升到第 3 版（只加欄位，升級前先備份舊檔；拿一份真實任務庫的副本試過，任務和交付物全數保留）。
+  手機的看板仍是唯讀，不載入表單。測試：`tests_board_card.py`、`tests_board_new.js`、`tests_board_new_ui.py`（兩種瀏覽器引擎）、
+  `tests_state_store.py`。
+
 ## v0.71.2 (2026-12-07)
 
 ### Fixes

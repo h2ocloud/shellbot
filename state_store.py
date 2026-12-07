@@ -8,6 +8,9 @@ whom". This module is the one place that opens the database; everything else (th
 Rules:
 - One file, WAL, no service. Nothing is opened at import time.
 - Deliverables (what a bot hands the person, as references) live in a table of their own (deliverables.py).
+- A card the person opened on the board (board_card.py) carries `origin='board'`, a longer `detail`, a token
+  `budget_pct`, a `done_when` line and an `urgency` (the lane the person asked for); the `bud_*` columns are the
+  weekly-quota readings taken when work starts and when it ends (set_budget), not part of `update()`.
 - Events are appended, never edited; a task's columns are its current state. History,
   audit and "how long has it waited" all come from the events.
 - "Stuck" is not a status: it is an open task whose last event is older than a limit
@@ -25,7 +28,7 @@ from pathlib import Path
 
 import sf_config
 
-SCHEMA = 2
+SCHEMA = 3
 STATUSES = ("todo", "doing", "waiting", "done", "dropped")
 OPEN = ("todo", "doing", "waiting")
 CLOSED = ("done", "dropped")
@@ -33,6 +36,10 @@ KINDS = ("work", "decision")
 USER = "user"                       # the person, as an owner or a requester
 TITLE_MAX = 200
 TEXT_MAX = 2000
+DETAIL_MAX = 8000                   # a card's longer description (several lines)
+DONE_WHEN_MAX = 200
+URGENCIES = ("urgent", "important", "low")
+BUDGET_COLS = ("bud_acct", "bud_owner", "bud_start", "bud_start_reset", "bud_end", "bud_end_at", "bud_over_at")
 NAME_MAX = 80
 STUCK_S = {"waiting": 2 * 3600, "doing": 24 * 3600, "todo": 7 * 86400}
 KEEP_CLOSED_S = 365 * 86400         # a task closed longer ago than this goes, with its events
@@ -104,6 +111,20 @@ _MIGRATIONS = {
     CREATE INDEX deliverables_owner ON deliverables(owner_kind, owner_key, state);
     CREATE INDEX deliverables_state ON deliverables(state, seen_at);
     """,
+    # nullable, no default: an older task reads as NULL in every new column
+    3: """
+    ALTER TABLE tasks ADD COLUMN detail TEXT;
+    ALTER TABLE tasks ADD COLUMN budget_pct REAL;
+    ALTER TABLE tasks ADD COLUMN done_when TEXT;
+    ALTER TABLE tasks ADD COLUMN urgency TEXT;
+    ALTER TABLE tasks ADD COLUMN bud_acct TEXT;
+    ALTER TABLE tasks ADD COLUMN bud_owner TEXT;
+    ALTER TABLE tasks ADD COLUMN bud_start REAL;
+    ALTER TABLE tasks ADD COLUMN bud_start_reset REAL;
+    ALTER TABLE tasks ADD COLUMN bud_end REAL;
+    ALTER TABLE tasks ADD COLUMN bud_end_at REAL;
+    ALTER TABLE tasks ADD COLUMN bud_over_at REAL;
+    """,
 }
 
 _lock = threading.Lock()
@@ -134,6 +155,22 @@ def _clean(text, limit: int) -> str:
 
 def _name(text) -> str:
     return _clean(text, NAME_MAX)
+
+
+def _clean_lines(text, limit: int) -> str:
+    """Several lines (a card's detail): each line masked the way `_clean` does and kept as a line of its own, a run
+    of empty lines collapsed to one, cut to `limit` in all."""
+    out, blank = [], False
+    for raw in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = _clean(raw, limit)
+        if not line:
+            blank = bool(out)
+            continue
+        if blank:
+            out.append("")
+            blank = False
+        out.append(line)
+    return "\n".join(out)[:limit]
 
 
 def _open(path) -> sqlite3.Connection:
@@ -360,10 +397,19 @@ def _norm(fields: dict) -> dict:
 
 def add(title: str, *, actor: str = "", owner: str = "", requester: str = "", kind: str = "work",
         status: str = "todo", next_step: str = "", waiting_on: str = "", due_at=None, parent_id=None,
-        depends_on=(), origin: str = "", sid: str = "", now: float = None, path=None) -> dict:
+        depends_on=(), origin: str = "", sid: str = "", detail=None, budget_pct=None, done_when=None, urgency=None,
+        now: float = None, path=None) -> dict:
+    """`detail`, `budget_pct`, `done_when` and `urgency` come with a card the person opened (board_card.py); a task a bot
+    adds leaves them NULL."""
     now = time.time() if now is None else now
     fields = _norm({"title": title, "kind": kind, "status": status, "owner": owner, "waiting_on": waiting_on,
                     "next_step": next_step, "due_at": due_at, "parent_id": parent_id})
+    if urgency not in (None, "") and urgency not in URGENCIES:
+        raise ValueError(f"urgency: {urgency}")
+    extra = (_clean_lines(detail, DETAIL_MAX) or None if detail else None,
+             float(budget_pct) if budget_pct not in (None, "") else None,
+             _clean(done_when, DONE_WHEN_MAX) or None if done_when else None,
+             urgency or None)
     con = _open(path)
     try:
         con.execute("BEGIN IMMEDIATE")
@@ -374,10 +420,11 @@ def add(title: str, *, actor: str = "", owner: str = "", requester: str = "", ki
                     raise NotFound(d)
             cur = con.execute(
                 "INSERT INTO tasks(title, kind, status, owner, requester, waiting_on, next_step, due_at, parent_id,"
-                " origin, sid, created_at, updated_at, closed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " origin, sid, created_at, updated_at, closed_at, detail, budget_pct, done_when, urgency)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (fields["title"], fields["kind"], fields["status"], fields["owner"], _name(requester),
                  fields["waiting_on"], fields["next_step"], fields["due_at"], fields["parent_id"],
-                 _name(origin), _name(sid), now, now, now if fields["status"] in CLOSED else None))
+                 _name(origin), _name(sid), now, now, now if fields["status"] in CLOSED else None) + extra)
             tid = cur.lastrowid
             for d in depends_on or ():
                 con.execute("INSERT OR IGNORE INTO task_deps(task_id, depends_on) VALUES(?,?)", (tid, int(d)))
@@ -452,6 +499,46 @@ def note(task_id: int, text: str, *, actor: str = "", kind: str = "note", ref: s
     finally:
         con.close()
     return get(task_id, path=path)
+
+
+def set_budget(task_id: int, text: str = "", *, actor: str = "", now: float = None, path=None, **cols) -> dict:
+    """Write the weekly-quota readings of a card with a budget (the `bud_*` columns only), and, when `text` is given,
+    one `budget` event saying what was read. Not an `update()`: no event per column, `updated_at` untouched (a reading
+    is not the task moving). Unknown columns are refused."""
+    bad = [k for k in cols if k not in BUDGET_COLS]
+    if bad:
+        raise ValueError(f"fields: {bad}")
+    now = time.time() if now is None else now
+    con = _open(path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            if not con.execute("SELECT 1 FROM tasks WHERE id=?", (int(task_id),)).fetchone():
+                raise NotFound(task_id)
+            if cols:
+                vals = [(_name(v) if k in ("bud_acct", "bud_owner") and v is not None else v) for k, v in cols.items()]
+                con.execute("UPDATE tasks SET " + ", ".join(f"{k}=?" for k in cols) + " WHERE id=?", vals + [int(task_id)])
+            if text:
+                _event(con, int(task_id), now, actor, "budget", text)
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+    finally:
+        con.close()
+    return get(task_id, path=path)
+
+
+def budgeted(*, path=None) -> list:
+    """Open tasks the person gave a budget that are being worked on (status doing) and were read at their start:
+    what the over-budget check looks at."""
+    con = _open(path)
+    try:
+        return [_row(r) for r in con.execute(
+            "SELECT * FROM tasks WHERE budget_pct IS NOT NULL AND status='doing' AND bud_start IS NOT NULL"
+            " AND bud_over_at IS NULL")]
+    finally:
+        con.close()
 
 
 def _show(field: str, value) -> str:

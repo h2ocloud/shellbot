@@ -92,7 +92,8 @@
     if (who.labels[n]) return 'b:' + who.labels[n];
     return who.temps[n] ? 't:' + who.temps[n] : '';
   }
-  const TASK_KEYS = ['id', 'title', 'status', 'kind', 'owner', 'requester', 'waiting_on', 'next_step', 'due_at', 'updated_at', 'idle_s'];
+  const TASK_KEYS = ['id', 'title', 'status', 'kind', 'owner', 'requester', 'waiting_on', 'next_step', 'due_at', 'updated_at', 'idle_s',
+    'own', 'urgency', 'budget_pct', 'budget_used', 'budget_over', 'done_when', 'has_detail'];   // the last seven: a card the person opened (board_card.py); empty on any other
   // The task board: the person's decisions (kind decision, owned by `user`), the stuck ones, then every other open
   // task. Each task is in ONE list, the first that has it (decision, stuck, open), so a stuck decision is not three
   // rows; `all` is that order and is what the sticky notes follow. A stuck row from an older overview with only

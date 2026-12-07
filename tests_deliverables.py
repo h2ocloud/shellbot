@@ -68,7 +68,9 @@ old = TMP / "old.db"
 real = ss.SCHEMA
 ss.SCHEMA = 1
 ss._ready.discard(str(old))
-ss.add("舊版的一件事", now=NOW, path=old)
+_c = ss._open(old)                  # a file at schema 1 holds a task row of its own era (no later column exists yet)
+_c.execute("INSERT INTO tasks(title, created_at, updated_at) VALUES(?,?,?)", ("舊版的一件事", NOW, NOW))
+_c.close()
 ss.SCHEMA = real
 ss._ready.discard(str(old))
 con = ss._open(old)
