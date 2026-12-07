@@ -10,12 +10,15 @@ has its help, kept with the feature (guide.json; tests_guide.py binds the two).
     many features are new since the version last looked at; it opens the help list, which
     records that version as seen
   - "show me" on a feature behind a switch that is off opens Settings and points at the switch
+  - closing the card (知道了, Esc, Skip, Done) stays where it pointed: Settings stays open on that tab, the
+    place is ringed for about 3 s; only a first launch with no tab goes back to the launcher
   - English and Chinese follow the page's language; the card stays inside a small window
 Run in Chromium, and in WebKit (the Mac app's engine) when playwright has it installed.
 Demo data only. Needs playwright; SKIP without it. Run: .venv/bin/python tests_guide_ui.py
 """
 import json
 import pathlib
+import re
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -179,6 +182,10 @@ def run(browser, engine):
         cur = page2.inner_text(".sfg-card .sfg-step")
         page2.click(".sfg-card .sfg-btn.primary")
         if last:
+            page2.wait_for_timeout(150)
+            lit = page2.evaluate("document.querySelector('.sfg-linger') && document.querySelector('.sfg-linger').getAttribute('data-guide')")
+            check("ending it stays on the last step's place: card gone, that place ringed", not page2.query_selector(".sfg-layer")
+                  and lit == DATA["tours"]["entry"][-1], lit)
             break
         page2.wait_for_function("(s) => document.querySelector('.sfg-card .sfg-step') && document.querySelector('.sfg-card .sfg-step').textContent !== s", arg=cur, timeout=5000)
     check("an older seen version gets a 3-step tour: Bots, 辦公室, 看板", steps2 == ["1 / 3 Bots", "2 / 3 辦公室", "3 / 3 看板"], steps2)
@@ -196,10 +203,77 @@ def run(browser, engine):
           page.query_selector("#modal-settings.open") is not None and spot_on(page, "#setting-experimental-a2a"))
     check("…the card says it is off and how to turn it on", "用這裡的開關打開" in page.inner_text(".sfg-card"))
     shot(page, engine, "guide-show-me-a2a.png")
+    alpha = page.evaluate("""(() => { const m = /rgba\\(\\s*\\d+,\\s*\\d+,\\s*\\d+,\\s*([\\d.]+)\\)/.exec(getComputedStyle(document.querySelector('.sfg-spot')).boxShadow);
+      return m ? parseFloat(m[1]) : -1; })()""")
+    check("the dim behind the spotlight is light enough to read the page through (alpha <= 0.6)", 0 < alpha <= 0.6, alpha)
     page.keyboard.press("Escape")
-    page.wait_for_timeout(200)
-    check("Esc closes it, and the Settings it opened", not page.query_selector(".sfg-layer")
-          and not page.query_selector("#modal-settings.open"))
+    page.wait_for_timeout(250)
+    tab = lambda: page.evaluate("document.querySelector('#modal-settings.open .settings-tab.active')?.dataset.tab || ''")
+    on_screen = lambda sel: page.evaluate("""(sel) => { const e = document.querySelector(sel); if (!e) return false; const r = e.getBoundingClientRect();
+      return r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; }""", sel)
+    in_settings = lambda: page.evaluate("!!document.activeElement && !!document.activeElement.closest('#modal-settings')")
+    shot(page, engine, "guide-show-me-stays.png")
+    check("Esc takes the spotlight away and stays where it pointed: Settings open on its tab",
+          not page.query_selector(".sfg-layer") and page.query_selector("#modal-settings.open") is not None and tab() == "bots", tab())
+    check("…the item is on screen and ringed", on_screen("#setting-experimental-a2a")
+          and page.evaluate("document.getElementById('setting-experimental-a2a').classList.contains('sfg-linger')"))
+    check("…the focus is inside Settings, not on the terminal under it", in_settings())
+    page.wait_for_timeout(3500)
+    check("…the ring goes away by itself after about 3 s", not page.query_selector(".sfg-linger"))
+    page.keyboard.press("Escape")                      # an ordinary Esc now: the Settings window closes, as always
+    page.wait_for_timeout(250)
+    check("…and Settings closes with its own Esc (nothing is left of the guide to hold it)", not page.query_selector("#modal-settings.open"))
+
+    print(f"[{engine}] 3b. show me, then 知道了: another tab; a feature outside Settings")
+    other = next(f for f in DESK if re.match(r"settings:[a-z]+$", f.get("open", "")) and f["open"] != "settings:bots" and f["id"] != "a2a")
+    want_tab = other["open"].split(":")[1]
+    page.evaluate("SFGuide.openHelp()")
+    page.wait_for_selector(".sfg-help", timeout=4000)
+    page.click(f'.sfg-row[data-id="{other["id"]}"] [data-show]')
+    page.wait_for_selector(".sfg-card", timeout=4000)
+    page.wait_for_timeout(300)
+    page.click(".sfg-card .sfg-btn.primary")
+    page.wait_for_timeout(250)
+    check(f"知道了 stays too: Settings open on '{want_tab}', the card gone", not page.query_selector(".sfg-layer")
+          and page.query_selector("#modal-settings.open") is not None and tab() == want_tab, tab())
+    lit = page.evaluate("document.querySelector('.sfg-linger') && document.querySelector('.sfg-linger').getAttribute('data-guide')")
+    check("…its item is ringed and the focus is inside Settings", lit == other["id"] and in_settings(), lit)
+    page.click("#btn-close-settings")
+    page.wait_for_timeout(300)
+    outside = next((f for f in DESK if not f.get("open") and f.get("on") is not False and page.evaluate("(id) => !!SFGuide._anchor(id)", f["id"])), None)
+    if outside:
+        page.evaluate("SFGuide.openHelp()")
+        page.wait_for_selector(".sfg-help", timeout=4000)
+        page.click(f'.sfg-row[data-id="{outside["id"]}"] [data-show]')
+        page.wait_for_selector(".sfg-card", timeout=4000)
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(250)
+        check("a feature that is not in Settings: Esc leaves Settings shut and the card gone",
+              not page.query_selector(".sfg-layer") and not page.query_selector("#modal-settings.open"))
+    check("no page errors", not errors, errors)
+    page.close()
+
+    print(f"[{engine}] 3c. English: the same, and a picture of it")
+    page = browser.new_page(viewport={"width": 1100, "height": 720})
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.add_init_script(stub("en", "skip", VERSION, DEMO_TAB, {"sidebar_open": True}))
+    page.goto((HERE / "web" / "index.html").as_uri())
+    page.wait_for_selector("#btn-guide", timeout=15000)
+    page.wait_for_timeout(1800)
+    page.evaluate("SFGuide.openHelp()")
+    page.wait_for_selector(".sfg-help", timeout=4000)
+    page.click('.sfg-row[data-id="a2a"] [data-show]')
+    page.wait_for_selector(".sfg-card", timeout=4000)
+    page.wait_for_timeout(300)
+    check("English: 'Got it' is the card's button", page.inner_text(".sfg-card .sfg-btn.primary") == "Got it")
+    shot(page, engine, "guide-show-me-a2a-en.png")
+    page.click(".sfg-card .sfg-btn.primary")
+    page.wait_for_timeout(250)
+    shot(page, engine, "guide-show-me-stays-en.png")
+    check("English: Settings stays open with the item ringed", not page.query_selector(".sfg-layer")
+          and page.query_selector("#modal-settings.open") is not None
+          and page.evaluate("document.getElementById('setting-experimental-a2a').classList.contains('sfg-linger')"))
     check("no page errors", not errors, errors)
     page.close()
 
@@ -246,8 +320,12 @@ def run(browser, engine):
         check(f"step {step}: its card is inside the window", inside(page))
         btn = page.query_selector(".sfg-card .sfg-btn.primary")
         last = btn.inner_text() == "完成"
+        was_open = page.query_selector("#modal-settings.open") is not None
         btn.click()
         if last:
+            page.wait_for_timeout(200)
+            check("a tour that ends with tabs open leaves Settings as the last step had it",
+                  (page.query_selector("#modal-settings.open") is not None) == was_open, was_open)
             break
         page.wait_for_function("(s) => !document.querySelector('.sfg-layer') || !document.querySelector('.sfg-busy')"
                                " && (document.querySelector('.sfg-card .sfg-step') || {}).textContent !== s", arg=step, timeout=5000)

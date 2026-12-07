@@ -96,6 +96,25 @@
     openedSettings = false;
   }
 
+  // The guide closes where it pointed: the card goes, Settings stays open on that tab. The place gets a ring
+  // for a moment so the eye lands on it (a class; the CSS fades it out, this takes it off).
+  let lingerTimer = 0;
+  function linger(el) {
+    document.querySelectorAll('.sfg-linger').forEach(x => x.classList.remove('sfg-linger'));
+    clearTimeout(lingerTimer);
+    if (!el || !el.isConnected || !visible(el) || !onScreen(el)) return;
+    el.classList.add('sfg-linger');
+    lingerTimer = setTimeout(() => el.classList.remove('sfg-linger'), 3000);
+  }
+  // With Settings left open the focus must not fall back to the terminal under it (Esc and keys would reach the
+  // CLI): onto the pointed element when it takes focus, else onto Settings' own tab.
+  function focusInSettings(el) {
+    if (!settingsOpen()) return;
+    const ok = el && el.isConnected && el.matches('input:not([disabled]), button:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]');
+    const to = ok ? el : document.querySelector('#modal-settings .settings-tab.active');
+    if (to) setTimeout(() => { try { if (to.isConnected) to.focus({ preventScroll: true }); } catch (e) { /* gone */ } }, 0);
+  }
+
   // ── the spotlight ──────────────────────────────────────────────────────
   function clear() {
     if (!layer) return;
@@ -192,15 +211,19 @@
     // first launch does not have yet (a tab's ⟳, the chat switch with no tab) is left out.
     const steps = ((data.tours && data.tours[name]) || []).map(byId)
       .filter(f => f && (f.open || anchor(f.id) || (f.id === 'new-tab' && noTab())));
-    let i = 0, turn = 0;
+    let i = 0, turn = 0, cur = null;          // cur: the element of the step on show
     // While the next step is being found (a Settings tab opening, a button scrolled into view), the card
     // waits greyed out: a second press would start the search over.
     const busy = () => { if (layer) layer.root.classList.add('sfg-busy'); };
+    // The end stays where the last step was (Settings open on its tab, the place ringed). With no tab at all
+    // (a first launch) there is nowhere to stay: the Settings it opened closes and the launcher comes back.
     const end = () => {
       turn++;
-      clear(); unreveal();
+      clear();
+      const el = cur; cur = null;
+      if (noTab()) { unreveal(); launcher(true); }
+      else { openedSettings = false; linger(el); focusInSettings(el); }
       mark({ tour: 'done', seen: true });
-      if (noTab()) launcher(true);
     };
     // One step at a time: a step that is not on the page now (a button scrolled away and still not
     // reachable, a Settings tab that did not open) is dropped from the count, so "3 / 7" stays true and
@@ -219,6 +242,7 @@
           continue;
         }
         const at = i, last = at === steps.length - 1;
+        cur = el;
         show(f, el, `${at + 1} / ${steps.length}`, [
           { label: t('Skip', '略過'), run: end },
           ...(at > 0 ? [{ label: t('Back', '上一步'), back: true, run: () => { busy(); i = at - 1; go(-1); } }] : []),
@@ -241,8 +265,15 @@
     closeHelp();
     reveal(f);
     setTimeout(() => {
-      const done = () => { clear(); unreveal(); refocusLater(back); };
-      show(f, anchor(f.id), '', [{ label: t('Got it', '知道了'), primary: true, run: done }], done);
+      const el = anchor(f.id);
+      // Esc and 知道了 take the card away and stay where it pointed. Nothing to stay on (the feature is not in
+      // Settings): the focus goes back to where it was.
+      const done = () => {
+        clear();
+        if (settingsOpen() && /^settings:/.test(f.open || '')) { openedSettings = false; linger(el); focusInSettings(el); }
+        else { unreveal(); refocusLater(back); }
+      };
+      show(f, el, '', [{ label: t('Got it', '知道了'), primary: true, run: done }], done);
     }, f.open ? 120 : 0);
   }
 
