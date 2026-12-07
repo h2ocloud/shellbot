@@ -525,8 +525,8 @@
         "zh": "交付物清單"
       },
       "body": {
-        "en": "Below the decisions on the right: what was handed to you and not decided yet, with Open, Keep and Take. A paperclip with a number on a bot's or tab's avatar counts its new ones.",
-        "zh": "右邊「待你決定」的下面：交給你、還沒決定的東西，可以打開、先放著、拿走。側欄頭像和分頁上的迴紋針數字是它新的件數。"
+        "en": "Below the decisions on the right: what was handed to you, with Open, Keep and Take. In 「Maybe deliverables」, Judge all clears duplicates and asks the primary bot; Follow the suggestions applies its advice. The paperclip counts new ones.",
+        "zh": "右邊「待你決定」下面：交給你的東西，可打開、先放著、拿走。「可能是交付物」按「一鍵判讀」會先清重複，再請主要 bot 判斷，「照建議處理」一次套用。迴紋針數字是新的件數。"
       }
     },
     {

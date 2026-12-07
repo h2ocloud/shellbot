@@ -45,6 +45,15 @@
 .sfd-b:disabled { opacity: .5; cursor: default; }
 .sfd-confirm { margin: 0 .5em .4em; padding: .4em .5em; border: 1px solid rgba(224, 175, 104, .6); border-radius: 6px; color: #e0af68; overflow-wrap: anywhere; }
 .sfd-confirm .sfd-b { margin: .3em .3em 0 0; }
+.sfd-judge { display: flex; flex-wrap: wrap; align-items: center; gap: .5em; margin: 0 0 .5em; }
+.sfd-judge .sfd-b { padding: .3em .8em; }
+.sfd-judging { font-size: .88em; color: #7aa2f7; }
+.sfd-judging::before { content: ""; display: inline-block; width: .7em; height: .7em; margin-right: .4em; border-radius: 50%; border: 2px solid rgba(122, 162, 247, .35); border-top-color: #7aa2f7; animation: sfd-spin 1s linear infinite; vertical-align: -1px; }
+@keyframes sfd-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sfd-judging::before { animation: none; } }
+.sfd-st.sug.keep { background: rgba(158, 206, 106, .18); border-color: rgba(158, 206, 106, .6); color: #9ece6a; }
+.sfd-st.sug.skip { background: transparent; border-color: #3b4261; color: #a9b1d6; }
+.sfd-t small.sfd-why { color: #a9b1d6; }
 .sfd-hint { margin: .1em .1em .5em; font-size: .85em; color: #6b7394; }
 .sfd-more, .sfd-msg { margin: .3em .2em; font-size: .88em; color: #6b7394; }
 .sfd-msg { color: #9ece6a; } .sfd-msg.bad { color: #e0af68; }

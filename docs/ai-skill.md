@@ -735,6 +735,7 @@ sfctl deliver add https://demo.example.test/preview/login --title "示範預覽�
 sfctl deliver add ./report.pdf --title "示範報告" --task 14                          # tied to task #14 (the whiteboard card shows it)
 sfctl deliver list [--state new|kept|taken|candidate] [--owner <bot-or-tab>] [--json]  # yours by default
 sfctl deliver show N
+sfctl deliver judge <id> keep|skip "<one short reason>"   # only when the person asked you to judge candidates (below)
 ```
 
 - One line for the title (what it is) and one for the note (what the person should know). Both are masked before they are
@@ -752,6 +753,22 @@ sfctl deliver show N
   archive or web page, and was written in the last two hours is offered to the person as 「可能是交付物」 (收下 / 忽略).
   It is not on the desk and not counted until they accept. Code and configuration files, key-like files and cache folders
   are never offered. Registering yourself is better: it carries your title and note.
+
+**Judging the candidates (一鍵判讀).** When the person presses 「一鍵判讀」 on the 「可能是交付物」 list, the first primary bot gets ONE
+message starting 「（交付物判讀）」 (or "(Deliverables)") that lists the guessed files, one per line: `#<id> <file name> — <whose> — <size>,
+<date> — 「<the sentence it came from>」` (paths outside the home folder are never in it). Judge each one: is it something the person should
+receive (a report, a deck, a result file), or a working file, a log or an intermediate? Answer with ONE command per item and a reason of
+one short sentence:
+
+```bash
+sfctl deliver judge 12 keep "the weekly report the person asked for"
+sfctl deliver judge 13 skip "an intermediate export used to build the report"
+```
+
+`judge` only records a suggestion for the person (masked, 120 characters, kept until the candidate is decided); it moves nothing, works
+only on a candidate (anything else is refused) and runs from a ShellBot tab. The person sees 「建議收下」 / 「建議忽略」 on each row and
+applies them in one go with 「照建議處理」; there is no command for you to accept or ignore. Nothing needs reporting afterwards. Only the
+primary bot is asked, and not again within two minutes while answers are awaited.
 
 ## 4.12 The Even Realities glasses endpoint (`experimental_even_agent`; the person sets it up, nothing for you to drive)
 
@@ -864,6 +881,7 @@ A2A, the local HTTP API and Frame Link cannot reach it. Setup, voice commands an
 | `sfctl even list, add, allow, remove, reset, token, status, serve, stop` (§4.12): the Even Realities glasses endpoint behind `experimental_even_agent` (off by default): a Custom Agent endpoint on Tailscale (plus the LAN when switched on), one token per saved connection; `live` types the glasses' words (marked 「（眼鏡）」) into allow-listed bots' own tabs, `readonly` answers from a headless read-only Claude; tokens only through a terminal or the settings panel | 0.71.0 |
 | No new commands: the person can open a card on the board (「＋ 開卡」). Such a card is marked 「使用者開的」 / "opened by the user" in `sfctl task show`, `mine` and the wake-up brief, and `sfctl task show N` prints its detail, budget (a share of the weekly quota of the account you run on), urgency and done-when; an awake owner gets one 「看板」 line when it is made (§4.9) | 0.72.0 |
 | No new commands: Settings → Connect has a Grok Bot card (its routine webhook, a reply switch, off by default, and a connection test); with the switch on, Grok Bot answers over Tailscale (`POST /v1/a2a/reply`, its own reply token, only for an id this computer sent it in the last 24 h). Every external bot's message, hand-off and result now says 「外部 bot」 / "external bot" in its header, and `[[`/`]]` in its words are full-width. Dot and Muse cards say they are not available yet | 0.73.0 |
+| `sfctl deliver judge <id> keep or skip "<reason>"` (§4.11): a suggestion for a candidate deliverable, asked for by the person's 「一鍵判讀」 button (one message to the first primary bot; the clean-up of duplicates and vanished files is done without you); the person applies the suggestions with 「照建議處理」 | 0.74.0 |
 
 When a feature is newer than the running build, the command simply does not
 exist and you get `ERR Unknown command`. Report that; do not fall back to
