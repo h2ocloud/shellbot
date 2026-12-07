@@ -146,6 +146,46 @@ ok_reply.clear()
 ok_reply["success"] = True
 n = len(DELIVERED)
 
+print("one reply per id, even when two arrive together")
+fresh("Alpha Bot", "race1")
+SLOW = {"on": True}
+_real_reply = svc.reply
+
+
+def slow_reply(role, msg_id, text):
+    if SLOW["on"]:
+        time.sleep(0.3)                                  # the second request arrives while the first is being delivered
+    return _real_reply(role, msg_id, text)
+
+
+svc.reply = slow_reply
+n0 = len(DELIVERED)
+results = []
+ths = [threading.Thread(target=lambda: results.append(call("POST", "/v1/a2a/reply", {"id": "race1", "text": "twice"}, TOK_A)[0]))
+       for _ in range(2)]
+[t.start() for t in ths]
+[t.join(10) for t in ths]
+svc.reply = _real_reply
+check("two replies to the same id at once: one delivered (200), the other refused (409)",
+      sorted(results) == [200, 409] and len(DELIVERED) - n0 == 1, (results, DELIVERED[n0:]))
+fresh("Alpha Bot", "boom1")
+
+
+def raising_reply(role, msg_id, text):
+    raise RuntimeError("app error")
+
+
+svc.reply = raising_reply
+s, _ = call("POST", "/v1/a2a/reply", {"id": "boom1", "text": "x"}, TOK_A)
+svc.reply = _real_reply
+check("the app raising while delivering -> 500, and the id stays open for a retry",
+      s == 500 and pending.check("Alpha Bot", "boom1") == "ok", (s, pending.check("Alpha Bot", "boom1")))
+s, _ = call("GET", "/" + "x" * 300 + "-odd-path", TOK_A)
+logtext = (TMP / "a2a_reply.log").read_text(encoding="utf-8")
+check("a path the client made up is not written to the log (only the two known routes are)",
+      "odd-path" not in logtext and "(other path)" in logtext, logtext[-300:])
+n = len(DELIVERED)
+
 print("size limits")
 s, r = call("POST", "/v1/a2a/reply", {"id": "m3", "text": "x" * (AR.MAX_TEXT + 1)}, TOK_A)
 check("text over 20 000 characters -> 413", s == 413, (s, str(r)[:80]))

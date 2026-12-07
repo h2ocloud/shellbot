@@ -121,6 +121,28 @@ class Pending:
             return "unknown"
         return "answered" if rec.get("done") else "ok"
 
+    def claim(self, role: str, msg_id: str) -> str:
+        """`check` and mark answered in ONE step under the lock: of two replies to the same id arriving together, only
+        one gets "ok" (the other "answered"). `release` undoes it when the hand-off to the app did not deliver."""
+        with self._lock:
+            data = self._fresh(self._load())
+            rec = data.get(str(msg_id))
+            if not rec or rec.get("role") != role:
+                return "unknown"
+            if rec.get("done"):
+                return "answered"
+            rec["done"] = True
+            self._save(data)
+            return "ok"
+
+    def release(self, role: str, msg_id: str) -> None:
+        with self._lock:
+            data = self._fresh(self._load())
+            rec = data.get(str(msg_id))
+            if rec and rec.get("role") == role and rec.get("done"):
+                rec["done"] = False
+                self._save(data)
+
     def done(self, role: str, msg_id: str) -> None:
         with self._lock:
             data = self._fresh(self._load())
@@ -262,14 +284,19 @@ def make_handler(service: Service):
                 if not isinstance(msg_id, str) or not _ID_RE.fullmatch(msg_id):
                     status = self._err(400, "id is required (the id of the message you answer)")
                     return
-                state = service.pending.check(role, msg_id)
+                state = service.pending.claim(role, msg_id)          # checked and marked in one step: one reply per id
                 if state != "ok":
                     status = self._err(404 if state == "unknown" else 409,
                                        "no such message waiting for a reply" if state == "unknown" else "already answered")
                     return
-                res = service.reply(role, msg_id, text) or {}
+                try:
+                    res = service.reply(role, msg_id, text) or {}
+                except Exception:
+                    service.pending.release(role, msg_id)
+                    raise
+                if not res.get("success"):
+                    service.pending.release(role, msg_id)            # not delivered: the id may be answered again
                 if res.get("success"):
-                    service.pending.done(role, msg_id)
                     status = self._send(200, {"ok": True})
                     if service.on_reply:
                         try:
@@ -287,7 +314,8 @@ def make_handler(service: Service):
                 except OSError:
                     pass
             finally:
-                service.log.write(f"bot={role} {self.command} {path} {status} {int((time.time() - t0) * 1000)}ms len={length}")
+                shown = path if path in (ROUTE_REPLY, ROUTE_HEALTH) else "(other path)"   # never the client's own text
+                service.log.write(f"bot={role} {str(self.command)[:8]} {shown} {status} {int((time.time() - t0) * 1000)}ms len={length}")
 
         do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _handle
 
