@@ -34,6 +34,8 @@ file:restart_wait.py
 ^// (同一時間只跑一輪 reconcile。|Expose for Python to nudge|正在建立中的 sid。)
 # tests_bridge_autostart.py looks for "true    // if_idle" in web/index.html (the restore call's argument label).
 ^// if_idle\b
+# tests_remote_tab_chip.py and tests_sidebar_scroll_rename.py cut the real code out of web/index.html from these comments.
+^// (開著的遠端 session 接在本機分頁後面|雙擊窗口內不要重建 DOM。|Double-click sidebar label to rename)
 
 [css]
 # tests_grok_usage_pill.py (a UI test) cuts the #usage-brief styles out of web/index.html up to this comment.

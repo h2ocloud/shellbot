@@ -263,7 +263,7 @@ import _testsrc  # noqa: E402
 check("no Api code sends the menu itself: it asks the bridge, which asks bridge_menu",
       "_set_bot_commands" not in _testsrc.app_source())
 tg_src = (HERE / "bridge_telegram.py").read_text(encoding="utf-8")
-body = tg_src.split("    def refresh_commands(self):", 1)[1].split("\n    # ──", 1)[0]
+body = tg_src.split("    def refresh_commands(self):", 1)[1].split("\n    def ", 1)[0]
 check("TelegramBridge.refresh_commands only asks bridge_menu to send",
       "bridge_menu.request(self)" in body and "_set_bot_commands" not in body and "tg_api" not in body, body)
 

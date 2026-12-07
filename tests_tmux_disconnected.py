@@ -303,7 +303,7 @@ try:
 
     print("   the page: a disconnected tab is shown with a Reconnect button")
     page_src = (HERE / "web" / "index.html").read_text(encoding="utf-8")
-    sync = page_src.split("const backendSids = new Set(", 1)[1].split("Adopt the backend's tab order", 1)[0]
+    sync = page_src.split("const backendSids = new Set(", 1)[1].split("if (Date.now() - _localOrderPushedAt > 3000) {", 1)[0]
     start = page_src.split("const existing = JSON.parse(await pywebview.api.list_sessions());", 1)[1][:900]
     check("the 1.5 s sync and the start-up restore both mark disconnected tabs",
           "markDisconnected(s.sid, !!s.disconnected)" in sync and "markDisconnected(s.sid, !!s.disconnected)" in start)

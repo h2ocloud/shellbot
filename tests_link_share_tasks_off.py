@@ -172,8 +172,8 @@ if sync_playwright:
             page.wait_for_selector(sel, timeout=5000)
             label = page.inner_text("#settings-panel-office #sfo-share .sx-label")
             hint = page.inner_text("#settings-panel-office #sfo-share .sx-hint")
-            check("the switch is in the 辦公室 category, under the office switch, with its label and one line of help",
-                  page.evaluate("() => !!document.querySelector('#sx-office #sfo-setting + #sfo-share')") and label == "不分享任務給隔壁電腦" and len(hint) > 10, (label, hint))
+            check("the switch is in the 辦公室 category, after the office switch (the mini office switch may sit between), with its label and one line of help",
+                  page.evaluate("() => !!document.querySelector('#sx-office #sfo-setting ~ #sfo-share')") and label == "不分享任務給隔壁電腦" and len(hint) > 10, (label, hint))
             check("…and no longer in 連結應用程式", page.evaluate("() => !document.querySelector('#settings-panel-connect #setting-link-share-off')"))
             check("…visible, and off as saved", page.is_visible(sel) and not page.evaluate("s => document.querySelector(s).classList.contains('on')", sel))
             page.click(sel)
