@@ -92,7 +92,7 @@ Tables are grouped by domain. `*` after a test name means "and its `_ui` sibling
 | `bridge_base.py`, `bridge_line.py` | Shared bridge config/helpers; the LINE bridge (`get_line_prompt`) | `tests_bridge_*.py` |
 | `bridge_home.py` | The primary bot on Telegram: default target, `/home`, a bot's `[[SF:RED]]` pushed as buttons, `sfctl tg-send`, quiet hours, pairing a phone with a one-time code, the line under each tab on `/list` | `tests_bridge_home.py`, `tests_tg_home_ui.py` |
 | `bridge_queue.py`, `bridge_menu.py`, `bridge_delivery.py` | A message for a busy tab waits up to 30 min with a cut-in button; Telegram's command menu is rebuilt off the thread that changed the tabs; pure helpers that decide whether an injection reached the agent (`residue_in_composer`) and whether text after a reply is a new reply | `tests_bridge_queue.py`, `tests_bridge_menu.py`, `tests_bridge_delivery.py` |
-| `tg_origins.py`, `tg_push.py`, `tg_reply_route.py` | Who a Telegram message came from (`tg_origins.json`, 14 days / 5,000 entries); `sfctl tg-push` (through the app, else a direct Bot API send; the token is never printed or stored); a reply to a push goes to whoever made it. Leaves: stdlib and `sf_config`, so sfctl can import them | `tests_tg_origins.py`, `tests_tg_push.py`, `tests_tg_reply_route.py` |
+| `tg_origins.py`, `tg_push.py`, `tg_reply_route.py` | Who a Telegram message came from (`tg_origins.json`, 14 days / 5,000 entries); `sfctl tg-push` (through the app, else a direct Bot API send; the token is never printed or stored); a reply to a push goes to whoever made it. `tg_origins` and `tg_push` are leaves (stdlib and `sf_config`), so sfctl can import them; `tg_reply_route` reaches into `bridge_home` and `bridge_telegram` inside functions (V2) | `tests_tg_origins.py`, `tests_tg_push.py`, `tests_tg_reply_route.py` |
 | `tab_delivery.py` | Hands text to a tab without cutting into a turn, a decision menu or the user's draft: a per-tab queue (30 min, `--now` skips it) kept on disk; what is on screen now (`visible_text`); how a numbered question is answered (`answer_choice`); `HOLD` for a tab whose menu `tab_model` drives | `tests_tab_delivery.py`, `tests_delivery_restart.py` |
 | `launch_cmd.py`, `win_shell.py` | What a tab's launch command runs (prefix kept verbatim, `--resume` rewrite for a relaunch, `launches_claude`); which program a first word starts on Windows (Git Bash, not the WSL launcher) | `tests_relaunch_*.py`, `tests_launch_cwd.py` |
 | `frame_link.py`, `link_records.py`, `link_relay.py`, `relay_server.py`, `host_lookup.py` | Cross-machine pairing, signed peer requests, what a link keeps (inbox, outbox, request log), NAT relay, this machine's LAN addresses without waiting on a hanging resolver. `frame_link` only lists paths; routes live in the `link_*` modules | [`frame-link.md`](frame-link.md); `tests_frame_link.py`, `tests_relay.py` |
@@ -150,7 +150,8 @@ Tables are grouped by domain. `*` after a test name means "and its `_ui` sibling
 
 `index.html` loads, in order: `storage_shim.js` (a `localStorage` where private mode has none), the CDN scripts (xterm.js,
 its add-ons, the QR generator), then the modules below, then its own inline script. Each module is a global `SFxxx`
-namespace and draws one feature; none knows a backend method by name beyond the host calls it is given.
+namespace and draws one feature; most reach the backend only through the host calls they are given (a few, such as `quiet.js` and `termkeys.js`, still
+call `pywebview.api` directly).
 A `<name>.css` beside a `<name>.js` is that module's style sheet and has the same owner, so the rows name only the
 `.js`; `settings.css` is the one style sheet without a script.
 
@@ -226,7 +227,8 @@ startup-trust watchers, and the bridges' poll/dispatch/flush threads. Rules:
    prefer moving a helper into its own module and importing it directly.
    `tests_architecture.py` caps the number of `main.` references per mixin.
 3. **Size budgets** (`tests_architecture.py`): `main.py`, the `Api` class and every
-   module have a ceiling; the oversized legacy files may only shrink.
+   module have a fixed ceiling (the numbers are in the test; it covers the root `*.py` files and `web/index.html`).
+   When code moves out, lower the ceiling in the same change.
 4. **Test behaviour, not text.** If a test has to look at source, use
    `_testsrc.app_source()` so it keeps working when a method moves between files.
 5. **One method, one definition.** A name defined in two mixins is resolved silently
@@ -283,9 +285,9 @@ root; 153 modules at v0.74.0). Arrows point to what a layer may import. Nothing 
                                 │
   3  link and bridges    frame_link  link_*  a2a_host  bridge_telegram / bridge_line / bridge_home  api_server
                                 │
-  2  domain              agent_*  bots  state_store  deliverables  office_*  tab_delivery  connectors/  usage_probe
+  2  domain              agent_*  bots  state_store  board_*  deliverables  office_*  tab_delivery  connectors/  usage_probe
                                 │
-  1  leaves              sf_config  sf_log  sf_lang  launch_cmd  tg_origins  bridge_delivery  ops_rules  board_*
+  1  leaves              sf_config  sf_log  sf_lang  launch_cmd  tg_origins  bridge_delivery  ops_rules
                                 │
   0  platform            stdlib · pywebview · pyte · tmux · pty / winpty · the system key store
 ```
@@ -322,7 +324,7 @@ in layer 3 or above; a layer-1 leaf imports only the standard library, `sf_confi
 ## 9. Where the next splits go
 
 `main.py`, `bridge_telegram.py`, `web/index.html` and `web/office.html` are the oversized files. The size ceilings in
-`tests_architecture.py` are ratchets: lower them in the same change that moves code out. The seams that are already
+`tests_architecture.py` are fixed numbers, not enforced ratchets: lower them in the same change that moves code out. The seams that are already
 visible:
 
 - `main.py`: `load_config` / `save_config` / `update_config` into `sf_config` (fixes V1); then `Session` and the

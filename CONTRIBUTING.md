@@ -26,9 +26,12 @@ python3 -m venv .venv
 ./run.sh                                      # creates .venv itself on a first run, then starts the app
 ```
 
-Optional, only for the tests that need them:
+Also needed:
 
-- **Node.js 22** for the `tests_*.js` files (pure front-end logic).
+- **Node.js 22** for the `tests_*.js` files (pure front-end logic). `./run_tests.sh` fails without it.
+
+Optional:
+
 - **Playwright** for the `tests_*_ui.py` files: `.venv/bin/pip install playwright && .venv/bin/python -m playwright install chromium webkit`.
   Without it those files print `SKIP` and exit 0; the runner shows them as skipped, not passed.
 
@@ -75,7 +78,8 @@ Find the area in the [module map](docs/architecture.md#2-module-map) and put the
 
 - A new function the page calls (`pywebview.api.x`) goes in the matching `api_<domain>.py` mixin, not in `main.py`.
   `tests_architecture.py` fails when `main.py`, the `Api` class or a module grows past its ceiling, when a method is
-  defined twice, and when the page calls a method the backend does not have.
+  defined twice, and when `web/index.html` calls a method the backend does not have (calls from `web/*.js` are not
+  checked yet).
 - Nothing imports `main`. Mixins reach `main.py` globals through `from api_host import main`, and the number of such
   references per mixin is capped; prefer moving the helper into a module of its own.
 - New page code goes in its own `web/<name>.js` (+ `.css`), loaded from `index.html`; `index.html` is size-budgeted.
