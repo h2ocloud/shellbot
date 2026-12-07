@@ -146,12 +146,14 @@ deadline = time.time() + 10
 while time.time() < deadline and len(api._status_cache) < 6:
     time.sleep(0.1)
 check("first pass: every tab worked out", len(api._status_cache) == 6, len(api._status_cache))
-check("…from one fork, not six", len(RUNS) >= 1 and sum(r.count("capture-pane") for r in RUNS[:1]) == 6, [r.count("capture-pane") for r in RUNS[:3]])
+# The tmux watch's one `list-sessions` per check (tmux_watch, every 3 s) is its own fork: only the screen reads count here.
+CAPS = lambda: [r for r in RUNS if "capture-pane" in r]
+check("…from one fork, not six", len(CAPS()) >= 1 and CAPS()[0].count("capture-pane") == 6, [r.count("capture-pane") for r in CAPS()[:3]])
 RUNS.clear()
 time.sleep(4.0)
 stop.set()
-passes = len(RUNS)
-check("six tabs printing for several passes: one fork a pass", passes >= 3 and all(r.count("capture-pane") == 6 for r in RUNS), [r.count("capture-pane") for r in RUNS])
+passes = len(CAPS())
+check("six tabs printing for several passes: one fork a pass", passes >= 3 and all(r.count("capture-pane") == 6 for r in CAPS()), [r.count("capture-pane") for r in CAPS()])
 check("each tab has its own screen", all(f"screen of sf_q{i}" in api._status_cache[f"q{i}"]["screen"] for i in range(6)),
       {k: v["screen"][-40:] for k, v in api._status_cache.items()})
 
