@@ -1868,5 +1868,9 @@ window.SF_JA = {
   "Disconnected.": "接続を解除しました。",
   "Grok Bot": "Grok ボット",
   "Stop": "停止",
-  "Webhook": "ウェブフック"
+  "Webhook": "ウェブフック",
+  "Dozing": "うたた寝中",
+  "{}: {}. Open the office at its desk": "{}：{}。オフィスを開いて、その席を見る",
+  "A small office in the terminal's corner": "ターミナル右下のミニオフィス",
+  "While the office is on, the bottom-right corner of the terminal shows this tab's bot at its desk: typing while it works, a red question mark when it waits on you, a tick when it is done. Click it to open the office at that bot. Tabs that are plain terminals show nothing.": "オフィスがオンの間、ターミナルの右下に、このタブのボットが席に座っている小さな画面を表示します。作業中はタイピングし、あなたの判断待ちのときは赤い「？」、完了したらチェックが出ます。クリックすると、そのボットのところでオフィスが開きます。ふつうのターミナルのタブには表示されません。"
 };

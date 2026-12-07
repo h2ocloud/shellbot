@@ -64,6 +64,9 @@
     const sid = h && h.active && h.active();
     const s = sid && h.sessions && h.sessions()[sid];
     if (el && el.classList && el.classList.contains('xterm-helper-textarea') && el.closest('.scroll-history-overlay') === null && s_of(el)) return;
+    // The little office in the terminal's corner (web/office_mini.js) is a button over the terminal: Enter and Space open it,
+    // and no key pressed on it reaches the CLI (an Esc there would interrupt the agent)
+    if (el && el.id === 'omini') return;
     if (editable(el)) {
       if (s && s.pane && e.key.length === 1 && terminalShown(sid) && !el.closest('.modal, .sfb-pop, .sf-menu, #sidebar')) missed(sid, el, 'box');
       return;

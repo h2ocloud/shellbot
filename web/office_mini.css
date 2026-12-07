@@ -1,0 +1,106 @@
+/* The little office in the terminal's bottom-right corner (web/office_mini.js): the active tab's bot at its desk, alive.
+ *
+ * It floats inside #terminal-wrap over the terminal's right edge, just above the microphone button (#mic-fab: right 16px,
+ * 34px tall, bottom 14px), and takes no width or height from the terminal (position: absolute: the terminal is never
+ * resized). Move it with the two variables below. The chat view has its own composer down there: the view is the terminal's only.
+ *
+ * Motion is CSS only and only whole elements move (transform / opacity: the compositor does it; an animation inside an SVG
+ * makes WebKit repaint the page every frame, see web/bots.css). The face keeps its own state loop (bots.css, by the busy-dot
+ * class). Every animation stops under body.sf-still (web/quiet.js: window hidden, in the background, untouched),
+ * under .om-paused (the window hidden: office_mini.js) and under prefers-reduced-motion (then a still frame).
+ * Sizes are in --u (1px at the app's normal Interface size, scaled by --ui-scale) so the picture keeps its proportions.
+ */
+:root { --omini-right: 16px; --omini-bottom: 58px; }
+#omini {
+  --u: calc(1px * var(--ui-scale, 1));
+  --om-wall: #2b2f47; --om-floor: #22253a; --om-desk: #3a3f5c; --om-deskf: #2a2e45; --om-ink: #c0caf5; --om-line: rgba(59, 66, 97, .95);
+  --om-screen: #1a1d2c; --om-glow: #3d4466; --om-badge: #1a1b26;
+  --omc: #8b90a0;
+  position: absolute; z-index: 42; right: var(--omini-right); bottom: var(--omini-bottom);
+  width: calc(112 * var(--u)); height: calc(88 * var(--u)); box-sizing: border-box; padding: 0; margin: 0;
+  border: 1px solid var(--om-line); border-radius: calc(12 * var(--u)); overflow: hidden; cursor: pointer;
+  background: var(--om-wall); color: var(--om-ink); box-shadow: 0 3px 12px rgba(0, 0, 0, .35); opacity: .82;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Hiragino Sans", "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif;
+  transition: opacity .15s;
+}
+#omini[hidden] { display: none !important; }
+#omini:hover, #omini:focus-visible, #omini[data-st="decision"] { opacity: 1; }
+#omini:focus-visible { outline: 2px solid #7aa2f7; outline-offset: 1px; }
+#omini[data-st="decision"] { border-color: #f7768e; }
+#omini[data-st="stuck"] { border-color: #e0af68; }
+body.sf-chat-shown #omini { display: none; }
+@media (max-height: 420px), (max-width: 560px) { #omini { display: none; } }
+
+#omini[data-theme="wood"] { --om-wall: #3a3634; --om-floor: #513d2e; --om-desk: #5a514b; --om-deskf: #463f3a; }
+#omini[data-theme="nordic"] { --om-wall: #f1ece4; --om-floor: #e0cba9; --om-desk: #f6f3ee; --om-deskf: #dad4ca; --om-ink: #2d2a26; --om-line: rgba(80, 60, 40, .3); --om-badge: #fff; box-shadow: 0 3px 12px rgba(60, 40, 20, .25); }
+/* the screen's colours are the office's (SCREEN in office.html) */
+#omini[data-st="working"] { --om-screen: #1c2c55; --om-glow: #7aa2f7; }
+#omini[data-st="decision"] { --om-screen: #3a1d2a; --om-glow: #f7768e; }
+#omini[data-st="stuck"] { --om-screen: #3a2c17; --om-glow: #e0af68; }
+#omini[data-st="done"] { --om-screen: #17301f; --om-glow: #9ece6a; }
+#omini[data-st="asleep"] { --om-screen: #0d0e14; --om-glow: #0d0e14; }
+
+#omini .om-scene { position: absolute; inset: 0; display: block; pointer-events: none; }
+#omini .om-scene i, #omini .om-scene b { position: absolute; display: block; font-style: normal; }
+#omini .om-floor { left: 0; right: 0; top: calc(46 * var(--u)); bottom: 0; background: var(--om-floor); }
+#omini .om-body { left: calc(21 * var(--u)); top: calc(46 * var(--u)); width: calc(30 * var(--u)); height: calc(24 * var(--u)); border-radius: calc(13 * var(--u)) calc(13 * var(--u)) calc(3 * var(--u)) calc(3 * var(--u));
+  background: color-mix(in srgb, var(--omc) 52%, #000); }
+#omini .om-who { position: absolute; left: calc(16 * var(--u)); top: calc(17 * var(--u)); width: calc(40 * var(--u)); height: calc(40 * var(--u)); pointer-events: none; }
+#omini .om-who .busy-dot { --sfb-size: calc(40 * var(--u)); display: block; pointer-events: none; cursor: inherit; }
+#omini .om-who .busy-dot::after { display: none; }
+#omini .om-desk { left: calc(5 * var(--u)); right: calc(5 * var(--u)); top: calc(61 * var(--u)); height: calc(9 * var(--u)); border-radius: calc(3 * var(--u)); background: var(--om-desk); }
+#omini .om-deskf { left: calc(5 * var(--u)); right: calc(5 * var(--u)); top: calc(70 * var(--u)); bottom: 0; background: var(--om-deskf); }
+#omini .om-hand { top: calc(56 * var(--u)); width: calc(8 * var(--u)); height: calc(7 * var(--u)); border-radius: 50%; background: color-mix(in srgb, var(--omc) 80%, #fff); will-change: transform; }
+#omini .om-hand.l { left: calc(22 * var(--u)); }
+#omini .om-hand.r { left: calc(40 * var(--u)); }
+/* the monitor: its glow is the state (working blue, a question red, stuck amber, done green, idle grey, asleep dark) */
+#omini .om-mon { left: calc(66 * var(--u)); top: calc(34 * var(--u)); width: calc(34 * var(--u)); height: calc(24 * var(--u)); border-radius: calc(3 * var(--u)); background: #11121a; border: 1px solid #3b4261; box-sizing: border-box; }
+#omini .om-screen { left: calc(2 * var(--u)); top: calc(2 * var(--u)); right: calc(2 * var(--u)); bottom: calc(2 * var(--u)); border-radius: calc(1.5 * var(--u)); background: var(--om-screen); overflow: hidden; }
+#omini .om-ln { left: calc(3 * var(--u)); height: calc(2 * var(--u)); border-radius: 1px; background: var(--om-glow); transform-origin: left center; will-change: transform; }
+#omini .om-ln.a { top: calc(3 * var(--u)); width: calc(22 * var(--u)); }
+#omini .om-ln.b { top: calc(8 * var(--u)); width: calc(16 * var(--u)); }
+#omini .om-ln.c { top: calc(13 * var(--u)); width: calc(19 * var(--u)); }
+#omini .om-stand { left: calc(80 * var(--u)); top: calc(58 * var(--u)); width: calc(6 * var(--u)); height: calc(4 * var(--u)); background: #2a2e45; }
+
+/* the state word, on the wall's top-left: the colour is never the only signal */
+#omini .om-cap { position: absolute; left: calc(6 * var(--u)); top: calc(5 * var(--u)); max-width: calc(100 * var(--u)); padding: 0 calc(6 * var(--u)); border-radius: 999px; box-sizing: border-box;
+  font-size: calc(10 * var(--u)); line-height: calc(15 * var(--u)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: var(--om-badge); color: var(--om-ink); border: 1px solid var(--om-line); pointer-events: none; }
+#omini[data-st="working"] .om-cap { color: #7aa2f7; }
+#omini[data-st="decision"] .om-cap { background: #f7768e; border-color: #f7768e; color: #1a1b26; font-weight: 700; }
+#omini[data-st="stuck"] .om-cap { color: #e0af68; }
+#omini[data-st="done"] .om-cap { color: #9ece6a; }
+#omini[data-theme="nordic"][data-st="working"] .om-cap { color: #2f55b8; }
+#omini[data-theme="nordic"][data-st="stuck"] .om-cap { color: #8a6418; }
+#omini[data-theme="nordic"][data-st="done"] .om-cap { color: #2e7d32; }
+
+/* the marks: a question on the monitor's corner (waiting on you), a tick (done), Zs (asleep) */
+#omini .om-mark { position: absolute; right: calc(4 * var(--u)); top: calc(25 * var(--u));   /* on the monitor's top-right corner, clear of the state word */
+  width: calc(18 * var(--u)); height: calc(18 * var(--u)); border-radius: 50%; display: none; align-items: center; justify-content: center; pointer-events: none; }
+#omini[data-st="decision"] .om-mark { display: flex; background: #f7768e; color: #1a1b26; font: 800 calc(13 * var(--u))/1 -apple-system, "Helvetica Neue", Arial, sans-serif; }
+#omini[data-st="decision"] .om-mark::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid #f7768e; animation: om-ring 1.4s ease-out infinite; }
+#omini[data-st="done"] .om-mark { display: flex; background: #9ece6a; color: #17301f; }
+#omini .om-mark .sfi { width: calc(12 * var(--u)); height: calc(12 * var(--u)); stroke-width: 2.4; }
+#omini .om-z { left: calc(50 * var(--u)); top: calc(24 * var(--u)); font: 700 calc(11 * var(--u))/1 -apple-system, "Helvetica Neue", Arial, sans-serif; color: var(--om-ink); opacity: 0; display: none; will-change: transform, opacity; }
+#omini[data-st="asleep"] .om-z { display: block; animation: om-zz 3s ease-in-out infinite; }
+#omini[data-st="asleep"] .om-z.z2 { animation-delay: 1s; left: calc(56 * var(--u)); }
+#omini[data-st="asleep"] .om-z.z3 { animation-delay: 2s; left: calc(62 * var(--u)); }
+#omini[data-st="asleep"] .om-scene { filter: saturate(.7) brightness(.85); }
+
+/* working: the hands type (two small circles, a transform each) and the monitor's lines grow */
+#omini[data-st="working"] .om-hand.l { animation: om-type .26s steps(2, jump-none) infinite; }
+#omini[data-st="working"] .om-hand.r { animation: om-type .26s steps(2, jump-none) -.13s infinite; }
+#omini[data-st="working"] .om-ln.a { animation: om-line 1.7s steps(6, jump-none) infinite; }
+#omini[data-st="working"] .om-ln.b { animation: om-line 1.7s steps(6, jump-none) -.6s infinite; }
+#omini[data-st="working"] .om-ln.c { animation: om-line 1.7s steps(6, jump-none) -1.1s infinite; }
+#omini[data-st="idle"] .om-ln, #omini[data-st="asleep"] .om-ln { opacity: .4; }
+#omini[data-st="decision"] .om-ln.c, #omini[data-st="done"] .om-ln.c { width: calc(10 * var(--u)); }
+#omini[data-st="stuck"] .om-ln.b { width: calc(8 * var(--u)); }
+@keyframes om-type { 0% { transform: translateY(0); } 100% { transform: translateY(calc(-2 * var(--u))); } }
+@keyframes om-line { 0% { transform: scaleX(.25); } 100% { transform: scaleX(1); } }
+@keyframes om-ring { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(1.9); opacity: 0; } }
+@keyframes om-zz { 0% { transform: translate(0, calc(6 * var(--u))); opacity: 0; } 30% { opacity: 1; } 100% { transform: translate(calc(4 * var(--u)), calc(-8 * var(--u))); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) { #omini, #omini * , #omini *::before { animation: none !important; transition: none !important; } #omini .om-z { opacity: .85; } }
+body.sf-still #omini *, body.sf-still #omini *::before, #omini.om-paused *, #omini.om-paused *::before { animation: none !important; }
+body.sf-still #omini[data-st="asleep"] .om-z, #omini.om-paused[data-st="asleep"] .om-z { opacity: .85; }

@@ -416,6 +416,23 @@
       }
     },
     {
+      "id": "office-mini",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.75.0",
+      "flag": "experimental_office",
+      "open": "settings:office",
+      "title": {
+        "en": "Little office in the corner",
+        "zh": "右下角的小辦公室"
+      },
+      "body": {
+        "en": "While the office is on, the terminal's bottom-right corner shows this tab's bot at its desk: typing when it works, a red question mark when it waits on you. Click it to open the office at that bot. Switch it off here.",
+        "zh": "辦公室開著時，終端機右下角會有個小畫面，顯示這個分頁的 bot 坐在位子上：在忙就打字，等你決定就冒出紅色問號。點它會打開辦公室、直接帶你到那個 bot。要關掉就在這裡關。"
+      }
+    },
+    {
       "id": "office-style",
       "surfaces": [
         "desktop"

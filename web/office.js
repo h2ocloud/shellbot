@@ -443,7 +443,7 @@
     },
   };
 
-  let overlay = null, frame = null, timer = 0, busy = false, lastPush = null, boardMode = false, boardFocus = null;
+  let overlay = null, frame = null, timer = 0, busy = false, lastPush = null, boardMode = false, boardFocus = null, pendingFocus = '', focusTries = 0;
   let objs = [], objsAt = 0;
   let tasks = { open: [], stuck: [], decisions: [] }, tasksAt = 0, helpers = {}, peerTasks = {}, peerTasksAt = 0, peerOps = {}, peerOpsAt = 0, peerOpsBusy = false;
   const seen = {}, mem = {};
@@ -526,6 +526,12 @@
     if (!O || typeof O.update !== 'function') return false;
     lastPush = snapshot();
     try { O.update(lastPush); } catch (e) { try { api().js_debug('office', 'update failed: ' + e); } catch (_) {} }
+    // A person asked for by open({focus}): followed as soon as the floor has them (the first push, or the next ones; given up after a few)
+    if (pendingFocus) {
+      let done = false;
+      try { done = !!(O.focus && O.focus(pendingFocus)); } catch (_) { done = false; }
+      if (done || ++focusTries > 4) pendingFocus = '';
+    }
     return true;
   }
   async function tick() {
@@ -541,14 +547,18 @@
   function onVisible() { if (!document.hidden && overlay) tick(); }
 
   // open(): the office (needs the switch). open({board: true}): the whiteboard alone, whatever the switch says.
+  // open({focus: key}): the office with that person followed ('b:<role>' or 't:<sid>': the camera goes to them, their panel opens;
+  // web/office_mini.js, the little view in the terminal's corner); an office already open follows them at once.
   async function open(opts) {
-    const bo = !!(opts && opts.board);
+    const bo = !!(opts && opts.board), fk = !bo && opts && opts.focus ? String(opts.focus) : '';
+    if (overlay && fk && !boardMode) { pendingFocus = fk; focusTries = 0; push(); return; }
     if ((!bo && !enabled()) || overlay) return;
     if (!prefs && source.has('office_prefs')) {      // also for the board alone: a set() would otherwise save a lone key over the person's seats
       try { const r = await source.call('office_prefs'); prefs = (r && r.prefs) || {}; } catch (_) { prefs = {}; }
     }
+    if (overlay && fk && !boardMode) { pendingFocus = fk; focusTries = 0; push(); return; }   // another open() won the wait: still follow
     if (overlay || (!bo && !enabled())) return;
-    boardMode = bo;
+    boardMode = bo; pendingFocus = fk; focusTries = 0;
     tasksAt = 0; peerTasksAt = 0; peerTasks = {}; peerOps = {}; peerOpsAt = 0; objsAt = 0; objs = [];   // a freshly opened office asks again, not on the last open's answer
     overlay = document.createElement('div');
     overlay.id = 'sfo-overlay';
@@ -581,7 +591,7 @@
     root.removeEventListener('keydown', onKey, true);
     document.removeEventListener('visibilitychange', onVisible);
     overlay.remove();                     // the iframe goes with it: no canvas, no timer left behind
-    overlay = null; frame = null; busy = false; boardMode = false;
+    overlay = null; frame = null; busy = false; boardMode = false; pendingFocus = '';
     if (saveTimer) savePrefs(true);
     try { const H = host(), s = H && H.sessions()[H.active()]; if (s && s.term) s.term.focus(); } catch (_) {}
   }
@@ -591,6 +601,7 @@
   function placeButton() {
     if (!enabled() && !boardMode) close();
     try { if (root.SFEntry) root.SFEntry.paint(); } catch (_) {}
+    try { if (root.SFOfficeMini) root.SFOfficeMini.sync(true); } catch (_) {}      // the terminal corner's little office follows the switch at once
   }
 
   // ── the switch (Settings → Office) ──────────────────────────────────────────
@@ -639,6 +650,7 @@
     if (id === 'night') delete prefs.theme; else prefs.theme = id;
     savePrefs(true);
     try { if (frame && frame.contentWindow && frame.contentWindow.Office && frame.contentWindow.Office.setTheme) frame.contentWindow.Office.setTheme(id); } catch (_) {}
+    try { document.dispatchEvent(new CustomEvent('sf-office-theme', { detail: id })); } catch (_) {}   // web/office_mini.js paints with the same style
     injectWeather();
     return true;
   }
@@ -817,7 +829,8 @@
   }
   root.SFOffice = Object.assign({ host: officeHost, open, close, isOpen: () => !!overlay, isBoard: () => !!overlay && boardMode,
                                   openBoard, toggleBoard, refresh: tick, boardRows,
-                                  lastSnapshot: () => clone(lastPush), placeButton, peerOpsTiming }, pure);
+                                  lastSnapshot: () => clone(lastPush), placeButton, peerOpsTiming,
+                                  themeId: async () => { await loadPrefs(); return themeNow(); } }, pure);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => boot(0));
   else boot(0);
 })(typeof window !== 'undefined' ? window : globalThis);

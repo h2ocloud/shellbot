@@ -4310,6 +4310,8 @@ window.Office = { update(snap) { goLive(); applyScale(); const r = update(snap);
                   board(f) { if (f && (f.task != null || f.peer)) applyFocus(f); else if (!BOARD_ONLY) openView('board'); },
                   setTheme(id) { return BOARD_ONLY ? STY.id : applyTheme(id); } };   // 設定頁換風格時，開著的辦公室立刻換   // 看板快捷鍵：辦公室開著時開關大廳的白板   // 真資料一進來，示範就停，示範按鈕也收起來
 // 設定頁（辦公室開著時）和手機 App 回到前景時呼叫：mode 'auto'／'off'（存在 office.json），preview 節慶 id 或 null（只在記憶體）
+// 主頁右下角的小辦公室（web/office_mini.js）點進來：跟拍某一個人（key 是 'b:<role>' 或 't:<sid>'），鏡頭過去、面板打開、腳下一圈藍框。找得到人才回 true（第一份資料還沒到、或這個人不在，就回 false，主頁等下一次推送再試）
+window.Office.focus = key => { const k = String(key || ''), e = BOARD_ONLY ? null : M.ents.get(k); if (!e || e.gone) return false; startFollow(k); return true; };
 window.Office.setHoliday = o => { if (!o) return; if (o.mode === 'auto' || o.mode === 'off') HOL.mode = o.mode; if ('preview' in o) HOL.preview = o.preview || null; HOL.memoAt = -1; kick(); };
 HOL.preview = (() => { try { const v = HOST && HOST.holidayPreview ? HOST.holidayPreview() : null; return typeof v === 'string' ? v : null; } catch (e) { return null; } })();
 

@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="office.css"/>
 <link rel="stylesheet" href="entry.css"/>
 <link rel="stylesheet" href="pending.css"/>
+<link rel="stylesheet" href="office_mini.css"/>
 <link rel="stylesheet" href="deliverables.css"/>
 <link rel="stylesheet" href="settings.css"/>
 <link rel="stylesheet" href="even_panel.css"/>
@@ -1548,6 +1549,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 <script src="even_panel.js"></script>
 <script src="grok_link.js"></script>
 <script src="pending.js"></script>
+<script src="office_mini.js"></script>
 <script>
 (function() {
   const THEME = {
@@ -3043,6 +3045,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       if (window.refreshPluginBadges) setTimeout(() => window.refreshPluginBadges(true), 650);
     } catch (_) {}
     try { window.SFChat && SFChat.onSwitch(sid); } catch (_) {}   // web/chat.js: the chat view over this tab
+    try { window.SFOfficeMini && SFOfficeMini.sync(); } catch (_) {}   // web/office_mini.js: the corner's little office follows the active tab
   }
 
   async function closeTab(sid) {
@@ -3447,6 +3450,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       }
     } catch (e) { /* Frame Link 區塊壞掉不拖垮本機列表 */ }
     try { window.SFBots && SFBots.afterSidebar(container); } catch (e) { /* bots 壞掉不拖垮側欄 */ }
+    try { window.SFOfficeMini && SFOfficeMini.sync(); } catch (e) { /* 小辦公室壞掉不拖垮側欄 */ }
     // 內容重建完才還原——瀏覽器會自己夾在可捲範圍內，清單變短時不會捲到空白。
     if (keepScroll) container.scrollTop = keepScroll;
   }
@@ -8725,6 +8729,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   function applyDotNow(sid, dotClass) {
     const s = sessions[sid];
     if (s) s._dotClass = dotClass;    // so a re-render keeps the pinned colour
+    try { window.SFOfficeMini && SFOfficeMini.sync(); } catch (_) {}
     const tabDot = $tabs.querySelector(`.tab[data-sid="${sid}"] .busy-dot`);
     if (tabDot) tabDot.className = 'busy-dot ' + dotClass;
     const sbDot = document.querySelector(`#sidebar-sessions [data-sid="${sid}"] .busy-dot`);
@@ -8822,6 +8827,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       if (tabDot) tabDot.className = 'busy-dot ' + dotClass;
       const sbDot = document.querySelector(`#sidebar-sessions [data-sid="${sid}"] .busy-dot`);
       if (sbDot) sbDot.className = 'busy-dot ' + dotClass;
+      if (sid === activeId) { try { window.SFOfficeMini && SFOfficeMini.sync(); } catch (_) {} }   // web/office_mini.js
     }
   }, 400);
 
