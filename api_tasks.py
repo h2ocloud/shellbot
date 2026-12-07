@@ -27,6 +27,12 @@ The board's table view (web/board_table.js, texts in board_table.py): `task_tabl
 links, notes), `task_answer_all` (a round of answers, each as a single 回覆, then ONE summary to the first primary bot through
 the tidy's send and wake) and `task_related_request` (ONE message asking the primary bot to note related questions, with its
 own cooldown `_related_last`).
+
+Cards the person opens on the board (web/board_new.js, board_card.py): `task_card_form`, `task_card_usage` and `task_user_create` are js_api
+for the app's own window only (no sfctl action, no HTTP or Frame Link route, not on the phone). A card is a task with `origin` board and
+`requester` user; an awake owner is handed one line (`_card_announce`, through `_tidy_send`), a resting one reads it in its next brief. A card
+with a budget has the account's weekly % read when work starts and when it ends (`_budget_observe`), and past the budget it is marked and the
+person told once (`_budget_check`, `_budget_scan` from the status monitor's tick). Nothing is ever stopped.
 """
 
 import hashlib

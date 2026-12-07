@@ -335,6 +335,51 @@ tk._budget_busy = False
 tk._budget_tick(1400.0)
 check("…once, then not again inside 5 minutes, then again after", len(calls) == 2)
 
+print("the real usage reader (the usage pill's readings, no new probe)")
+import usage_probe  # noqa: E402
+
+
+class Real(api_tasks.TasksApiMixin):
+    def __init__(self):
+        self.sessions = {"s1": types.SimpleNamespace(cmd="claude")}
+        self.awake = {"s1": "示範甲"}
+        self.session_reads = []
+
+    def _live_sids(self):
+        return list(self.awake)
+
+    def _bots_role_of(self, sid, cfg=None):
+        return self.awake.get(sid, "")
+
+    def _probe_session_data(self, s):
+        self.session_reads.append(s.cmd)
+        return {"ai": "claude", "account": "tab@example.com", "week": {"pct": 30, "reset": "12/12 10:00", "reset_epoch": 1_900_000_000}, "five_hr": {"pct": 5, "reset": "x"}}
+
+
+real_probe = usage_probe.probe_data
+seen = []
+usage_probe.probe_data = lambda cmd, env=None: (seen.append(cmd), {"ai": "codex", "account": "cx@example.com", "week": {"pct": 12.0, "reset": "12/09 08:00", "reset_epoch": 1_899_000_000}})[1]
+rd = Real()
+u = rd._board_usage("示範甲")
+check("an awake bot: its tab's own reading (the pill's path for that tab); the account key joins the CLI and the account",
+      u["ok"] and u["pct"] == 30 and u["cli"] == "Claude Code" and u["acct"] == "claude:tab@example.com" and u["reset_epoch"] == 1_900_000_000 and rd.session_reads == ["claude"] and seen == [], u)
+rd.awake = {}
+u = rd._board_usage("示範乙")
+check("a resting bot: the reading for its CLI as the pill shows it with no tab; the week only, not the 5 hours",
+      u["ok"] and u["pct"] == 12.0 and u["cli"] == "Codex" and u["acct"] == "codex:cx@example.com" and seen == ["codex"], (u, seen))
+usage_probe.probe_data = lambda cmd, env=None: {"ai": "codex", "error": "auth_required"}
+u = rd._board_usage("示範乙")
+check("a reading that failed says why and never guesses", u["ok"] is False and u["error"] == "auth_required" and u["pct"] is None, u)
+usage_probe.probe_data = lambda cmd, env=None: {"ai": "codex", "account": "x", "five_hr": {"pct": 3, "reset": ""}}
+check("a provider with no weekly window: unreadable", rd._board_usage("示範乙")["error"] == "no_week")
+def boom(cmd, env=None):
+    raise RuntimeError("x")
+usage_probe.probe_data = boom
+check("a probe that raises is swallowed", rd._board_usage("示範乙")["ok"] is False)
+check("a roster entry that is no AI CLI (a plain command): unreadable", (lambda: (ROSTER["示範乙"].update(cmd="zsh"), rd._board_usage("示範乙"))[1])()["error"] == "not_ai")
+ROSTER["示範乙"]["cmd"] = "codex"
+usage_probe.probe_data = real_probe
+
 print("not reachable from anywhere but the app's own window")
 NAMES = ("task_user_create", "task_card_form", "task_card_usage")
 srcs = {n: (HERE / n).read_text(encoding="utf-8") for n in ("api_remote.py", "api_server.py", "frame_link.py", "api_link.py", "link_office.py", "link_bots.py",

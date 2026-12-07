@@ -12,6 +12,7 @@
 .bn-req{margin-left:6px;font:600 12px var(--font);color:#c4283a}
 .bn-opt{margin-left:6px;font:500 12.5px var(--font);color:rgba(31,36,51,.62)}
 .bn-in,.bn-ta{display:block;width:100%;box-sizing:border-box;font:15px/1.5 var(--font);color:#1f2433;background:#fff;border:1.5px solid rgba(31,36,51,.45);border-radius:8px;padding:6px 10px}
+.bn-ta[hidden]{display:none}
 .bn-ta{margin-top:6px;resize:vertical;min-height:90px;max-height:260px}
 .bn-in:focus-visible,.bn-ta:focus-visible{outline:3px solid #1f4aa8;outline-offset:1px}
 .bn-more{margin-top:6px;border:0;background:none;padding:2px 0;font:700 14px var(--font);color:#1f4aa8;cursor:pointer;display:inline-flex;gap:5px;align-items:center}
@@ -21,10 +22,10 @@
 .bn-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .bn-chip{font:600 14px/1.35 var(--font);padding:3px 12px;border-radius:99px;border:1.5px solid rgba(31,36,51,.45);background:#fff;color:#1f2433;cursor:pointer}
 .bn-chip:hover:not(:disabled){border-color:#1f4aa8;color:#1f4aa8}
-.bn-chip[aria-pressed=true]{background:#1f4aa8;border-color:#1f4aa8;color:#fff}
-.bn-chip[data-u=urgent][aria-pressed=true]{background:#c4283a;border-color:#c4283a}
-.bn-chip[data-u=important][aria-pressed=true]{background:#c2610f;border-color:#c2610f}
-.bn-chip[data-u=low][aria-pressed=true]{background:#2c7ca6;border-color:#2c7ca6}
+.bn-chip[aria-pressed=true],.bn-chip[aria-pressed=true]:hover:not(:disabled){background:#1f4aa8;border-color:#1f4aa8;color:#fff}
+.bn-chip[data-u=urgent][aria-pressed=true],.bn-chip[data-u=urgent][aria-pressed=true]:hover:not(:disabled){background:#c4283a;border-color:#c4283a}
+.bn-chip[data-u=important][aria-pressed=true],.bn-chip[data-u=important][aria-pressed=true]:hover:not(:disabled){background:#c2610f;border-color:#c2610f}
+.bn-chip[data-u=low][aria-pressed=true],.bn-chip[data-u=low][aria-pressed=true]:hover:not(:disabled){background:#2c7ca6;border-color:#2c7ca6}
 .bn-chip:focus-visible{outline:2px solid #1f4aa8;outline-offset:2px}
 .bn-chip:disabled{opacity:.6}
 .bn-ex .bn-chip{font-weight:500;font-size:13px;padding:1px 10px;border-style:dashed}

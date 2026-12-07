@@ -155,7 +155,8 @@
     function close() {
       if (!el) return;
       seq++; el.remove(); el = null; S = null; busy = false;
-      if (returnTo && returnTo.isConnected) { try { returnTo.focus({ preventScroll: true }); } catch (e) {} }
+      const back = returnTo && returnTo !== doc.body && returnTo.isConnected ? returnTo : doc.querySelector('.bn-open');   // (WebKit leaves a clicked button unfocused: the body was active)
+      if (back) { try { back.focus({ preventScroll: true }); } catch (e) {} }
       returnTo = null;
       if (env.changed) env.changed();
     }
