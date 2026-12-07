@@ -1,0 +1,42 @@
+/* The board's 「＋ 開卡」 form (web/board_new.js). A sheet of paper over the dimmed whiteboard: dark ink on a light page, the same chips and
+   buttons as the board (.wsc, .wa are office.html's). Plain system font: this is text to write in. Nothing needs to scroll sideways. */
+.bnhead{display:flex;flex-wrap:wrap;gap:8px 10px;align-self:flex-end;align-items:center;justify-content:flex-end}
+.bn-open{border-color:#1f4aa8;background:#1f4aa8;color:#fff}
+.bn-open:hover{background:#17398a;color:#fff}
+.bnf-back{position:absolute;inset:0;z-index:9;display:grid;place-items:center;padding:16px;background:rgba(24,30,52,.55)}
+#wall .bnf{zoom:var(--ui)}
+.bnf{box-sizing:border-box;width:min(560px,100%);max-height:100%;overflow-y:auto;padding:18px 22px 16px;border-radius:14px;background:#fffdf7;color:#1f2433;
+  border:1.5px solid rgba(31,36,51,.4);box-shadow:0 18px 50px rgba(0,0,0,.45);font:15px/1.5 var(--font)}
+.bnf h3{margin:0 0 6px;font:700 19px var(--font)}
+.bn-l{display:block;margin:12px 0 4px;font:700 14.5px var(--font)}
+.bn-req{margin-left:6px;font:600 12px var(--font);color:#c4283a}
+.bn-opt{margin-left:6px;font:500 12.5px var(--font);color:rgba(31,36,51,.62)}
+.bn-in,.bn-ta{display:block;width:100%;box-sizing:border-box;font:15px/1.5 var(--font);color:#1f2433;background:#fff;border:1.5px solid rgba(31,36,51,.45);border-radius:8px;padding:6px 10px}
+.bn-ta{margin-top:6px;resize:vertical;min-height:90px;max-height:260px}
+.bn-in:focus-visible,.bn-ta:focus-visible{outline:3px solid #1f4aa8;outline-offset:1px}
+.bn-more{margin-top:6px;border:0;background:none;padding:2px 0;font:700 14px var(--font);color:#1f4aa8;cursor:pointer;display:inline-flex;gap:5px;align-items:center}
+.bn-more::before{content:"▸";font-size:12px}
+.bn-more[aria-expanded=true]::before{content:"▾"}
+.bn-more:focus-visible{outline:2px solid #1f4aa8;outline-offset:2px}
+.bn-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.bn-chip{font:600 14px/1.35 var(--font);padding:3px 12px;border-radius:99px;border:1.5px solid rgba(31,36,51,.45);background:#fff;color:#1f2433;cursor:pointer}
+.bn-chip:hover:not(:disabled){border-color:#1f4aa8;color:#1f4aa8}
+.bn-chip[aria-pressed=true]{background:#1f4aa8;border-color:#1f4aa8;color:#fff}
+.bn-chip[data-u=urgent][aria-pressed=true]{background:#c4283a;border-color:#c4283a}
+.bn-chip[data-u=important][aria-pressed=true]{background:#c2610f;border-color:#c2610f}
+.bn-chip[data-u=low][aria-pressed=true]{background:#2c7ca6;border-color:#2c7ca6}
+.bn-chip:focus-visible{outline:2px solid #1f4aa8;outline-offset:2px}
+.bn-chip:disabled{opacity:.6}
+.bn-ex .bn-chip{font-weight:500;font-size:13px;padding:1px 10px;border-style:dashed}
+.bn-num{width:6em;display:inline-block}
+.bn-dt{width:auto;display:inline-block}
+.bn-pc{font-weight:700}
+.bn-due{font-size:13px;color:rgba(31,36,51,.72)}
+.bn-usage{margin:6px 0 0;padding:5px 10px;border-radius:8px;font-size:13.5px;background:rgba(31,74,168,.07);color:#1f2f66;overflow-wrap:anywhere}
+.bn-usage.none{background:rgba(31,36,51,.07);color:rgba(31,36,51,.7)}
+.bn-usage.loading{color:rgba(31,36,51,.6)}
+.bn-msg{min-height:1.3em;margin-top:10px;font-size:13.5px;color:rgba(31,36,51,.8);overflow-wrap:anywhere}
+.bn-msg.bad{color:#b3202f;font-weight:600}
+.bn-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px}
+.bn-k{margin-left:auto;font-size:12.5px;color:rgba(31,36,51,.6)}
+@media (max-width:560px){.bnf{padding:14px 14px 12px}.bn-k{display:none}}

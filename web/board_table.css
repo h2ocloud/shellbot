@@ -106,3 +106,11 @@
 .btmsg.ok{color:#2f7d3a;font-weight:700}
 .btelse{font-size:13.5px;color:#8a4310;font-weight:600;overflow-wrap:anywhere}
 .btelse:empty{display:none}
+
+/* a card the person opened (web/board_new.js): the tag, the budget, the row red when it went over, the whole detail under 背景 */
+.btmine{font:700 12.5px/1.3 var(--font);padding:0 8px;border-radius:99px;border:1.5px solid #1f4aa8;color:#1f4aa8;background:rgba(255,255,255,.7);white-space:nowrap}
+.btbud{font:700 13.5px var(--font);color:#1f2f66}
+.btbud.over{color:#b3202f}
+.btr.over>td:first-child{border-left-color:#c4283a}
+.btr.over>td{box-shadow:inset 0 0 0 1.5px rgba(196,40,58,.55)}
+.btdet{max-height:12em;overflow-y:auto;white-space:pre-wrap}

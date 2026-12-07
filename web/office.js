@@ -276,6 +276,24 @@
         return r;
       } catch (e) { return { success: false, message: String(e) }; }
     },
+    // The board's 「＋ 開卡」 (web/board_new.js): the person opens a card themselves. cardForm: the bots of this computer; cardUsage(role): the weekly
+    // quota of the account that bot runs on ('' = the first primary bot's); cardCreate(form): task_user_create. After a success the next tick asks
+    // the store at once. These three are the app's own window only: the phone's office host has none of them, so it has no button.
+    async cardForm() {
+      try { return JSON.parse(await api().task_card_form()); }
+      catch (e) { return { success: false, message: String(e) }; }
+    },
+    async cardUsage(role) {
+      try { return JSON.parse(await api().task_card_usage(String(role || ''))); }
+      catch (e) { return { success: false, message: String(e) }; }
+    },
+    async cardCreate(form) {
+      try {
+        const r = JSON.parse(await api().task_user_create(JSON.stringify(form || {})));
+        if (r && r.success) { tasksAt = 0; setTimeout(() => { tick(); }, 250); }
+        return r;
+      } catch (e) { return { success: false, message: String(e) }; }
+    },
     async relatedRequest(force) {
       try { return JSON.parse(await api().task_related_request(!!force)); }
       catch (e) { return { success: false, message: String(e) }; }

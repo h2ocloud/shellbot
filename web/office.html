@@ -492,6 +492,12 @@ html.bo body>*:not(#wall):not(#toast){display:none!important}
 .wcard .tm{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 10px;font-size:15px;align-items:start}
 .wcard .tm dt{color:rgba(31,36,51,.65);font-size:14px;white-space:nowrap}
 .wcard .tm dd{min-width:0;margin:0;overflow-wrap:anywhere;line-height:1.45}
+/* a card the person opened themselves (web/board_new.js): the 「你開的」 tag, the budget line, and the whole card red when the work went over its budget */
+.nt .own{font:700 12.5px/1.3 var(--font);padding:0 8px;border-radius:99px;border:1.5px solid #1f4aa8;color:#1f4aa8;background:rgba(255,255,255,.7);white-space:nowrap}
+.nt .nm .bud{font-weight:700;color:#1f2f66}
+.nt.over{box-shadow:0 0 0 3px #c4283a,0 1px 1px rgba(0,0,0,.14),0 10px 18px -6px rgba(196,40,58,.5)}
+.nt.over .bud,.wcard .tm dd.bover{color:#b3202f;font-weight:700}
+.wcard .tm dd.tdet{white-space:pre-wrap;max-height:9em;overflow-y:auto}
 .wcard .wh{font:700 14px var(--font);color:rgba(31,36,51,.65);margin-top:4px;letter-spacing:.06em}
 .wcard .thist{list-style:none;max-height:190px;overflow:auto;border-top:1.5px dashed rgba(31,36,51,.35);padding:6px 2px 4px;background:rgba(255,255,255,.28);border-radius:0 0 6px 6px}
 .wcard .thist li{display:grid;grid-template-columns:104px 1fr;gap:8px;font-size:14px;line-height:1.5;padding:3px 4px}
@@ -2742,8 +2748,8 @@ function drawLobbyCalendar(x) {                    // 牆上的日曆：紅色�
 
 // ── 字：時間、狀態、人 ──
 const ST_ZH = { todo: '待辦', doing: '進行中', waiting: '等待中' }, ST_EN = { todo: 'To do', doing: 'In progress', waiting: 'Waiting' }, ST_COLOR = { todo: COL.dim, doing: COL.blue, waiting: COL.purple };
-const KIND_ZH = { created: '建立', status: '狀態', owner: '負責人', waiting_on: '在等', next_step: '下一步', title: '標題', due_at: '期限', note: '記錄', result: '結果', why: '原因', kind: '種類', parent_id: '上層' };
-const KIND_EN = { created: 'Created', status: 'Status', owner: 'Owner', waiting_on: 'Waiting for', next_step: 'Next step', title: 'Title', due_at: 'Due', note: 'Note', result: 'Result', why: 'Reason', kind: 'Type', parent_id: 'Parent' };
+const KIND_ZH = { budget: '預算', created: '建立', status: '狀態', owner: '負責人', waiting_on: '在等', next_step: '下一步', title: '標題', due_at: '期限', note: '記錄', result: '結果', why: '原因', kind: '種類', parent_id: '上層' };
+const KIND_EN = { budget: 'Budget', created: 'Created', status: 'Status', owner: 'Owner', waiting_on: 'Waiting for', next_step: 'Next step', title: 'Title', due_at: 'Due', note: 'Note', result: 'Result', why: 'Reason', kind: 'Type', parent_id: 'Parent' };
 const nowS = () => Date.now() / 1000;
 const mdhm = ms => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${hhmm(ms)}`; };
 function sinceWords(sec) { sec = Math.max(0, Math.round(sec)); return sec < 60 ? tr('Just now', '剛剛') : sec < 3600 ? tr(`${Math.floor(sec / 60)} min ago`, `${Math.floor(sec / 60)} 分鐘前`) : sec < 86400 ? tr(`${Math.floor(sec / 3600)} hr ago`, `${Math.floor(sec / 3600)} 小時前`) : tr(`${Math.floor(sec / 86400)} days ago`, `${Math.floor(sec / 86400)} 天前`); }
@@ -2808,16 +2814,20 @@ function evText(e) {
    沒有期限（0 或 null）不算逾期。順序：等你決定 > 逾期 > 卡住 > 快到期 > 狀態。牆上的便利貼和打開的看板都用這一個函式。 */
 const PRIO = [null, { n: '緊急', col: '#ff8a8a' }, { n: '重要', col: '#ffb067' }, { n: '進行中', col: '#ffe066' }, { n: '不急', col: '#9fd6f2' }];
 const PRIO_EN = { 緊急: 'Urgent', 重要: 'Important', 進行中: 'In progress', 不急: 'To do' };
-const WHY_EN = { 等你決定: 'Waiting for your decision', 逾期: 'Overdue', 卡住: 'Stuck', 今天到期: 'Due today', 明天到期: 'Due tomorrow', 進行中: 'In progress', 等待中: 'Waiting', 待辦: 'To do' };
+const WHY_EN = { 等你決定: 'Waiting for your decision', 逾期: 'Overdue', 你標緊急: 'You marked it urgent', 你標重要: 'You marked it important', 你標不急: 'You marked it not urgent', 卡住: 'Stuck', 今天到期: 'Due today', 明天到期: 'Due tomorrow', 進行中: 'In progress', 等待中: 'Waiting', 待辦: 'To do' };
 const prioLabel = p => tr(PRIO_EN[PRIO[p].n] || PRIO[p].n, PRIO[p].n);
-const WHY_ORDER = ['等你決定', '逾期', '卡住', '今天到期', '明天到期', '進行中', '等待中', '待辦'];
+const WHY_ORDER = ['等你決定', '逾期', '你標緊急', '你標重要', '卡住', '今天到期', '明天到期', '你標不急', '進行中', '等待中', '待辦'];
 const dueOf = t => (Number(t.due_at) > 0 ? Number(t.due_at) : 0);
 function notePriority(t, now) {
   const due = dueOf(t);
   if (t.decision) return { p: 1, why: '等你決定' };
   if (due && due < now) return { p: 1, why: '逾期' };
+  // 你開卡時選的「急不急」：緊急＝紅欄、重要＝橘欄（逾期、等你決定仍然是紅的）；不急＝藍欄，除非已卡住或快到期（那兩種照算）。沒選就照下面的算法
+  if (t.urgency === 'urgent') return { p: 1, why: '你標緊急' };
+  if (t.urgency === 'important') return { p: 2, why: '你標重要' };
   if (t.stuck) return { p: 2, why: '卡住' };
   if (due && due <= now + 86400) return { p: 2, why: new Date(due * 1000).toDateString() === new Date(now * 1000).toDateString() ? '今天到期' : '明天到期' };
+  if (t.urgency === 'low') return { p: 4, why: '你標不急' };
   if (t.status === 'todo') return { p: 4, why: '待辦' };
   return { p: 3, why: t.status === 'waiting' ? '等待中' : '進行中' };
 }
@@ -2828,7 +2838,7 @@ function boardLanes(now, B = viewBoard()) {         // 四欄（緊急→不急�
   for (const l of lanes) l.items.sort((a, b) => { const x = key(a), y = key(b); for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1; return 0; });
   return lanes;
 }
-const laneSig = (lanes, now) => lanes.map(l => l.p + ':' + l.items.map(i => i.t.id + i.r.why + (dueOf(i.t) && dueOf(i.t) < now ? '!' : '')).join(',')).join(';');
+const laneSig = (lanes, now) => lanes.map(l => l.p + ':' + l.items.map(i => i.t.id + i.r.why + (dueOf(i.t) && dueOf(i.t) < now ? '!' : '')).join(',')).join(';');   // (the card's own marks, 你開的 / 預算, are in the board's JSON: viewVer changes with them)
 const tiltOf = id => (hashStr('n' + id) * 5 - 2.5).toFixed(2);   // 每張的歪斜由編號算出來（不能亂數：看板會重畫，便利貼不能跳）
 const peopleSig = () => [...M.ents.values()].map(e => e.key + (e.gone || e.leaving ? '!' : '') + e.who.name).join('|');
 const dueHtml = (t, now, long) => { const d = dueOf(t); return d ? `<span class="${d < now ? 'late' : ''}">${esc(mdhm(d * 1000))}${long && d < now ? tr(' (overdue)', '（已逾期）') : ''}</span>` : '<span class="dash">—</span>'; };
@@ -2839,12 +2849,25 @@ function whyText(w) {
   return w === '等你決定' ? originalCaption(...SFJa.source('boardPeerDecision')) : originalCaption(WHY_EN[w] || w, w);
 }
 
+// 你自己開的卡（board_new.js）：「你開的」標籤、預算（只有這台電腦的看板；隔壁電腦的卡不畫這些）、超過預算時整張標紅
+const hasBud = t => t.budget_pct !== '' && t.budget_pct != null && !viewPeer();
+const pctW = n => { n = Number(n); return (Number.isInteger(n) ? String(n) : n.toFixed(1)) + '%'; };
+const ownTag = t => (t.own && !viewPeer() ? `<span class="own">${tr('Opened by you', '你開的')}</span>` : '');
+const budUsed = t => (t.budget_used !== '' && t.budget_used != null ? Number(t.budget_used) : null);
+function budText(t, long) {
+  let w = tr(`Budget ${pctW(t.budget_pct)}`, `預算 ${pctW(t.budget_pct)}`);
+  const u = budUsed(t);
+  if (u != null) w += long ? tr(`; about ${pctW(u)} used (approximate)`, `；約用了 ${pctW(u)}（概略）`) : tr(`, about ${pctW(u)} used`, `，約用了 ${pctW(u)}`);
+  if (t.budget_over) w += long ? tr('; over budget', '；已超過預算') : tr(' · over', '・超過');
+  return w;
+}
+const overCls = t => (hasBud(t) && t.budget_over ? ' over' : '');
 function noteHtml({ t, r }, now) {
   const dec = t.decision, who = dec ? `<span class="by">${tr('From', '來自')}</span>${whoBtn(t.requester_key, t.requester)}` : whoBtn(t.owner_key, t.owner), ttl = t.title || tr('(No title)', '（沒有標題）');
-  return `<div class="nt p${r.p} ${t.id % 2 ? 'tp' : 'mg'}" data-id="${t.id}" style="--tilt:${tiltOf(t.id)}deg">` +
-    `<div class="nh"><span class="nid">#${t.id}</span><span class="why">${esc(whyText(r.why))}</span></div>` +
+  return `<div class="nt p${r.p} ${t.id % 2 ? 'tp' : 'mg'}${overCls(t)}" data-id="${t.id}" style="--tilt:${tiltOf(t.id)}deg">` +
+    `<div class="nh"><span class="nid">#${t.id}</span><span class="why">${esc(whyText(r.why))}</span>${ownTag(t)}</div>` +
     `<button type="button" class="nb" data-act="note" data-id="${t.id}" title="${esc(ttl)}" aria-label="${esc(`#${t.id} ${ttl}，${whyText(r.why)}`)}"><span class="tt">${esc(ttl)}</span></button>` +
-    `<div class="nm"><div class="who1">${who}</div>${dueOf(t) ? `<div class="due">${tr('Due', '期限')} ${dueHtml(t, now)}</div>` : ''}<div class="idl">${ageHtml(t)}</div></div></div>`;
+    `<div class="nm"><div class="who1">${who}</div>${dueOf(t) ? `<div class="due">${tr('Due', '期限')} ${dueHtml(t, now)}</div>` : ''}${hasBud(t) ? `<div class="bud">${esc(budText(t))}</div>` : ''}<div class="idl">${ageHtml(t)}</div></div></div>`;
 }
 function boardHtml() {
   const B = viewBoard(), pe = viewPeer();
@@ -2945,11 +2968,15 @@ function cardHtml(t, r, now) {
     : evs.length ? evs.map(e => `<li><time>${esc(mdhm(e.ts * 1000))}</time><span><span class="k">${esc(tr(KIND_EN[e.kind] || e.kind, KIND_ZH[e.kind] || e.kind))}</span><span class="a">${esc(actorName(e.actor))}</span><span class="tx">${esc(evText(e))}</span></span></li>`).join('')
     : `<li><span></span><span class="none">${tr('No history yet.', '還沒有紀錄。')}</span></li>`) + '</ol>';
   const dash = '<span class="dash">—</span>';
-  return `<div class="wcard nt p${r.p}" role="dialog" aria-modal="true" aria-label="${esc(tr(`Task #${t.id}`, `任務 #${t.id}`))}">` +
-    `<div class="nh"><span class="nid">#${t.id}</span><span class="why">${esc(whyText(r.why))}</span><span class="st">${ST_EN[t.status] ? tr(ST_EN[t.status], ST_ZH[t.status]) : esc(t.status)}</span><button type="button" class="wx" data-act="dclose" title="${esc(tr('Close (Esc)', '收起來（Esc）'))}" aria-label="${esc(tr('Close', '收起來'))}">${SFIcons.html('close')}</button></div>` +
+  const mine = t.own && !pe, urg = { urgent: tr('Urgent', '緊急'), important: tr('Important', '重要'), low: tr('Not urgent', '不急') }[t.urgency];
+  const mineRows = !mine ? '' : (urg ? `<dt>${tr('How urgent', '急不急')}</dt><dd>${esc(urg)}</dd>` : '') + (hasBud(t) ? `<dt>${tr('Budget', '預算')}</dt><dd class="${t.budget_over ? 'bover' : ''}">${esc(budText(t, true))}</dd>` : '')
+    + (t.done_when ? `<dt>${tr('Done when', '怎樣算做完')}</dt><dd>${esc(t.done_when)}</dd>` : '')
+    + (t.has_detail ? `<dt>${tr('Details', '細節')}</dt><dd class="tdet">${hist && hist.ok ? esc(hist.detail || '') : esc(tr('Loading…', '讀取中…'))}</dd>` : '');
+  return `<div class="wcard nt p${r.p}${overCls(t)}" role="dialog" aria-modal="true" aria-label="${esc(tr(`Task #${t.id}`, `任務 #${t.id}`))}">` +
+    `<div class="nh"><span class="nid">#${t.id}</span><span class="why">${esc(whyText(r.why))}</span>${ownTag(t)}<span class="st">${ST_EN[t.status] ? tr(ST_EN[t.status], ST_ZH[t.status]) : esc(t.status)}</span><button type="button" class="wx" data-act="dclose" title="${esc(tr('Close (Esc)', '收起來（Esc）'))}" aria-label="${esc(tr('Close', '收起來'))}">${SFIcons.html('close')}</button></div>` +
     `<h4 class="wt">${esc(t.title || tr('(No title)', '（沒有標題）'))}</h4>` +
     `<dl class="tm"><dt>${tr('Owner', '負責')}</dt><dd>${whoBtn(t.owner_key, t.owner)}</dd><dt>${tr('Assigned by', '交辦自')}</dt><dd>${whoBtn(t.requester_key, t.requester)}</dd><dt>${tr('Waiting for', '在等')}</dt><dd>${t.waiting_on ? whoBtn(t.waiting_key, t.waiting_on) : dash}</dd>` +
-    `<dt>${tr('Next step', '下一步')}</dt><dd>${esc(t.next_step || '—')}</dd><dt>${tr('Due', '期限')}</dt><dd>${dueHtml(t, now, true)}</dd><dt>${tr('Activity', '動靜')}</dt><dd>${ageHtml(t)}</dd>${delivRow(t)}</dl>` +
+    `<dt>${tr('Next step', '下一步')}</dt><dd>${esc(t.next_step || '—')}</dd><dt>${tr('Due', '期限')}</dt><dd>${dueHtml(t, now, true)}</dd><dt>${tr('Activity', '動靜')}</dt><dd>${ageHtml(t)}</dd>${mineRows}${delivRow(t)}</dl>` +
     (pe ? peerTail(pe) : `<h5 class="wh">${tr('History', '歷程')}</h5>${histHtml}${actionsHtml(t)}`) + '</div>';
 }
 // 卡底的兩個動作：「我做好了」（只有是你的事、或在等你的事才有）、「留言」。點了展開一個小表單；不先改畫面：送出去、後端說好了才算（板子隨後由下一輪 tasks_overview 更新）
@@ -3041,6 +3068,24 @@ const BT = !APP && window.SFBoardTable ? window.SFBoardTable.create({
   },
 }) : null;
 const tableOn = () => !!(BT && view === 'board' && !vscope && BT.on());
+// 「＋ 開卡」（web/board_new.js）：你自己開一張卡。只有這台電腦的看板、而且主頁有 cardCreate（手機 App 唯讀：沒有；隔壁電腦的：沒有）；兩種看法的標題列都有
+// The form's files are fetched here, not named in a <script> tag: the phone's copy of this page (link_office.ASSETS) must never get them. They load a moment
+// after the page; the button appears when they are there.
+let BN = null;
+if (!APP) {
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'board_new.css'; document.head.appendChild(css);
+  const js = document.createElement('script'); js.src = 'board_new.js';
+  js.onload = () => {
+    if (!window.SFBoardNew) return;
+    BN = window.SFBoardNew.create({
+      tr, esc, doc: document, host: boardHost, toast: m => toast(m), paste: ev => boardPaste(ev),
+      changed: () => { CAL.headSig = ''; syncHead(); },
+    });
+    CAL.headSig = ''; syncHead();
+  };
+  document.head.appendChild(js);
+}
+const newBar = () => (BN && view === 'board' && !vscope ? BN.btnHtml() : '');
 function renderDetail(force) {
   const ov = $('#vOver'), id = [...vstate.open][0], t = id != null ? findTask(id) : null;
   if (id != null && !t) { vstate.open.clear(); vstate.act = null; }                  // 這件不在板上了（做完、放棄）：卡收起來
@@ -3455,14 +3500,15 @@ function scopeBar() {
   const b = (id, w) => `<button type="button" class="wsc" data-act="scope" data-scope="${esc(id)}" aria-pressed="${(vscope || '') === id}">${esc(w)}</button>`;
   return `<div class="wscope" role="group" aria-label="${esc(tr('Whose board to look at', '看哪一台電腦的白板'))}">${b('', tr('This computer', '這台'))}${ps.map(pe => b(pe.id, tr('Next door: ', '隔壁：') + pe.name)).join('')}</div>`;
 }
-const modeBar = () => (BT && view === 'board' && !vscope ? BT.modeHtml() : '');   // 便利貼／表格：只有這台電腦的白板；隔壁電腦的、手機 App 的只有便利貼（唯讀）
+const modeBar = () => (BT && view === 'board' && !vscope ? BT.modeHtml() : '');
+const headRow = () => { const n = newBar(), m = modeBar(); return n || m ? `<div class="bnhead">${n}${m}</div>` : ''; };   // 開卡 + 便利貼／表格 同一排   // 便利貼／表格：只有這台電腦的白板；隔壁電腦的、手機 App 的只有便利貼（唯讀）
 function switchScope(id) { if ((vscope || '') === id) return; openView(id ? 'board:' + id : 'board'); }
 function syncHead() {                                  // 蓋板右上角：日曆的控制列，或白板的「這台／隔壁」切換加上「整理」；簽章沒變就不碰（開著的小窗、焦點才不會掉）
   if (!view) return;
-  const hs = view === 'cal' ? [CAL.mode, CAL.anchor, dayAt(calNow())].join('#') : ['sw', vscope || '', scopeSig(), tidySig(), modeBar()].join('#');
+  const hs = view === 'cal' ? [CAL.mode, CAL.anchor, dayAt(calNow())].join('#') : ['sw', vscope || '', scopeSig(), tidySig(), modeBar(), newBar()].join('#');
   if (hs === CAL.headSig) return; CAL.headSig = hs;
   const hx = $('#vHeadX'), tx = $('#vTidy'), act = document.activeElement, was = view === 'board' && (hx.contains(act) || tx.contains(act)) && act.dataset ? act.dataset.act : '';
-  hx.innerHTML = view === 'cal' ? calHead() : modeBar() + scopeBar(); tx.innerHTML = view === 'board' ? tidyHtml() : ''; syncNote();
+  hx.innerHTML = view === 'cal' ? calHead() : headRow() + scopeBar(); tx.innerHTML = view === 'board' ? tidyHtml() : ''; syncNote();
   if (was) { const t = hx.querySelector(`[data-act="${was}"]`) || tx.querySelector(`[data-act="${was}"]`) || tx.querySelector('[data-act="tidyok"], [data-act="tidy"]'); if (t && !t.disabled) { try { t.focus({ preventScroll: true }); } catch (e) {} } }
 }
 function renderView(force) {
@@ -3505,7 +3551,7 @@ function openView(key) {                                 // key：'board'、'cal
   kick();
 }
 function closeView(silent) {
-  if (!view) return; view = null; vscope = null; vstate.open.clear(); vstate.detail.clear(); vstate.sig = ''; CAL.pop = null; CAL.msg = ''; CAL.headSig = ''; vstate.tidyPop = false; $('#vHeadX').innerHTML = ''; $('#vTidy').innerHTML = ''; syncNote(); calPopSync();
+  if (!view) return; if (BN) BN.close(); view = null; vscope = null; vstate.open.clear(); vstate.detail.clear(); vstate.sig = ''; CAL.pop = null; CAL.msg = ''; CAL.headSig = ''; vstate.tidyPop = false; $('#vHeadX').innerHTML = ''; $('#vTidy').innerHTML = ''; syncNote(); calPopSync();
   const w = $('#wall'); w.hidden = true; delete w.dataset.view; $('#vBody').innerHTML = ''; renderDetail(true); document.body.classList.remove('walling');
   if (BOARD_ONLY && HOST && HOST.close) { HOST.close(); return; }   // 只有白板的時候，白板關了就是整個蓋板關了
   kick();
@@ -3516,7 +3562,7 @@ async function loadDetail(id, upd) {
   vstate.detail.set(id, Object.assign({}, cur, { loading: true, upd }));
   let r = null; try { r = await h.detail(id); } catch (err) { r = { success: false, message: String(err) }; }
   if (!vstate.detail.has(id)) return;                          // 檢視關了：這份不要了
-  vstate.detail.set(id, { loading: false, upd, ok: !!(r && r.success && r.task), message: r && r.message, events: r && r.task ? (r.task.events || []).slice(0, 20) : [] });
+  vstate.detail.set(id, { loading: false, upd, ok: !!(r && r.success && r.task), message: r && r.message, events: r && r.task ? (r.task.events || []).slice(0, 20) : [], detail: r && r.task ? String(r.task.detail || '') : '' });
   vstate.ver++;
 }
 async function schedPoll() {                                    // 只在「排程」檢視開著時由畫面迴圈叫；第一次馬上問，之後最多每 SCHED.every 毫秒一次
@@ -3548,7 +3594,7 @@ $('#vBody').addEventListener('click', boardClick); $('#vOver').addEventListener(
 // board-images，不是終端機那種一小時就清掉的暫存：留言會一直在卡上。純文字照常貼上。
 async function boardPaste(ev) {
   const ta = ev.target, cd = ev.clipboardData;
-  if (APP || !cd || !ta || ta.tagName !== 'TEXTAREA' || ta.readOnly || ta.disabled || !(ta.closest('.wform') || ta.classList.contains('btbox'))) return;
+  if (APP || !cd || !ta || ta.tagName !== 'TEXTAREA' || ta.readOnly || ta.disabled || !(ta.closest('.wform') || ta.closest('.bnf') || ta.classList.contains('btbox'))) return;
   if ((cd.getData('text/plain') || '').trim()) return;          // words on the clipboard paste as words (a sheet or a note also puts a picture of them there)
   const blobs = [...(cd.items || [])].filter(it => it.kind === 'file' && /^image\//.test(it.type)).map(it => it.getAsFile()).filter(f => f && f.size > 0);   // a Finder copy is an empty stub: its path comes from the pasteboard
   if (!blobs.length && ![...(cd.types || [])].includes('Files')) return;
@@ -3578,6 +3624,7 @@ $('#vBody').addEventListener('click', ev => { if (view === 'cal') calClick(ev); 
 $('#vHeadX').addEventListener('click', ev => {
   if (view === 'cal') { calClick(ev); return; }
   const b = view === 'board' && ev.target.closest('[data-act="scope"]'); if (b) { switchScope(b.dataset.scope); return; }
+  if (view === 'board' && BN && ev.target.closest('[data-act="newcard"]')) { BN.open(); return; }
   const m = view === 'board' && BT && ev.target.closest('[data-act="bmode"]');
   if (m && BT.setMode(m.dataset.mode)) { CAL.headSig = ''; vstate.sig = ''; renderView(true); const f = $(`#vHeadX [data-act="bmode"][data-mode="${m.dataset.mode}"]`); if (f) { try { f.focus({ preventScroll: true }); } catch (e) {} } }
 });

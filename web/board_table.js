@@ -120,7 +120,22 @@
     return tr(`idle ${d} d`, `${d} 天沒動`);
   }
 
-  const pure = { parseOptions, groupRows, relationsOf, waitedWords, idleWords, clip };
+  // What a card the person opened (web/board_new.js) adds to its row: the tag, the budget words (with what was used, and 'over'), what counts as done and the whole
+  // detail (the table's own read `d` has it; the board's row only knows there is one). All empty for a task a bot made.
+  function cardBits(r, d, tr) {
+    const own = !!(r && r.own), has = v => v !== '' && v != null;
+    const budN = own && has(r.budget_pct) ? Number(r.budget_pct) : null, usedN = own && has(r.budget_used) ? Number(r.budget_used) : null;
+    const pct = n => (Number.isInteger(n) ? String(n) : n.toFixed(1)) + '%';
+    let bud = '';
+    if (budN != null) {
+      bud = tr(`Budget ${pct(budN)}`, `預算 ${pct(budN)}`);
+      if (usedN != null) bud += tr(`, about ${pct(usedN)} used`, `，約用了 ${pct(usedN)}`);
+      if (r.budget_over) bud += tr(' · over', '・超過');
+    }
+    const done = own ? String((d && d.done_when) || r.done_when || '') : '', detail = own ? String((d && d.detail) || '') : '';
+    return { own, bud, over: budN != null && !!r.budget_over, done, detail, any: !!(done || detail) };
+  }
+  const pure = { parseOptions, groupRows, relationsOf, waitedWords, idleWords, clip, cardBits };
   if (typeof module !== 'undefined' && module.exports) module.exports = pure;
   if (typeof document === 'undefined') return;
 
@@ -246,8 +261,11 @@
       : actOf(r, key) === 'done' ? tr('A word on the result (optional)', '補一句結果（可以不寫）') : tr('Leave a note (required)', '留言（要寫）'));
     // 背景: the next step and the latest notes (a question's and every other row's alike), then the related chips
     function bgHtml(r, d, next, notes) {
-      if (!next && !notes.length) return '';
+      const cb = cardBits(r, d, tr);
+      if (!next && !notes.length && !cb.any) return '';
       return `<details class="btbg" data-id="${r.id}"${st.openBg.has(r.id) ? ' open' : ''}><summary tabindex="-1">${esc(tr('Background', '背景'))}</summary><div class="btbgb">` +
+        (cb.done ? `<p><b>${esc(tr('Done when', '怎樣算做完'))}</b> ${esc(cb.done)}</p>` : '') +
+        (cb.detail ? `<p class="btdet"><b>${esc(tr('Details', '細節'))}</b> ${esc(cb.detail)}</p>` : '') +
         (next ? `<p><b>${esc(tr('Next step', '下一步'))}</b> ${esc(next)}</p>` : '') +
         notes.map(n => `<p class="btnote"><time>${esc(env.hhmm(n.ts * 1000))}</time> <b>${esc(n.actor ? env.actorName(n.actor) : '')}</b> ${esc(n.text)}</p>`).join('') + '</div></details>';
     }
@@ -257,13 +275,15 @@
     }
     function rowHtml(r, rel, c) {
       const key = c.key, ask = key === 'ask', d = dataOf(r.id), q = (d && d.title) || r.title || '', next = (d && d.next_step) || r.next_step || '', sent = st.sent.has(r.id);
-      const msg = st.msgs.get(r.id), notes = (d && d.notes) || [], chips = rel.get(r.id) || [], dis = st.busy || sent ? ' readonly' : '';
+      const cb = cardBits(r, d, tr), msg = st.msgs.get(r.id), notes = (d && d.notes) || [], chips = rel.get(r.id) || [], dis = st.busy || sent ? ' readonly' : '';
       const opts = ask ? parseOptions(q + '\n' + next).slice(0, 12) : [], m = c.meta.get(r.id);
       const picks = opts.length ? `<div class="btpicks" role="group" aria-label="${esc(tr('Quick picks from the question', '問題裡列的選項'))}">` +
         opts.map((o, i) => `<button type="button" class="btpick" data-act="btpick" data-id="${r.id}" data-i="${i}" tabindex="-1" title="${esc(o.insert)}">${esc(o.label + (o.text ? ' ' + clip(o.text, 14) : ''))}</button>`).join('') + '</div>' : '';
       const head = ask ? `<span class="nid">#${r.id}</span><span class="btwait" data-id="${r.id}">${esc(waitedWords(ago(r), env.isZh(), tr))}</span>`
         : `<span class="nid">#${r.id}</span>${m && m.why ? `<span class="btrsn">${esc(m.why)}</span>` : ''}<span class="btst">${esc(env.statusLabel(r))}</span>` +
+          (cb.own ? `<span class="btmine">${esc(tr('Opened by you', '你開的'))}</span>` : '') +
           `<span class="btown"><span class="by">${esc(tr('Owner', '負責'))}</span>${env.whoBtn(r.owner_key, r.owner)}</span>` +
+          (cb.bud ? `<span class="btbud${cb.over ? ' over' : ''}">${esc(cb.bud)}</span>` : '') +
           `<span class="btidle" data-id="${r.id}">${esc(idleWords(env.idleOf(r), env.isZh(), tr))}</span>` +
           (m && m.due ? `<span class="btdue${m.due.late ? ' late' : ''}">${esc(tr('Due', '期限'))} ${esc(m.due.text)}</span>` : '');
       let act = '';
@@ -273,7 +293,7 @@
           (env.canDone(r) ? lbl('done', tr('Done', '我做好了')) : '') + '</div>';
       }
       const aria = ask ? tr(`Answer to #${r.id}`, `#${r.id} 的回答`) : tr(`Note on #${r.id}`, `#${r.id} 的留言`);
-      return `<tr class="btr p${key === 'ask' ? 1 : key.slice(1)}${sent ? ' sent' : ''}" id="bt-row-${r.id}" data-id="${r.id}">` +
+      return `<tr class="btr p${key === 'ask' ? 1 : key.slice(1)}${sent ? ' sent' : ''}${!ask && cb.over ? ' over' : ''}" id="bt-row-${r.id}" data-id="${r.id}">` +
         `<td class="btq"><div class="bth">${head}${sent ? `<span class="btdone">${esc(tr('Sent', '已送出'))}</span>` : ''}</div>` +
         `<p class="btt">${esc(q)}</p>${bgHtml(r, d, next, notes)}${chipsHtml(chips)}</td>` +
         `<td class="bta">${picks}${act}<textarea class="btbox" data-id="${r.id}" rows="2" maxlength="${DRAFT_MAX}"${dis} placeholder="${esc(boxPlaceholder(r, key))}" aria-label="${esc(aria)}"></textarea>` +

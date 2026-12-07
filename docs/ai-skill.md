@@ -536,7 +536,7 @@ sfctl a2a-send <bot> "…" --for-task N          # a message about it: noted on 
 sfctl task update N --waiting-on <bot>         # waiting on someone without a hand-off (sets waiting; none clears)
 sfctl task note N "標題列好了，等確認"           # something happened, nothing else changed
 sfctl task done N "已寄出"                      # or: drop N "why"
-sfctl task show N                             # the task and everything that happened to it
+sfctl task show N                             # the task and everything that happened to it (a card the user opened: also its detail, budget, urgency and done-when)
 sfctl task list [--owner <bot>|user] [--decisions] [--all]
 sfctl task stuck                              # open tasks nothing happened to for too long
 sfctl task tidy [--days N] [--dry-run] [--force]   # ask the first primary bot to check tasks idle 3+ days (--days 0: every open task) and close what is resolved
@@ -557,6 +557,19 @@ each other: for each pair write one line with `sfctl task note <N> "相關 #<M>�
 on both tasks if it helps). The table draws a note that starts with 相關 # / Related # as a chip with the reason. Do not answer,
 close or change those decisions, and do not ask the user; say in one line when you are done. Such a request is made at most once
 in 30 minutes.
+
+**Cards the user opens themselves.** The board's 「＋ 開卡」 button lets the user write a card: you do not run any command for it, but you
+may be handed one. It is marked 「使用者開的」 / "opened by the user" in `sfctl task show`, `mine` and your wake-up brief, and an awake
+bot gets one line when it is made (「看板」/ "Board": the number, the title, the budget, the due time and the done-when, and to run
+`sfctl task show N` for the rest). `sfctl task show N` prints, under the task's line: **detail** (what the user wrote; a path in it is a
+picture they pasted: open it), **budget** (a share of the weekly quota of the account you run on, e.g. 「預算 5%」), **urgency**, and
+**done when** (「要截圖」, 「要部署」, 「先給我看」…). Read all of it before you start, keep to the budget and treat the done-when as
+the definition of finished: do not close the card before it is met, and say in the `done` result how it was met. A card with no owner
+named by the user is handed to the first primary bot with 「主要 bot 分派」 / "hand it out": decide who should do it and run
+`sfctl task update N --owner <bot>` (the owner is written back; the budget is then read for that bot's account). The budget is **not**
+enforced: nothing stops you. ShellBot only reads the weekly quota when work starts (the owner first sets it `doing`) and when the card is
+done, shows the difference as 「約用了 N%」 (approximate; unknown across a weekly reset or another account) and, if the work went past the
+budget, marks the card red and tells the user once. If you can see you will not make it in budget, `note` it and say so before going on.
 
 **When to use it** (if you never do, nobody can follow your work):
 - At the start of a conversation, and after your context was compacted: `sfctl task mine`, and carry on from there. A

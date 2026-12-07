@@ -336,6 +336,21 @@
       }
     },
     {
+      "id": "board-new-card",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.71.2",
+      "title": {
+        "en": "Open a card yourself",
+        "zh": "自己開一張卡"
+      },
+      "body": {
+        "en": "In the board's top right, New card: write what needs doing (the only required line), then optionally who gets it, a token budget as a share of the weekly quota, a due time, how urgent and what counts as done. The bot is told, and reads it all.",
+        "zh": "看板右上角的「開卡」：寫下要做什麼（只有這行必填），再看要不要選交給誰、Token 預算（週額度的百分比）、預期交件、急不急、怎樣算做完。bot 會收到通知，細節它都看得到。"
+      }
+    },
+    {
       "id": "pending",
       "surfaces": [
         "desktop"
