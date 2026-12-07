@@ -116,14 +116,6 @@ def home_slot(bridge) -> str:
     return primary_slot(bridge) or (bridge._slot_order[0] if bridge._slot_order else "")
 
 
-def is_bot_slot(bridge, slot) -> bool:
-    api = _api(bridge)
-    try:
-        return bool(api and api._bots_role_of(slot.sid))
-    except Exception:
-        return False
-
-
 def _picked(bridge, user_id) -> bool:
     sid = bridge._user_active.get(user_id)
     return bool(sid and sid in bridge.slots)

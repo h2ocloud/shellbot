@@ -8,10 +8,8 @@ Windows: Edge WebView2 + subprocess
 """
 
 import atexit
-import base64
 import codecs
 import copy
-import concurrent.futures
 import ctypes
 import ctypes.util
 import errno
@@ -20,7 +18,6 @@ import inspect
 import json
 import os
 import platform
-import plistlib
 import glob
 import re
 import shlex
@@ -33,7 +30,6 @@ import threading
 import functools
 import time
 import unicodedata
-import urllib.request
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -70,7 +66,6 @@ import sf_config
 import js_guard
 import output_pump
 import sf_trail
-import win_instance
 from api_history import HistoryApiMixin
 from api_schedules import SchedulesApiMixin
 # Api 的各領域 mixin 透過 api_host 的 late-bound `main` 取用本模組的全域；

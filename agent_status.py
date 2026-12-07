@@ -30,7 +30,6 @@ import agent_cursor
 import bridge_delivery
 import agent_grok
 import agent_detail
-import agent_link
 import chat_images
 import launch_cmd
 import usage_probe
@@ -1917,7 +1916,6 @@ class StatusTracker:
 
 # 模組自測：python3 agent_status.py
 if __name__ == "__main__":
-    import sys
     # 掃所有近期 active worker（用 fallback 對應，不需 main.py）
     seen = set()
     rows = []

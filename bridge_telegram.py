@@ -18,7 +18,7 @@ import time
 import uuid
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import sf_config as _sf_config
 from usage_probe import detect_ai as _detect_ai

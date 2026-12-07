@@ -19,7 +19,6 @@ for a service listed before it can be connected, `unavailable` ({text, next}) wi
 
 import importlib
 import json
-import os
 import re
 import sys
 import threading

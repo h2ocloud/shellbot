@@ -21,7 +21,6 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path as _Path
 from urllib.parse import parse_qs, urlparse
 
 from bridge_base import BridgeBase, BridgeConfigBase

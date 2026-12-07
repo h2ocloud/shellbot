@@ -15,8 +15,6 @@ real key store: the first real use should be looked at once on a Mac with a thro
 The Windows path is written, not run on Windows yet.
 """
 
-import json
-import os
 import re
 import subprocess
 import sys

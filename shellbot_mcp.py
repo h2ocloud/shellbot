@@ -25,9 +25,7 @@ MCP server (https://api.githubcopilot.com/mcp/, Streamable HTTP). Its tools come
 stdlib only.
 """
 
-import io
 import json
-import os
 import re
 import ssl
 import sys

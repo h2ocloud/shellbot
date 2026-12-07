@@ -56,7 +56,6 @@ TYPE_EXTS = {
     "img": ("png", "jpg", "jpeg", "gif", "webp", "svg"), "pptx": ("pptx", "key"), "xlsx": ("xlsx", "xls", "csv"),
     "docx": ("docx", "doc"), "video": ("mp4", "mov", "webm"),
 }
-TYPES = tuple(TYPE_EXTS) + ("folder", "url", "file")
 _EXT_TYPE = {e: t for t, es in TYPE_EXTS.items() for e in es}
 # what auto-pickup may offer: nothing that is code or configuration (py js ts sh css json xml yaml yml are not here)
 AUTO_EXTS = frozenset(("pdf", "html", "htm", "md", "txt", "zip", "png", "jpg", "jpeg", "gif", "webp", "svg", "docx",
@@ -64,7 +63,6 @@ AUTO_EXTS = frozenset(("pdf", "html", "htm", "md", "txt", "zip", "png", "jpg", "
 CODE_EXTS = frozenset(("py", "js", "ts", "tsx", "jsx", "sh", "bash", "zsh", "css", "json", "xml", "yaml", "yml", "toml",
                        "ini", "cfg", "conf", "plist", "env", "rb", "go", "rs", "java", "c", "h", "cpp", "sql"))
 TEXT_LIKE = frozenset(("md", "txt", "markdown", "csv", "html", "htm", "svg"))      # read for a preview (not html/svg)
-NO_SCAN_TYPES = ("pdf", "img", "video", "zip", "pptx", "xlsx", "docx", "folder")   # binary: never text-scanned
 SKIP_DIRS = frozenset(("node_modules", ".git", ".venv", "site-packages", ".cache", "__pycache__"))
 _SKIP_SEQ = (("library", "caches"),)
 
@@ -74,7 +72,6 @@ NAME_GLOBS = (".env", ".env.*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.
               "*.keychain-db", "*.kdbx")
 NAME_WORDS = ("token", "secret", "credential", "password", "passwd")
 PROTECTED_HOME = (".ssh", ".aws", ".gnupg", ".kube", "Library/Keychains", ".config", ".claude")
-_URL = re.compile(r"https?://[^\s]+", re.I)
 
 # ── masking ──────────────────────────────────────────────────────────────────
 # office_objects.redact_text covers sk-…, Bearer, ghp_…, JWT, 32+ character runs, user:pass@ in a URL, `password: x`
@@ -203,17 +200,8 @@ def url_is_secret(url) -> bool:
 
 
 # ── the store ─────────────────────────────────────────────────────────────────
-_COLS = ("id", "owner_kind", "owner_key", "owner_label", "kind", "ref", "type", "title", "note", "task_id", "state",
-         "origin", "source", "flag", "size", "mtime", "created_at", "updated_at", "seen_at", "taken_at")
-
-
 def _row(r):
     return {k: r[k] for k in r.keys()} if r is not None else None
-
-
-def _check_state(state):
-    if state not in STATES:
-        raise ValueError(f"state: {state}")
 
 
 def _stat(path):

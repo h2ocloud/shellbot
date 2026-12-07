@@ -18,7 +18,6 @@ An `item_id` comes from the page, so nothing here joins it into a path: `_catalo
 """
 
 import re
-import time
 from datetime import datetime
 from pathlib import Path
 

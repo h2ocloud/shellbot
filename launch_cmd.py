@@ -134,12 +134,6 @@ def _claude_tail(inner: str) -> bool:
         t == "--" or t.startswith("#") or all(c in "();<>|&" for c in t) for t in tokens)
 
 
-def claude_tail(cmd: str) -> bool:
-    """`_claude_tail` of the inner script of a `<shell> -c '<inner>'` command; False for anything else."""
-    w = shell_wrapper(cmd)
-    return bool(w) and _claude_tail(w[2])
-
-
 def wrapped_session_id(cmd: str, new_id: str):
     """`zsh -lc 'claude --model x'` → `zsh -lc 'claude --model x --session-id <id>'`: the id goes inside the
     quotes, after the invocation's own arguments (put after them it became the shell's own $0/$1, Claude
