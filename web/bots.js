@@ -743,13 +743,18 @@
     const tg = ext ? '' : `<button class="sfb-card-tg" data-sfb="tg" title="${esc(t('Telegram for the primary bot', '主要 Bot 的 Telegram'))}">${SFIcons.html('phone')}</button>`;
     const editBtn = `<button class="sfb-card-edit" data-sfb="edit" title="${esc(t(
       'Edit this bot: name, face, job, CLI, model, skills', '編輯這個 Bot：名字、頭像、執掌、CLI、模型、skill'))}" aria-label="${esc(t('Edit bot', '編輯 Bot'))}">${SFIcons.html('edit')}</button>`;
+    // Close (the tab's ✕, here because the row's is hidden and the tab's is often scrolled away): only for a bot awake on
+    // this machine and not already writing its memory. The card stays primary and goes back to asleep.
+    const closable = sid && !ext && !(s && s.isRemote) && !isClosing(sid);
+    const closeLabel = t('Close: it writes its memory, then its tab closes. It stays the primary bot', '關閉：先寫記憶再關分頁，仍是主要 Bot');
+    const closeBtn = closable ? `<button class="sfb-card-close" data-sfb="close" title="${esc(closeLabel)}" aria-label="${esc(closeLabel)}">${SFIcons.html('close')}</button>` : '';
     const away = n === 1 ? t('Drag into the list below: no longer primary', '拖到下面的清單：不再當主要 Bot')
       : t('Drag onto the other card: swap places. Into the list below: no longer primary', '拖到另一張卡：換位置；拖到下面的清單：不再當主要 Bot');
     return `<div class="sfb-card${active ? ' active' : ''}" data-sfb="primary" data-role="${esc(role)}" data-slot="${slot}" ` +
       `data-drop-label="${esc(drop)}" data-swap-label="${esc(swap)}" title="${esc(t(`Click: ${how}. ${away}`, `點一下：${how}。${away}`))}">` +
       `<span class="sfb-avatar busy-dot ${cls}" style="--sfb-size:var(--sfb-size-card);cursor:pointer">` +
       `${faceSvg(e.bot.avatar, { seed: role, primary: true, asleep: !sid && !ext, writing: sid && isClosing(sid) })}</span>` +
-      `<div class="sfb-card-name">${esc(botName(role))}</div><div class="sfb-card-sub">${esc(sub)}</div>${tg}${editBtn}</div>`;
+      `<div class="sfb-card-name">${esc(botName(role))}</div><div class="sfb-card-sub">${esc(sub)}</div>${tg}${editBtn}${closeBtn}</div>`;
   }
 
   function renderPrimary() {
@@ -784,6 +789,12 @@
     const role = (card.closest('.sfb-card') || {}).dataset ? card.closest('.sfb-card').dataset.role : '';
     if (card.dataset.sfb === 'tg') { e.stopPropagation(); openTelegram(); return; }
     if (card.dataset.sfb === 'edit') { e.stopPropagation(); if (role) openEditor(role); return; }
+    if (card.dataset.sfb === 'close') {            // the tab's own ✕ path: interceptClose writes the memory first
+      e.stopPropagation();
+      const sid = role && !isExternal(role) ? sidOfBot(role) : '';
+      if (sid && !isClosing(sid) && host() && host().closeTab) host().closeTab(sid);
+      return;
+    }
     if (!role) return;
     if (isExternal(role)) { openExternal(role); return; }
     const sid = sidOfBot(role);
@@ -1813,8 +1824,8 @@
   }
   document.addEventListener('mousedown', e => {
     if (!enabled || e.button !== 0 || !e.target.closest) return;
-    // chips, ×, "+ Bot" keep their clicks; a row's face keeps click-to-cycle (the card's face is a handle)
-    if (e.target.closest('[data-action], .sfb-add, .sfb-card.empty, #sidebar-sessions .busy-dot')) return;
+    // chips, ×, the card's ×, "+ Bot" keep their clicks; a row's face keeps click-to-cycle (the card's face is a handle)
+    if (e.target.closest('[data-action], .sfb-add, .sfb-card.empty, .sfb-card-close, #sidebar-sessions .busy-dot')) return;
     const card = e.target.closest('#sfb-primary .sfb-card[data-role]');
     const sleeper = e.target.closest('.sfb-sleeper');
     const row = e.target.closest('#sidebar-sessions .sb-item[data-section="local"][data-sid]');

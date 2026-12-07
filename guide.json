@@ -128,8 +128,8 @@
         "zh": "兩位主要 Bot"
       },
       "body": {
-        "en": "The cards at the top of the sidebar are your primary bots, up to two. Drag a bot beside the card to add a second one; drag one card onto the other to swap; drag a card into the list to take it off. The first also gets Telegram messages by default.",
-        "zh": "側邊欄最上面的卡片是主要 Bot，最多兩位。把 bot 拖到卡片旁邊的空位就多一位；兩張卡互拖就換順序；把卡拖回下面的清單就取消。第一位另外負責 Telegram 預設收訊、看板整理。"
+        "en": "The cards at the top of the sidebar are your primary bots, up to two. Drag a bot beside one to add a second, one card onto the other to swap, a card into the list to take it off. An awake bot closes from its card and stays primary. The first gets Telegram.",
+        "zh": "側邊欄最上面的卡片是主要 Bot，最多兩位。把 bot 拖到卡片旁邊的空位就多一位；兩張卡互拖就換順序；把卡拖回下面的清單就取消。醒著的 bot 可直接在卡片上關閉，關了仍是主要 Bot。第一位另外負責 Telegram 預設收訊、看板整理。"
       }
     },
     {
