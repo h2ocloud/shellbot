@@ -25,6 +25,38 @@ _IS_WIN = sys.platform == "win32"      # a module value, not main.IS_WIN: the mi
 
 
 _AUTO_STATUS = [0.0, True]     # [read at, value]: the monitor asks every 0.6 s; config.json is read at most every 5 s
+_PANE_END = "@@SF_PANE_END@@"
+
+
+def capture_panes_tail(names, lines=20, timeout=3) -> dict:
+    """{tmux session name: the last `lines` lines of its pane} for several tabs with ONE tmux
+    fork (`capture-pane A ; display-message A END ; capture-pane B …`). The monitor forked one
+    `tmux capture-pane` per tab that printed, every 0.6 s pass (five working tabs: ~8 forks/s).
+    Measured on a private tmux server (docs/perf-2026-12-08.md): 5 panes 27.6 → 5.9 ms a pass,
+    26 panes 244 → 12 ms; 100 passes of 5 panes cost 2.3 s of child CPU one-by-one, 0.5 s batched.
+    tmux stops at the first command that fails (a pane that is gone): what ran before it is kept,
+    that pane is left out, and the rest are asked again. A name missing from the result is the
+    caller's to read on its own, as before."""
+    out = {}
+    todo = [n for n in dict.fromkeys(names) if n]
+    while len(todo) > 1:
+        args = ["tmux"]
+        for i, n in enumerate(todo):
+            if i:
+                args.append(";")
+            args += ["capture-pane", "-t", n, "-p", ";", "display-message", "-p", "-t", n, _PANE_END]
+        try:
+            r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        except Exception:
+            return out
+        parts = r.stdout.split(_PANE_END + "\n")
+        done = parts[:-1]                    # each finished pane is followed by its end line
+        for n, text in zip(todo, done):
+            out[n] = "\n".join(text.rstrip().splitlines()[-lines:])
+        if r.returncode == 0 and len(done) == len(todo):
+            break
+        todo = todo[len(done) + 1:]          # todo[len(done)] is the one that failed
+    return out
 
 
 class StatusApiMixin:
@@ -484,6 +516,9 @@ class StatusApiMixin:
                         cache.pop(stale, None)
                     for stale in [k for k in list(self._hook_events) if k not in self.sessions]:
                         self._hook_events.pop(stale, None)
+                    for stale in [k for k in list(self._blocked_cache) if k not in self.sessions]:
+                        self._blocked_cache.pop(stale, None)
+                    self._status_tracker.retain(self.sessions)       # closed tabs: their per-sid state goes too
                     quiet = self._quiet_hook_sids(now)
                     for qsid in quiet:
                         self._hook_events.pop(qsid, None)
@@ -491,6 +526,16 @@ class StatusApiMixin:
                     if quiet:
                         main._dlog("status", f"hook 停在 working 但已安靜：{','.join(quiet)} 交回畫面判斷")
                     out = {}
+                    # The tabs that need their screen read this pass: one tmux fork for all of them
+                    need = []
+                    for sid, s in list(self.sessions.items()):
+                        tn = getattr(s, "_tmux_name", None)
+                        c = cache.get(sid)
+                        out_ts = getattr(s, "_last_output_activity_time", 0.0)
+                        if tn and not (c and (sid in tab_delivery.HOLD or self._status_reusable(c, out_ts, now))) \
+                                and not (c and c["out_ts"] == out_ts and c.get("screen")):
+                            need.append(tn)
+                    fresh = capture_panes_tail(need) if len(need) > 1 else {}
                     for sid, s in list(self.sessions.items()):
                         try:
                             out_ts = getattr(s, "_last_output_activity_time", 0.0)
@@ -511,6 +556,8 @@ class StatusApiMixin:
                                 if c and c["out_ts"] == out_ts and c.get("screen"):
                                     # nothing printed since the last read: the screen is that one (no fork)
                                     screen_tail = c["screen"]
+                                elif tn in fresh:
+                                    screen_tail = fresh[tn]
                                 elif tn:
                                     try:
                                         r = subprocess.run(

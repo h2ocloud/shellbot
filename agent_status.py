@@ -1600,6 +1600,13 @@ class StatusTracker:
         # flush loop。main.py 的 0.6s monitor thread 已經在算了，直接讀。
         self._last_result = {}
 
+    def retain(self, live) -> int:
+        """Drop the state of tabs that are gone (closed): every dict here is keyed by sid. Returns the count."""
+        gone = {sid for d in list(vars(self).values()) if isinstance(d, dict) for sid in list(d) if sid not in live}
+        for d, sid in [(d, sid) for d in list(vars(self).values()) if isinstance(d, dict) for sid in gone]:
+            d.pop(sid, None)
+        return len(gone)
+
     def last_result(self, sid, max_age=None):
         """回 (result_dict, age_seconds)，沒有／過期回 (None, None)。純唯讀。"""
         got = self._last_result.get(sid)
