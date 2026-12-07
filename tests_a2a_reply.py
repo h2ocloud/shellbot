@@ -5,6 +5,8 @@ Loopback servers and recording binds only: no real Tailscale address, no network
 test that looks at a log or an answer asserts the token and the text are not in it. Addresses are built at run time.
 Run: .venv/bin/python tests_a2a_reply.py
 """
+import shutil
+import atexit
 import http.client
 import json
 import os
@@ -18,6 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 TMP = Path(tempfile.mkdtemp(prefix="a2a-reply-test-"))
+atexit.register(shutil.rmtree, TMP, True)        # nothing left in the temp folder
 
 import a2a_reply as AR  # noqa: E402
 import even_agent  # noqa: E402
@@ -194,7 +197,10 @@ for _ in range(AR.MAX_CONNS):
     idle.append(sk)
 time.sleep(0.3)
 s, _ = call("GET", "/v1/health")
-check(f"with {AR.MAX_CONNS} idle connections open, one more is answered 503", s == 503, s)
+# 503 here; Windows resets a socket closed with the request still unread, so the client may see a reset (0) instead.
+# Either way the extra connection is not served.
+check(f"with {AR.MAX_CONNS} idle connections open, one more is refused (503, or a reset on Windows), never served",
+      s == 503 or (s == 0 and sys.platform == "win32"), s)
 for sk in idle:
     sk.close()
 ok_after = False

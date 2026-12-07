@@ -39,6 +39,7 @@
 .gl .gl-legs { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 6px; padding: 0; font-size: 12px; color: #787c99; }
 .gl .gl-legs li { display: inline-flex; align-items: center; gap: 6px; }
 .gl .gl-leg-dot { width: 18px; height: 18px; border-radius: 50%; background: #2f354d; color: #a9b1d6; font-size: 10.5px; display: inline-flex; align-items: center; justify-content: center; }
+.gl .gl-leg-dot .sfi { width: 11px; height: 11px; }
 .gl .gl-legs li.ok { color: #9ece6a; } .gl .gl-legs li.ok .gl-leg-dot { background: rgba(158, 206, 106, .2); color: #9ece6a; }
 .gl .gl-legs li.bad { color: #f7768e; } .gl .gl-legs li.bad .gl-leg-dot { background: rgba(247, 118, 142, .2); color: #f7768e; }
 .gl .gl-legs li.cur { color: #c0caf5; } .gl .gl-legs li.cur .gl-leg-dot { background: #7aa2f7; color: #1a1b26; }

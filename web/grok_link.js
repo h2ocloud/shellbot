@@ -96,7 +96,7 @@
     return '<ol class="gl-legs">' + LEGS.map((l, i) => {
       const bad = failing === l || (failing === 'a2a_off' && l === 'endpoint');
       const ok = s && !bad && (s.state === 'ok' || i < reached);
-      return '<li class="' + (bad ? 'bad' : ok ? 'ok' : (s && s.state === 'running' && i === reached ? 'cur' : '')) + '" data-leg="' + l + '"><span class="gl-leg-dot">' + (bad ? '✕' : ok ? '✓' : (i + 1)) + '</span>' + esc(legName(l)) + '</li>';
+      return '<li class="' + (bad ? 'bad' : ok ? 'ok' : (s && s.state === 'running' && i === reached ? 'cur' : '')) + '" data-leg="' + l + '"><span class="gl-leg-dot">' + (bad ? SFIcons.html('close') : ok ? SFIcons.html('check') : (i + 1)) + '</span>' + esc(legName(l)) + '</li>';
     }).join('') + '</ol>';
   }
   const clock = secs => Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
