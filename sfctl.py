@@ -23,7 +23,6 @@ import argparse
 import json
 import os
 import re
-import shlex
 import shutil
 import signal
 import subprocess
@@ -207,21 +206,12 @@ def _restart_macos_direct() -> dict:
     if not app_path:
         return {"success": False, "message": "ShellBot.app not found"}
 
-    app_q = shlex.quote(app_path)
-    script = (
-        f"pid={pid}; app={app_q}; "
-        "i=0; "
-        "while kill -0 \"$pid\" >/dev/null 2>&1 && [ $i -lt 80 ]; do "
-        "  i=$((i+1)); sleep 0.1; "
-        "done; "
-        "/usr/bin/open -n \"$app\" >/dev/null 2>&1"
-    )
-    subprocess.Popen(
-        ["/bin/sh", "-c", script],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    # The old instance can take over 10 s to close its tabs and exit. The helper waits for
+    # that pid (SIGKILL after 30 s), opens the app, and marks the restart so the new instance
+    # waits for the old one rather than stepping aside (restart_wait).
+    _load_sf_notify()          # puts the install directory on sys.path
+    import restart_wait
+    restart_wait.spawn_relaunch(pid, app_path, os.path.join(_TMP, "shellframe_debug.log"), PID_FILE)
     os.kill(pid, signal.SIGTERM)
     return {
         "success": True,

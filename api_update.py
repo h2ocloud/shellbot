@@ -9,7 +9,6 @@ import json
 import os
 import platform
 import re
-import shlex
 import subprocess
 import sys
 import threading
@@ -19,8 +18,9 @@ from pathlib import Path
 
 from api_host import main
 import app_bundle
+import restart_wait
 import win_instance
-from sf_log import _dlog
+from sf_log import _dlog, TMP_DIR
 
 
 
@@ -32,6 +32,9 @@ def _doc_path(name: str) -> bool:
     """A file the running app never reads: the docs site, QA screenshots, Markdown, the repo's GitHub files."""
     n = name.strip()
     return n.startswith(("docs/", "qa-shots/", ".github/")) or n.lower().endswith(".md")
+
+_PID_FILE = TMP_DIR / "shellframe.pid"   # the same file main.py claims
+
 
 class UpdateApiMixin:
     def get_version(self) -> str:
@@ -339,30 +342,7 @@ class UpdateApiMixin:
                 Python in Dock, so keep the handoff outside this process and
                 retry `open -n` after the old PID is gone.
                 """
-                pid = os.getpid()
-                app = shlex.quote(str(app_path))
-                log = shlex.quote(main.DEBUG_LOG)
-                script = (
-                    f"pid={pid}; app={app}; log={log}; "
-                    "i=0; "
-                    "while kill -0 \"$pid\" >/dev/null 2>&1 && [ $i -lt 80 ]; do "
-                    "  i=$((i+1)); sleep 0.1; "
-                    "done; "
-                    "for j in 1 2 3; do "
-                    "  if /usr/bin/open -n \"$app\" >/dev/null 2>&1; then "
-                    "    echo \"$(date +%H:%M:%S.%3N) [restart] relaunched app=$app\" >> \"$log\"; "
-                    "    exit 0; "
-                    "  fi; "
-                    "  sleep 1; "
-                    "done; "
-                    "echo \"$(date +%H:%M:%S.%3N) [restart] failed to relaunch app=$app\" >> \"$log\""
-                )
-                subprocess.Popen(
-                    ["/bin/sh", "-c", script],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
+                restart_wait.spawn_relaunch(os.getpid(), app_path, main.DEBUG_LOG, _PID_FILE)
 
             if main.IS_WIN:
                 # Windows has no tmux, so a restart recreates each tab from the
@@ -463,6 +443,7 @@ class UpdateApiMixin:
                 # isn't supported on this macOS build.
                 if not spawned and app_path and platform.system() == "Darwin":
                     try:
+                        restart_wait.write_marker(_PID_FILE, os.getpid())   # the new instance waits for this one
                         subprocess.Popen(
                             ["/usr/bin/open", "-n", "-a", str(app_path)],
                             stdout=subprocess.DEVNULL,
@@ -475,6 +456,7 @@ class UpdateApiMixin:
                 # Strategy 3: relaunch via current Python
                 if not spawned and platform.system() != "Darwin":
                     try:
+                        restart_wait.write_marker(_PID_FILE, os.getpid())   # the new instance waits for this one
                         subprocess.Popen(
                             [sys.executable, str(main.APP_DIR / "main.py")],
                             cwd=str(main.APP_DIR),

@@ -30,6 +30,7 @@ import threading
 import time
 import traceback
 
+import restart_wait
 import win_instance
 
 FAULT_MAX = 8 * 1024 * 1024     # faulthandler is switched off past this (see _fault_guard)
@@ -63,6 +64,7 @@ def start(log, log_dir):
     """Once, first thing in main(): the start line, uncaught exceptions, console events."""
     global _log, _dir
     _log, _dir = log, str(log_dir)
+    restart_wait.adopt(os.path.join(_dir, "shellframe.pid"))   # a restart's marker -> restarted_from in the line below
     _say(start_line())
     atexit.register(lambda: _say("the interpreter is exiting normally (atexit)"))
     _hook_exceptions()
