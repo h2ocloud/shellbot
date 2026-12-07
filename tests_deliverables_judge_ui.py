@@ -215,6 +215,10 @@ def new_page(browser, errors, lang="zh-TW", width=1500, height=900):
     page.wait_for_selector("#sb-footer-row", timeout=20000)
     page.wait_for_function("window.SFBoard && window.SFDeliv && window.__sfHost", timeout=20000)
     page.wait_for_function("document.body.classList.contains('sf-chat-shown')", timeout=10000)
+    page.wait_for_timeout(600)
+    if not page.evaluate("SFPending.state().drawer || SFPending.state().docked"):
+        page.click("#pend-cap")                                 # a narrow window: the list is a drawer
+        page.wait_for_timeout(400)
     page.wait_for_function("document.querySelectorAll('#pend-deliv .sfd-row.cand').length > 0", timeout=15000)
     return page
 
@@ -386,10 +390,16 @@ def run(browser, base, engine):
     print(f"{tag} a narrow window (900): nothing spills")
     seed()
     page = new_page(browser, errors, width=900, height=800)
-    page.evaluate("SFPending && 0")  # the drawer: opened below when it is not docked
-    docked = page.evaluate("getComputedStyle(document.getElementById('pend-deliv')).display !== 'none' && document.getElementById('pend-deliv').getBoundingClientRect().width > 0")
-    check("the group is reachable and does not spill sideways at 900", (not docked) or not spill(page))
+    page.click('#pend-deliv button[data-dact="judge"]')
+    page.wait_for_selector("#pend-deliv .sfd-judging", timeout=8000)
+    HOST.bot_answers(["keep1", "keep2"], ["skip1"])
+    repoll(page)
+    check("at 900 the group (button, line, chips, 照建議處理) stays inside the drawer and nothing scrolls sideways", not spill(page)
+          and page.query_selector('#pend-deliv button[data-dact="apply"]') is not None)
+    if shoot:
+        shot(page, "deliv-judge-7-drawer-900-zh.png")
     page.close()
+    check("no console error at the end", not errors, errors[:5])
 
 
 SHOTS.mkdir(exist_ok=True)

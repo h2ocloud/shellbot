@@ -556,8 +556,8 @@ def run(browser, base, engine):
     note = fr.evaluate("(() => { const m = document.querySelector('.oo-list .oo-more'); return m ? m.textContent : ''; })()")
     check("…and says which key-looking files were passed over (names only, never listed)", "已自動略過 3 個" in note and ".env.local" in note, note)
     pick(page, fr, "示範比較表")
-    check("a guess shows the sentence it came from and why, and only 收下 / 忽略 / 全部忽略", "比較表整理好了" in fr.evaluate("document.getElementById('ooView').innerText")
-          and fr.evaluate("[...document.querySelectorAll('#ooActs button')].map(b => b.textContent)") == ["收下", "忽略", "全部忽略"])
+    check("a guess shows the sentence it came from and why, and only 收下 / 忽略 / 全部忽略, and 一鍵判讀 for the group", "比較表整理好了" in fr.evaluate("document.getElementById('ooView').innerText")
+          and fr.evaluate("[...document.querySelectorAll('#ooActs button')].map(b => b.textContent)") == ["收下", "忽略", "全部忽略", "一鍵判讀"])
     if shoot:
         page.screenshot(path=str(SHOTS / "deliverables-candidates-1280.png"))
     fr.select_option("select[data-f=state]", "")
