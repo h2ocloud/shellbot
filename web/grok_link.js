@@ -255,7 +255,7 @@
   // ── reading ──
   async function refresh(force) {
     if (busy && !force) return;
-    const next = await call('grok_link_state', force === true);
+    const next = await call('grok_link_state', force === true, lang());
     if (next && next.ok) { state = next; render(); }
     if (Date.now() - poolAt > POOL_MS && visible) { poolAt = Date.now(); call('grok_link_pool').then(r => { pool = r; if (state) render(); }); }
   }
