@@ -35,10 +35,14 @@ import threading
 import time
 from datetime import datetime
 
+import api_bots
+import board_card
 import board_table
+import bots
 import sf_lang
 import state_store as ss
 import tab_delivery
+import usage_probe
 from sf_log import _dlog, _swallow
 
 _ = sf_lang.pick
@@ -79,6 +83,10 @@ def line(t: dict) -> str:
         meta.append(_(f"due {_when(t['due_at'])}", f"期限 {_when(t['due_at'])}") + (_(" (late)", "（已過）") if late else ""))
     if t.get("idle_s"):
         meta.append(_(f"quiet {t['idle_s'] // 3600} h", f"{t['idle_s'] // 3600} 小時沒動靜"))
+    if board_card.is_own(t):
+        meta.append(_("opened by the user", "使用者開的"))
+        if t.get("budget_pct") is not None:
+            meta.append(board_card.budget_words(t))
     out = " ".join(bits) + ("  · " + " · ".join(meta) if meta else "")
     if t.get("next_step") and t["status"] in ss.OPEN:
         out += "\n      " + _("next: ", "下一步：") + t["next_step"]
@@ -195,6 +203,7 @@ class TasksApiMixin:
                 rows.append(_("  after ", "  要等 ") + ", ".join(f"#{d}" for d in t["depends_on"]))
             if t.get("children"):
                 rows.append(_("  parts: ", "  底下：") + ", ".join(f"#{c}" for c in t["children"]))
+            rows.extend(board_card.card_lines(t))
             for e in t.get("events") or []:
                 rows.append(f"  {_when(e['ts'])}  {_who(e['actor'])}  {e['kind']}  {e['text']}".rstrip())
             return ok("\n".join(rows), task=t)
@@ -214,6 +223,7 @@ class TasksApiMixin:
             if not changes:
                 raise ValueError(_("nothing to change", "沒有要改的欄位"))
             t = ss.update(tid(), actor=actor, **changes)
+            self._budget_observe(t)
             return ok(_("Updated ", "已更新 ") + line(t), task=t)
 
         if action == "tidy":
@@ -230,6 +240,7 @@ class TasksApiMixin:
             if str(a.get("text") or "").strip():
                 ss.note(n, a["text"], actor=actor, kind="result" if action == "done" else "why")
             t = ss.update(n, actor=actor, status="done" if action == "done" else "dropped", waiting_on="")
+            self._budget_observe(t)
             return ok(line(t), task=t)
 
         raise ValueError(_(f"unknown action: {action}", f"不認得的動作：{action}"))
@@ -279,6 +290,7 @@ class TasksApiMixin:
         if t["waiting_on"] == ss.USER:
             ss.note(n, text or _("Done on my side.", "做好了"), actor=ss.USER, kind="result")
             t = ss.update(n, actor=ss.USER, waiting_on="", status="doing")
+            self._budget_observe(t)
             return {"success": True, "message": _("Marked done on your side; the owner carries on.", "已標成做好了，交回負責人繼續。"),
                     "task": t, "tell": other(t["owner"])}
         return refuse("not_waiting", "This task is not waiting on you.", "這件不是在等你")
@@ -644,7 +656,7 @@ class TasksApiMixin:
                     kind="result", ref=handoff_id)
             t = ss.get(n, events=False)
             if t["status"] == "waiting":
-                ss.update(n, actor=actor, waiting_on="", status="doing")
+                self._budget_observe(ss.update(n, actor=actor, waiting_on="", status="doing"))
         except Exception:
             _swallow("tasks:link-result")
 
@@ -656,11 +668,230 @@ class TasksApiMixin:
             waiting = [t for t in ss.listing(status="open", limit=200) if t["waiting_on"] == role and t["owner"] != role]
         except Exception:
             return ""
-        rows = [line(t) for t in mine]
+        rows = []
+        for t in mine:
+            rows.append(line(t))
+            rows.extend(board_card.card_lines(t, detail_max=board_card.BRIEF_DETAIL))
         if waiting:
             rows.append(_("Waiting on you:", "在等你的："))
             rows.extend(line(t) for t in waiting[:limit])
         return "\n".join(rows)
+
+    # ── cards the person opens on the board (board_card.py, web/board_new.js): the app's own window only ──
+    # Three js_api methods, none of them in `_execute_sfctl`, the command-file RPC, the HTTP API, Frame Link or the phone's lists
+    # (the phone's board only reads): `task_card_form`, `task_card_usage`, `task_user_create`.
+    BUDGET_TICK_S = 300             # the over-budget look at doing cards: at most this often, on a thread
+
+    def _card_roles(self, cfg: dict = None) -> dict:
+        """{role: label} of the bots that live on this computer (an external bot is not one)."""
+        raw = (cfg or api_bots._cfg()).get("agent_roster") or {}
+        return {r: bots.label_of(r, e) for r, e in raw.items() if bots.is_bot(e) and not bots.is_external(e)}
+
+    def task_card_form(self) -> str:
+        """What the board's form needs: {success, bots: [{role, label, primary, awake}], primary} (the local bots only; `primary`
+        is the first primary bot's role, '' when there is none). The usage line is asked for separately (`task_card_usage`)."""
+        try:
+            cfg = api_bots._cfg()
+            on = self._bots_enabled()
+            roles = self._card_roles(cfg) if on else {}
+            primary = bots.primary_role(cfg.get("agent_roster") or {}) if on else ""
+            awake = {self._bots_role_of(s, cfg) for s in self._live_sids()} if on else set()
+            rows = [{"role": r, "label": lb, "primary": r in bots.primary_roles(cfg.get("agent_roster") or {}), "awake": r in awake}
+                    for r, lb in roles.items()]
+            return json.dumps({"success": True, "bots": rows, "primary": primary if primary in roles else ""}, ensure_ascii=False)
+        except Exception as e:
+            _swallow("Api.task_card_form")
+            return json.dumps({"success": False, "code": "error", "message": str(e)[:120]}, ensure_ascii=False)
+
+    def task_card_usage(self, role="") -> str:
+        """The weekly quota of the account a bot runs on (`role` '' = the first primary bot's): {success, role, label, cli, account,
+        pct, reset, reset_epoch} or {success: false, ..., error}. It reads what the usage pill and the accounts panel read (cached
+        readings), and can take a few seconds, so the form asks after it is open."""
+        try:
+            role = str(role or "").strip() or self._bots_primary_tab()[0]
+            if not role or role not in self._card_roles():
+                return json.dumps({"success": False, "role": role, "error": "no_bot"}, ensure_ascii=False)
+            r = self._board_usage(role)
+            return json.dumps(dict(r, success=bool(r.get("ok"))), ensure_ascii=False)
+        except Exception as e:
+            _swallow("Api.task_card_usage")
+            return json.dumps({"success": False, "error": "error", "message": str(e)[:120]}, ensure_ascii=False)
+
+    def _board_usage(self, role: str) -> dict:
+        """The weekly reading for the account `role` runs on: its tab's own account while it is awake (the pill's path for that tab), else
+        the account the computer is signed in as (the pill's path with no tab). {ok, role, label, ai, cli, account, acct, pct, reset,
+        reset_epoch, error}; never raises."""
+        out = {"ok": False, "role": role, "label": "", "ai": "", "cli": "", "account": "", "acct": "", "pct": None, "reset": "",
+               "reset_epoch": None, "error": ""}
+        try:
+            cfg = api_bots._cfg()
+            e = (cfg.get("agent_roster") or {}).get(role) or {}
+            out["label"] = bots.label_of(role, e)
+            cmd = str(e.get("cmd") or "")
+            ai = usage_probe.detect_ai(cmd)
+            if not ai:
+                out["error"] = "not_ai"
+                return out
+            out["ai"], out["cli"] = ai, (usage_probe.PROVIDER_SPECS.get(ai) or {}).get("label") or ai
+            sid = next((x for x in self._live_sids() if self._bots_role_of(x, cfg) == role), "")
+            sess = self.sessions.get(sid) if sid else None
+            data = self._probe_session_data(sess) if sess else usage_probe.probe_data(cmd)
+            if data.get("error") and not data.get("week"):
+                out["error"] = str(data["error"])
+                return out
+            w = data.get("week") or {}
+            if w.get("pct") is None:
+                out["error"] = "no_week"
+                return out
+            out.update(account=str(data.get("account") or ""), pct=float(w["pct"]), reset=str(w.get("reset") or ""),
+                       reset_epoch=w.get("reset_epoch"), ok=True)
+            out["acct"] = f"{ai}:{out['account']}"
+        except Exception as ex:
+            _swallow("tasks:board-usage")
+            out["error"] = type(ex).__name__
+        return out
+
+    def task_user_create(self, payload_json) -> str:
+        """The board's 「＋ 開卡」: the person opens a card themselves. `payload_json`: {title (required, at most 200), detail (at most 8000), owner
+        (a local bot's name; '' = the first primary bot gets it to hand out), budget_pct (0 to 100 or null), due ('2026-11-20 18:00', a date,
+        +3h… or ''), urgency (urgent | important | low | ''), done_when (at most 200)}. The card is the person's (`origin` board, requester user);
+        an awake owner is handed one line now, a resting one reads it in its next brief. JSON {success, task, to, awake} or {success: false,
+        code, message}."""
+        try:
+            raw = json.loads(payload_json) if isinstance(payload_json, str) else payload_json
+        except ValueError:
+            raw = None
+        try:
+            if not self._bots_enabled():
+                raise board_card.Refused("bots_off", "Bots are off, so there is nobody to give the card to. Turn them on in Settings first.",
+                                         "Bots 沒有打開，沒有人可以接這張卡。先在設定裡打開。")
+            cfg = api_bots._cfg()
+            f = board_card.parse_form(raw, roles=self._card_roles(cfg), primary=bots.primary_role(cfg.get("agent_roster") or {}))
+            assign = f.pop("assign")
+            t = ss.add(f["title"], actor=ss.USER, owner=f["owner"], requester=ss.USER, kind="work",
+                       next_step=_("Hand it to the right bot: sfctl task update <number> --owner <bot>", "分派給合適的 bot：sfctl task update <編號> --owner <bot>") if assign else "",
+                       due_at=f["due_at"], origin=board_card.ORIGIN, detail=f["detail"], budget_pct=f["budget_pct"],
+                       done_when=f["done_when"], urgency=f["urgency"])
+            role = t["owner"]
+            sid = next((x for x in self._live_sids() if self._bots_role_of(x, cfg) == role), "")
+            label = self._card_roles(cfg).get(role, role)
+            if sid:                                      # awake: one line now (a resting bot reads the card in its next brief)
+                self._budget_spawn(lambda: self._card_announce(sid, label, t, assign))
+                self._budget_observe(t, started=True)
+            return json.dumps({"success": True, "task": board_card.decorate(t), "to": label, "awake": bool(sid), "assign": assign,
+                               "message": _(f"Opened #{t['id']}.", f"已開卡 #{t['id']}。")}, ensure_ascii=False)
+        except board_card.Refused as e:
+            return json.dumps({"success": False, "code": e.code, "message": _(e.en, e.zh)}, ensure_ascii=False)
+        except ss.Unavailable as e:
+            return json.dumps({"success": False, "code": e.code, "message": _(e.en, e.zh)}, ensure_ascii=False)
+        except (ValueError, TypeError) as e:
+            return json.dumps({"success": False, "code": "invalid", "message": _(f"Not accepted: {e}", f"不接受：{e}")}, ensure_ascii=False)
+
+    def _card_announce(self, sid: str, label: str, t: dict, assign: bool) -> None:
+        """The line to an awake owner, through the delivery the tidy and a round's summary use (queued while its turn runs).
+        Nothing here can fail the card."""
+        try:
+            res = self._tidy_send(sid, label, board_card.announce_text(t, assign), what="board card")
+            if not (res or {}).get("success"):
+                _dlog("tasks", f"board card #{t['id']}: could not tell {label}: {(res or {}).get('message') or 'unknown'}")
+        except Exception:
+            _swallow("tasks:card-announce")
+
+    # Budget: readings of the weekly quota, kept on the card. Store, show and hand over only: nothing stops a bot.
+    @staticmethod
+    def _budget_spawn(fn) -> None:
+        threading.Thread(target=fn, daemon=True, name="tasks-budget").start()
+
+    def _budget_observe(self, t: dict, started: bool = False) -> None:
+        """A card's state changed (or was made for an awake bot): read the account's weekly % when work starts (the owner
+        sets it doing, or `started`), and again when it ends. Runs on a thread of its own and never raises; a card with no
+        budget costs one dict lookup."""
+        try:
+            if t.get("budget_pct") is None or not board_card.is_own(t):
+                return
+            st = t.get("status")
+            begin = (started or st == "doing") and st in ss.OPEN and t.get("bud_owner") != t.get("owner")   # bud_owner: who the last start was read for, also when that read failed
+            end = st in ss.CLOSED and t.get("bud_start") is not None and (t.get("bud_end_at") or 0) < (t.get("closed_at") or 0)
+            if not (begin or end):
+                return
+            self._budget_spawn(lambda: self._budget_read(t["id"], "start" if begin else "end"))
+        except Exception:
+            _swallow("tasks:budget-observe")
+
+    def _budget_read(self, tid: int, which: str) -> None:
+        try:
+            t = ss.get(tid, events=False)
+            r = self._board_usage(t["owner"])
+            now = time.time()
+            if not r.get("ok"):
+                ss.set_budget(tid, _("Budget: the quota could not be read (%s), so this card's use is not measured." % (r.get("error") or "?"),
+                                     "預算：讀不到額度（%s），這張卡的用量沒有量到。" % (r.get("error") or "?")), actor="budget",
+                              **({"bud_owner": t["owner"], "bud_start": None} if which == "start" else {}))
+                return
+            if which == "start":
+                ss.set_budget(tid, _(f"Budget: work started; {r['cli']} week at {r['pct']:g}% (about, from the usage readout)",
+                                     f"預算：開工，{r['cli']} 本週用了 {r['pct']:g}%（約，來自用量讀數）"), actor="budget", bud_acct=r["acct"], bud_owner=t["owner"],
+                              bud_start=r["pct"], bud_start_reset=r.get("reset_epoch"), bud_end=None, bud_end_at=None)
+                return
+            used = board_card.used_since_start(t, r)
+            if used is None:
+                ss.set_budget(tid, _("Budget: finished, but the two readings are not of one account and week, so the use is unknown.",
+                                     "預算：做完了，但前後兩次不是同一個帳號或同一週，用量不明。"), actor="budget", bud_end=None, bud_end_at=now)
+                return
+            ss.set_budget(tid, _(f"Budget: finished; {r['cli']} week at {r['pct']:g}%, about {used:g}% used (approximate)",
+                                 f"預算：做完了，{r['cli']} 本週 {r['pct']:g}%，約用了 {used:g}%（概略）"), actor="budget", bud_end=r["pct"], bud_end_at=now)
+            self._budget_check(ss.get(tid, events=False), used)
+        except Exception:
+            _swallow("tasks:budget-read")
+
+    def _budget_check(self, t: dict, used) -> None:
+        """Past its budget: the card is marked (`bud_over_at`, so it stays marked and the person is told once, also after a restart) and
+        the person gets one notice. Nothing is stopped."""
+        if used is None or t.get("budget_pct") is None or t.get("bud_over_at") is not None or used <= float(t["budget_pct"]):
+            return
+        now = time.time()
+        ss.set_budget(t["id"], _(f"Budget: over the {board_card._pct(t['budget_pct'])} budget (about {used:g}% used).",
+                                 f"預算：超過 {board_card._pct(t['budget_pct'])} 的預算（約用了 {used:g}%）。"), actor="budget", bud_over_at=now)
+        self._budget_notice(board_card.over_text(t, used))
+
+    def _budget_notice(self, text: str) -> None:
+        """One notice to the person through the paths the app already has: the phones' push (what `sfctl notify` and a decision use)
+        and the desktop's system notification (what the ops TV uses)."""
+        try:
+            self._push_notify({"sid": "", "status": "INFO", "message": text, "label": "ShellBot"})
+        except Exception:
+            _swallow("tasks:budget-push")
+        try:
+            import desktop_notify
+            desktop_notify.send("ShellBot", text)
+        except Exception:
+            _swallow("tasks:budget-desktop")
+
+    def _budget_tick(self, now: float) -> None:
+        """The status monitor's pass: every BUDGET_TICK_S, on a thread, the open doing cards with a budget are read against their first
+        reading (cached readings: the same numbers the usage pill shows). Cheap when none has a budget."""
+        try:
+            if now - getattr(self, "_budget_next", 0.0) < self.BUDGET_TICK_S or getattr(self, "_budget_busy", False):
+                return
+            self._budget_next, self._budget_busy = now, True
+            self._budget_spawn(self._budget_scan)
+        except Exception:
+            _swallow("tasks:budget-tick")
+
+    def _budget_scan(self) -> None:
+        try:
+            for t in ss.budgeted():
+                r = self._board_usage(t["owner"])
+                used = board_card.used_since_start(t, r)
+                if used is not None and used > float(t["budget_pct"]):
+                    ss.set_budget(t["id"], bud_end=r["pct"], bud_end_at=time.time())
+                    self._budget_check(ss.get(t["id"], events=False), used)
+        except ss.Unavailable:
+            pass
+        except Exception:
+            _swallow("tasks:budget-scan")
+        finally:
+            self._budget_busy = False
 
     # ── upkeep ────────────────────────────────────────────────────────────
     def _tasks_tick(self, now: float) -> None:
@@ -671,6 +902,7 @@ class TasksApiMixin:
             if not nxt:
                 self._tasks_next = now + FIRST_TICK_S
                 return
+            self._budget_tick(now)
             if now < nxt or getattr(self, "_tasks_busy", False):
                 return
             self._tasks_next, self._tasks_busy = now + 3600, True
@@ -692,9 +924,10 @@ class TasksApiMixin:
     def _tasks_lists(self) -> dict:
         """The three lists, from the store (raises ss.Unavailable): what the page, a paired machine's office
         board and the phone read."""
-        return {"decisions": ss.listing(owner=ss.USER, kind="decision"),
-                "stuck": ss.stuck(),
-                "open": ss.listing(limit=100)}
+        out = {"decisions": ss.listing(owner=ss.USER, kind="decision"),
+               "stuck": ss.stuck(),
+               "open": ss.listing(limit=100)}
+        return {k: [board_card.decorate(t) for t in v] for k, v in out.items()}      # no detail text in a list row
 
     def tasks_overview(self) -> str:
         """The person's three lists: waiting for their decision, stuck, open. JSON."""
@@ -729,7 +962,7 @@ class TasksApiMixin:
         office's task board opens a row with it. Read only; the store masked the texts when it
         wrote them."""
         try:
-            t = ss.get(int(str(task_id).lstrip("#")), limit=20)
+            t = board_card.decorate(ss.get(int(str(task_id).lstrip("#")), limit=20), detail=True)
             t["events"] = list(reversed(t.get("events") or []))
             return json.dumps({"success": True, "task": t}, ensure_ascii=False)
         except ss.Unavailable as e:

@@ -14,6 +14,7 @@ Texts are words in the page's language (`sf_lang.pick`), as every message ShellB
 """
 import re
 
+import board_card
 import sf_lang
 
 _ = sf_lang.pick
@@ -37,6 +38,15 @@ def parse_related(text):
     return (int(m.group(1)), clip(m.group(2), 200)) if m else None
 
 
+def card_fields(t: dict) -> dict:
+    """What a card the person opened adds to its row (the sticky note's card and the table read the same words): `own`, the whole
+    `detail`, `budget_pct` with `budget_used` / `budget_over`, `done_when`, `urgency`, `due_at`. A task a bot made has them empty."""
+    d = board_card.decorate(t, detail=True)
+    return {"own": d["own"], "detail": d.get("detail") or "", "budget_pct": d.get("budget_pct"), "budget_used": d.get("budget_used"),
+            "budget_over": bool(d.get("budget_over")), "done_when": d.get("done_when") or "", "urgency": d.get("urgency") or "",
+            "due_at": t.get("due_at")}
+
+
 def table_rows(context: dict) -> dict:
     """state_store.question_context's answer in the shape the page reads: {"<id>": {...}}."""
     out = {}
@@ -53,7 +63,7 @@ def table_rows(context: dict) -> dict:
         out[str(tid)] = {"id": tid, "title": t.get("full_title") or t.get("title") or "", "next_step": t.get("next_step") or "", "status": t.get("status"),
                          "created_at": t.get("created_at"), "updated_at": t.get("updated_at"), "parent_id": t.get("parent_id"),
                          "depends_on": list(t.get("depends_on") or []), "children": list(t.get("children") or []),
-                         "notes": plain, "related": related}
+                         "notes": plain, "related": related, **card_fields(t)}
     return out
 
 
