@@ -24,6 +24,8 @@ import subprocess
 import tempfile
 import time
 
+import tmux_guard  # noqa: F401  (test mode: tmux cannot reach the app's server; no-op otherwise)
+
 FOLDERS = (("Documents", "文件"), ("Desktop", "桌面"), ("Downloads", "下載項目"))
 APP_PATHS = ("/Applications/ShellBot.app", os.path.expanduser("~/Applications/ShellBot.app"))
 

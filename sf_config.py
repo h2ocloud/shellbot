@@ -16,6 +16,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+import tmux_guard  # noqa: F401  (test mode: tmux cannot reach the app's server; no-op otherwise)
+
 CONFIG_LOCK = threading.RLock()
 
 

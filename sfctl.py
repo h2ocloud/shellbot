@@ -30,6 +30,13 @@ import sys
 import tempfile
 import time
 
+try:        # test mode: tmux cannot reach the app's server (tmux_guard.py); a no-op otherwise
+    if os.path.dirname(os.path.realpath(__file__)) not in sys.path:     # run through a symlink
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import tmux_guard  # noqa: F401
+except ImportError:
+    pass
+
 # Cross-platform temp dir — must match main.py + bridge_telegram.py
 _TMP = tempfile.gettempdir() if sys.platform == "win32" else "/tmp"
 CMD_DIR = os.path.join(_TMP, "shellframe_cmds")

@@ -28,7 +28,7 @@
   `SHELLFRAME_TESTS=1`，或直接跑 `tests_*.py`）每個行程給一個暫存資料夾，子行程沿用；
   `run_tests.sh` 跑完整批刪掉。要讀寫 config.json 的程式一律走 `sf_config.config_file()`，
   不要自己拼 `~/.config/shellframe/config.json`（`tests_config_isolation.py` 會擋）。
-- **測試與探測腳本裡的 tmux 一律帶 `-L <名字>`**（自己的 socket）。在 ShellBot 分頁裡跑時 `$TMUX` 指向正在用的那台 tmux 伺服器，只設 `TMUX_TMPDIR` **不算隔離**（`$TMUX` 還在，沒帶 `-L` 的 tmux 指令照樣打到真的伺服器）。沒帶 `-L` 絕對不要下 `kill-server`／`kill-session`：會把所有分頁和裡面的 agent 一起砍掉。
+- ⚠️ **tmux in tests and probes: always `-L <unique name>`**（或 `-S` 指到暫存資料夾）。在分頁裡，`$TMUX` 指著裝著所有分頁的那台 server，沒給 -L/-S 時 tmux 先用它，所以只設 `TMUX_TMPDIR` **不算隔離**；不帶 -L 的 `kill-server`／`kill-session` 會關掉所有分頁（2026-12-08 發生過）。測試模式下 `tmux_guard.py` 會拿掉 `TMUX`、給私人 `TMUX_TMPDIR`，並拒絕改動不是自己開的 server；`tests_tmux_safety.py` 掃出沒帶 -L/-S 的呼叫。
 
 ## 版本與發布
 

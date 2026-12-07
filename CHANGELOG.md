@@ -42,6 +42,27 @@
   （以前這些分頁會默默從分頁列消失）。
   測試：`tests_tmux_disconnected.py`（砍掉隔離的 tmux server：三個分頁只發一則通知）。
 
+### Internal
+
+- **Tests and probes can no longer close your tabs.** A probe started from a tab ran `tmux kill-server` with a private
+  `TMUX_TMPDIR` and closed every tab: inside a tab `$TMUX` names the server that holds all the tabs, and tmux uses it
+  before `TMUX_TMPDIR` when a command gives no `-L`/`-S`. In test mode (`SHELLFRAME_TESTS=1`, or a `tests_*.py` run by
+  hand) the new `tmux_guard.py` drops `TMUX`/`TMUX_PANE`, gives each test process a private `TMUX_TMPDIR` (the processes
+  it starts share it), and refuses, before anything runs, a command that changes a tmux server (kill-server,
+  kill-session, new-session, send-keys, respawn and the like) aimed at a server the test did not start. The app itself
+  is unchanged. `tests_tmux_safety.py` scans tests, scripts and helpers for those three commands without `-L`/`-S`; the
+  app's own calls are on a commented allow-list. Tests: `tests_tmux_guard.py` (a decoy server survives every refused
+  call; outside test mode nothing is patched), `tests_tmux_safety.py`.
+
+  **測試與探測程式不會再關掉你的分頁。** 有支從分頁裡啟動的探測程式設了私人的 `TMUX_TMPDIR` 再下 `tmux kill-server`，
+  結果所有分頁都被關掉：分頁裡的 `$TMUX` 指著裝著全部分頁的那台 tmux server，指令沒給 `-L`／`-S` 時 tmux 會先用它，
+  `TMUX_TMPDIR` 根本沒用上。現在測試模式下（`SHELLFRAME_TESTS=1`，或直接跑 `tests_*.py`），新的 `tmux_guard.py` 會拿掉
+  `TMUX`／`TMUX_PANE`，給每個測試行程一個私人的 `TMUX_TMPDIR`（它開的子行程共用），並在執行前就拒絕任何改動 tmux server
+  的指令（kill-server、kill-session、new-session、send-keys、respawn 等），只要目標不是這個測試自己開的 server。App
+  本身的行為完全不變。`tests_tmux_safety.py` 會掃測試、腳本和輔助程式裡沒帶 `-L`／`-S` 的這三種指令；App 自己合理的呼叫列在
+  有註明理由的允許清單裡。測試：`tests_tmux_guard.py`（每個被拒的呼叫之後誘餌 server 都還在；非測試模式什麼都沒被改）、
+  `tests_tmux_safety.py`。
+
 ## v0.74.0 (2026-12-07)
 
 ### Fixes

@@ -17,6 +17,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+import tmux_guard  # noqa: F401  (test mode: tmux cannot reach the app's server; no-op otherwise)
 
 import sf_config
 

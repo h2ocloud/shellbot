@@ -31,6 +31,8 @@ import shlex
 import subprocess
 import time
 
+import tmux_guard  # noqa: F401  (test mode: tmux cannot reach the app's server; no-op otherwise)
+
 from win_instance import RESTART_ENV
 
 MARKER_NAME = "shellframe.restart"
