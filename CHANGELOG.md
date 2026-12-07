@@ -32,6 +32,22 @@
   `restarted_from` 也會寫出舊 pid。使用者自己再開一次 App 時，仍只是把正在跑的那個叫到前面。測試：`tests_restart_wait.py`
   （真的跑 helper 腳本，對一個 14 秒內不理 SIGTERM 的程序：舊的消失後才開一次 App）。
 
+### Changes
+
+- **The Grok Bot card is three steps.** Reported in daily use: the card showed five numbered steps with the Tailscale
+  access rule, "regenerate token" and "disconnect" all open at once, and read as complicated. The main view is now: 1 paste
+  the routine's webhook address and key, with a checkbox to let Grok Bot answer over Tailscale (unticked by default; saving
+  the webhook never turns replies on by itself) and, once it is on, the routine instructions to copy; 2 add the Grok device
+  to your Tailscale (shown as done by itself when a device is online); 3 test the connection (disabled, with the reason,
+  until step 1 is saved with replies on). The name, the access rule, regenerate token and disconnect are under 「進階」,
+  closed by default. Only the card changed: the reply endpoint is as it was. Tests: `tests_grok_link_ui.py`.
+
+  **Grok Bot 卡片改成三步。** 日常使用中回報：卡片一次攤開五個編號步驟，加上 Tailscale 存取規則、「重新產生 token」和「中斷連線」，
+  看起來很複雜。主畫面現在是：1 貼上 routine 的 webhook 位址和 key，附一個「同時讓 Grok Bot 經 Tailscale 回覆」的勾選框
+  （預設不勾；存 webhook 不會順便打開回覆），打開後在這裡複製 routine 指令；2 把 Grok 裝置加進你的 Tailscale（裝置在線時自動
+  顯示完成）；3 測試連線（步驟 1 存好並打開回覆前不能按，並說明原因）。名字、存取規則、重新產生 token、中斷連線收進「進階」，
+  預設收起。只改卡片，回覆入口不變。測試：`tests_grok_link_ui.py`。
+
 ### Added
 
 - **One-click triage for "Maybe deliverables".** Requested in daily use: replies mention many files, so the candidate list
