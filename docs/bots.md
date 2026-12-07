@@ -417,7 +417,7 @@ through A2A as a colleague's suggestion, never as the user's consent.
 
 > 中文摘要：Grok Bot 的 routine 有 webhook 可以送訊息進去，但它的雲端電腦跑不了 `sfctl`，也不會把答案放在 webhook 回應裡。
 > 所以「設定 → 連結」下方有一張 Grok Bot 卡片：貼上 routine 的 webhook（key 進系統鑰匙圈）、把 Grok Bot 的裝置加進你自己的 Tailscale、
-> 打開「經 Tailscale 回覆」開關（預設關），再複製 routine 指令貼進 routine。Grok Bot 做完事，就用 routine 指令裡的 token，POST 到這台
+> 勾選「同時讓 Grok Bot 經 Tailscale 回覆」（預設不勾），再複製 routine 指令貼進 routine。三步驟加一個「進階」摺疊。Grok Bot 做完事，就用 routine 指令裡的 token，POST 到這台
 > Mac 的 Tailscale 位址上一個**只收回覆**的小端點。這個 token 只能「以這個 bot 的身分回覆 ShellBot 傳給它的、還沒回覆過的訊息」，
 > 其他什麼都不能做。Dot 和 Muse 先放兩張「尚未開放」的卡片，說明為什麼。
 
@@ -427,19 +427,26 @@ Grok Bot     ──POST http://<MagicDNS name>:18791/v1/a2a/reply  Bearer <reply
              ──► the same code as `sfctl a2a-result --as "Grok Bot" <id> "…"` ──► the tab that asked
 ```
 
-**What the owner does by hand** (ShellBot never touches Grok's or Tailscale's side):
+**What the owner does by hand** (ShellBot never touches Grok's or Tailscale's side). The card has three numbered steps and an
+**Advanced** fold (closed by default); each step shows a check icon when it is done:
 
-1. In Grok Bot: make a routine, trigger **Webhook**, and copy its address and key (the card links the official page).
-2. In ShellBot (card step 2): paste them. The bot is saved as an external bot named *Grok Bot* (editable before the first save);
-   the key goes to the system key store (Keychain on a Mac), `config.json` keeps only `auth_store: "secret"`.
-3. In Grok Bot's settings (xAI's own flow) and the Tailscale admin console: add the Grok Bot device (its name starts with
+1. In Grok Bot: make a routine, trigger **Webhook**, and copy its address and key (the card links the official page). In ShellBot
+   (card step 1): paste them. The bot is saved as an external bot named *Grok Bot* (the name is in Advanced, editable before the
+   first save); the key goes to the system key store (Keychain on a Mac), `config.json` keeps only `auth_store: "secret"`.
+   Step 1 also holds one checkbox, **Also let Grok Bot reply over Tailscale**. It is unchecked by default and saving the webhook never
+   ticks it; with it unticked, Grok Bot can receive but cannot answer back. Ticking it and saving turns the reply address on (the
+   one switch there is; unticking and saving turns it off). Once it is on, the step shows **Copy routine instructions**: paste them
+   into the routine's instructions. They hard-code the reply address and carry the reply token. Every Bot on that Grok account can
+   read the routine, so each can read the token.
+2. In Grok Bot's settings (xAI's own flow) and the Tailscale admin console: add the Grok Bot device (its name starts with
    `grokbot`) to your tailnet. Tailscale needs MagicDNS: Grok's computer reaches a tailnet host by its full MagicDNS name, not by a
-   Tailscale IP. Optionally paste the ACL rule the card shows (one rule: that device, this computer's address, the one port).
-4. In ShellBot (card step 3): turn on **Let Grok Bot reply over Tailscale**. Off by default; nothing turns it on for you.
-5. Card step 4: **Copy routine instructions** and paste them into the routine. They hard-code the reply address and carry the reply token.
-   Every Bot on that Grok account can read the routine, so each can read the token.
-6. Card step 5: **Test connection**. It sends one message through the webhook and waits up to five minutes for its code to come back,
-   and when it fails it names the leg: webhook, reply address, Grok device, or reply.
+   Tailscale IP. The step is done when a `grokbot*` device is online.
+3. **Test connection**, usable once step 1 is saved with replies on (until then a line says why). It sends one message through the
+   webhook and waits up to five minutes for its code to come back, and when it fails it names the leg: webhook, reply address, Grok
+   device, or reply.
+
+**Advanced** holds, in this order: the name in ShellBot, the Tailscale ACL rule to copy (one rule: that device, this computer's
+address, the one port; optional), **New reply token** and **Disconnect**.
 
 **The reply endpoint (`a2a_reply.py`, a thread in the app).**
 
