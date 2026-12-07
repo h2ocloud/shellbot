@@ -8,6 +8,24 @@
 
 ## v0.71.2 (2026-12-06)
 
+### Fixes
+
+- **The Even endpoint no longer serves the local network alone, and its address file always starts with the Tailscale
+  address.** Found in review of v0.71.1. With the local-network switch on, a Tailscale bind that failed (or an address that
+  changed while the LAN listeners were up) left the endpoint listening on the LAN only while the panel and `sfctl even
+  status` said Tailscale, and the address file, written in the order the listeners were opened, could start with a LAN
+  address. A LAN listener now exists only while the Tailscale one does: if the Tailscale bind fails or Tailscale goes away,
+  the LAN listeners close too and the existing retry binds them again after it. The file is written from the wanted list, the
+  Tailscale address first. The docs also no longer say a glasses request still being worked on is dropped after the first
+  minutes: it is kept for 2 hours. Tests: `tests_even_panel.py` (recording binds, no real LAN bind).
+
+  **Even 端點不再只在區網上提供服務，位址檔也一定以 Tailscale 位址開頭。** 在 v0.71.1 的 review 中發現。開著「也在區網上
+  接收」時，如果 Tailscale 綁定失敗（或區網監聽還在時 Tailscale 位址換了），端點會只聽區網，面板和 `sfctl even status` 卻
+  說是 Tailscale；位址檔依監聽開啟的順序寫，第一行也可能是區網位址。現在區網監聽只在 Tailscale 監聽存在時才存在：
+  Tailscale 綁定失敗或 Tailscale 消失，區網監聽一併關閉，既有的重試先綁 Tailscale 再綁區網。位址檔改依「要聽的清單」寫，
+  Tailscale 位址永遠在第一行。文件也不再說還在處理中的眼鏡請求幾分鐘後就丟掉：它會保留 2 小時。測試：
+  `tests_even_panel.py`（記錄式 bind，不真的綁區網位址）。
+
 ### Added
 
 - **A Tailscale install and connect guide at the top of the Even panel.** Requested: the panel can only show the

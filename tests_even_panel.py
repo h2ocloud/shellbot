@@ -390,6 +390,46 @@ check("an address change (a new network) is picked up by the re-check: the old o
       until(lambda: ip(100, 64, 1, 77) in up() and TS_IP not in up(), 12), up())
 stop.set()
 th.join(10)
+# the address file's order, and a LAN listener only while the Tailscale one is listening (recording binds; no real LAN bind)
+EA.RECHECK_S = 0.3
+NEW_TS = ip(100, 64, 1, 77)
+fails = []
+sd, binds, state, live, stop, th = run_serve("lan4", [LAN1, LAN3], fail=fails)
+state["lan"] = True
+check("lan4: Tailscale and both LAN addresses bound", until(lambda: sorted(up()) == sorted([TS_IP, LAN1, LAN3])), up())
+state["ts"] = NEW_TS
+check("the Tailscale address changes while the LAN switch is on: the new one is bound, the old one dropped",
+      until(lambda: NEW_TS in up() and TS_IP not in up()), up())
+check("…and the address file still has the Tailscale address first, then the LAN ones",
+      until(lambda: (sd / "even_agent.addr").read_text().split()[:1] == [f"{NEW_TS}:18999"]
+            and len((sd / "even_agent.addr").read_text().split()) == 3), (sd / "even_agent.addr").read_text())
+check("…and the file's first line is what even_panel reads as the Tailscale address", EP._read_addrs(sd)[0] == (NEW_TS, 18999), EP._read_addrs(sd))
+fails.append(ip(100, 64, 1, 78))
+state["ts"] = ip(100, 64, 1, 78)
+check("the Tailscale address changes to one that cannot be bound: the LAN listeners close too (nothing is served on the LAN alone)",
+      until(lambda: up() == [] and not (sd / "even_agent.addr").exists()), (up(), binds[-3:]))
+n_binds = len(binds)
+time.sleep(1.0)
+check("…and while that bind keeps failing no LAN address is bound (it retries the Tailscale one only)",
+      len(binds) == n_binds and all(h not in (LAN1, LAN3) for h, _ in binds[n_binds:]), binds[n_binds:])
+fails.clear()
+check("…the retry binds the Tailscale address, then the LAN ones, the file Tailscale first",
+      until(lambda: sorted(up()) == sorted([ip(100, 64, 1, 78), LAN1, LAN3]))
+      and (sd / "even_agent.addr").read_text().split()[0] == f"{ip(100, 64, 1, 78)}:18999")
+state["ts"] = None
+check("Tailscale goes away: every listener closes, LAN included, and the file goes", until(lambda: up() == [] and not (sd / "even_agent.addr").exists()), up())
+stop.set()
+th.join(10)
+
+sd, binds, state, live, stop, th = run_serve("lan5", [LAN1, LAN3], fail=[TS_IP])
+state["lan"] = True
+time.sleep(1.0)
+check("the Tailscale bind fails from the start with the LAN switch on: no LAN address is bound, none served",
+      binds == [] and up() == [] and not (sd / "even_agent.addr").exists(), binds)
+check("…and the log says the Tailscale address could not be bound, without naming it",
+      "cannot bind the Tailscale address" in (sd / "even_agent.log").read_text() and TS_IP not in (sd / "even_agent.log").read_text())
+stop.set()
+th.join(10)
 EA.RETRY_S, EA.RECHECK_S, EA.TICK_S = old_t
 src_agent = (HERE / "even_agent.py").read_text()
 check("the endpoint source never names the all-interfaces address",

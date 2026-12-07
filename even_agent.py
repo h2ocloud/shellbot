@@ -888,7 +888,8 @@ def serve(sd: Path, port_override=None, say=print, stop=None, resolve=None, lan_
     def _write_addr():
         if servers:
             port = bound_port
-            addr_file(sd).write_text("".join(f"{h}:{port}\n" for h in servers), encoding="utf-8")
+            order = [h for h in want if h in servers]         # `want` is the Tailscale address first, then the LAN ones
+            addr_file(sd).write_text("".join(f"{h}:{port}\n" for h in order), encoding="utf-8")
         else:
             addr_file(sd).unlink(missing_ok=True)
 
@@ -925,6 +926,8 @@ def serve(sd: Path, port_override=None, say=print, stop=None, resolve=None, lan_
                 for i, host in enumerate(want):
                     if host in servers:
                         continue
+                    if i > 0 and want[0] not in servers:
+                        break                                 # a LAN address is listened on only while the Tailscale one is
                     try:
                         srv = _bind(host, port)
                         thread = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -940,6 +943,10 @@ def serve(sd: Path, port_override=None, say=print, stop=None, resolve=None, lan_
                             log.write(f"cannot bind {'the Tailscale address' if i == 0 else 'a LAN address'}:{port} "
                                       f"({exc.__class__.__name__}); retrying")
                             waited_for = key
+                        if i == 0 and servers:
+                            for h in list(servers):           # no Tailscale listener: the LAN ones close too
+                                _close(h)
+                            changed = True
                 bound_port = port if servers else None
                 last_lan, last_port = lan_on, port
                 if changed or not servers:

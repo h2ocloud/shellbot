@@ -112,7 +112,10 @@ fetches it. The answer is read from the tab's transcript (the newest 400 turns):
 line anyone typed, ending with plain text and not with a tool call (text before a tool call is a progress note, not the
 answer). If the next glasses line joined the same turn, both get the same final text, marked 「（和下一句一起回）」; a line
 typed at the computer or sent from Telegram after ours is never taken for our answer. A line that never shows up in the
-transcript is reported 「做完了，內容太長或太久，請在電腦上看」 (or 還在做 while the tab works) and dropped.
+transcript is reported 「做完了，內容太長或太久，請在電腦上看」 and dropped, except while the tab is still working: a working tab
+takes the line when its turn reaches it, so the item shows 「還在做」 and is kept, past the first 5 minutes too, so a later
+「有什麼新消息」 still follows it. It is kept for at most 2 hours; after that it too is reported 「做完了，內容太長或太久，請在電腦上看」
+and dropped.
 
 A line the app queues instead of typing in (the app says why) is answered with the reason: an unsent draft in the input box,
 a decision waiting on you, a Telegram message in flight, or 「現在不能接」. 「有什麼新消息」 shows 「還在排隊（原因）」; the app
@@ -190,8 +193,10 @@ specific address (never `0.0.0.0` or `::`; never a public, link-local or CGNAT a
 you say and your token**; turn it on only on a network you trust. It takes effect within about five seconds, with no restart:
 the endpoint reads its settings every five seconds, and re-checks the addresses every minute (so a Wi-Fi that changes network
 is followed) or at once when the switch changes. Tailscale stays required: with no Tailscale address nothing is listened on.
-An address that cannot be bound is skipped and retried; it does not take the other listeners down. `sfctl even status` shows
-the first (Tailscale) address.
+A LAN address is listened on only while the Tailscale address is: if the Tailscale bind fails, or Tailscale goes away, the LAN
+listeners close too and everything is retried. A LAN address that cannot be bound is skipped and retried; it does not take the
+other listeners down. The address file (`even_agent.addr`) always lists the Tailscale address first, then the LAN ones, and
+`sfctl even status` shows that first address.
 
 The panel's own methods are `js_api` methods of the app's window only: they are not in `sfctl`, the command-file RPC, the
 local HTTP API, Frame Link or any phone or office allow list, and their log lines carry a connection id and an outcome only
