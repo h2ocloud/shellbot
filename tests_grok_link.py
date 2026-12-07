@@ -9,6 +9,8 @@ connection test and the leg each failure names, the switch (off by default: no t
 logs may hold (never a token or the key), and that no outside door reaches the card's methods.
 Run: .venv/bin/python tests_grok_link.py
 """
+import shutil
+import atexit
 import http.server
 import json
 import os
@@ -24,6 +26,7 @@ from unittest.mock import MagicMock
 
 HERE = Path(__file__).resolve().parent
 TMP = Path(tempfile.mkdtemp(prefix="sf-grok-link-"))
+atexit.register(shutil.rmtree, TMP, True)        # nothing left in the temp folder
 os.environ["SHELLFRAME_BOTS_DIR"] = str(TMP / "bots")
 sys.modules["webview"] = MagicMock()
 bt = MagicMock()
@@ -31,7 +34,9 @@ bt.load_user_instructions.return_value = ""
 sys.modules["bridge_telegram"] = bt
 sys.path.insert(0, str(HERE))
 import sf_log  # noqa: E402
-sf_log.DEBUG_LOG = str(Path(tempfile.mkdtemp(prefix="sf-log-")) / "shellframe_debug.log")
+_LOG_DIR = Path(tempfile.mkdtemp(prefix="sf-log-"))
+atexit.register(shutil.rmtree, _LOG_DIR, True)
+sf_log.DEBUG_LOG = str(_LOG_DIR / "shellframe_debug.log")
 
 import agent_link  # noqa: E402
 agent_link.STATE_DIR = TMP / "state"
@@ -502,5 +507,7 @@ check("api_server's token is never read by any of the new modules",
 api._grok_shutdown()
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else f"{failed} FAILED")
+shutil.rmtree(TMP, True)                 # os._exit skips atexit: remove the temp folders here
+shutil.rmtree(_LOG_DIR, True)
 sys.stdout.flush()
 os._exit(1 if failed else 0)
