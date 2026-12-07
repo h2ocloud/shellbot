@@ -20,8 +20,8 @@ sfctl version
 ```
 
 ```
-OK ShellBot v0.73.0
-   version: 0.73.0
+OK ShellBot v0.74.0
+   version: 0.74.0
    experimental: {"experimental_a2a": true, "experimental_bots": true, "experimental_groups": true, "experimental_loops": false, "experimental_office": false}
 ```
 

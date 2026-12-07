@@ -6,6 +6,55 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.74.0 (2026-12-07)
+
+### Fixes
+
+- **A restart no longer leaves the app closed.** Seen on a Mac: after `sfctl restart` the old instance took more than 10
+  seconds to exit (it was still answering commands and waiting on the page), the relaunch waited only 8 seconds and opened
+  the app anyway, and the new instance found the old one still alive, took itself for a second launch and quit; when the
+  old one finally exited nothing was running (the tabs survive in tmux, the window did not come back until it was opened
+  by hand). Every macOS restart path (`sfctl restart`, the app's own restart that Telegram's /restart and a paired
+  computer's maintenance use, and the fallbacks) now goes through one helper (`restart_wait.py`): it waits up to 30 s for
+  the old instance, sends SIGKILL to that one pid only if it is still there, opens the app once the old pid is gone,
+  checks that a new instance took the pid file and opens it again if not (3 tries, each step logged). A restarted instance
+  is marked (a short-lived marker beside the pid file, read and removed at start), and when it still finds the old one
+  alive it waits for it (up to 45 s) instead of quitting; `restarted_from` in the start line now names the old pid. A
+  person opening the app a second time still just brings the running one forward. Tests: `tests_restart_wait.py`
+  (the real helper script against a process that ignores SIGTERM for 14 s: the app is opened once, after it is gone).
+
+  **重啟不會再讓 App 停著沒開。** 在 Mac 上遇到：`sfctl restart` 後舊程序過了 10 秒以上才退出（還在回指令、等頁面回應），
+  重新開啟只等 8 秒就照樣開 App，新程序看到舊的還活著，以為是第二次啟動就自己退出；等舊的終於退出，已經沒有任何程序在跑
+  （分頁在 tmux 裡都還在，視窗要有人手動打開才回來）。現在 macOS 每條重啟路徑（`sfctl restart`、Telegram /restart 和配對電腦
+  維護用的 App 自己的重啟、以及後備路徑）都走同一支 helper（`restart_wait.py`）：最多等舊程序 30 秒，還在才只對那一個 pid 送
+  SIGKILL，確定舊的不在了才開 App，並確認有新程序接手 pid 檔，沒有就再開一次（最多 3 次，每一步都記 log）。重啟開起來的程序會
+  被標記（pid 檔旁一個短效標記，啟動時讀取並刪除），遇到舊程序還活著時會等它（最多 45 秒）而不是自己退出；啟動行的
+  `restarted_from` 也會寫出舊 pid。使用者自己再開一次 App 時，仍只是把正在跑的那個叫到前面。測試：`tests_restart_wait.py`
+  （真的跑 helper 腳本，對一個 14 秒內不理 SIGTERM 的程序：舊的消失後才開一次 App）。
+
+### Added
+
+- **One-click triage for "Maybe deliverables".** Requested in daily use: replies mention many files, so the candidate list
+  grew to dozens (the same file sometimes twice) and each needed its own 收下 / 忽略. The group now has 「一鍵判讀」: it first
+  does the mechanical part at once (the same file offered more than once keeps only the newest; files that no longer exist
+  are ignored) and says how many, then sends ONE message to the first primary bot listing the rest (file name, whose, size,
+  time and the sentence it was picked from, with paths under the home folder shortened and secrets masked) and asks it to
+  judge each with `sfctl deliver judge <id> keep|skip "<reason>"`. Suggestions show on each row as 「建議收下」 / 「建議忽略」
+  with the reason, and 「照建議處理（收下 N、忽略 M）」 applies them all at once; rows without a suggestion stay as they are,
+  and the per-row buttons remain. Suggestions are only recorded, nothing moves until you apply them. Accepting or ignoring
+  one candidate also settles the same file offered to someone else. With no primary bot only the clean-up runs. On a copy of
+  a real store: 39 candidates became 34 after the clean-up (2 duplicates, 3 missing files). Tests:
+  `tests_deliverables_judge.py`, `tests_deliverables_judge_ui.py` (both engines, zh/en/ja).
+
+  **「可能是交付物」一鍵判讀。** 日常使用中提出：回覆會提到很多檔案，候選清單累積到幾十件（同一個檔案有時出現兩次），每件都要
+  自己按收下或忽略。現在群組上有「一鍵判讀」：先馬上做機械性的部分（同一個檔案出現多次只留最新一筆、已經不存在的檔案直接忽略）
+  並說清了幾件，再把剩下的整理成一則訊息交給第一位主要 bot（檔名、是誰的、大小、時間，以及它是從哪句話被認出來的；家目錄底下的
+  路徑縮短、秘密遮蔽），請它逐件用 `sfctl deliver judge <編號> keep|skip "<理由>"` 判斷。建議會出現在每一列（「建議收下」／
+  「建議忽略」附理由），「照建議處理（收下 N、忽略 M）」一次套用全部；沒有建議的列維持原樣，每列原本的按鈕也還在。建議只是記下來，
+  套用前不會搬動任何東西。收下或忽略一件，也會一併處理別人那份同一個檔案。沒有主要 bot 時只做清理。拿一份真實資料的副本試：
+  39 件清理後剩 34 件（2 件重複、3 件檔案已不在）。測試：`tests_deliverables_judge.py`、`tests_deliverables_judge_ui.py`
+  （兩種瀏覽器引擎，中英日）。
+
 ## v0.73.0 (2026-12-07)
 
 ### Changes
