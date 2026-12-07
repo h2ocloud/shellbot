@@ -6,9 +6,7 @@
 
 # Security-relevant modules keep every comment (pairing, signing, secrets, redaction, masking).
 file:a2a_reply.py
-file:even_agent.py
-file:even_store.py
-file:even_live.py
+file:even_*.py
 file:api_server.py
 file:frame_link.py
 file:link_secrets.py
