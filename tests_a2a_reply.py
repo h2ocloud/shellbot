@@ -186,6 +186,25 @@ check("a path the client made up is not written to the log (only the two known r
       "odd-path" not in logtext and "(other path)" in logtext, logtext[-300:])
 n = len(DELIVERED)
 
+print("at most 16 connections at once")
+import socket
+idle = []
+for _ in range(AR.MAX_CONNS):
+    sk = socket.create_connection((LOOP, PORT), timeout=5)
+    idle.append(sk)
+time.sleep(0.3)
+s, _ = call("GET", "/v1/health")
+check(f"with {AR.MAX_CONNS} idle connections open, one more is answered 503", s == 503, s)
+for sk in idle:
+    sk.close()
+ok_after = False
+for _ in range(40):
+    if call("GET", "/v1/health")[0] == 200:
+        ok_after = True
+        break
+    time.sleep(0.1)
+check("…and once they close, requests are served again", ok_after)
+
 print("size limits")
 s, r = call("POST", "/v1/a2a/reply", {"id": "m3", "text": "x" * (AR.MAX_TEXT + 1)}, TOK_A)
 check("text over 20 000 characters -> 413", s == 413, (s, str(r)[:80]))

@@ -16,7 +16,7 @@ What a reply token can do — and nothing else:
 Binding: this computer's Tailscale IPv4 only (`listen_address`), never the all-interfaces address, a LAN or a public
 address; with no Tailscale address nothing listens, and the loop looks again every RETRY_S.
 Limits: body <= 64 KB (refused before it is read), text <= 20 000 characters, 60 requests a minute per token (a
-wrong-token flood is capped separately), one request per connection.
+wrong-token flood is capped separately), one request per connection, at most 16 connections at once (503 past that).
 Log (`a2a_reply.log` in the state folder): the bot's name, the status and the sizes. Never a token, a header or the text.
 Supervision: a daemon thread in the app (not a process): the reply has to go through `Api._execute_sfctl`, the one
 door every other A2A caller uses; a child process would need the single command-file pair (architecture §6).
@@ -43,6 +43,7 @@ MAX_BODY = 64 * 1024
 MAX_TEXT = 20000
 MAX_ID = 64
 RATE_PER_MIN = 60
+MAX_CONNS = 16                     # connections open at once; one more is answered 503 and closed at once
 FAIL_PER_MIN = 30                  # wrong or missing tokens, all clients together
 PENDING_TTL_S = 24 * 3600
 PENDING_MAX = 500
@@ -323,8 +324,35 @@ def make_handler(service: Service):
 
 
 class _Server(ThreadingHTTPServer):
+    """One thread per connection, at most MAX_CONNS at once: one over is answered 503 without a thread and closed (a
+    pile of idle connections cannot make threads without end)."""
     daemon_threads = True
     allow_reuse_address = True
+    max_conns = MAX_CONNS
+
+    def __init__(self, *args, **kwargs):
+        self._slots = threading.BoundedSemaphore(self.max_conns)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 def make_server(host: str, port: int, service: Service) -> ThreadingHTTPServer:
