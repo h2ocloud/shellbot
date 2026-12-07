@@ -128,16 +128,33 @@ def _chars_with_dim(line: str):
     return out
 
 
+def _rule_rows(plain):
+    """Row numbers of the box edges in a screen (CSI removed): `────` runs that are unbroken."""
+    # A table's row rule is not a box edge: Codex draws a table's rows apart with one `───` run per column, gaps
+    # between them, and a row of the table between two of them was read as the person's draft (measured on a
+    # Codex tab: `sfctl send` waited behind "draft", the box under it empty). A box edge is one unbroken run.
+    return [i for i, ln in enumerate(plain) if _RULE.match(ln) and not _TABLE_RULE.fullmatch(ln.strip(_SPACE))]
+
+
+def _has_cursor(raw: str) -> bool:
+    """True when a row (with colours) holds an inverse cell: a CLI's own cursor block."""
+    return any(inv for _, _, inv in _chars_with_dim(raw))
+
+
+def _blank_row(raw: str) -> bool:
+    """A row with nothing on it and no cursor: the gap pi and Codex leave under a rule. The cursor is read
+    from the SGR codes, not matched as text: pi 1.8.0 draws it as `\x1b[0;7m \x1b[0m`, Claude Code as `\x1b[7m`
+    (the old test looked for `\x1b[7m` only, so pi's idle box was never read and no brief went in)."""
+    return not _CSI.sub("", raw).strip(_SPACE) and not _has_cursor(raw)
+
+
 def composer_state(screen_ansi: str):
     """('empty' | 'suggestion' | 'draft' | 'unknown', text) for an AI CLI screen
     captured with its colours. 'unknown' when no input box (two `────` rules)
     is in view — then nothing is assumed about it."""
     lines = (screen_ansi or "").split("\n")
     plain = [_CSI.sub("", ln) for ln in lines]
-    # A table's row rule is not a box edge: Codex draws a table's rows apart with one `───` run per column, gaps
-    # between them, and a row of the table between two of them was read as the person's draft (measured on a
-    # Codex tab: `sfctl send` waited behind "draft", the box under it empty). A box edge is one unbroken run.
-    rules = [i for i, ln in enumerate(plain) if _RULE.match(ln) and not _TABLE_RULE.fullmatch(ln.strip(_SPACE))]
+    rules = _rule_rows(plain)
     if len(rules) < 2:
         return "unknown", ""
     # An input box starts right under its upper rule: Claude Code's prompt glyph (`!` in its bash mode), pi's
@@ -145,8 +162,7 @@ def composer_state(screen_ansi: str):
     # each turn's last answer with a blank row inside, and that answer was read as the person's draft, so every
     # message to a Codex tab waited behind it (reported: `sfctl send` to a Codex bot answered "draft" with its
     # own last reply as the draft). Codex's own box (the `›` row under them) is not read, as before.
-    under = lines[rules[-2] + 1]
-    if not plain[rules[-2] + 1].strip(_SPACE) and "\x1b[7m" not in under:
+    if _blank_row(lines[rules[-2] + 1]):
         return "unknown", ""
     chars = []
     for i, raw in enumerate(lines[rules[-2] + 1:rules[-1]]):
@@ -174,6 +190,28 @@ def composer_state(screen_ansi: str):
     if plain and not (len(plain) == 1 and plain[0][2] and len(visible) > 1):
         return "draft", text
     return "suggestion", text
+
+
+def selector_open(screen_ansi: str) -> bool:
+    """True when a selector (pi's /model, /resume, /settings, /tree, /thinking, /scoped-models) sits where the
+    input box is: what is typed or pasted then goes into its search field, never to the CLI (measured: a brief
+    pasted into pi's model picker left it on "No matching models").
+
+    Read from the shape, not the wording. A selector is a pair of rules around a list that starts with a blank row
+    (or with the search row `> `), and holds a search input, drawn as a cursor cell below that first row. pi's
+    editor is one row with the cursor as its first thing, a multi-line draft starts with text, and a Codex
+    answer between its two rules also starts with a blank row but has no cursor in it, so none of those read as
+    one. /tree keeps its search row above the last pair of rules (three rules), so the one before is read too."""
+    lines = (screen_ansi or "").split("\n")
+    plain = [_CSI.sub("", ln) for ln in lines]
+    rules = _rule_rows(plain)
+    if len(rules) < 2:
+        return False
+    top = rules[-3] if len(rules) >= 3 and rules[-1] - rules[-3] <= 30 else rules[-2]
+    first = lines[rules[-2] + 1]
+    if not (_blank_row(first) or re.match(r">[ \t]", plain[rules[-2] + 1])):
+        return False
+    return any(_has_cursor(lines[i]) for i in range(top + 1, rules[-1]))
 
 
 # The line that says a turn is running, just above the input box: "esc to interrupt", or
