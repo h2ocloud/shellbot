@@ -790,9 +790,11 @@
     if (sid) host().switchTab(sid); else wake(role);
   }
 
+  const waking = new Set();            // roles whose bots_open is in flight: a double click wakes once
   async function wake(role) {
     const a = api();
-    if (!a) return;
+    if (!a || waking.has(role)) return;
+    waking.add(role);
     toast(t(`Waking ${q(botName(role))}: opening a tab with its memory…`, `叫醒${q(botName(role))}：開分頁、帶入記憶…`));
     try {
       const res = JSON.parse(await a.bots_open(role));
@@ -805,6 +807,7 @@
                 `${q(botName(role))}醒了，但它的模型可能沒生效：ShellBot 不認得它。按那一列的「編輯」重選。`), true, 7000);
       }
     } catch (err) { toast(String(err), true); }
+    finally { waking.delete(role); }
   }
   function waitAndSwitch(sid, tries = 0) {
     if (sessionsMap()[sid]) { host().switchTab(sid); return; }

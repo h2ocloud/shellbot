@@ -45,6 +45,9 @@ SELF_REASONS = ("bot-memory", "bot-skip", "bot-dead")   # close_session reasons 
 _CLOSING = {}            # sid -> {"role", "phase", "since"}; one Api per process
 _ = sf_lang.pick         # _(english, chinese): messages follow the OS language like the prompts
 _CLOSING_LOCK = threading.Lock()
+OPEN_WAIT_SEC = 20       # a second wake of a bot that is being opened waits this long for the first one
+_OPENING = {}            # role -> Event, set when that role's open is over: one open per bot at a time
+_OPENING_LOCK = threading.Lock()   # guards _OPENING only, never held while a tab is opened
 
 
 def _cfg() -> dict:
@@ -1206,6 +1209,28 @@ class BotsApiMixin:
                 f'"{role}" lives outside ShellBot: reach it with A2A or its webhook',
                 f"「{role}」住在 ShellBot 外面，用 A2A 或 webhook 找它")})
         label = bots.label_of(role, entry)
+        # Check -> open -> bind is one step per bot: a double click, or the phone and the page together, used to pass the
+        # check before either had bound (two tabs, 238 ms apart). Only the claim is under a lock, not the tab opening.
+        deadline = time.monotonic() + OPEN_WAIT_SEC
+        while True:
+            with _OPENING_LOCK:
+                busy = _OPENING.get(role)
+                if busy is None:
+                    mine = _OPENING[role] = threading.Event()
+                    break
+            if not busy.wait(max(0.0, deadline - time.monotonic())):
+                return json.dumps({"success": False, "message": _(
+                    f'"{label}" is still being woken; try again in a moment', f"「{label}」還在叫醒中，等一下再試")})
+        try:
+            return self._bots_open_claimed(role, cfg, entry, label)
+        finally:
+            with _OPENING_LOCK:
+                if _OPENING.get(role) is mine:
+                    del _OPENING[role]
+            mine.set()
+
+    def _bots_open_claimed(self, role: str, cfg: dict, entry: dict, label: str) -> str:
+        """bots_open's check and open, run by the one caller that holds the role's slot (a later caller finds its tab)."""
         for sid in list(self.sessions):
             if self._bots_role_of(sid, cfg) != role:
                 continue

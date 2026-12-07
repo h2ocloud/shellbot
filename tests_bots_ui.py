@@ -8,7 +8,7 @@ for the Python side, so every hook index.html calls is exercised for real.
   - a sidebar rebuild does not restart the animations (wall-clock phase)
   - click on a face still cycles the manual light; right-click opens the picker
   - closing a bot tab asks to write memory first; a plain tab gets the old confirm
-  - the external primary opens its panel; a sleeping bot is woken on click
+  - the external primary opens its panel; a sleeping bot is woken on click, and a double click wakes it once
   - the settings switch turns everything off, and off means no faces at all
 
 Screenshots go to qa-shots/bots-*.png. Needs playwright; SKIP without it.
@@ -105,7 +105,7 @@ window.pywebview = { api: new Proxy({}, { get: (t, prop) => {
       case 'bots_external_info': return R({success: true, routine: 'routine text', log: [
         {kind: 'message', from_label: 'Coding', target: '總管', text: 'relay 修好了'},
         {kind: 'result', from_label: '幕僚｜總管', target: 'a1b2', text: '收到，下一步做 Y'}]});
-      case 'bots_open': return R({success: true, details: {sid: 's199'}});
+      case 'bots_open': return new Promise(done => setTimeout(() => done(JSON.stringify({success: true, details: {sid: 's199'}})), window.__openDelay || 0));
       case 'bots_close': return R({success: true, message: 'ok'});
       case 'bots_save': case 'bots_set_avatar': case 'bots_external_send': case 'bots_set_primary':
       case 'bots_bind_tab':
@@ -137,6 +137,27 @@ SHEET = """() => {
   });
   document.body.insertAdjacentHTML('beforeend', h + '</table></div>');
 }"""
+
+def wake_calls(page, role):
+    return [c for c in page.evaluate("window.__calls") if c[0] == "bots_open" and c[1][0] == role]
+
+
+def double_wake(page, label):
+    """A double click on a sleeping row while bots_open is still pending: one call, not two tabs."""
+    page.evaluate("window.__openDelay = 600")
+    before = len(wake_calls(page, "陪練"))
+    page.dblclick(".sfb-sleeper[data-sfb-role='陪練']")
+    page.click(".sfb-sleeper[data-sfb-role='知識庫']")     # another bot is not held back by it
+    page.wait_for_timeout(900)
+    check(f"{label}: a double click on a sleeping bot calls bots_open once", len(wake_calls(page, "陪練")) - before == 1,
+          wake_calls(page, "陪練"))
+    check(f"{label}: …and another bot woken meanwhile still is", len(wake_calls(page, "知識庫")) == 1, wake_calls(page, "知識庫"))
+    page.click(".sfb-sleeper[data-sfb-role='陪練']")
+    page.wait_for_timeout(900)
+    check(f"{label}: once the first wake is over, a click wakes it again", len(wake_calls(page, "陪練")) - before == 2,
+          wake_calls(page, "陪練"))
+    page.evaluate("window.__openDelay = 0")
+
 
 SHOTS.mkdir(exist_ok=True)
 with sync_playwright() as pw:
@@ -237,6 +258,7 @@ with sync_playwright() as pw:
     page.wait_for_timeout(300)
     check("clicking a sleeping bot wakes it", any(c[0] == "bots_open" and c[1][0] == "日程"
                                                   for c in page.evaluate("window.__calls")))
+    double_wake(page, "chromium")
 
     page.click("[data-sfb='new']")
     page.wait_for_selector("#sfb-ed-name", timeout=5000)
@@ -378,6 +400,15 @@ with sync_playwright() as pw:
     en.locator(".sfb-pop").screenshot(path=str(SHOTS / "bots-convo-settings-en.png"))
     check("no page errors in English", not en_errors, en_errors[:3])
     browser.close()
+
+    wk = pw.webkit.launch()
+    wpage = wk.new_page(viewport={"width": 1180, "height": 1480})
+    wpage.add_init_script(STUB)
+    wpage.goto((HERE / "web" / "index.html").as_uri())
+    wpage.wait_for_selector(".sfb-sleeper[data-sfb-role='陪練']", timeout=30000)
+    wpage.wait_for_timeout(500)
+    double_wake(wpage, "webkit")
+    wk.close()
 
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else f"{failed} FAILED")
