@@ -1222,7 +1222,7 @@ class BotsApiMixin:
                 return json.dumps({"success": False, "message": _(
                     f'"{label}" is still being woken; try again in a moment', f"「{label}」還在叫醒中，等一下再試")})
         try:
-            return self._bots_open_claimed(role, cfg, entry, label)
+            return self._bots_open_claimed(role, _cfg(), entry, label)   # read again: a caller that waited needs the binding just written
         finally:
             with _OPENING_LOCK:
                 if _OPENING.get(role) is mine:
