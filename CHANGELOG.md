@@ -58,6 +58,20 @@
 
 ### Added
 
+- **A close button on the primary bot's card.** Reported in daily use: a primary bot could only be closed by first dragging
+  its card into the list (no longer primary), because its row in the list is hidden (the card says the same) and its tab's
+  close button is usually scrolled out of the tab bar. An awake card now shows a close button beside the face on hover, on
+  the active card and on keyboard focus. It closes through the tab's own path, so the bot writes its memory first; the card
+  stays primary and shows the asleep state. A card whose bot is asleep, external or already writing its memory has none.
+  Tests: `tests_primary_close_ui.py` (both engines; no overlap with the edit and phone buttons, the name or the face at
+  240–400 px).
+
+  **主要 Bot 的卡片上有關閉鈕。** 日常使用中回報：主要 Bot 只能先把卡片拖回清單（取消主要）才關得掉，因為它在清單裡的那一列
+  是隱藏的（卡片已經顯示了），分頁列上它的關閉鈕通常也被捲到看不見的地方。現在醒著的卡片在滑鼠移上去、卡片是目前分頁、或用
+  鍵盤移到卡片時，頭像旁會出現關閉鈕。它走分頁本身的關閉流程，所以 bot 會先寫記憶；卡片仍是主要 Bot，改成休息中的樣子。
+  休息中、外部、或正在寫記憶的 bot 沒有這個鈕。測試：`tests_primary_close_ui.py`（兩種瀏覽器引擎；240–400 px 時不壓到編輯
+  鈕、手機鈕、名字和頭像）。
+
 - **A Tailscale install and connect guide at the top of the Even panel.** Requested: the panel can only show the
   Tailscale address and name once Tailscale is up, so a computer without it, or with it stopped or signed out, left the
   person stuck. The panel now reads Tailscale's state (not installed, installed but not connected, needs sign-in, running;
