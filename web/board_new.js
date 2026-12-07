@@ -88,7 +88,7 @@
       const s = S, dis = busy ? ' disabled' : '';
       const prim = s.bots.find(b => b.role === s.primary);
       const owners = `<option value=""${s.owner === '' ? ' selected' : ''}>${esc(tr('Let the main bot assign it', '主要 bot 分派'))}${prim ? esc(` (${prim.label})`) : ''}</option>` +
-        s.bots.map(b => `<option value="${esc(b.role)}"${s.owner === b.role ? ' selected' : ''}>${esc(b.label)}${b.primary ? ' ★' : ''}</option>`).join('');
+        s.bots.map(b => `<option value="${esc(b.role)}"${s.owner === b.role ? ' selected' : ''}>${esc(b.label)}${b.primary ? esc(tr(' (primary)', '（主要）')) : ''}</option>`).join('');
       const u = usageLine(s.usage, tr, Date.now());
       const dueText = s.due === 'custom' ? s.dueCustom : (s.dueList.find(x => x.id === s.due) || {}).value || '';
       return `<form class="bnf" role="dialog" aria-modal="true" aria-labelledby="bnH" novalidate>` +

@@ -165,7 +165,7 @@ def run(browser, engine):
     check("the due chips: 今天下班前 (while before 18:00) 明天 這週五 下週一 自訂", fr.evaluate("[...document.querySelectorAll('[data-bn=due]')].map(b => b.textContent).join(',')") in
           ("今天下班前,明天,這週五,下週一,自訂", "明天,這週五,下週一,自訂"), fr.evaluate("[...document.querySelectorAll('[data-bn=due]')].map(b => b.textContent).join(',')"))
     opts = fr.evaluate("[...document.querySelectorAll('#bnOwner option')].map(o => o.textContent)")
-    check("交給誰: 「主要 bot 分派」 first (with the primary bot's name), then the local bots", opts[0].startswith("主要 bot 分派") and "示範秘書長" in opts[0] and opts[1:] == ["示範秘書長 ★", "示範工程師", "示範研究員"], opts)
+    check("交給誰: 「主要 bot 分派」 first (with the primary bot's name), then the local bots", opts[0].startswith("主要 bot 分派") and "示範秘書長" in opts[0] and opts[1:] == ["示範秘書長（主要）", "示範工程師", "示範研究員"], opts)
     check("the focus is in the title box", fr.evaluate("document.activeElement.id") == "bnTitle")
     check("the usage line is the first primary bot's account: the CLI, the account, this week's use, the reset date",
           usage_text(fr).startswith("Claude Code · demo@example.com · 這週已用 41% · ") and usage_text(fr).endswith("重置") and page.evaluate("window.__usageCalls") == ["chief"], (usage_text(fr), page.evaluate("window.__usageCalls")))

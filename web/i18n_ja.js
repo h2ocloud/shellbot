@@ -47,6 +47,7 @@ window.SF_JA = {
   "Token budget": "トークン予算",
   "Hand it to": "担当",
   "Let the main bot assign it": "メインボットに割り振らせる",
+  " (primary)": "（メイン）",
   "Anything the bot should know. Paste a picture here to attach it.": "ボットに伝えたいことを自由に書けます。画像を貼り付けると添付されます。",
   "Details": "詳細",
   "One line": "一行でOK",
