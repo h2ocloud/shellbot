@@ -190,7 +190,8 @@ def test_answer_returns_false_when_keys_swallowed():
 
 # ── 13. 重開 app／重開機接回來的分頁也要掛 watcher ──
 def test_restore_arms_trust_watcher():
-    src = inspect.getsource(A.restore_tmux_sessions)
+    # the soft restore recreates each tab in _soft_restore_entry (also used by reconnect_session)
+    src = inspect.getsource(A.restore_tmux_sessions) + inspect.getsource(A._soft_restore_entry)
     assert "session._startup_trust_pending = False" not in src, \
         "restore 又把 auto-accept 關掉了（14 分頁全卡死的原因）"
     assert src.count("_start_startup_trust_watcher") == 2, \

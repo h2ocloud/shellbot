@@ -2143,6 +2143,10 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         # sid -> (checked_at, reason). Why a quiet tab is quiet: a dialog it is
         # waiting on, or '' for genuinely idle. Rate-limited; see _BLOCKED_TTL.
         self._blocked_cache = {}
+        # sid -> manifest entry of a tab whose tmux session is gone (restored next to live ones,
+        # or lost while the app runs). Kept in the manifest and the tab list as disconnected
+        # until the user reconnects it (reconnect_session) or closes it.
+        self._disconnected: dict[str, dict] = {}
         self._plugins_reload()
         self._start_idle_reaper()
 
@@ -2169,13 +2173,33 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 cfg["session_list"] = new_list
         update_config(_mut)
 
-    def _ordered_sids(self, cfg: dict | None = None, preferred_order: list[str] | None = None) -> list[str]:
-        """Return current session ids in durable UI order."""
+    def _ordered_sids(self, cfg: dict | None = None, preferred_order: list[str] | None = None,
+                      include_disconnected: bool = False) -> list[str]:
+        """Return current session ids in durable UI order (with the disconnected tabs when asked)."""
         cfg = cfg or load_config()
-        raw_order = preferred_order or cfg.get("session_order") or []
-        ordered = [sid for sid in raw_order if sid in self.sessions]
-        ordered.extend([sid for sid in self.sessions if sid not in ordered])
+        raw_order = list(preferred_order or cfg.get("session_order") or [])
+        known = dict.fromkeys(list(self.sessions))
+        if include_disconnected:
+            for sid in self._disconnected_entries():
+                known.setdefault(sid, None)
+            # A drag sends only the tabs the page shows; a disconnected tab keeps its saved place.
+            if preferred_order:
+                for i, sid in enumerate(cfg.get("session_order") or []):
+                    if sid in known and sid not in raw_order:
+                        raw_order.insert(min(i, len(raw_order)), sid)
+        ordered = [sid for sid in raw_order if sid in known]
+        ordered.extend([sid for sid in known if sid not in ordered])
         return ordered
+
+    @staticmethod
+    def _tmux_watch_bin() -> str | None:
+        """The tmux the status monitor's session check runs (api_status._tmux_watch_tick)."""
+        return _tmux_bin()
+
+    def _disconnected_entries(self) -> dict[str, dict]:
+        """Disconnected tabs with no live session under the same sid (a live one always wins)."""
+        return {sid: e for sid, e in list(getattr(self, "_disconnected", {}).items())
+                if sid not in self.sessions}
 
     _MANIFEST_HOLD_S = 300.0
 
@@ -2211,11 +2235,20 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 cfg = load_config()
                 labels = cfg.get("session_labels", {}) or {}
                 disabled = set(cfg.get("bridge_disabled_sessions", []) or [])
-                order = self._ordered_sids(cfg, preferred_order)
+                order = self._ordered_sids(cfg, preferred_order, include_disconnected=True)
+                gone = self._disconnected_entries()
                 manifest = []
                 for idx, sid in enumerate(order):
                     s = self.sessions.get(sid)
                     if not s:
+                        # Its tmux session is gone but the user did not close it: keep it as saved,
+                        # so a restart or a reconnect can bring it back. Never drop it here.
+                        if sid in gone:
+                            kept = dict(gone[sid])
+                            kept["order"] = idx
+                            if kept.get("label"):
+                                labels[sid] = kept["label"]
+                            manifest.append(kept)
                         continue
                     label = getattr(s, '_custom_label', None) or labels.get(sid)
                     bridge_enabled = getattr(s, '_bridge_enabled', True)
@@ -3091,6 +3124,91 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             _swallow(f"restore_transcript_hint:{getattr(session, 'sid', '?')}")
 
     @_ends_manifest_hold
+    def _soft_restore_entry(self, entry: dict, cfg: dict, cols: int, rows: int,
+                            default_account_refs: dict, saved_labels: dict,
+                            bridge_disabled: set) -> dict | None:
+        """Recreate one saved tab whose tmux session is gone: same sid, its conversation resumed
+        when the transcript is there. Used by the restore after a reboot and by reconnect_session."""
+        sid = entry.get("sid", "")
+        cmd = _canonical_cmd(entry.get("cmd", ""))
+        if not sid or not cmd or sid in self.sessions:
+            return None
+        # 這條路是「tmux 沒了」才走的（機器重開機）。接回原本的對話，
+        # 否則每個分頁都會是一個空白的新 session。transcript 檔不在就
+        # 不接——與其 resume 失敗讓分頁開不起來，不如開新的。
+        if _worker_is_codex(cmd):
+            csid = str(entry.get("codex_session_id") or "").strip()
+            # rollout 要在「這個分頁的帳號目錄」底下找。帳號 profile 的
+            # rollout 不在全域樹裡，用全域路徑找一定落空，然後就會判定
+            # 「找不到記錄檔」而開一個空白對話。
+            entry_refs = ACCOUNT_MANAGER.refs_with_global_fallback(
+                cfg, dict(entry.get("account_refs") or {}))
+            found = self._codex_rollout_exists(
+                csid, agent_status.codex_sessions_root(
+                    {"config_dir": self._provider_config_dir("codex",
+                                                             entry_refs.get("codex"))}))
+        elif _session_provider(cmd) == "grok":
+            # grok 的對話在 ~/.grok/sessions 底下，不走 claude 的家目錄搬移
+            csid = (str(entry.get("grok_session_id") or "").strip()
+                    or agent_grok.cmd_session_uuid(cmd) or "")
+            found = agent_grok.session_exists(csid)
+        elif _session_provider(cmd) == "cursor":
+            csid = (str(entry.get("cursor_session_id") or "").strip()
+                    or agent_cursor.cmd_session_uuid(cmd) or "")
+            found = bool(csid) and agent_cursor.session_exists(csid)
+        else:
+            # manifest 沒記 uuid（舊分頁常見）就用啟動指令裡的 --resume uuid，
+            # 否則下面的家目錄判斷整段跳過，resume 落在錯的目錄、分頁一開就結束。
+            csid = (str(entry.get("claude_session_id") or "").strip()
+                    or _claude_session_hint([], cmd))
+            found = self._claude_transcript_exists(csid)
+        if csid:
+            if found:
+                resumed = self._cmd_with_resume(cmd, csid)
+                if resumed != cmd:
+                    _dlog("lifecycle", f"  {sid} 接回對話 resume {csid[:8]}")
+                    cmd = resumed
+            else:
+                _dlog("lifecycle", f"  {sid} 有 uuid 但找不到記錄檔，開新對話")
+        self._counter = max(self._counter, int(sid[1:]) if sid[1:].isdigit() else 0)
+        tmux_name = entry.get("tmux_name") or None
+        account_refs = dict(entry.get("account_refs") or default_account_refs)
+        claude_home = ""
+        if csid and found and not _worker_is_codex(cmd) and _session_provider(cmd) != "grok":
+            if _session_provider(cmd) != "cursor":
+                # 「找得到 transcript」不等於「在這個分頁的帳號目錄裡找得到」。
+                # 找得到的是別的家目錄：沒 pin 就照原樣帶那個家目錄重開，有 pin
+                # 就把最新那份搬進 pin 的目錄——否則 resume 落空、分頁一開就結束。
+                home = _claude_home_of_transcript(_claude_newest_transcript(csid))
+                claude_home = self._claude_home_to_keep(account_refs, home)
+                if claude_home:
+                    _dlog("lifecycle", f"  {sid} 對話在 {claude_home}，照原樣帶家目錄")
+                elif home and not _same_dir(home, self._claude_config_dir_for(account_refs)):
+                    _claude_ensure_transcript_in(
+                        csid, self._claude_config_dir_for(account_refs))
+        cmd = self._bots_tab_launch_cmd(sid, cmd)        # a bot started again keeps its persona
+        session = Session(sid, cmd, cols, rows,
+                          on_data=self._output_event.set,
+                          tmux_name=tmux_name,
+                          account_refs=account_refs,
+                          claude_home=claude_home)
+        self.sessions[sid] = session
+        session._bridge_enabled = bool(entry.get("bridge_enabled", sid not in bridge_disabled))
+        # soft restore 是**重新 spawn** 一個行程（機器重開、tmux 沒
+        # 了），信任對話框百分之百會出現，更不能關掉 watcher。
+        session._slug_pending = False
+        session._lifecycle_source = entry.get("lifecycle_source", "")
+        self._restore_transcript_hint(session, entry)
+        # codex 沒有 hook 可以回報，manifest 的 uuid 就是它重開之後
+        # 唯一的精確錨點——蓋回 session，解析不必等 lsof 命中。
+        if _worker_is_codex(cmd) and csid:
+            session._codex_sid = csid
+        self._start_startup_trust_watcher(sid, session)
+        label = entry.get("label") or saved_labels.get(sid)
+        if label:
+            session._custom_label = label
+        return {"sid": sid, "cmd": cmd}
+
     def restore_tmux_sessions(self, cols: int = 80, rows: int = 24) -> str:
         """Restore orphaned sessions on startup.
 
@@ -3101,6 +3219,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             but scrollback is gone. Used on Windows.
         """
         _dlog("lifecycle", f"restore_tmux_sessions called cols={cols} rows={rows}")
+        if not hasattr(self, "_disconnected"):
+            self._disconnected = {}
         with _CONFIG_LOCK:
             cfg = load_config()
             if ACCOUNT_MANAGER.ensure(cfg):
@@ -3169,6 +3289,19 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     session._custom_label = label
                 restored.append({"sid": sid, "cmd": cmd})
             if existing:
+                # Some tabs came back and some did not (their tmux sessions died, e.g. the tmux
+                # server was killed while the app kept running). The missing ones stay: in the
+                # manifest and the tab list, marked disconnected, until reconnected or closed.
+                # Rewriting the manifest from the attached tabs alone dropped them for good.
+                for entry in manifest:
+                    sid = str(entry.get("sid") or "")
+                    if not sid or sid in self.sessions:
+                        continue
+                    self._disconnected[sid] = dict(entry)
+                    if sid[1:].isdigit():     # a new tab must not take a disconnected tab's sid
+                        self._counter = max(self._counter, int(sid[1:]))
+                if self._disconnected_entries():
+                    _dlog("lifecycle", f"  disconnected (no tmux session): {sorted(self._disconnected_entries())}")
                 self._persist_session_manifest(saved_order, restoring=True)
                 self._retry_failed_attach(failed)
                 # Bridge 可能在這些分頁存在之前就啟動了（見 _sync_bridge_sessions）
@@ -3186,84 +3319,17 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             cmd = _canonical_cmd(entry.get("cmd", ""))
             if not sid or not cmd or sid in self.sessions:
                 continue
-            # 這條路是「tmux 沒了」才走的（機器重開機）。接回原本的對話，
-            # 否則每個分頁都會是一個空白的新 session。transcript 檔不在就
-            # 不接——與其 resume 失敗讓分頁開不起來，不如開新的。
-            if _worker_is_codex(cmd):
-                csid = str(entry.get("codex_session_id") or "").strip()
-                # rollout 要在「這個分頁的帳號目錄」底下找。帳號 profile 的
-                # rollout 不在全域樹裡，用全域路徑找一定落空，然後就會判定
-                # 「找不到記錄檔」而開一個空白對話。
-                entry_refs = ACCOUNT_MANAGER.refs_with_global_fallback(
-                    cfg, dict(entry.get("account_refs") or {}))
-                found = self._codex_rollout_exists(
-                    csid, agent_status.codex_sessions_root(
-                        {"config_dir": self._provider_config_dir("codex",
-                                                                 entry_refs.get("codex"))}))
-            elif _session_provider(cmd) == "grok":
-                # grok 的對話在 ~/.grok/sessions 底下，不走 claude 的家目錄搬移
-                csid = (str(entry.get("grok_session_id") or "").strip()
-                        or agent_grok.cmd_session_uuid(cmd) or "")
-                found = agent_grok.session_exists(csid)
-            elif _session_provider(cmd) == "cursor":
-                csid = (str(entry.get("cursor_session_id") or "").strip()
-                        or agent_cursor.cmd_session_uuid(cmd) or "")
-                found = bool(csid) and agent_cursor.session_exists(csid)
-            else:
-                # manifest 沒記 uuid（舊分頁常見）就用啟動指令裡的 --resume uuid，
-                # 否則下面的家目錄判斷整段跳過，resume 落在錯的目錄、分頁一開就結束。
-                csid = (str(entry.get("claude_session_id") or "").strip()
-                        or _claude_session_hint([], cmd))
-                found = self._claude_transcript_exists(csid)
-            if csid:
-                if found:
-                    resumed = self._cmd_with_resume(cmd, csid)
-                    if resumed != cmd:
-                        _dlog("lifecycle", f"  {sid} 接回對話 resume {csid[:8]}")
-                        cmd = resumed
-                else:
-                    _dlog("lifecycle", f"  {sid} 有 uuid 但找不到記錄檔，開新對話")
             try:
-                self._counter = max(self._counter, int(sid[1:]) if sid[1:].isdigit() else 0)
-                tmux_name = entry.get("tmux_name") or None
-                account_refs = dict(entry.get("account_refs") or default_account_refs)
-                claude_home = ""
-                if csid and found and not _worker_is_codex(cmd) and _session_provider(cmd) != "grok":
-                    if _session_provider(cmd) != "cursor":
-                        # 「找得到 transcript」不等於「在這個分頁的帳號目錄裡找得到」。
-                        # 找得到的是別的家目錄：沒 pin 就照原樣帶那個家目錄重開，有 pin
-                        # 就把最新那份搬進 pin 的目錄——否則 resume 落空、分頁一開就結束。
-                        home = _claude_home_of_transcript(_claude_newest_transcript(csid))
-                        claude_home = self._claude_home_to_keep(account_refs, home)
-                        if claude_home:
-                            _dlog("lifecycle", f"  {sid} 對話在 {claude_home}，照原樣帶家目錄")
-                        elif home and not _same_dir(home, self._claude_config_dir_for(account_refs)):
-                            _claude_ensure_transcript_in(
-                                csid, self._claude_config_dir_for(account_refs))
-                cmd = self._bots_tab_launch_cmd(sid, cmd)        # a bot started again keeps its persona
-                session = Session(sid, cmd, cols, rows,
-                                  on_data=self._output_event.set,
-                                  tmux_name=tmux_name,
-                                  account_refs=account_refs,
-                                  claude_home=claude_home)
-                self.sessions[sid] = session
-                session._bridge_enabled = bool(entry.get("bridge_enabled", sid not in bridge_disabled))
-                # soft restore 是**重新 spawn** 一個行程（機器重開、tmux 沒
-                # 了），信任對話框百分之百會出現，更不能關掉 watcher。
-                session._slug_pending = False
-                session._lifecycle_source = entry.get("lifecycle_source", "")
-                self._restore_transcript_hint(session, entry)
-                # codex 沒有 hook 可以回報，manifest 的 uuid 就是它重開之後
-                # 唯一的精確錨點——蓋回 session，解析不必等 lsof 命中。
-                if _worker_is_codex(cmd) and csid:
-                    session._codex_sid = csid
-                self._start_startup_trust_watcher(sid, session)
-                label = entry.get("label") or saved_labels.get(sid)
-                if label:
-                    session._custom_label = label
-                restored.append({"sid": sid, "cmd": cmd})
+                one = self._soft_restore_entry(entry, cfg, cols, rows, default_account_refs,
+                                               saved_labels, bridge_disabled)
             except Exception as e:
                 _dlog("lifecycle", f"  soft restore failed for {sid}: {e}")
+                if sid:     # kept as disconnected: the next persist must not drop it
+                    self._disconnected[str(sid)] = dict(entry)
+                continue
+            if one:
+                restored.append(one)
+                self._disconnected.pop(sid, None)
         if restored:
             self._persist_session_manifest(saved_order, restoring=True)
         # 同上：還原完無條件同步一次
@@ -3463,13 +3529,21 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         """Active sessions (for reconnect after page reload), in the saved tab order: the page adopts
         this order a few seconds after a drag, so the dict's own order used to put a dragged tab back."""
         result = []
-        for sid in self._ordered_sids():
+        gone = self._disconnected_entries()
+        for sid in self._ordered_sids(include_disconnected=bool(gone)):
             s = self.sessions.get(sid)
-            if s is not None and s.alive:
-                result.append({"sid": sid, "cmd": s.cmd, "alive": True,
+            lost = s is not None and bool(getattr(s, "_tmux_gone", False))
+            if s is not None and (s.alive or lost):
+                result.append({"sid": sid, "cmd": s.cmd, "alive": bool(s.alive),
                                "bridge_enabled": getattr(s, '_bridge_enabled', True),
                                "provider": _session_provider(s.cmd),
-                               "label": getattr(s, '_custom_label', None)})
+                               "label": getattr(s, '_custom_label', None),
+                               **({"disconnected": True} if lost else {})})
+            elif s is None and sid in gone:     # restored without its tmux session: shown with Reconnect
+                e = gone[sid]
+                result.append({"sid": sid, "cmd": e.get("cmd") or "", "alive": False, "disconnected": True,
+                               "bridge_enabled": bool(e.get("bridge_enabled", True)),
+                               "provider": _session_provider(e.get("cmd") or ""), "label": e.get("label")})
         return json.dumps(result)
 
     _SID_LOCK = threading.Lock()
@@ -3592,6 +3666,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         if self.line_bridge:
             self.line_bridge.unregister_session(sid)
         s = self.sessions.pop(sid, None)
+        gone = self._disconnected.pop(sid, None) if hasattr(self, "_disconnected") else None
         # Tab ids are reused: what the status side remembers per id must go with the tab,
         # or the next tab with this id shows the old conversation's lines (measured: s347).
         tracker = getattr(self, "_status_tracker", None)
@@ -3622,7 +3697,50 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     current["accounts"] = accounts
             update_config(_drop_account_ref)
             self._persist_session_manifest()
+        elif gone is not None:
+            # A disconnected tab the user closed: now it may leave the manifest.
+            def _drop_label(current):
+                labels = current.get("session_labels") or {}
+                if sid in labels:
+                    labels.pop(sid, None)
+                    current["session_labels"] = labels
+            update_config(_drop_label)
+            self._persist_session_manifest()
         self._notify_ui_sessions_changed()
+
+    def reconnect_session(self, sid: str, cols: int = 120, rows: int = 30) -> str:
+        """Bring a disconnected tab back: same sid, its conversation resumed.
+
+        A tab restored without its tmux session is recreated from its saved manifest entry (the
+        reboot path, one tab); a tab whose tmux session died while the app ran goes through
+        relaunch_session (restart its CLI under the same sid, --resume)."""
+        try:
+            if sid in self.sessions:
+                return self.relaunch_session(sid)
+            entry = getattr(self, "_disconnected", {}).get(sid)
+            if not entry:
+                return json.dumps({"success": False, "message": sf_lang.ui(
+                    "This tab does not exist or is closed", "此 tab 不存在或已關閉")}, ensure_ascii=False)
+            with _CONFIG_LOCK:
+                cfg = load_config()
+            one = self._soft_restore_entry(
+                entry, cfg, cols, rows, ACCOUNT_MANAGER.session_refs(cfg),
+                cfg.get("session_labels", {}) or {}, set(cfg.get("bridge_disabled_sessions", []) or []))
+            if not one:
+                raise RuntimeError("could not recreate the tab")
+            self._disconnected.pop(sid, None)
+            self._persist_session_manifest()
+            self._sync_bridge_sessions()
+            self._notify_ui_sessions_changed()
+            new = self.sessions.get(sid)
+            m = re.search(r"(?:--resume[ =]|\bresume\s+)([0-9A-Za-z-]{8,})", getattr(new, "cmd", "") or "")
+            label = getattr(new, "_custom_label", None) or sid
+            return json.dumps({"success": True, "sid": sid, "resumed": m.group(1) if m else "",
+                               "message": sf_lang.ui(f"Reconnected \"{label}\"", f"已重新連上「{label}」")},
+                              ensure_ascii=False)
+        except Exception as e:
+            _dlog("lifecycle", f"reconnect {sid} failed: {e!r}")
+            return json.dumps({"success": False, "message": str(e)}, ensure_ascii=False)
 
     # Patterns in CLI output that indicate the AI tool is ready for conversation
     # (not in login/setup/auth flow). Checked after stripping ANSI escapes.
@@ -4210,7 +4328,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         if row.get("agent_blocked") or row.get("last_error"):
             return True
         state = row.get("agent_state") or ""
-        if state in ("stuck", "decision"):
+        if state in ("stuck", "decision", "disconnected"):
             return True
         limit = float(stale_min or self.STATE_STALE_DEFAULT_MIN) * 60
         if state == "working":
@@ -4226,6 +4344,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         只讀 status monitor 已經算好的快照——這支會被遠端 peer 週期性拉取，
         成本必須是零；為了一顆燈在列表時去解 transcript 不划算。取不到就回空
         字串，遠端寧可沒有燈，也不要拖慢列表。"""
+        if self._tab_disconnected(sid):      # its tmux session is gone: never idle or stuck
+            return "disconnected"
         try:
             snap = self._agent_status_snapshot(sid)
             if not snap:

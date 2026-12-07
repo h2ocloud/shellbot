@@ -42,6 +42,14 @@
   }
   .tab:hover { background: #1a1b26; color: #a9b1d6; }
   .tab.active { background: #1a1b26; color: #c0caf5; }
+  .tab.disconnected .label { opacity: .55; text-decoration: line-through; text-decoration-color: #f7768e; }
+  .tab .disc-mark { color: #f7768e; font-size: 10px; }
+  .disc-banner {
+    position: fixed; left: 50%; transform: translateX(-50%); width: min(720px, calc(100% - 48px)); top: 96px; z-index: 250;
+    display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px;
+    background: #2a1f2e; border: 1px solid #f7768e; color: #c0caf5; font-size: 12px; line-height: 1.5;
+  }
+  .disc-banner .disc-text { flex: 1; }
   .tab .icon { font-size: 13px; }
   .tab .close-tab {
     margin-left: 4px; font-size: 14px; color: #565f89; border: none;
@@ -2830,6 +2838,51 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     finally { _reconnectInflight.delete(sid); }
   }
 
+  // A tab whose tmux session is gone (the tmux server died, or the app restarted without it): it stays,
+  // with a banner and a Reconnect button that brings it back under the same sid, its conversation resumed
+  // (Api.reconnect_session: the relaunch path). Returns whether the mark changed.
+  function markDisconnected(sid, on) {
+    const s = sessions[sid];
+    if (!s || !!s.disconnected === !!on) return false;
+    s.disconnected = !!on;
+    updateDiscBanner();
+    return true;
+  }
+
+  // One banner for the tab on screen, above the terminal and the chat view alike.
+  function updateDiscBanner() {
+    const s = activeId && sessions[activeId];
+    let el = document.getElementById('disc-banner');
+    if (!(s && s.disconnected)) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'disc-banner';
+      el.className = 'disc-banner';
+      document.body.appendChild(el);
+    }
+    if (el.dataset.sid === activeId && el.dataset.lang === lang) return;
+    el.dataset.sid = activeId;
+    el.dataset.lang = lang;
+    el.innerHTML = `<span class="disc-text"><b>${esc(t('tabDisconnected'))}</b> · ${esc(t('tabDisconnectedHint'))}</span>
+      <button class="btn btn-primary disc-reconnect">${esc(t('tabReconnect'))}</button>`;
+    el.querySelector('.disc-reconnect').addEventListener('click', () => reconnectDisconnected(el.dataset.sid));
+  }
+
+  async function reconnectDisconnected(sid) {
+    const s = sessions[sid];
+    const btn = document.querySelector('#disc-banner .disc-reconnect');
+    if (!s || (btn && btn.disabled)) return;
+    if (btn) { btn.disabled = true; btn.textContent = t('tabReconnecting'); }
+    try {
+      const raw = await pywebview.api.reconnect_session(sid, (s.term && s.term.cols) || 120, (s.term && s.term.rows) || 30);
+      const r = JSON.parse(raw || '{}');
+      if (r.success) { markDisconnected(sid, false); renderTabs(); }
+      else if (r.message) SFDialog.alert(r.message);
+    } catch (_) {}
+    const again = document.querySelector('#disc-banner .disc-reconnect');
+    if (again) { again.disabled = false; again.textContent = t('tabReconnect'); }
+  }
+
   async function _reconnectSession(sid, cmd, customLabel = null) {
     const pane = document.createElement('div');
     pane.className = 'term-pane';
@@ -3123,6 +3176,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
   function renderTabs() {
     try { window.SFChat && SFChat.relabel(); } catch (_) {}   // the chat view's header and box hint carry the name too
+    updateDiscBanner();                                        // the tab on screen may have changed
     $tabs.innerHTML = '';
     const hasBridge = bridgeState && bridgeState.active;
     sessionOrder.forEach((sid) => {
@@ -3130,15 +3184,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       if (!s) return;
       const tgNum = hasBridge ? getTgIndex(sid) : 0;
       const tab = document.createElement('button');
-      tab.className = 'tab' + (sid === activeId ? ' active' : '');
+      tab.className = 'tab' + (sid === activeId ? ' active' : '') + (s.disconnected ? ' disconnected' : '');
       tab.draggable = true;
       tab.dataset.sid = sid;
+      if (s.disconnected) tab.title = t('tabDisconnected');
       const numLabel = tgNum ? tgNum : '·';
       const numOpacity = tgNum ? '.45' : '.2';
       tab.innerHTML = `
         <span class="busy-dot ${s._dotClass || (s._busy ? 'on' : '')}" title="${t('dotCycleTitle')}">${window.SFBots ? SFBots.face(sid) : ''}</span>
         <span class="icon" style="opacity:${numOpacity};font-size:10px;min-width:12px">${numLabel}</span>
         <span class="label">${esc(shownLabel(sid, s))}</span>
+        ${s.disconnected ? `<span class="disc-mark">${esc(t('tabDisconnected'))}</span>` : ''}
         <span class="close-tab" data-sid="${sid}" aria-label="關閉分頁">${SFIcons.html('close')}</span>
       `;
       tab.addEventListener('click', (e) => {
@@ -8567,10 +8623,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       for (const s of backend) {
         // 用當下的 sessions 判斷，不是進函式時的 localSids 快照——這個迴圈裡
         // 每一步都 await，快照跑幾百毫秒就過期了。
+        if (markDisconnected(s.sid, !!s.disconnected)) changed = true;
         if (!sessions[s.sid]) {
           await reconnectSession(s.sid, s.cmd, s.label || null);
           if (sessions[s.sid]) {
             sessions[s.sid].bridgeEnabled = s.bridge_enabled !== false;
+            markDisconnected(s.sid, !!s.disconnected);
           }
           bumpSessionsRev();
           changed = true;
@@ -9991,6 +10049,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           await reconnectSession(s.sid, s.cmd, customLabel);
           if (sessions[s.sid]) {
             sessions[s.sid].bridgeEnabled = s.bridge_enabled !== false;
+            markDisconnected(s.sid, !!s.disconnected);
           }
         }
         // Auto-restore chat bridges if config was saved

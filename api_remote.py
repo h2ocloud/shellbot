@@ -24,6 +24,7 @@ import agent_pi
 import agent_status
 import a2a_host
 import agent_link
+import agent_model
 import bridge_home
 import tg_reply_route
 import sf_lang
@@ -34,6 +35,7 @@ import link_presets
 import tab_delivery
 import tab_login
 import tmux_sessions
+import tmux_watch
 from sf_config import CONFIG_LOCK
 from api_host import main
 
@@ -318,7 +320,9 @@ class RemoteApiMixin:
 
     def _execute_sfctl_cmd(self, cmd: str, args: dict = None) -> dict:
         args = args or {}
-        if cmd in self._NAMED_TAB_CMDS and args.get("sid") and str(args["sid"]) not in self.sessions:
+        if (cmd in self._NAMED_TAB_CMDS and args.get("sid") and str(args["sid"]) not in self.sessions
+                and not (cmd in ("relaunch", "state", "close_session")      # a disconnected tab keeps its sid
+                         and str(args["sid"]) in getattr(self, "_disconnected", {}))):
             sid, why = self._sid_for(str(args["sid"]))     # a bot's or a tab's name (bot_names)
             if why:
                 return {"success": False, "message": why}
@@ -486,11 +490,18 @@ class RemoteApiMixin:
                 stale_min = float(args.get("stale_min") or 0)
                 if not want and not want_all:
                     return {"success": False, "message": "sid required (or --all)"}
-                sids = self._ordered_sids() if want_all else [want]
+                any_gone = want_all and bool(getattr(self, "_disconnected_entries", dict)())
+                sids = (self._ordered_sids(include_disconnected=True) if any_gone
+                        else self._ordered_sids() if want_all else [want])
                 now = time.time()
                 rows, problems = [], []
                 for sid in sids:
                     s = self.sessions.get(sid)
+                    gone = getattr(self, "_disconnected_entries", dict)().get(sid) if not s else None
+                    if gone is not None:      # restored without its tmux session: disconnected, not missing
+                        rows.append(tmux_watch.state_row(sid, gone, agent_model.describe))
+                        problems.append(rows[-1])
+                        continue
                     if not s:
                         if want_all:
                             continue
@@ -530,8 +541,13 @@ class RemoteApiMixin:
             # config session_order via _ordered_sids). A remote viewer should
             # see the tabs in the user's own order, not raw dict order.
             sessions_info = []
-            for sid in self._ordered_sids():
+            gone = self._disconnected_entries() if hasattr(self, "_disconnected_entries") else {}
+            for sid in (self._ordered_sids(include_disconnected=True) if gone else self._ordered_sids()):
                 s = self.sessions.get(sid)
+                if not s and sid in gone:      # tmux session gone: listed as disconnected, sfctl relaunch brings it back
+                    sessions_info.append(tmux_watch.list_row(sid, gone[sid], agent_model.describe, len(sessions_info) + 1,
+                                                             main._session_provider(gone[sid].get("cmd") or "")))
+                    continue
                 if not s:
                     continue
                 sessions_info.append({
@@ -540,6 +556,7 @@ class RemoteApiMixin:
                     "label": getattr(s, '_custom_label', None) or (s.cmd.split()[0] if s.cmd else sid),
                     "cmd": s.cmd,
                     "alive": s.alive,
+                    "disconnected": bool(getattr(s, "_tmux_gone", False)),
                     "bridge_enabled": getattr(s, '_bridge_enabled', True),
                     "provider": main._session_provider(s.cmd),
                     # 遠端檢視端的狀態燈。用 status monitor 算好的快照
@@ -552,7 +569,7 @@ class RemoteApiMixin:
                     # asked instead of only that something is.
                     "agent_blocked": self._agent_blocked_for_list(sid),
                     # Which CLI on which model answered you.
-                    "runs_on": main.agent_model.describe(s.cmd),
+                    "runs_on": agent_model.describe(s.cmd),
                     # Frame Link 無縫遠端分頁：對齊對方 PTY 尺寸，alt-screen TUI
                     # （claude/codex）才不會因 cols/rows 不同而畫面錯位。
                     "cols": getattr(s, 'cols', 0),
@@ -579,7 +596,7 @@ class RemoteApiMixin:
                     # the whole point of pinning is that you can see at a glance
                     # that the dispatcher is strong and the workers are not.
                     "model": entry.get("model", ""),
-                    "runs_on": main.agent_model.describe(entry.get("cmd", "")),
+                    "runs_on": agent_model.describe(entry.get("cmd", "")),
                 })
             return {
                 "success": True,
@@ -882,7 +899,7 @@ class RemoteApiMixin:
                 for name, g in groups.items():
                     out.append({"name": name, "roles": g["roles"],
                                 "created": g.get("created"),
-                                "runs_on": {r: main.agent_model.describe(
+                                "runs_on": {r: agent_model.describe(
                                     (roster.get(r) or {}).get("cmd", ""))
                                     for r in g["roles"]}})
                 return {"success": True, "message": f"{len(out)} groups",

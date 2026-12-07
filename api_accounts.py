@@ -361,6 +361,8 @@ class AccountsApiMixin:
         對話，新版執行檔就生效了。非 AI 分頁（bash 等）則單純重開。"""
         try:
             old = self.sessions.get(sid)
+            if not old and sid in getattr(self, "_disconnected", {}):
+                return self.reconnect_session(sid)     # its tmux session is gone: recreate, same sid
             if not old:
                 return json.dumps({"success": False, "message": _lang(
                     "This tab does not exist or is closed", "此 tab 不存在或已關閉")},

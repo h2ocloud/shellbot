@@ -6,6 +6,42 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## Unreleased
+
+### Fixes
+
+- **A restart no longer drops tabs whose tmux session is gone.** Seen on a Mac: the tmux server died while the app kept
+  running, and two sessions were alive again later. A restart then reattached those two and rewrote the saved tab list from
+  them alone, so every other tab would have been lost for good (the tabs were rebuilt from the saved list only when tmux had
+  no session at all). Now the missing tabs stay in the saved list, are listed as `disconnected` (`sfctl list`), and come
+  back on request under the same tab id with their conversation resumed (`sfctl relaunch <tab>`). Closing one removes it.
+  After a reboot (no tmux session at all) every tab is still recreated as before. Tests: `tests_tmux_disconnected.py`
+  (an isolated tmux server with 2 of 6 sessions alive).
+
+  **重開 App 不會再把 tmux session 不見的分頁丟掉。** 在 Mac 上遇到：App 還開著時 tmux server 掛了，之後有兩個 session 又活著。
+  這時重開 App 只會接回那兩個，並用它們改寫存檔的分頁清單，其餘分頁就永久不見（以前只有 tmux 完全沒有 session 時才會照存檔重建
+  分頁）。現在不見的分頁會留在存檔清單裡，在 `sfctl list` 標成 `disconnected`，要求時以同一個分頁編號回來、接回原本的對話
+  （`sfctl relaunch <分頁>`）；關掉才會移除。重開機（tmux 完全沒有 session）時仍跟以前一樣把每個分頁都重建。測試：
+  `tests_tmux_disconnected.py`（隔離的 tmux server，6 個 session 只活 2 個）。
+
+- **When tabs lose their tmux session while the app runs, you are told, once.** In the same incident every tab still showed
+  as idle or stuck and nothing said anything for three hours. The status monitor now asks tmux which sessions exist (one
+  call every few seconds for all tabs, not one per tab); a tab whose session is missing on two checks in a row is marked
+  `disconnected` in `sfctl list` and `sfctl state` (never idle or stuck, and counted as needing attention), and one notice
+  per incident goes to your phones, the desktop and Telegram, naming the tabs and how to bring them back. The tabs are
+  never closed or killed; a slow tmux that does not answer changes nothing. Only two or more sessions going at once (the
+  server stopping is one case) count: one CLI that exits on its own (`/exit`) still leaves quietly, as before. In the app, such a tab stays in the tab bar marked Disconnected, with a Reconnect banner over the tab
+  that brings it back under the same tab id with its conversation resumed (before, these tabs silently left the tab bar).
+  Tests: `tests_tmux_disconnected.py` (the isolated tmux server is killed: one notice for three tabs).
+
+  **App 開著時分頁的 tmux session 不見，會通知你，而且只通知一次。** 同一次事件中每個分頁都還顯示閒置或卡住，三個小時沒有任何
+  提醒。現在狀態監控會問 tmux 現在有哪些 session（每幾秒一次、所有分頁共用一次，不是每個分頁各問一次）；連續兩次都不在的分頁
+  在 `sfctl list` 和 `sfctl state` 標成 `disconnected`（不會再顯示閒置或卡住，並算成需要注意），整起事件只送一則通知到手機、
+  桌面和 Telegram，列出分頁和接回的方法。分頁不會被關掉或砍掉；tmux 太慢沒回應時什麼都不改。只有兩個以上 session 同時不見（包括 tmux server 停掉）才算；單一 CLI 自己結束（`/exit`）照舊安靜離開。
+  App 裡這種分頁會留在分頁列上、標示「已斷線」，分頁上方有「重新連線」按鈕，按下去會以同一個分頁編號回來、接回原本的對話
+  （以前這些分頁會默默從分頁列消失）。
+  測試：`tests_tmux_disconnected.py`（砍掉隔離的 tmux server：三個分頁只發一則通知）。
+
 ## v0.74.0 (2026-12-07)
 
 ### Fixes

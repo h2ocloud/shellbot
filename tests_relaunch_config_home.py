@@ -192,7 +192,7 @@ def test_relaunch_and_restore_fill_missing_uuid_first():
     i_actual = src.find("_actual_claude_home(")
     assert i_hint != -1 and i_hint < i_actual, "uuid 空的時候要先補，才判斷家目錄"
     block = api_class_source(main.Api)
-    block = block[block.find("soft restore from config"):]
+    block = block[block.find("def _soft_restore_entry"):]     # the restore's per-tab recreate
     assert block.find("_claude_session_hint(") < block.find("_claude_transcript_exists(csid)")
 
 
@@ -215,7 +215,7 @@ def test_relaunch_measures_actual_home_before_resume():
 
 def test_soft_restore_keeps_home_or_carries_before_spawn():
     src = api_class_source(main.Api)
-    start = src.find("soft restore from config")
+    start = src.find("def _soft_restore_entry")     # the restore's per-tab recreate
     assert start != -1
     block = src[start:]
     i_home = block.find("_claude_home_to_keep(")

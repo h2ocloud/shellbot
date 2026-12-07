@@ -18,7 +18,9 @@ import bridge_home
 import sf_config
 import sf_log
 import sf_notify
+import sf_lang
 import tab_delivery
+import tmux_watch
 from api_host import main
 
 _IS_WIN = sys.platform == "win32"      # a module value, not main.IS_WIN: the mixins' late-bound main.* budget (tests_architecture)
@@ -461,6 +463,68 @@ class StatusApiMixin:
         if deliv:
             deliv(out)
 
+    def _tab_disconnected(self, sid: str) -> bool:
+        """The tab has no tmux session: lost while the app ran (tmux_watch) or restored without one."""
+        s = self.sessions.get(sid)
+        if s is not None:
+            return bool(getattr(s, "_tmux_gone", False))
+        return sid in (getattr(self, "_disconnected", None) or {})
+
+    def _tmux_watch_tick(self, now: float):
+        """The status monitor's pass: every tmux_watch.CHECK_EVERY_S, one `list-sessions` for all tabs; a tab whose
+        session is gone is marked disconnected (never killed, never closed), and the person is told once per incident."""
+        if _IS_WIN or now - self.__dict__.get("_tmux_watch_at", 0.0) < tmux_watch.CHECK_EVERY_S:
+            return
+        self._tmux_watch_at = now
+        try:
+            tabs = {sid: s._tmux_name for sid, s in list(self.sessions.items()) if getattr(s, "_tmux_name", None)}
+            w = self.__dict__.setdefault("_tmux_watch", tmux_watch.Watch())
+            status, names = tmux_watch.probe(self._tmux_watch_bin()) if tabs else (tmux_watch.UNKNOWN, set())
+            was = bool(w.flagged)
+            newly, back = w.observe(status, names, tabs)
+            for sid, gone in [(x, True) for x in newly] + [(x, False) for x in back]:
+                s = self.sessions.get(sid)
+                if s is not None:
+                    s._tmux_gone = gone
+            if newly or back:
+                sf_log._dlog("lifecycle", f"tmux sessions: lost {newly} back {back} ({status})")
+                getattr(self, "_notify_ui_sessions_changed", lambda: None)()
+            if newly and not was:      # the first tabs of an incident: one notice, not one per tab
+                threading.Thread(target=self._tmux_lost_notice, args=(newly, status == tmux_watch.GONE),
+                                 daemon=True, name="tmux-lost-notice").start()
+        except Exception:
+            sf_log._swallow("status:tmux_watch")
+
+    def _tmux_lost_notice(self, sids: list, server_gone: bool):
+        """Tell the person, through the paths the app already has: the phones' push, the desktop notification, Telegram."""
+        labels = []
+        for sid in sids:
+            s = self.sessions.get(sid)
+            labels.append(getattr(s, "_custom_label", None) or sid)
+        text = tmux_watch.notice_text(labels, server_gone, sf_lang.ui)
+        sf_log._dlog("lifecycle", f"tmux lost notice: {text}")
+        try:
+            self._push_notify({"sid": "", "status": "INFO", "message": text, "label": "ShellBot"})
+        except Exception:
+            sf_log._swallow("tmux_lost:push")
+        try:
+            import desktop_notify
+            desktop_notify.send("ShellBot", text)
+        except Exception:
+            sf_log._swallow("tmux_lost:desktop")
+        try:
+            b = getattr(self, "bridge", None)
+            token = getattr(getattr(b, "config", None), "bot_token", "") if b else ""
+            chats = set((getattr(b, "_user_chat", None) or {}).values()) if b else set()
+            if b and not chats:      # nobody has written since the start: the private chats the start notice uses
+                chats = set(getattr(getattr(b, "config", None), "allowed_users", None) or [])
+            if token and chats:
+                from bridge_telegram import tg_api
+                for chat_id in chats:
+                    tg_api(token, "sendMessage", {"chat_id": chat_id, "text": text}, timeout=10)
+        except Exception:
+            sf_log._swallow("tmux_lost:telegram")
+
     def _start_status_monitor(self):
         """Background thread: every ~600ms compute each tab's agent status from
         its transcript/rollout log (+ screen wording) and push to the webview.
@@ -505,6 +569,7 @@ class StatusApiMixin:
             last_push = {"key": None, "at": 0.0}
             while True:
                 try:
+                    self._tmux_watch_tick(time.time())      # before the gate: detection runs with auto status off too
                     if not self._auto_status_enabled() or not self._window:
                         time.sleep(1.0)
                         continue
@@ -537,6 +602,10 @@ class StatusApiMixin:
                             need.append(tn)
                     fresh = capture_panes_tail(need) if len(need) > 1 else {}
                     for sid, s in list(self.sessions.items()):
+                        if getattr(s, "_tmux_gone", False):     # no tmux session: nothing to read, never idle or stuck
+                            out[sid] = {"state": "disconnected", "dot": "", "summary": "", "activity": {},
+                                        "elapsed": 0, "blocked": ""}
+                            continue
                         try:
                             out_ts = getattr(s, "_last_output_activity_time", 0.0)
                             c = cache.get(sid)

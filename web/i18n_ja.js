@@ -1,6 +1,9 @@
 // Static Japanese translations. Keys are exact English source strings.
 window.SF_JA = {
   "You marked it not urgent": "急ぎではないにしました",
+  "Disconnected": "切断",
+  "This tab lost its tmux session. The tab and its conversation are kept: reconnect to resume it.": "このタブの tmux セッションが失われました。タブと会話は残っています。再接続すると再開します。",
+  "Reconnecting…": "再接続中…",
   "You marked it important": "重要にしました",
   "You marked it urgent": "緊急にしました",
   "Done when": "完了の条件",

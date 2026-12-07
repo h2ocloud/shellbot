@@ -117,6 +117,7 @@ api._CLAUDE_PROFILES_ROOT = TMP / "profiles"
 api._status_tracker = agent_status.StatusTracker()
 api._hook_events, api._status_cache, api._blocked_cache = {}, {}, {}
 api._connect_tick = lambda now: None
+api._tmux_watch_tick = lambda now: None     # these tabs have no tmux session on purpose (tests_tmux_disconnected)
 api._push_observe = lambda out: None
 api._auto_accept_startup_trust_prompt = lambda sid, s: None
 api_status._AUTO_STATUS[:] = [0.0, True]
