@@ -15,8 +15,10 @@ reads what they wrote.
   - nothing of it is reachable from sfctl, the command-file RPC, Frame Link's office table or the phone
 Demo data only. Run: .venv/bin/python tests_board_card.py
 """
+import atexit
 import json
 import re
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -139,7 +141,9 @@ check("a list row has no detail text, only `has_detail`; the card's own read has
 check("an owner that is not awake gets nothing sent", all(x[1] != "示範乙" for x in app.sent))
 
 print("old files")
-old = Path(tempfile.mkdtemp()) / "old.db"
+OLD_DIR = Path(tempfile.mkdtemp(prefix="sf-board-card-"))   # removed at exit: nothing is left in the temp folder
+atexit.register(shutil.rmtree, OLD_DIR, True)
+old = OLD_DIR / "old.db"
 real = ss.SCHEMA
 ss.SCHEMA = 2
 ss._ready.discard(str(old))
