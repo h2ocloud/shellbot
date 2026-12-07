@@ -1,10 +1,12 @@
 /* The guide (web/guide.js): the tour's spotlight and card, and the help list. Above every modal.
-   Reported: on a page that is dark already, a light dim and a dark card did not stand out. The rest is
-   dimmed hard, the lit place gets a bright ring that breathes (still with Reduce Motion), the card is light. */
+   Reported twice, both ways: on a page that is dark already, a light dim and a dark card did not stand out;
+   then the hard dim (0.82) hid the page around the place, Settings text included, so it was hard to read where
+   it was. Now a medium dim (0.5): the page still reads, and what makes the place stand out is the bright ring
+   that breathes (still with Reduce Motion) and the light card. */
 .sfg-layer { position: fixed; inset: 0; z-index: 10000; }
 .sfg-spot {
   position: fixed; border-radius: 10px; pointer-events: none;
-  box-shadow: 0 0 0 9999px rgba(4, 5, 9, 0.82), 0 0 0 3px #7dcfff, 0 0 26px 8px rgba(125, 207, 255, 0.55);
+  box-shadow: 0 0 0 9999px rgba(4, 5, 9, 0.5), 0 0 0 3px #7dcfff, 0 0 26px 8px rgba(125, 207, 255, 0.55);
   transition: left .18s ease, top .18s ease, width .18s ease, height .18s ease;
 }
 .sfg-spot::after {
@@ -13,8 +15,12 @@
 }
 @keyframes sfg-breathe { 0%, 100% { opacity: .9; transform: scale(1); } 50% { opacity: .25; transform: scale(1.06); } }
 @media (prefers-reduced-motion: reduce) { .sfg-spot { transition: none; } .sfg-spot::after { animation: none; opacity: .6; } }
-.sfg-spot.none { left: 50%; top: 50%; width: 0; height: 0; box-shadow: 0 0 0 9999px rgba(4, 5, 9, 0.82); }
+.sfg-spot.none { left: 50%; top: 50%; width: 0; height: 0; box-shadow: 0 0 0 9999px rgba(4, 5, 9, 0.5); }
 .sfg-spot.none::after { display: none; }
+/* After the card closes: the place it pointed at is ringed for about 3 s (guide.js takes the class off). */
+.sfg-linger { outline: 3px solid #7dcfff; outline-offset: 3px; animation: sfg-linger 3s ease-out forwards; }
+@keyframes sfg-linger { 0%, 55% { outline-color: #7dcfff; } 100% { outline-color: rgba(125, 207, 255, 0); } }
+@media (prefers-reduced-motion: reduce) { .sfg-linger { animation: none; } }
 .sfg-card {
   position: fixed; box-sizing: border-box; padding: 16px 18px 14px;
   background: #f4f6fe; color: #1f2335; border: 2px solid #7dcfff; border-radius: 12px;
