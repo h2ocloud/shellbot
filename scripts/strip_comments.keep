@@ -1,0 +1,42 @@
+# Keep list for scripts/strip_comments.py. One entry per line; blank lines and lines starting with '#' are ignored.
+#   file:GLOB         a file that is skipped entirely (all its comments stay)
+#   [py] [js] [css] [all]   the section the following patterns apply to (default: all)
+#   REGEX or /REGEX/i a comment that matches (searched in the comment as written, "# ..." / "// ..." / "/* ... */")
+#                     stays. JS patterns run in node: use the common subset of Python re and JavaScript RegExp.
+
+# Security-relevant modules keep every comment (pairing, signing, secrets, redaction, masking).
+file:a2a_reply.py
+file:even_agent.py
+file:even_store.py
+file:even_live.py
+file:api_server.py
+file:frame_link.py
+file:link_secrets.py
+file:connectors/secrets.py
+file:sf_notify.py
+file:agent_status.py
+file:deliverables.py
+file:restart_wait.py
+
+[all]
+# Warnings, security notes, license and copyright lines stay in every file.
+/security|安全|never|不要|do not|don't|must not|secret|token|license|copyright|SPDX/i
+
+[py]
+# tests_icons.py checks "🚀" in main.py: the default preset's icon is written "\U0001F680" with the emoji in a comment.
+# A comment that is nothing but emoji (the readable name of an escaped icon) stays.
+^#\s*[\u2600-\u27BF\U0001F300-\U0001FAFF][\u2600-\u27BF\U0001F300-\U0001FAFF\uFE0F\u200D ]*$
+# tests_link_ui_i18n.py looks for "sf_lang.pick(" in api_remote.py; it is only left in a compatibility-marker comment.
+^# (Compatibility marker|sf_lang\.pick\()
+# tests_bridge_home.py checks that bridge_telegram.py calls wake_for before "active_sid = ...\n        # Ensure user is tracked".
+^# Ensure user is tracked
+
+[js]
+# tests_session_sync_race.js cuts the real functions out of web/index.html between these comments.
+^// (同一時間只跑一輪 reconcile。|Expose for Python to nudge|正在建立中的 sid。)
+# tests_bridge_autostart.py looks for "true    // if_idle" in web/index.html (the restore call's argument label).
+^// if_idle\b
+
+[css]
+# tests_grok_usage_pill.py (a UI test) cuts the #usage-brief styles out of web/index.html up to this comment.
+^/\* Account switcher
