@@ -10,6 +10,22 @@
 
 ### Fixes
 
+- **Waking a bot twice at once opens one tab.** Reported in daily use: a double-click on a sleeping bot's row opened two
+  tabs for the same bot, 238 ms apart. `bots_open` looked for the bot's tab, opened one, and only then bound it, and each
+  call from the page runs on its own thread, so two wakes both passed the look before either had bound. Opening is now one
+  step per bot: the first wake claims that bot's slot (a short lock guards only the claim, never the tab opening), a second
+  wake waits for it and then finds the tab ("already awake"), and a failed open frees the slot. The phone, Telegram's
+  /home and the glasses all wake through the same call, so they are covered too. The page also ignores a second click on a
+  bot whose wake is pending. Tests: `tests_bots_wake_once.py` (two and five wakes at once, a failed open, a stuck slot),
+  `tests_bots_ui.py` (a double-click calls it once).
+
+  **同時叫醒一個 bot 兩次只會開一個分頁。** 日常使用中回報：在休息中的 bot 那一列點兩下，同一個 bot 開了兩個分頁，相隔 238
+  毫秒。`bots_open` 先找這個 bot 的分頁、找不到就開、開完才綁定；頁面每次呼叫各跑在自己的執行緒，所以兩次叫醒都在對方綁定前
+  通過了「找分頁」。現在每個 bot 的「開分頁」一次只做一份：第一次叫醒先佔住這個 bot 的位置（短鎖只保護佔位，不包住開分頁），
+  第二次等它做完再找分頁（回「已經醒著」），開失敗會釋放位置。手機、Telegram 的 /home、眼鏡都走同一支，一起涵蓋。頁面也會
+  忽略叫醒還在進行時的第二次點擊。測試：`tests_bots_wake_once.py`（兩次、五次同時叫醒，開失敗，位置卡住）、
+  `tests_bots_ui.py`（點兩下只呼叫一次）。
+
 - **The Even endpoint no longer serves the local network alone, and its address file always starts with the Tailscale
   address.** Found in review of v0.71.1. With the local-network switch on, a Tailscale bind that failed (or an address that
   changed while the LAN listeners were up) left the endpoint listening on the LAN only while the panel and `sfctl even
@@ -25,6 +41,20 @@
   Tailscale 綁定失敗或 Tailscale 消失，區網監聽一併關閉，既有的重試先綁 Tailscale 再綁區網。位址檔改依「要聽的清單」寫，
   Tailscale 位址永遠在第一行。文件也不再說還在處理中的眼鏡請求幾分鐘後就丟掉：它會保留 2 小時。測試：
   `tests_even_panel.py`（記錄式 bind，不真的綁區網位址）。
+
+### Changes
+
+- **The guide dims the page less, and closing its card stays where it pointed.** Reported in daily use: behind the card the
+  page was nearly black, and after 「知道了」 the guide closed the Settings it had opened, so the person landed back where they
+  started and still could not find the feature. The dim goes from 0.82 to 0.5 (the bright ring and the light card are what
+  make the place stand out). Closing the card (知道了, Esc, Skip, Done) now only takes the card away: Settings stays open on
+  that tab, the place stays in view and gets a ring for about 3 seconds, and the focus stays inside Settings instead of
+  falling to the terminal under it. A first launch with no tab still ends on the launcher. Tests: `tests_guide_ui.py`.
+
+  **導覽的遮罩變淡，關掉卡片後停在它指的地方。** 日常使用中回報：卡片後面幾乎全黑；按「知道了」後導覽把它打開的設定關掉，
+  人回到原本的畫面，還是找不到那個功能。遮罩從 0.82 降到 0.5（讓位置顯眼的是亮框和淺色卡片）。關掉卡片（知道了、Esc、略過、
+  完成）現在只收掉卡片：設定留在那個分頁，那一項留在畫面上並亮框約 3 秒，焦點留在設定裡，不會掉到下面的終端機。沒有任何
+  分頁的第一次啟動仍會回到開分頁的畫面。測試：`tests_guide_ui.py`。
 
 ### Added
 
