@@ -10,6 +10,26 @@
 
 ### Fixes
 
+- **A pi bot gets its brief as soon as pi is idle, and never into a picker.** Reported in daily use: a woken pi bot sat
+  without its brief, and when the person opened `/model` to pick a model, the brief was pasted into the picker's search
+  field ("No matching models"), so no model could be picked. Two causes, measured on pi 1.8.0 in a separate tmux server:
+  pi draws its cursor cell as `ESC[0;7m`, which the input-box reader did not know (only `ESC[7m`), so an idle pi editor read
+  as "unknown" and the brief waited; and the empty `> ` search row of pi's selectors (`/model`, `/resume`, `/settings`,
+  `/tree`, `/thinking`, `/scoped-models`) matched the generic "input prompt" pattern. The cursor is now read from the SGR
+  codes; a selector is recognised by its shape (a list between two rules that starts with a blank or `> ` row and holds a
+  cursor cell) and is never ready; and a brief or delegated task waits while the input box holds the person's draft, within
+  the same timeout. Checked against all 24 live tabs of one machine (Claude Code, Codex, Grok, pi): the input-box reading is
+  unchanged for all of them and none reads as a selector. Tests: `tests_pi_ready.py` (fixtures in the shape of the measured
+  screens).
+
+  **pi bot 在 pi 一閒下來就收到開場說明，而且不會被貼進選單。** 日常使用中回報：叫醒的 pi bot 一直沒收到開場說明；使用者打開
+  `/model` 想選模型時，說明被貼進選單的搜尋框（「No matching models」），模型選不了。在獨立的 tmux server 上量 pi 1.8.0，原因
+  有兩個：pi 畫游標用 `ESC[0;7m`，輸入框判讀只認 `ESC[7m`，所以閒置的 pi 編輯框被讀成「不知道」，說明一直在等；pi 各個選單
+  （`/model`、`/resume`、`/settings`、`/tree`、`/thinking`、`/scoped-models`）空白的 `> ` 搜尋列又符合泛用的「輸入提示」樣式。
+  現在游標從 SGR 碼判讀；選單依形狀認出（兩條規線之間、第一列是空列或 `> `、裡面有游標格），選單開著一律不算就緒；開場說明或
+  派來的工作在輸入框有使用者草稿時會等，仍在原本的逾時內。拿一台電腦上 24 個在跑的分頁（Claude Code、Codex、Grok、pi）對照：
+  輸入框判讀全部沒變，也沒有一個被當成選單。測試：`tests_pi_ready.py`（fixture 依實測畫面的形狀）。
+
 - **Waking a bot twice at once opens one tab.** Reported in daily use: a double-click on a sleeping bot's row opened two
   tabs for the same bot, 238 ms apart. `bots_open` looked for the bot's tab, opened one, and only then bound it, and each
   call from the page runs on its own thread, so two wakes both passed the look before either had bound. Opening is now one
