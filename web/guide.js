@@ -266,12 +266,12 @@
     reveal(f);
     setTimeout(() => {
       const el = anchor(f.id);
-      // Esc and 知道了 take the card away and stay where it pointed. Nothing to stay on (the feature is not in
-      // Settings): the focus goes back to where it was.
+      // Esc and 知道了 take the card away and stay where it pointed. A feature outside Settings is still on
+      // screen: it gets the same ring, and the focus goes back to where it was.
       const done = () => {
         clear();
         if (settingsOpen() && /^settings:/.test(f.open || '')) { openedSettings = false; linger(el); focusInSettings(el); }
-        else { unreveal(); refocusLater(back); }
+        else { unreveal(); linger(el); refocusLater(back); }
       };
       show(f, el, '', [{ label: t('Got it', '知道了'), primary: true, run: done }], done);
     }, f.open ? 120 : 0);
