@@ -29,6 +29,7 @@ import bot_names
 import bots
 import bots_primary
 import bridge_home
+import grok_link
 import sf_lang
 import launch_cmd
 import sf_notify
@@ -1440,8 +1441,9 @@ class BotsApiMixin:
             kind=payload.get("kind") or "send", msg_id=payload.get("id") or "",
             text=payload.get("text") or "", from_label=payload.get("from_label") or "",
             from_sid=payload.get("from_sid") or "", to_role=role, machine=socket.gethostname())
-        cfg = {"url": ext.get("url") or "", "auth": ext.get("auth") or ""}
+        body, cfg = grok_link.deliver_prep(role, ext, body, _cfg())      # the key from the key store; a tailnet bot's `reply`
         ok, info = sf_notify.send(body, cfg, timeout=8.0)
+        grok_link.sent(role, body, {"success": ok})                      # an id the reply endpoint may now answer once
         if ok:
             return {"success": True, "message": _(f"Sent to {label}'s webhook", f"已送到「{label}」的 webhook")}
         why = sf_notify.scrub(info, cfg)
@@ -1462,7 +1464,7 @@ class BotsApiMixin:
                     log.append({k: x.get(k) for k in ("kind", "from_label", "from_sid", "target", "text", "reason")})
         except Exception:
             _swallow("bots:external_log")
-        return json.dumps({"success": True, "routine": bots.routine_instruction(role, label),
+        return json.dumps({"success": True, "routine": grok_link.editor_routine(role, label, _cfg()) or bots.routine_instruction(role, label),
                            "log": log[-20:][::-1]}, ensure_ascii=False)
 
     def bots_external_send(self, role: str, text: str) -> str:

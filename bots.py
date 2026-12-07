@@ -235,7 +235,11 @@ def normalize_external(raw, previous=None):
     if url and not _valid_url(url):
         raise ValueError(sf_lang.pick("The webhook must start with http:// or https://",
                                       "webhook 要是 http:// 或 https:// 開頭的網址"))
-    return {"kind": "webhook", "url": url, "auth": auth}
+    out = {"kind": "webhook", "url": url, "auth": auth}
+    # the key lives in the system key store when the external-bot card saved it: a key typed in the editor wins
+    if (raw["auth_store"] if "auth_store" in raw else prev.get("auth_store")) == "secret" and not auth:
+        out["auth_store"] = "secret"
+    return out
 
 
 def keep_old_install_bots_setting(cfg: dict) -> bool:
@@ -427,7 +431,7 @@ def public_roster(raw_roster) -> dict:
             ext = b.pop("external", None)
             if isinstance(ext, dict):
                 b["external"] = {"kind": ext.get("kind") or "webhook",
-                                 "url_set": bool(ext.get("url")), "auth_set": bool(ext.get("auth")),
+                                 "url_set": bool(ext.get("url")), "auth_set": bool(ext.get("auth")) or ext.get("auth_store") == "secret",
                                  "url_mask": mask_url(ext.get("url"))}
             row["bot"] = b
         out[role] = row

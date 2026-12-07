@@ -98,6 +98,7 @@ from api_office import OfficeApiMixin
 from api_office_objects import OfficeObjectsApiMixin
 from api_ops import OpsApiMixin
 from api_even import EvenApiMixin
+from api_grok import GrokLinkApiMixin
 from api_deliverables import DeliverablesApiMixin
 from api_mentions import MentionsApiMixin
 import tmux_sessions
@@ -2075,7 +2076,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
           AccountsApiMixin, BridgesApiMixin, DesktopApiMixin, ExtensionsApiMixin,
           LinkApiMixin, RemoteApiMixin, StatusApiMixin,
           UpdateApiMixin, VoiceApiMixin, TmuxApiMixin, BotsApiMixin, BotsPrimaryApiMixin, BotMemoryApiMixin, ChatApiMixin, PushApiMixin,
-          ConnectApiMixin, TabModelApiMixin, GuideApiMixin, OfficeApiMixin, OfficeObjectsApiMixin, OpsApiMixin, EvenApiMixin, DeliverablesApiMixin, TasksApiMixin, MentionsApiMixin):
+          ConnectApiMixin, TabModelApiMixin, GuideApiMixin, OfficeApiMixin, OfficeObjectsApiMixin, OpsApiMixin, EvenApiMixin, GrokLinkApiMixin, DeliverablesApiMixin, TasksApiMixin, MentionsApiMixin):
     """JS <-> Python bridge."""
 
     def __init__(self):
@@ -4658,6 +4659,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             _swallow("Api.cleanup_all:6035")
         self._ops_shutdown()
         self._even_shutdown()
+        self._grok_shutdown()
         if self.bridge:
             self.bridge.stop()
             self.bridge = None
@@ -5786,6 +5788,7 @@ def main():
     api._bot_memory_start()
     api._ops_start()
     api._even_sync()
+    api._grok_sync()            # the Grok Bot reply endpoint: off unless the owner's switch on its card is on
     # Telegram must not depend on the window rendering: a dialog or a stalled
     # load would otherwise cut off remote access entirely. Started on a thread
     # so a slow network cannot hold up the window either.
