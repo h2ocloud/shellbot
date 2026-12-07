@@ -6,7 +6,7 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
-## Unreleased
+## v0.75.0 (2026-12-08)
 
 ### Fixes
 
@@ -30,17 +30,104 @@
   `disconnected` in `sfctl list` and `sfctl state` (never idle or stuck, and counted as needing attention), and one notice
   per incident goes to your phones, the desktop and Telegram, naming the tabs and how to bring them back. The tabs are
   never closed or killed; a slow tmux that does not answer changes nothing. Only two or more sessions going at once (the
-  server stopping is one case) count: one CLI that exits on its own (`/exit`) still leaves quietly, as before. In the app, such a tab stays in the tab bar marked Disconnected, with a Reconnect banner over the tab
-  that brings it back under the same tab id with its conversation resumed (before, these tabs silently left the tab bar).
+  server stopping is one case) count: one CLI that exits on its own (`/exit`) still leaves quietly, as before. In the
+  app, such a tab stays in the tab bar marked Disconnected, with a Reconnect banner over the tab that brings it back
+  under the same tab id with its conversation resumed (before, these tabs silently left the tab bar).
   Tests: `tests_tmux_disconnected.py` (the isolated tmux server is killed: one notice for three tabs).
 
   **App 開著時分頁的 tmux session 不見，會通知你，而且只通知一次。** 同一次事件中每個分頁都還顯示閒置或卡住，三個小時沒有任何
   提醒。現在狀態監控會問 tmux 現在有哪些 session（每幾秒一次、所有分頁共用一次，不是每個分頁各問一次）；連續兩次都不在的分頁
   在 `sfctl list` 和 `sfctl state` 標成 `disconnected`（不會再顯示閒置或卡住，並算成需要注意），整起事件只送一則通知到手機、
-  桌面和 Telegram，列出分頁和接回的方法。分頁不會被關掉或砍掉；tmux 太慢沒回應時什麼都不改。只有兩個以上 session 同時不見（包括 tmux server 停掉）才算；單一 CLI 自己結束（`/exit`）照舊安靜離開。
+  桌面和 Telegram，列出分頁和接回的方法。分頁不會被關掉或砍掉；tmux 太慢沒回應時什麼都不改。只有兩個以上 session 同時
+  不見（包括 tmux server 停掉）才算；單一 CLI 自己結束（`/exit`）照舊安靜離開。
   App 裡這種分頁會留在分頁列上、標示「已斷線」，分頁上方有「重新連線」按鈕，按下去會以同一個分頁編號回來、接回原本的對話
   （以前這些分頁會默默從分頁列消失）。
   測試：`tests_tmux_disconnected.py`（砍掉隔離的 tmux server：三個分頁只發一則通知）。
+
+- **A delayed prompt (`/delay`) is no longer lost or brought back.** The queue was one JSON list that adding, cancelling
+  and the firing thread each read and wrote back on their own, through one shared temp file, so one could silently undo
+  another; and the firing thread saved the shortened list before it sent the prompt, so a crash in between dropped it.
+  The queue now lives in `delay_queue.py`: every read-modify-write holds one lock, every write goes through its own temp
+  file, and a prompt leaves the list only after it was sent (removed by id from a fresh read). Tests:
+  `tests_delay_queue.py`.
+
+  **延遲送出的訊息（`/delay`）不會再遺失或復活。** 佇列是一個 JSON 清單，新增、取消和送出的執行緒各自讀了再寫回，還共用同一個
+  暫存檔，彼此會默默蓋掉對方的修改；送出的執行緒又先存縮短後的清單才送，中間當掉訊息就沒了。現在佇列在 `delay_queue.py`：
+  每次讀改寫都拿同一把鎖，每次寫入用自己的暫存檔，訊息確定送出後才從清單移除（依 id 從重新讀到的清單移除）。測試：
+  `tests_delay_queue.py`。
+
+- **On Windows the debug log no longer drops lines after it fills up.** When the log reached its size limit and another
+  process held it open, the rename to the rotated file failed and later lines were lost. A failed rollover now keeps
+  appending to the same file and tries again after 60 seconds. Tests: `tests_sf_log.py`.
+
+  **Windows 上 debug log 寫滿後不會再漏掉後面的內容。** log 到達大小上限時，如果有別的程序開著它，改名成輪替檔會失敗，之後的
+  內容就不見了。現在輪替失敗時會繼續寫在原檔，60 秒後再試。測試：`tests_sf_log.py`。
+
+- **The voice-transcription status in Settings is escaped.** A path, a model name or an error message from the
+  transcription setup went into the page as HTML, so markup in one was drawn as page elements instead of shown as text.
+  They are now escaped before they reach the page. Tests: `tests_settings_ui.py`.
+
+  **設定裡的語音轉文字狀態會先跳脫再顯示。** 語音轉文字設定回報的路徑、模型名稱或錯誤訊息是直接當 HTML 放進頁面，裡面若有標記
+  會被畫成頁面元素，而不是顯示成文字。現在會先跳脫再放進頁面。測試：`tests_settings_ui.py`。
+
+### Changes
+
+- **Telegram and LINE settings walk you through in numbered steps.** The two panels listed every field at once, and a
+  connection step could show several blue buttons. Telegram is now: get the token, fill in the allowed users, connect;
+  while no one is allowed, the warning reads the saved allow-list (the one pairing a phone writes), not the field being
+  typed. LINE is four steps that lead to Direct mode; a chosen Forward-and-poll setup is kept. The steps hide once
+  connected and start hidden, so nothing flashes. In the connection wizard each step has one primary button, and a step
+  whose check turned green hands that role on. Tests: `tests_settings_ui.py`, `tests_connect_ui.py`.
+
+  **Telegram 和 LINE 的設定改成編號步驟。** 兩個面板原本一次列出所有欄位，連線步驟還可能同時有好幾個藍色按鈕。Telegram
+  現在是：取得 token、填允許的使用者、連線；還沒有人被允許時，警告看的是已存的允許清單（配對手機寫進去的那份），不是正在
+  輸入的欄位。LINE 是四步，引導到 Direct 模式；已選的轉發加輪詢設定會保留。連線後步驟會收起，一開始也是收起的，不會閃一下。
+  連線精靈每一步只有一個主要按鈕，某一步檢查變綠後就把主要按鈕交給下一步。測試：`tests_settings_ui.py`、`tests_connect_ui.py`。
+
+- **The status monitor reads every busy tab's screen with one tmux call.** It started one `tmux capture-pane` per busy tab
+  on every pass (0.6 s), so five working tabs meant about eight process starts a second. It now reads them all in one
+  call: measured on a private tmux server, 5 panes went from 27.6 to 5.9 ms a pass and 26 panes from 244 to 12 ms, with
+  the same text byte for byte; a pane that is gone is handled. A closed tab's status state is also released instead of
+  kept. Tests: `tests_status_batch.py`.
+
+  **狀態監控用一次 tmux 呼叫讀所有忙碌分頁的畫面。** 以前每一輪（0.6 秒）每個忙碌分頁各跑一次 `tmux capture-pane`，五個分頁在
+  工作就是每秒約八次開程序。現在一次讀完：在私人 tmux server 上量，5 個 pane 每輪從 27.6 降到 5.9 ms，26 個從 244 降到 12 ms，
+  讀到的文字逐位元組相同；pane 不見了也能處理。關掉的分頁，它的狀態資料也會釋放，不再留著。測試：`tests_status_batch.py`。
+
+- **Private files are 0600, and the command watcher is quieter.** The Even log, the Grok reply table and the Grok card
+  state were created with default permissions; they, the debug log and its rotated copy are now readable by you only. The
+  sfctl command watcher listed its folder every 0.5 s all day and logged every command, so the read-only `list` that
+  Telegram and paired computers send every few seconds filled the debug log; it now lists the folder only when it changed
+  (or after a safety interval) and no longer logs a read-only command that succeeded. Tests: `tests_private_files.py`,
+  `tests_cmd_poll.py`.
+
+  **私人檔案改為 0600，指令監看也安靜了。** Even 的 log、Grok 回覆對照表和 Grok 卡片狀態原本用預設權限建立；現在這些檔案、
+  debug log 和它的輪替檔都只有你自己讀得到。sfctl 指令監看以前整天每 0.5 秒列一次資料夾，每個指令都記 log，Telegram 和配對
+  電腦每幾秒送一次的唯讀 `list` 把 debug log 塞滿；現在只有資料夾有變化（或過了安全間隔）才列，成功的唯讀指令也不再記 log。
+  測試：`tests_private_files.py`、`tests_cmd_poll.py`。
+
+### Added
+
+- **A little office in the terminal's corner.** With the office on, the terminal view shows the active tab's bot at its
+  desk in the bottom-right corner; a click opens the office on that bot. It floats above the microphone button without
+  resizing the terminal, does no polling, and its motion is CSS only and stops when it is hidden, switched off or the
+  system asks for reduced motion. A key pressed on it never reaches the CLI. Settings → Office turns it off at once. Tests:
+  `tests_office_mini_ui.py`.
+
+  **終端機角落的小辦公室。** 辦公室開著時，終端機畫面右下角會顯示目前分頁的 bot 坐在位子上；點一下就打開辦公室並停在那個
+  bot。它浮在麥克風按鈕上方，不會改變終端機大小，不做輪詢，動畫只用 CSS，隱藏、關掉或系統要求減少動態時就停。在它上面按鍵
+  不會送進 CLI。設定 → 辦公室可以立刻關掉。測試：`tests_office_mini_ui.py`。
+
+- **`sfctl pi-sync` keeps pi's model lists in step with the gateways.** pi takes a gateway's models from a hand-written
+  list in its `models.json`, which goes stale. `sfctl pi-sync` rebuilds only that list from the gateway's
+  OpenAI-compatible `GET /models` and leaves every other key as it was; the file is rewritten atomically (0600) after a
+  `.bak` copy, not at all when nothing changed or anything failed, and the write is abandoned if the file changed in the
+  meantime. Model pins for pi are now `(provider, id)` pairs. Tests: `tests_pi_sync.py`, `tests_pi_roster_model.py`.
+
+  **`sfctl pi-sync` 讓 pi 的模型清單跟閘道同步。** pi 從 `models.json` 裡手寫的清單讀閘道的模型，清單會過時。`sfctl pi-sync`
+  只依閘道 OpenAI 相容的 `GET /models` 重建那份清單，其他設定原封不動；檔案會先備份成 `.bak` 再原子性改寫（0600），沒有變化或
+  任何一步失敗就不寫，寫入前檔案被別人改過也會放棄。pi 的模型指定改用 `(provider, id)` 成對記錄。測試：`tests_pi_sync.py`、
+  `tests_pi_roster_model.py`。
 
 ### Internal
 
@@ -62,6 +149,21 @@
   本身的行為完全不變。`tests_tmux_safety.py` 會掃測試、腳本和輔助程式裡沒帶 `-L`／`-S` 的這三種指令；App 自己合理的呼叫列在
   有註明理由的允許清單裡。測試：`tests_tmux_guard.py`（每個被拒的呼叫之後誘餌 server 都還在；非測試模式什麼都沒被改）、
   `tests_tmux_safety.py`。
+
+- **The code base was put in order.** The architecture map (`docs/architecture.md`) is regrouped and tightened, with the
+  import layers and an import-graph tool; `CONTRIBUTING.md` is new; a split plan for the four largest files is in
+  `docs/refactor-plan-2026-12-08.md`. Never-called code was removed from `web/` and the Python modules (each removal has
+  no reference besides its own definition; the lists are in `docs/dead-code-*.md`). Comments were stripped from the
+  app's own source by `scripts/strip_comments.py`, which proves each file unchanged in meaning before writing it and
+  keeps docstrings, security notes, warnings and the comments tests anchor on (`docs/strip-comments-2026-12-08.md`).
+  The config is cached between reads with a cross-thread stress test. Tests: `tests_architecture.py`,
+  `tests_strip_comments.py`, `tests_config_cache.py`.
+
+  **整理了程式碼。** 架構地圖（`docs/architecture.md`）重新分組、精簡，加上 import 分層和 import 圖工具；新增 `CONTRIBUTING.md`；
+  四個最大檔案的拆分計畫在 `docs/refactor-plan-2026-12-08.md`。`web/` 和 Python 模組裡從沒被呼叫的程式碼已移除（每一項除了自己的
+  定義外都沒有任何引用；清單在 `docs/dead-code-*.md`）。App 自己的原始碼用 `scripts/strip_comments.py` 拿掉註解，寫入前逐檔證明
+  意思不變，並保留 docstring、安全說明、警告和測試用來定位的註解（`docs/strip-comments-2026-12-08.md`）。設定在讀取之間會快取，
+  並有跨執行緒的壓力測試。測試：`tests_architecture.py`、`tests_strip_comments.py`、`tests_config_cache.py`。
 
 ## v0.74.0 (2026-12-07)
 

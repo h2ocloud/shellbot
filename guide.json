@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "reviewed_for": "0.74",
+  "reviewed_for": "0.75",
   "tours": {
     "first_run": [
       "new-tab",
