@@ -35,7 +35,6 @@
   const toneOf = t => (TONES.has(t) ? t : '');
   const arr = v => (Array.isArray(v) ? v : []);
 
-  // ── what a number looks like ─────────────────────────────────────────────
   function fmtBytes(b) {
     b = num(b); if (b == null) return '–';
     const G = 1024 ** 3, M = 1024 ** 2;
@@ -49,7 +48,6 @@
   const hhmm = sec => { const d = new Date(sec * 1000), p = n => String(n).padStart(2, '0'); return p(d.getHours()) + ':' + p(d.getMinutes()); };
   const mdhm = sec => { const d = new Date(sec * 1000); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hhmm(sec); };
 
-  // ── the TV's face (design size FW × FH, drawn into the wall's quad by an affine transform) ──
   const FW = 300, FH = 127;
   const PAL = {
     ok: { bg: '#0d121c', line: 'rgba(192,202,245,.28)', frame: '#262a3c' },
@@ -62,7 +60,7 @@
     const lv = o && LEVELS.has(o.level) ? o.level : 'none', f = o && o.face && typeof o.face === 'object' ? o.face : null;
     return { level: lv, reason: String((o && o.reason) || ''), face: f, updated: num(o && o.updated), muted_until: num(o && o.muted_until), since: num(o && o.since) };
   }
-  function fitText(x, s, maxW, px, weight, FONT, min) {              // the font shrinks to fit, then the text is cut with an ellipsis
+  function fitText(x, s, maxW, px, weight, FONT, min) {
     let p = px; s = String(s);
     x.font = `${weight} ${p}px ${FONT}`;
     while (p > (min || 11) && x.measureText(s).width > maxW) { p -= 1; x.font = `${weight} ${p}px ${FONT}`; }
@@ -77,18 +75,16 @@
     x.fillText(pct == null ? '–' : Math.round(pct) + '%', cx, cy + 1);
     x.fillStyle = 'rgba(192,202,245,.78)'; x.font = `600 12px ${g.FONT}`; x.fillText(label, cx, cy + r + 14);
   }
-  function triangle(x, cx, cy, s, col) {                              // the warning sign, drawn (no glyph)
+  function triangle(x, cx, cy, s, col) {
     x.fillStyle = col; x.beginPath(); x.moveTo(cx, cy - s); x.lineTo(cx + s * 1.1, cy + s * .8); x.lineTo(cx - s * 1.1, cy + s * .8); x.closePath(); x.fill();
     x.fillStyle = '#1a0d12'; x.fillRect(cx - s * .1, cy - s * .35, s * .2, s * .6); x.fillRect(cx - s * .1, cy + s * .42, s * .2, s * .2);
   }
-  // The temperatures on the face: "CPU 46° · GPU 43°". A reading that is missing is left out; with neither the line is not drawn. A number over its
-  // line (the rule's number: 90 °C for the CPU and 85 °C for the GPU unless the person changed it) is drawn in the warning colour. `align`: 'l' from X, 'r' to X, 'c' around X.
-  const TEMP_LINE = { cpu: 90, gpu: 85 };                              // the rules' defaults, for a face that does not carry its own lines (an older computer)
+  const TEMP_LINE = { cpu: 90, gpu: 85 };
   function tempParts(f) {
     const out = [];
     if (!f) return out;
     const c = num(f.cpu_temp), g = num(f.gpu_temp), cl = num(f.cpu_temp_line) == null ? TEMP_LINE.cpu : f.cpu_temp_line, gl = num(f.gpu_temp_line) == null ? TEMP_LINE.gpu : f.gpu_temp_line;
-    if (c != null) out.push({ k: 'CPU', v: Math.round(c) + '°', hot: c > cl });         // over the line the person set in the rule
+    if (c != null) out.push({ k: 'CPU', v: Math.round(c) + '°', hot: c > cl });
     if (g != null) out.push({ k: 'GPU', v: Math.round(g) + '°', hot: g > gl });
     return out;
   }
@@ -105,7 +101,7 @@
       x.fillStyle = q.hot ? '#ff6b86' : dim ? '#9aa5ce' : '#e8ecff'; x.fillText(q.v, cx, Y); cx += x.measureText(q.v).width;
     });
   }
-  function drawTempStack(x, parts, X, Y0, Y1, px, maxW, FONT, dim) {       // one reading to a line, in the compact small TV's fourth column
+  function drawTempStack(x, parts, X, Y0, Y1, px, maxW, FONT, dim) {
     if (!parts.length) return;
     x.textAlign = 'left'; x.textBaseline = 'middle';
     parts.forEach((q, i) => {
@@ -121,8 +117,6 @@
     const m = Math.max(0, Math.floor((now - updated) / 60));
     return m < 1 ? tr('Updated just now', '剛剛更新') : m < 60 ? tr(`Updated ${m} min ago`, `${m} 分鐘前更新`) : tr(`Updated ${Math.floor(m / 60)} hr ago`, `${Math.floor(m / 60)} 小時前更新`);
   }
-  // The face in design coordinates, FW wide and H high (H follows the quad's own shape: the 3D wall is about 127, the flat view's much lower).
-  // st: tvState; g: { FONT, T, rm, tr, now }
   function drawFace(x, st, g, H) {
     const tr = g.tr, FONT = g.FONT, lv = st.level, pal = PAL[lv], pulse = g.rm ? 1 : .6 + .4 * Math.sin(g.T * 3.2), f = st.face;
     x.fillStyle = pal.bg; x.fillRect(0, 0, FW, H);
@@ -134,7 +128,7 @@
     }
     const bad = lv === 'alert', compact = H < 80;
     const reason = st.reason || (bad ? tr('Something is wrong', '出了問題') : tr('Needs a look', '需要留意'));
-    if (compact && (bad || lv === 'warn')) {                         // the flat view: a short, wide screen: the banner is all of it
+    if (compact && (bad || lv === 'warn')) {
       x.fillStyle = bad ? `rgba(224,60,84,${.82 + .18 * pulse})` : 'rgba(224,175,104,.94)'; x.fillRect(0, 0, FW, H);
       triangle(x, 20, H / 2, H * .24, bad ? '#fff' : '#2b2113');
       x.fillStyle = bad ? '#fff' : '#2b2113'; x.textAlign = 'left';
@@ -154,7 +148,7 @@
       x.fillStyle = '#d7defa'; x.font = `700 ${compact ? hh * .5 : 15}px ${FONT}`; x.textAlign = 'left'; x.fillText(tr('Ops', '維運'), 27, hh / 2);
       x.fillStyle = muted ? '#e0af68' : 'rgba(192,202,245,.62)'; x.font = `600 ${compact ? hh * .42 : 13}px ${FONT}`; x.textAlign = 'right';
       x.fillText(muted ? (st.muted_until ? tr('Muted until ', '靜音到 ') + hhmm(st.muted_until) : tr('Muted', '已靜音')) : tr('All normal', '一切正常'), FW - 10, hh / 2);
-      if (compact) drawTemps(x, tempParts(f), 138, hh / 2 + hh * .15, hh * .42, 110, 'c', FONT, muted);      // the short screen has no foot: the temperatures sit in the header
+      if (compact) drawTemps(x, tempParts(f), 138, hh / 2 + hh * .15, hh * .42, 110, 'c', FONT, muted);
       y0 = hh;
     }
     const dim = lv === 'muted';
@@ -162,7 +156,7 @@
     const cpuCol = cpu != null && cpu > 90 ? '#ff6b86' : cpu != null && cpu > 70 ? '#e0af68' : '#7aa2f7';
     const memCol = pr === 'critical' || (mem != null && mem > 92) ? '#ff6b86' : pr === 'warn' || (mem != null && mem > 80) ? '#e0af68' : '#9ece6a';
     const net = !f ? '–' : f.online === false ? tr('Offline', '離線') : '↓ ' + fmtRate(f.net_in);
-    if (compact) {                                                   // three small readings in a row, each with a bar under it
+    if (compact) {
       const fs = Math.max(9, (H - y0) * .34), by = H - (H - y0) * .2;
       [[tr('CPU', 'CPU') + ' ' + (cpu == null ? '–' : Math.round(cpu) + '%'), cpu, cpuCol, 12], [tr('Memory', '記憶體') + ' ' + (mem == null ? '–' : Math.round(mem) + '%'), mem, memCol, 112], [net, null, '#7dcfff', 212]].forEach(([txt, v, col, X]) => {
         x.fillStyle = dim ? '#9aa5ce' : '#e8ecff'; x.font = `700 ${fs}px ${FONT}`; x.textAlign = 'left'; x.textBaseline = 'middle';
@@ -172,7 +166,6 @@
       });
       return;
     }
-    // The body between the header and the foot: two rings with their labels, and under the memory ring its last readings when there is room (not under a banner)
     const sp = f ? arr(f.spark).filter(v => num(v) != null).slice(-12) : [], avail = H - 27 - y0, withSpark = sp.length > 1 && avail >= 75;
     const r = withSpark ? 20 : Math.min(20, (avail - 20) / 2), cy = y0 + 4 + (avail - (2 * r + (withSpark ? 31 : 20))) / 2 + r;
     ring(x, g, 48, cy, r, cpu, cpuCol, 'CPU', dim);
@@ -181,7 +174,6 @@
       x.strokeStyle = dim ? '#6b7399' : memCol; x.lineWidth = 2; x.lineJoin = 'round'; x.beginPath();
       sp.forEach((v, i) => { const px = 110 + i * 60 / (sp.length - 1), py = cy + r + 31 - clamp(v, 0, 100) / 100 * 8; i ? x.lineTo(px, py) : x.moveTo(px, py); }); x.stroke();
     }
-    // the network: the two rates as numbers (a line of the memory would be a lie), a red word when it is offline
     const nx = 196;
     x.textAlign = 'left';
     if (f && f.online === false) {
@@ -191,13 +183,11 @@
       x.fillStyle = dim ? '#8d94b8' : 'rgba(232,236,255,.8)'; x.font = `600 13px ${FONT}`; x.fillText('↑ ' + (f ? fmtRate(f.net_out) : '–'), nx, cy + 9);
     }
     x.fillStyle = 'rgba(192,202,245,.78)'; x.font = `600 12px ${FONT}`; x.fillText(tr('Network', '網路'), nx, cy + r + 14);
-    // the foot, all at the left: the lower right of the 3D wall is behind the filing cabinet
     const disk = f ? num(f.disk_free_pct) : null, age = bad ? tr('Click for details', '點一下看詳情') : ageWords(tr, g.now, st.updated);
     x.fillStyle = 'rgba(192,202,245,.55)'; x.font = `500 12px ${FONT}`; x.textBaseline = 'alphabetic'; x.textAlign = 'left';
     x.fillText(fitText(x, [disk == null ? '' : tr(`Disk ${Math.round(disk)}% free`, `磁碟剩 ${Math.round(disk)}%`), age].filter(Boolean).join('  ·  '), 176, 12, 500, FONT, 9), 10, H - 5);
-    drawTemps(x, tempParts(f), 10, bad || lv === 'warn' ? H - 16 : H - 19, bad || lv === 'warn' ? 11 : 12, 98, 'l', FONT, dim);       // a line above the foot, at the left (under the rings, clear of the memory's last readings)
+    drawTemps(x, tempParts(f), 10, bad || lv === 'warn' ? H - 16 : H - 19, bad || lv === 'warn' ? 11 : 12, 98, 'l', FONT, dim);
   }
-  // ── a paired computer's small TV: the same colours, three bars and the disk line; grey with the reason in words when there is nothing to show ──
   const GRAY = { off: ['Ops is off there', '那台沒打開維運戰情'], old: ['Older version there', '那台版本較舊'], offline: ['Cannot reach it', '連不上'],
     none: ['No data yet', '還沒有資料'], denied: ['Not shared with you', '那台沒有開放給這台看'], pending: ['Reading…', '讀取中…'] };
   const PEER_STATES = new Set(['ok', 'off', 'old', 'offline', 'none', 'denied', 'error', 'pending']);
@@ -222,7 +212,7 @@
       return;
     }
     const reason = st.reason || (bad ? tr('Something is wrong', '出了問題') : tr('Needs a look', '需要留意'));
-    if (compact && (bad || warn)) {                                   // the flat view's low, wide screen: the banner is all of it
+    if (compact && (bad || warn)) {
       x.fillStyle = bad ? `rgba(224,60,84,${.82 + .18 * pulse})` : 'rgba(224,175,104,.94)'; x.fillRect(0, 0, FW, H);
       triangle(x, 20, H / 2, H * .24, bad ? '#fff' : '#2b2113');
       x.fillStyle = bad ? '#fff' : '#2b2113';
@@ -235,8 +225,8 @@
     const rows = [[tr('CPU', 'CPU'), cpu, cpuCol, cpu == null ? '–' : Math.round(cpu) + '%'],
       [tr('Memory', '記憶體'), mem, memCol, mem == null ? '–' : Math.round(mem) + '%'],
       [tr('Network', '網路'), ni == null ? null : clamp(Math.log10(1 + ni) / 8, 0, 1) * 100, off ? '#ff6b86' : '#7dcfff', off ? tr('Offline', '離線') : '↓ ' + fmtRate(ni)]];
-    if (compact) {                                                    // three readings in a row, each with a bar under it
-      const tp = tempParts(f), step = tp.length ? 68 : 100, fs = Math.max(10, H * .3) * (tp.length ? .8 : 1), by = H - H * .22;     // with temperatures the three narrow and a fourth column takes them
+    if (compact) {
+      const tp = tempParts(f), step = tp.length ? 68 : 100, fs = Math.max(10, H * .3) * (tp.length ? .8 : 1), by = H - H * .22;
       rows.forEach(([lab, v, col, txt], i) => {
         const X = 10 + i * step;
         x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillStyle = dim ? '#9aa5ce' : '#e8ecff'; x.font = `700 ${fs}px ${FONT}`;
@@ -270,12 +260,11 @@
     x.fillText(disk == null ? '' : tr(`Disk ${Math.round(disk)}% free`, `磁碟剩 ${Math.round(disk)}%`), 10, H - 5);
     drawTemps(x, tempParts(f), FW - 8, H - 5, Math.round(H * .11), 150, 'r', FONT, dim);
   }
-  // The TV on the wall: the glow (an alert only, and only pulsing when motion is allowed), the frame, the face, the red mark.
   function draw(x, g, st) {
     const q = g.q, bad = st.level === 'alert', pal = PAL[st.level], pulse = g.rm ? 1 : .7 + .3 * Math.sin(g.T * 3.2);
     const O = g.P(q[0], q[1], q[7]), ex = g.P(q[0] + 1, q[1], q[7]), ez = g.P(q[0], q[1], q[7] - 1), sx = (q[2] - q[0]) / FW;
     const wLen = Math.hypot(ex.x - O.x, ex.y - O.y) * (q[2] - q[0]), hLen = Math.hypot(ez.x - O.x, ez.y - O.y) * (q[7] - q[6]);
-    const fh = clamp(FW * hLen / Math.max(1, wLen), 40, FH), sz = (q[7] - q[6]) / fh;      // the face takes the quad's own shape: the flat view's screen is low and wide
+    const fh = clamp(FW * hLen / Math.max(1, wLen), 40, FH), sz = (q[7] - q[6]) / fh;
     if (bad) {
       const c = g.P((q[0] + q[2]) / 2, q[1], (q[6] + q[7]) / 2), ro = st.mini ? 44 : 82, gr = x.createRadialGradient(c.x, c.y, 4, c.x, c.y, ro);
       gr.addColorStop(0, `rgba(247,90,120,${.4 * pulse})`); gr.addColorStop(1, 'rgba(247,90,120,0)');
@@ -293,7 +282,6 @@
     }
   }
 
-  // ── the detail window's widgets (each returns markup; every string through esc) ──
   function wGauge(w) {
     const v = clamp(num(w.value) == null ? 0 : w.value, 0, 100), R = 34, C = 2 * Math.PI * R, A = C * .75;
     return `<div class="op-gauge op-t-${toneOf(w.tone) || 'info'}"><svg viewBox="0 0 100 100" role="img" aria-label="${esc(w.label)} ${esc(w.text || Math.round(v) + '%')}">` +
@@ -365,7 +353,6 @@
   const KINDS = { gauge: wGauge, bars: wBars, stack: wStack, spark: wSpark, strip: wStrip, table: wTable, stat: wStat, rules: wRules };
   const widgetHtml = (w, T) => (w && typeof w === 'object' && Object.prototype.hasOwnProperty.call(KINDS, w.kind) ? `<div class="op-w op-w-${w.kind}">${KINDS[w.kind](w, T)}</div>` : '');
 
-  // ── the controller ───────────────────────────────────────────────────────
   function create(env) {
     const E = env || {}, tr = E.tr || (en => en), doc = E.doc || document, away = () => !!(doc.hidden || (doc.defaultView && doc.defaultView.__sfInactive)), host = E.host || null, kick = E.kick || (() => {});
     const nowS = E.now || (() => Date.now() / 1000), ICON = root.SFIcons ? n => root.SFIcons.html(n) : () => '';
@@ -387,13 +374,12 @@
       obj = o && o.id === ID ? o : null;
       paintButton();
       if (S && !obj) close();
-      else if (S && S.view) { S.bsig = ''; paint(S.view); }       // the banner's buttons follow the object (muted or not) at once
+      else if (S && S.view) { S.bsig = ''; paint(S.view); }
       kick();
     }
     const active = () => !!obj;
     const state = () => { const s = tvState(obj); return { active: !!obj, level: s.level, reason: s.reason, open: !!S, hasFace: !!s.face }; };
 
-    // ── the window ──
     function ensureVeil() {
       if (veil) return veil;
       veil = doc.createElement('div');
@@ -411,7 +397,6 @@
       veil.addEventListener('keydown', onKey);
       return veil;
     }
-    // The window is this computer's, or (`target` = {pid, name}) a paired computer's: the same shell, read through the peer calls.
     const liveCall = (tg, on) => call(tg ? host && host.peerLive : host && host.live, ...(tg ? [tg.pid, on] : [ID, on]));
     function open(target) {
       if (!obj) return false;
@@ -487,7 +472,7 @@
       paintLive(); paintNote();
       schedule();
     }
-    function schedule() {                                                 // the next read: the window's own pace, a slow retry after a failure, nothing while the page is hidden
+    function schedule() {
       if (!S) return;
       clearTimeout(S.rt);
       S.rt = setTimeout(() => { if (!S) return; if (away()) schedule(); else refresh(); }, S.ok ? S.ms : Math.max(timing.minRefresh, 5000));
@@ -503,10 +488,10 @@
     }
     function bannerHtml(v) {
       const b0 = v.banner && typeof v.banner === 'object' ? v.banner : null;
-      const peer = !!(S && S.target), o = peer ? null : obj;               // a paired computer's banner says what it says: this computer's own level and mute are not its
-      const b = b0 || { level: o && LEVELS.has(o.level) ? o.level : 'none', text: o && o.reason ? o.reason : '', since: null, rule: '' };   // no banner from the backend: the buttons still have to be there
+      const peer = !!(S && S.target), o = peer ? null : obj;
+      const b = b0 || { level: o && LEVELS.has(o.level) ? o.level : 'none', text: o && o.reason ? o.reason : '', since: null, rule: '' };
       const raw = LEVELS.has(b.level) ? b.level : 'none', muted = raw === 'muted' || !!(o && (o.level === 'muted' || (num(o.muted_until) != null && o.muted_until > nowS())));
-      const lv = muted ? 'muted' : raw;                           // a muted alert is shown quiet: the text still says why (and until when)
+      const lv = muted ? 'muted' : raw;
       const sub = [num(b.since) != null ? tr(`Since ${hhmm(b.since)}`, `${hhmm(b.since)} 起`) : '',
         b.rule && ruleLabel(v, b.rule) ? tr('Rule: ', '規則：') + ruleLabel(v, b.rule) : ''].filter(Boolean).join('  ·  ');
       const ic = ICON(lv === 'ok' ? 'check-circle' : lv === 'alert' || lv === 'warn' ? 'warn' : 'clock');
@@ -515,7 +500,6 @@
         `<div class="op-ba">${peer ? '' : raw === 'none' && !muted ? '' : muted ? `<button type="button" class="oo-btn" data-op="unmute">${esc(tr('Unmute', '取消靜音'))}</button>` : `<button type="button" class="oo-btn" data-op="mute">${esc(tr('Mute for 1 hour', '靜音 1 小時'))}</button>`}` +
         (peer ? '' : `<button type="button" class="oo-btn" data-op="rules">${esc(tr('Adjust rules', '調整規則'))}</button>`) + '</div></div>';
     }
-    // Patch only what changed: the banner, then each section by its markup. A section with a field in focus is left alone this round.
     function paint(v) {
       const inner = $('#opInner'), secs = arr(v.sections).filter(s => s && typeof s === 'object').map((s, i) => ({ id: String(s.id || 'sec' + i), title: String(s.title || ''), html: arr(s.widgets).map(w => widgetHtml(w, tr)).join('') })).filter(s => s.html);
       const gridSig = secs.map(s => s.id).join('|'), top = $('#opBody').scrollTop;
@@ -534,17 +518,16 @@
         const el = inner.querySelector(`.op-sec[data-sec="${CSS.escape(s.id)}"] .op-sb`), sig = s.title + '\u0001' + s.html;
         if (!el || (S.sigs[i] === sig && !force)) return;
         const here = focus && el.contains(focus) ? focus : null;
-        if (here && !force && here.tagName === 'INPUT' && here.value !== here.defaultValue) return;     // a number typed and not sent yet: left alone
+        if (here && !force && here.tagName === 'INPUT' && here.value !== here.defaultValue) return;
         const keep = here && here.closest('.op-rule') ? [here.closest('.op-rule').dataset.rule, here.dataset.op] : null;
         const keepSeg = here && here.dataset.op === 'switch' ? here.dataset.val : null;
         S.sigs[i] = sig; el.innerHTML = s.html; el.parentNode.querySelector('h3').textContent = s.title;
         if (keep) { const again = [...el.querySelectorAll('.op-rule')].find(r => r.dataset.rule === keep[0]); const c = again && again.querySelector(`[data-op="${keep[1]}"]`); if (c) try { c.focus({ preventScroll: true }); } catch (_) {} }
-        if (keepSeg != null) { const c = [...el.querySelectorAll('[data-op="switch"]')].find(x => x.dataset.val === keepSeg); if (c) try { c.focus({ preventScroll: true }); } catch (_) {} }   // the control the person used keeps the focus
+        if (keepSeg != null) { const c = [...el.querySelectorAll('[data-op="switch"]')].find(x => x.dataset.val === keepSeg); if (c) try { c.focus({ preventScroll: true }); } catch (_) {} }
       });
       $('#opBody').scrollTop = top;
     }
 
-    // ── events ──
     async function act(aid, args) {
       if (!S || S.busy || !host || !host.action) return null;
       S.busy = true;
@@ -555,7 +538,7 @@
       const ok = !!(r && r.success !== false && r.ok !== false);
       say((r && r.message) || (ok ? tr('Done.', '好了。') : tr('That did not work.', '這個沒成功。')), !ok);
       if (E.changed) { try { E.changed(); } catch (_) {} }
-      S.force = true;                                             // the sections show what the backend now says (a refused change springs back), whoever has the focus
+      S.force = true;
       refresh();
       return ok;
     }
@@ -584,7 +567,7 @@
         const sec = veil.querySelector('.op-sec[data-sec="rules"]') || veil.querySelector('.op-rule');
         if (sec) { sec.scrollIntoView({ block: 'center', behavior: 'smooth' }); sec.classList.remove('flash'); void sec.offsetWidth; sec.classList.add('flash'); const i = sec.querySelector('.op-sw, .op-num'); if (i) try { i.focus({ preventScroll: true }); } catch (_) {} }
       } else if (op === 'switch') {
-        if (S.target) { if (b.dataset.val && b.dataset.val !== S.sort) { S.sort = b.dataset.val; S.force = true; refresh(); } }     // a paired computer: its answer in that order, nothing saved there
+        if (S.target) { if (b.dataset.val && b.dataset.val !== S.sort) { S.sort = b.dataset.val; S.force = true; refresh(); } }
         else if (b.dataset.act && b.dataset.val) act(b.dataset.act, { by: b.dataset.val });
       } else if (op === 'rule-on') {
         if (S.target || b.disabled) return;
@@ -611,7 +594,6 @@
              open: () => open(null), close, toggle: () => (S && !S.target ? close() : open(null)), esc: esc2, isOpen: () => !!S, timing, find: () => obj };
   }
 
-  // A stand-in for the page's host when office.html is opened alone: the same shape the backend answers (demo numbers only).
   function demoView(T, level) {
     const lv = level || 'alert', t0 = Math.floor(Date.now() / 1000), T_ = T || ((en) => en);
     const cells = (n, bad) => Array.from({ length: n }, (_, i) => (i >= n - bad ? 'alert' : i >= n - bad - 3 ? 'warn' : 'ok'));

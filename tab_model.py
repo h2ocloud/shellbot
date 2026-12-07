@@ -33,18 +33,10 @@ import agent_model
 import agent_status
 from sf_lang import pick
 
-# ── what each CLI takes ───────────────────────────────────────────────────
 _LEVELS = ("low", "medium", "high", "xhigh", "max")
 EFFORT_LABEL = {"off": ("Off", "關"), "minimal": ("Minimal", "極低"), "low": ("Low", "低"), "medium": ("Medium", "中"),
                 "high": ("High", "高"), "xhigh": ("xHigh", "超高"), "max": ("Max", "最高")}
 
-# kind        what agent_status.worker_kind calls it
-#   how       "menu": a menu or picker is driven · "command": one typed line · "restart": no way inside
-#   open      the line typed to open it ("" = nothing to type)
-#   efforts   the levels ShellBot can set, in the CLI's order; () = none
-#   persists  the CLI keeps the pick as its own default for new sessions (measured); the page says so
-#   verified  measured on a live tab (False: from the CLI's own documentation, the answer says it is unconfirmed)
-#   default   the CLI's list has a "default" row that key "" picks
 SWITCH = {
     "claude": dict(name="Claude Code", how="menu", open="/model", efforts=_LEVELS, persists=False, verified=True, default=True),
     "codex": dict(name="Codex", how="menu", open="/model", efforts=("low", "medium", "high", "xhigh"), persists=True, verified=True),
@@ -139,7 +131,6 @@ def opener(sp: dict, model, effort) -> str:
     return sp["open"]
 
 
-# ── reading a screen ──────────────────────────────────────────────────────
 def norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (s or "").lower())
 
@@ -150,7 +141,6 @@ def _after_last(lines, pred) -> list:
     return lines[at + 1:]
 
 
-# Claude Code
 _CL_ROW = re.compile(r"^\s*(?P<cur>❯)?\s*(?P<n>\d{1,2})\.\s+(?P<name>\S.*?)(?:\s{2,}(?P<desc>\S.*))?\s*$")
 _CL_MORE = re.compile(r"^\s*(?P<cur>❯)?\s*(?P<mark>[▸▾])\s+More models")
 _CL_EFFORT = re.compile(r"\b(low|medium|high|xhigh|max)\s+effort\b", re.I)
@@ -229,7 +219,6 @@ def claude_footer_effort(lines):
     return None
 
 
-# Codex
 _CX_TITLE = re.compile(r"^\s*Select (?P<what>Model and Effort|Reasoning Level for (?P<model>\S+))\s*$")
 _CX_ROW = re.compile(r"^\s*(?P<cur>›)?\s*(?P<n>\d{1,2})\.\s+(?P<name>\S.*?)(?:\s{2,}(?P<desc>\S.*))?\s*$")
 _CX_EFFORT_ROW = {"low": "low", "medium": "medium", "high": "high", "extra high": "xhigh"}
@@ -281,7 +270,6 @@ def codex_new_confirm(lines, before: list):
     return now[-1] if now and (len(now) > len(before) or (now[-1] != (before[-1] if before else None))) else None
 
 
-# OpenCode
 _OC_LINE = re.compile(r"(?:^|[┃│]\s*)(?P<agent>[A-Za-z]+)\s·\s(?P<rest>\S.*?)\s*$")
 
 
@@ -296,7 +284,7 @@ def opencode_rows(lines) -> int:
         return 0
     body = [ln for ln in lines[at + 1:] if ln.strip()]
     n = 0
-    for ln in body[1:]:                      # the first line is the search box
+    for ln in body[1:]:
         if "Connect provider" in ln:
             break
         n += 1
@@ -312,13 +300,8 @@ def opencode_current(lines):
     return None
 
 
-# Pi
-# A row is `→ ✓ <id> (<name>) [<provider>] · default`: the → is the cursor, the ✓ the model in use (before the id
-# in current pi, after the provider in older ones), the (name) shown only when it says more than the id, the
-# "· default" badge for the saved default. The search box matches "<provider>/<id>" too (pi's model-search).
 _PI_ROW = re.compile(r"^\s*(?P<cur>→)?\s*(?:(?P<now0>✓)\s+)?(?P<id>\S+)(?:\s+\((?P<name>.*?)\))?\s+\[(?P<prov>[^\]]+)\]"
                      r"(?:\s*(?P<now>✓))?(?:\s+·\s+default)?\s*$")
-# the footer's right end is `[(<provider>) ]<model>[ • <level>]`: pi puts the provider first when more than one is available
 _PI_FOOT = re.compile(r"\s{2,}(?:\((?P<prov>[^)\s]+)\)\s+)?(?P<model>\S+)(?:\s+•\s+(?P<level>thinking off|[a-z]+))?\s*$")
 _PI_MODEL = re.compile(r"^\s*Model:\s*(?P<id>\S+)\s*$")
 
@@ -359,11 +342,10 @@ def pi_confirm(lines):
     return None
 
 
-# ── driving it ────────────────────────────────────────────────────────────
 KEYS = {"Up": "\x1b[A", "Down": "\x1b[B", "Right": "\x1b[C", "Left": "\x1b[D", "Enter": "\r", "Esc": "\x1b", "BTab": "\x1b[Z"}
-WAIT_OPEN = 6.0       # seconds the opened menu has to show
-WAIT_DONE = 5.0       # seconds the CLI has to say it switched
-WAIT_PROBE = 10.0     # …for a CLI that says nothing on the screen (Grok, Cursor): its own files
+WAIT_OPEN = 6.0
+WAIT_DONE = 5.0
+WAIT_PROBE = 10.0
 STEP = 0.25
 
 
@@ -438,7 +420,7 @@ def _drive_claude(io, model, effort) -> dict:
                        "這個版本的 Claude Code 選單沒有「只這個分頁」的按鍵，所以沒有換：用別的方式選會連新分頁的預設一起改掉。")
     if model is not None:
         row = claude_row(menu, model)
-        if not row and menu["more"] and not menu["expanded"]:           # the list has more rows behind "More models"
+        if not row and menu["more"] and not menu["expanded"]:
             for _ in range(len(menu["rows"]) + 2):
                 if menu["on_more"]:
                     break
@@ -455,7 +437,7 @@ def _drive_claude(io, model, effort) -> dict:
             have = ", ".join(r["name"] for r in menu["rows"])
             return _result(False, "not_listed", f'Claude Code\'s menu does not list "{model}" ({have}).',
                            f"Claude Code 的選單裡沒有「{model}」（有：{have}）。")
-        for _ in range(3):                                              # up or down to the row, then look again
+        for _ in range(3):
             menu = claude_menu(io.lines()) or menu
             if menu["cursor"] == row["n"]:
                 break
@@ -466,7 +448,7 @@ def _drive_claude(io, model, effort) -> dict:
         if not menu or menu["cursor"] != row["n"]:
             close()
             return _result(False, "menu_changed", "The menu is not where it was; nothing was changed.", "選單的位置不對，所以沒有換。")
-    if effort and menu["effort"] in _LEVELS:                            # the level resets to the row's own when the row changes
+    if effort and menu["effort"] in _LEVELS:
         for _ in range(2):
             cur = menu["effort"]
             if cur == effort:
@@ -518,7 +500,7 @@ def _drive_codex(io, model, effort) -> dict:
     if pick_row:
         io.send({"text": str(pick_row["n"])})
     else:
-        io.send("Enter")                              # the level it highlights (its default): reported below
+        io.send("Enter")
     got = _until(io, lambda: codex_new_confirm(io.lines(), before), WAIT_DONE)
     if not got:
         close()
@@ -560,8 +542,6 @@ def _drive_pi(io, model, effort) -> dict:
         sel = _until(io, lambda: pi_selector(io.lines()), WAIT_OPEN)
         if not sel:
             return _result(False, "no_menu", "Pi's model selector did not open.", "Pi 的模型選擇器沒有跳出來。")
-        # The key is `provider/id` (agent_model.pi_resolve, against the pairs models.json defines: an id may hold a "/"
-        # itself) or a bare id / any typed text. The search box takes either; the row taken is the exact one.
         pairs = [(p, i) for p, i, q in agent_model.pi_resolve(model) if q]
         io.send({"text": model})
         io.sleep(0.5)
@@ -597,7 +577,7 @@ def _drive_pi(io, model, effort) -> dict:
             return _result(name is not None, "no_effort", f"{name or 'This model'} has no thinking level to set." if name else
                            "This model has no thinking level to set.", "這個模型沒有思考強度可以調。", name=name or "")
         order = list(SWITCH["pi"]["efforts"]) + ["xhigh"]
-        for _ in range(len(order) + 1):                 # Shift+Tab goes to the next level and wraps: press, read, until it is the one
+        for _ in range(len(order) + 1):
             ft = pi_footer(io.lines())
             if ft and ft["level"] == effort:
                 break

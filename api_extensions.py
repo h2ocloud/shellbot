@@ -27,7 +27,7 @@ def _skill_message(changed, where, remove):
         return _lang(f"Write failed: {text[len('寫入失敗：'):]}", text)
     if text.startswith("找不到 "):
         return _lang(text.replace("找不到 ", "Not found ", 1), text)
-    if changed and remove:              # two whole sentences, so Japanese can look each one up
+    if changed and remove:
         return _lang(f"Removed: {text}", f"已移除：{text}")
     if changed:
         return _lang(f"Wrote: {text}", f"已寫入：{text}")

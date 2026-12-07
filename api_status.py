@@ -23,10 +23,10 @@ import tab_delivery
 import tmux_watch
 from api_host import main
 
-_IS_WIN = sys.platform == "win32"      # a module value, not main.IS_WIN: the mixins' late-bound main.* budget (tests_architecture)
+_IS_WIN = sys.platform == "win32"
 
 
-_AUTO_STATUS = [0.0, True]     # [read at, value]: the monitor asks every 0.6 s; config.json is read at most every 5 s
+_AUTO_STATUS = [0.0, True]
 _PANE_END = "@@SF_PANE_END@@"
 
 
@@ -52,20 +52,18 @@ def capture_panes_tail(names, lines=20, timeout=3) -> dict:
         except Exception:
             return out
         parts = r.stdout.split(_PANE_END + "\n")
-        done = parts[:-1]                    # each finished pane is followed by its end line
+        done = parts[:-1]
         for n, text in zip(todo, done):
             out[n] = "\n".join(text.rstrip().splitlines()[-lines:])
         if r.returncode == 0 and len(done) == len(todo):
             break
-        todo = todo[len(done) + 1:]          # todo[len(done)] is the one that failed
+        todo = todo[len(done) + 1:]
     return out
 
 
 class StatusApiMixin:
     @staticmethod
     def _auto_status_enabled() -> bool:
-        # Feature flag — default ON; set settings.auto_status_detect=false to
-        # disable and fall back to the browser-side heuristic + [[SF:]] markers.
         now = time.time()
         if now - _AUTO_STATUS[0] < 5.0:
             return _AUTO_STATUS[1]
@@ -77,16 +75,9 @@ class StatusApiMixin:
         _AUTO_STATUS[:] = [now, val]
         return val
 
-    # A tab's verdict stands while it prints nothing new. One that is working, deciding or stuck is
-    # worked out again at least every FORCE_REFRESH: its wall-clock steps (the quiet spell before
-    # done, a pending tool's age) need it. One that is idle or done has nothing to wait for, so every
-    # SETTLED_REFRESH; new output and hook events still land on the next pass. Measured: a fleet of
-    # quiet tabs cost a tmux fork and two 256 KB transcript reads per tab every 15 s (the fork is
-    # gone: the screen is reused). SETTLED_REFRESH stays under 30 s: the Telegram heartbeat line and
-    # its hook check drop a StatusTracker reading older than that (HEARTBEAT_STATUS_MAX_AGE_S).
     STATUS_FORCE_REFRESH = 15.0
     STATUS_SETTLED_REFRESH = 25.0
-    _SETTLED_STATES = ("idle", "done", "", None)       # not "unknown": a read error is tried again sooner
+    _SETTLED_STATES = ("idle", "done", "", None)
 
     @classmethod
     def _status_reusable(cls, c, out_ts: float, now: float) -> bool:
@@ -121,11 +112,6 @@ class StatusApiMixin:
         if not sid:
             return {"success": False, "message": "sid required"}
         event = str(args.get("event") or "")
-        # hook 事件帶的 session_id / transcript_path 是「這個分頁現在寫哪個
-        # transcript」的唯一即時真相——/clear 會在同一個 claude process 裡
-        # 輪替 uuid，spawn 時的 --session-id 與 nearest-birth 都會釘在舊檔
-        # （2026-08-06 tab13 badge 顯示 Opus 4.6、實際 Opus 5 的根因）。
-        # 存在 state gate 之前：被 ignore 的事件同樣帶有效路徑。
         s = self.sessions.get(sid)
         if s is not None:
             tp = str(args.get("transcript_path") or "").strip()
@@ -137,11 +123,9 @@ class StatusApiMixin:
             if csid and getattr(s, "session_id", None) != csid:
                 s.session_id = csid
                 changed = True
-            # 只有真的換檔才落地——hook 每個 PreToolUse 都會進來，無條件
-            # persist 等於把整份 config 重寫成高頻寫入。
             if changed:
                 self._persist_session_manifest()
-        if event == "Stop":     # a [[SF:RED]] question: kept for /link/bots, and buttons on Telegram when it is on
+        if event == "Stop":
             threading.Thread(target=bridge_home.on_turn_end, args=(self, sid), daemon=True).start()
         state = self._hook_state_for(
             event,
@@ -157,12 +141,8 @@ class StatusApiMixin:
             "state": state, "ts": now, "since": since,
             "tool": tool if state == "working" else "",
             "event": event,
-            # 送達驗證要的是「prompt 被收下」的時間，不是最新狀態——後面的
-            # PreToolUse／Stop 會蓋掉 state，這個值要往後帶。
             "prompt_at": now if event == "UserPromptSubmit" else (prev or {}).get("prompt_at", 0.0),
         }
-        # Invalidate the gated cache so the next monitor pass (≤0.6s) refreshes
-        # transcript-side details alongside the new exact state.
         self._status_cache.pop(sid, None)
         main._dlog("hookstat", f"sid={sid} {event} -> {state}")
         return {"success": True, "message": f"{sid} -> {state}"}
@@ -191,27 +171,18 @@ class StatusApiMixin:
     def _sf_hook_command(self) -> str:
         hook = str(main.APP_DIR / "sf_agent_hook.py")
         if _IS_WIN:
-            # Claude Code runs a hook through Git Bash, where `python3` is usually not there (python.org's Python
             # is `python.exe`; the Store's `python3` is a stub): hooks never ran, so no tab ever reported its
-            # current conversation. The console Python that runs ShellBot, with forward slashes (bash eats backslashes).
             exe = sys.executable
             if exe.lower().endswith("pythonw.exe"):
                 exe = exe[:-len("pythonw.exe")] + "python.exe"
             return f'"{exe.replace(chr(92), "/")}" "{hook.replace(chr(92), "/")}"'
         return f'python3 "{hook}"'
 
-    # The synchronous entries. Stop asks whether an unanswered hand-off should keep the agent going
-    # (sf_agent_hook.py --stop-check, agent_link.stop_check); UserPromptSubmit adds who a `#name` in the
-    # person's message is (--mention-context, mention_names). Each is a group of its own beside the async one.
     _STOP_CHECK = "--stop-check"
     _MENTION_CONTEXT = "--mention-context"
     _SYNC_FLAGS = (_STOP_CHECK, _MENTION_CONTEXT)
 
-    # A tab started under a ShellFrame account profile reads that profile's
-    # settings.json as its *user* settings; ~/.claude/settings.json reaches it only
-    # as project settings when the tab's working directory happens to be ~. So the
     # hooks go into every profile too, or tabs elsewhere never report their state.
-    # The account manager's folder (sf_config.config_dir(), a folder of its own under a test); a test may set it.
     _CLAUDE_PROFILES_ROOT = None
 
     def _status_hook_targets(self) -> list:
@@ -259,8 +230,6 @@ class StatusApiMixin:
             hooks = (json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}).get("hooks") or {}
         except Exception:
             return False
-        # An entry that runs another copy's hook (a moved install, or a development folder that wrote it) is not
-        # installed: it is rewritten to this program's, which keeps working when that copy is gone.
         for gs in hooks.values():
             for g in (gs or []):
                 for h in (g.get("hooks") or []):
@@ -268,7 +237,7 @@ class StatusApiMixin:
                     if "sf_agent_hook.py" in c and c != self._hook_command_for(c):
                         return False
         if _IS_WIN and any(self._stale_sf_hook(h) for gs in hooks.values() for g in (gs or []) for h in (g.get("hooks") or [])):
-            return False            # not installed as far as Windows is concerned: _sync_status_hooks_to_profiles rewrites it
+            return False
         return (all(any("sf_agent_hook.py" in json.dumps(g) for g in (hooks.get(ev) or []))
                     for ev in self._HOOK_EVENTS)
                 and self._has_flag_group(hooks.get("Stop"), self._STOP_CHECK)
@@ -287,7 +256,7 @@ class StatusApiMixin:
         except Exception as e:
             return f"{p}: unreadable ({e})"
         hooks = cfg.setdefault("hooks", {})
-        if enabled and _IS_WIN:            # an older install's `python3` entries go; they are written again below
+        if enabled and _IS_WIN:
             for ev in list(hooks):
                 kept = []
                 for g in hooks.get(ev) or []:
@@ -296,7 +265,7 @@ class StatusApiMixin:
                         kept.append(dict(g, hooks=inner) if g.get("hooks") else g)
                 hooks[ev] = kept
         if enabled:
-            for gs in hooks.values():          # another copy's hook path (moved install, development folder) → this one's
+            for gs in hooks.values():
                 for g in (gs or []):
                     for h in (g.get("hooks") or []):
                         c = str((h or {}).get("command", "")) if isinstance(h, dict) else ""
@@ -386,7 +355,7 @@ class StatusApiMixin:
         """Hooks were switched on (they are in ~/.claude): make sure every account
         profile has them too, including one created since. Returns how many files
         were changed. Never removes anything."""
-        try:   # switched on = the status hooks are in ~/.claude (older installs lack the stop check)
+        try:
             main_hooks = json.loads(self._CLAUDE_SETTINGS_PATH.read_text(encoding="utf-8")).get("hooks") or {}
         except Exception:
             return 0
@@ -456,10 +425,10 @@ class StatusApiMixin:
             notifier.process(out, label_of)
         except Exception:
             sf_log._swallow("_notify_transitions")
-        push = getattr(self, "_push_observe", None)   # the phones (api_push); returns at once without one
+        push = getattr(self, "_push_observe", None)
         if push:
             push(out)
-        deliv = getattr(self, "_deliv_observe", None)  # auto-pickup of deliverables at the end of a turn (api_deliverables)
+        deliv = getattr(self, "_deliv_observe", None)
         if deliv:
             deliv(out)
 
@@ -489,7 +458,7 @@ class StatusApiMixin:
             if newly or back:
                 sf_log._dlog("lifecycle", f"tmux sessions: lost {newly} back {back} ({status})")
                 getattr(self, "_notify_ui_sessions_changed", lambda: None)()
-            if newly and not was:      # the first tabs of an incident: one notice, not one per tab
+            if newly and not was:
                 threading.Thread(target=self._tmux_lost_notice, args=(newly, status == tmux_watch.GONE),
                                  daemon=True, name="tmux-lost-notice").start()
         except Exception:
@@ -516,7 +485,7 @@ class StatusApiMixin:
             b = getattr(self, "bridge", None)
             token = getattr(getattr(b, "config", None), "bot_token", "") if b else ""
             chats = set((getattr(b, "_user_chat", None) or {}).values()) if b else set()
-            if b and not chats:      # nobody has written since the start: the private chats the start notice uses
+            if b and not chats:
                 chats = set(getattr(getattr(b, "config", None), "allowed_users", None) or [])
             if token and chats:
                 from bridge_telegram import tg_api
@@ -533,7 +502,7 @@ class StatusApiMixin:
         if self._status_started:
             return
         self._status_started = True
-        try:   # profiles created since the hooks were switched on get them too
+        try:
             n = self._sync_status_hooks_to_profiles()
             if n:
                 sf_log._dlog("hookstat", f"status hooks added or completed in {n} Claude settings file(s)")
@@ -541,49 +510,26 @@ class StatusApiMixin:
             sf_log._swallow("status:sync_profile_hooks")
 
         def monitor():
-            # (hook override below) Industry survey 2026-06: every OSS agent
-            # manager (claude-squad SHA256 pane diff, agentapi 2s screen
-            # stability, ccmanager UI-string regex) scrapes the screen and is
-            # fragile by design. Claude Code's own hooks emit the exact
-            # transitions instead — see _on_agent_event / sf_agent_hook.py.
-            # Heuristic detection below stays as the fallback (Codex, plain
-            # shells, hooks not installed, tabs opened before install).
-            # Idle gating: a tab whose PTY printed nothing since the last pass
-            # cannot have changed state — transcript and screen only move when
-            # the program outputs, and working tabs always stream spinner/timer
-            # frames. Reuse the cached result and just tick `elapsed`. With 10
-            # idle tabs this removes ~17 tmux capture-pane forks plus ~17
-            # 256KB transcript tail-reads PER SECOND from the steady state.
-            # Wall-clock-dependent transitions (pending-tool age guard,
-            # debounce) still land within STATUS_FORCE_REFRESH (see _status_reusable;
-            # an idle or done tab: STATUS_SETTLED_REFRESH).
-            PUSH_HEARTBEAT = 5.0   # elapsed-only changes push at most this often
-            # FORCE_REFRESH 只在「有輸出過」的分頁上重算，救不了中斷後就完全
-            # 中斷對話時 Claude Code 不一定發 Stop，hook 會一直停在 working
-            # （2026-09-03 回報：「有些情況我會中斷對話，這時候燈號就不會變動了」）。
-            # 以前每 5 分鐘把所有分頁的 hook 狀態一起清掉；那也清掉了明明還在跑的
-            # 分頁（長思考、長指令），清完到下一個 hook 之前 `sfctl state` 都說 done
-            # （2026-11-09 實測 13:00:45 清掉、13:01 連問四次都是 done）。現在只交還
-            # 「真的安靜」的分頁：hook 停在 working，而 hook 與畫面都 HOOK_QUIET_S 沒動靜。
-            cache = self._status_cache  # sid -> {out_ts, computed_at, since_ts, result, screen}
+            PUSH_HEARTBEAT = 5.0
+            cache = self._status_cache
             last_push = {"key": None, "at": 0.0}
             while True:
                 try:
-                    self._tmux_watch_tick(time.time())      # before the gate: detection runs with auto status off too
+                    self._tmux_watch_tick(time.time())
                     if not self._auto_status_enabled() or not self._window:
                         time.sleep(1.0)
                         continue
                     now = time.time()
-                    getattr(self, "_connect_tick", lambda _n: None)(now)       # connections: the hourly health check (api_connect)
-                    getattr(self, "_tasks_tick", lambda _n: None)(now)         # tasks: the daily backup and clean-up (api_tasks)
-                    getattr(self, "_mention_names_tick", lambda _n: None)(now)  # the names file the mention hook reads (api_mentions)
+                    getattr(self, "_connect_tick", lambda _n: None)(now)
+                    getattr(self, "_tasks_tick", lambda _n: None)(now)
+                    getattr(self, "_mention_names_tick", lambda _n: None)(now)
                     for stale in [k for k in list(cache) if k not in self.sessions]:
                         cache.pop(stale, None)
                     for stale in [k for k in list(self._hook_events) if k not in self.sessions]:
                         self._hook_events.pop(stale, None)
                     for stale in [k for k in list(self._blocked_cache) if k not in self.sessions]:
                         self._blocked_cache.pop(stale, None)
-                    self._status_tracker.retain(self.sessions)       # closed tabs: their per-sid state goes too
+                    self._status_tracker.retain(self.sessions)
                     quiet = self._quiet_hook_sids(now)
                     for qsid in quiet:
                         self._hook_events.pop(qsid, None)
@@ -591,7 +537,6 @@ class StatusApiMixin:
                     if quiet:
                         main._dlog("status", f"hook 停在 working 但已安靜：{','.join(quiet)} 交回畫面判斷")
                     out = {}
-                    # The tabs that need their screen read this pass: one tmux fork for all of them
                     need = []
                     for sid, s in list(self.sessions.items()):
                         tn = getattr(s, "_tmux_name", None)
@@ -609,21 +554,14 @@ class StatusApiMixin:
                         try:
                             out_ts = getattr(s, "_last_output_activity_time", 0.0)
                             c = cache.get(sid)
-                            # ShellBot is driving the tab's own menu (a model switch, tab_model): its last state
-                            # stands, so the menu is not read as a question for the person
                             if c and (sid in tab_delivery.HOLD or self._status_reusable(c, out_ts, now)):
                                 result = dict(c["result"])
                                 result["elapsed"] = int(now - c["since_ts"])
                             else:
                                 worker = self._worker_ctx(sid, s)
-                                # Screen wording must come from the CURRENT rendered
-                                # screen. The _recent ring buffer is a byte-stream
-                                # history — a /model or feedback menu that scrolled
-                                # away stays in it and false-triggers "decision".
                                 screen_tail = ""
                                 tn = getattr(s, "_tmux_name", None)
                                 if c and c["out_ts"] == out_ts and c.get("screen"):
-                                    # nothing printed since the last read: the screen is that one (no fork)
                                     screen_tail = c["screen"]
                                 elif tn in fresh:
                                     screen_tail = fresh[tn]
@@ -651,7 +589,7 @@ class StatusApiMixin:
                                           "loop": st.get("loop"),
                                           "model": st.get("model"),
                                           "activity_at": st.get("activity_at") or 0,
-                                          **({"spoke_at": st["spoke_at"] or 0} if "spoke_at" in st else {})}   # not for a plain terminal
+                                          **({"spoke_at": st["spoke_at"] or 0} if "spoke_at" in st else {})}
                                 cache[sid] = {
                                     "out_ts": out_ts,
                                     "computed_at": now,
@@ -659,23 +597,10 @@ class StatusApiMixin:
                                     "result": result,
                                     "screen": screen_tail,
                                 }
-                            # Hook events (Claude Code hooks → sf_agent_hook.py)
-                            # are exact turn/permission transitions — while
-                            # fresh they override the screen/transcript guess.
                             hk = self._hook_events.get(sid)
                             if hk and now - hk["ts"] <= self._HOOK_TTL:
                                 result = self._apply_hook_state(result, hk, now)
-                            # 排程面板用：標出被 scheduler/auto 啟動的頁籤
                             result["lifecycle_source"] = getattr(s, "_lifecycle_source", "")
-                            # A tab stopped on a dialog is not idle and not
-                            # working: it is waiting for a person, and from the
-                            # outside its silence is indistinguishable from
-                            # being done. Checked here, in the thread that is
-                            # already reading this tab's screen, so the tab list
-                            # — pulled by every paired phone every few seconds —
-                            # stays free of capture-pane forks. Only tabs that
-                            # look quiet are checked; one mid-turn cannot be
-                            # sitting on a startup menu.
                             if result.get("state") in ("", "idle", "done", "unknown"):
                                 result["blocked"] = self._blocked_reason_cached(
                                     sid, out_ts, now)
@@ -689,10 +614,6 @@ class StatusApiMixin:
                             cache.pop(sid, None)
                     self._notify_transitions(out)
                     if out and self._window:
-                        # Push only when something besides `elapsed` changed,
-                        # or on a slow heartbeat so elapsed keeps ticking —
-                        # idle fleets stop waking the webview 1.7×/s for
-                        # identical payloads.
                         key = json.dumps(
                             {k: {kk: vv for kk, vv in v.items() if kk != "elapsed"}
                              for k, v in out.items()}, sort_keys=True)

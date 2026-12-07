@@ -30,13 +30,13 @@ import time
 import traceback
 from queue import Empty
 
-IDLE_S = 0.5                 # every loop goes round at least this often, work or not
-STALL_S = 30.0               # silent this long: stuck in a call
+IDLE_S = 0.5
+STALL_S = 30.0
 WATCH_EVERY = 5.0
-MAX_REPLACED = 6             # per loop, per hour
-BG_PUSH_INTERVAL = 0.25      # a tab not on screen: at most 4 pushes a second; the one on screen at once
-MAX_PUSH_CHARS = 65536       # one push into the page: a burst (a big file, base64, a long log) keeps its tail
-MAX_PENDING_CHARS = 4 * MAX_PUSH_CHARS   # what waits for a page that is not taking text
+MAX_REPLACED = 6
+BG_PUSH_INTERVAL = 0.25
+MAX_PUSH_CHARS = 65536
+MAX_PENDING_CHARS = 4 * MAX_PUSH_CHARS
 LOOPS = ("collect", "push", "feed")
 
 
@@ -62,16 +62,15 @@ class OutputPump:
         self._repaint = repaint or (lambda: None)
         self._fault_file = fault_file or (lambda: None)
         self._lock = threading.Lock()
-        self._pending = {}             # sid -> text the page has not had yet
+        self._pending = {}
         self._wake_push = threading.Event()
         self._trust_running, self._trust_again = set(), set()
-        self._beat = {}                # loop -> monotonic time it last went round
-        self._gen = {}                 # loop -> generation of the thread that is that loop now
+        self._beat = {}
+        self._gen = {}
         self._thread = {}
         self._replaced = {name: [] for name in LOOPS}
         self._said_cap = {}
 
-    # ── threads ──────────────────────────────────────────────────────────
     def start(self):
         for name in LOOPS:
             self._spawn(name)
@@ -91,8 +90,6 @@ class OutputPump:
         try:
             target(gen)
         except Exception:
-            # An exception that escapes a loop ends its thread; the watchdog notices the silence
-            # and starts another. Said here, where the traceback still exists.
             self._log("pump", f"{name} loop ended on {traceback.format_exc(limit=6).strip()}")
 
     def _alive(self, name: str, gen: int) -> bool:
@@ -104,7 +101,6 @@ class OutputPump:
     def _current(self, name: str, gen: int) -> bool:
         return self._gen.get(name) == gen
 
-    # ── collect ──────────────────────────────────────────────────────────
     def _collect(self, gen: int):
         api = self.api
         while self._alive("collect", gen):
@@ -114,11 +110,9 @@ class OutputPump:
                 if not data:
                     continue
                 if not self._current("collect", gen):
-                    return                                  # replaced while it was stuck: not ours to hand on
+                    return
                 if (api.bridge or api.line_bridge) and getattr(s, "_bridge_enabled", True):
                     api._bridge_queue.put_nowait((sid, data))
-                # Frame Link: a tab streamed to another device gets its raw output too.
-                # feed_output keeps only the tabs someone is watching, so this costs nothing otherwise.
                 fl = getattr(api, "frame_link", None)
                 if fl is not None:
                     try:
@@ -130,7 +124,6 @@ class OutputPump:
                 self._trust_check(sid, s)
             if self._pending:
                 self._wake_push.set()
-            # Reader threads set _output_event on every chunk, so this wait is only a safety net.
             api._output_event.wait(IDLE_S)
 
     def _trust_check(self, sid: str, s):
@@ -142,7 +135,7 @@ class OutputPump:
             return
         with self._lock:
             if sid in self._trust_running:
-                self._trust_again.add(sid)      # output came during the check: look once more after it
+                self._trust_again.add(sid)
                 return
             self._trust_running.add(sid)
 
@@ -162,7 +155,6 @@ class OutputPump:
 
         threading.Thread(target=run, name=f"sf-trust-{sid}", daemon=True).start()
 
-    # ── push ─────────────────────────────────────────────────────────────
     def _push(self, gen: int):
         api = self.api
         last_push = {}
@@ -177,10 +169,8 @@ class OutputPump:
                     break
                 if sid not in api.sessions:
                     with self._lock:
-                        self._pending.pop(sid, None)        # the tab closed
+                        self._pending.pop(sid, None)
                     continue
-                # A background tab waits for its window; switching to it wakes this loop
-                # (set_active_tab) and its text goes out at once. No tab set yet: full speed.
                 if active and sid != active and now - last_push.get(sid, 0.0) < BG_PUSH_INTERVAL:
                     throttled = True
                     continue
@@ -190,8 +180,6 @@ class OutputPump:
                     continue
                 chunk = tail(chunk, MAX_PUSH_CHARS)
                 try:
-                    # evaluate_js waits for the main thread and for xterm to write (and draw).
-                    # Over 400 ms it is logged with the tab and the size, so a freeze has numbers.
                     t0 = time.time()
                     win.evaluate_js(f'_pushOutput("{sid}",{json.dumps(chunk)})')
                     dt = time.time() - t0
@@ -201,16 +189,13 @@ class OutputPump:
                     last_push[sid] = now
                     pushed = True
                 except Exception:
-                    with self._lock:                        # not taken: it goes first next time
+                    with self._lock:
                         self._pending[sid] = tail(chunk + self._pending.get(sid, ""), MAX_PENDING_CHARS)
                     self._swallow("output_pump.push")
                 if not self._current("push", gen):
                     return
-            # Streaming (just pushed): 5 ms to drain what is left; a throttled background tab:
-            # 0.1 s to its next window; otherwise the collector wakes this loop.
             self._wake_push.wait(0.005 if pushed else (min(0.1, IDLE_S) if throttled else IDLE_S))
 
-    # ── feed ─────────────────────────────────────────────────────────────
     def _feed(self, gen: int):
         api = self.api
         while self._alive("feed", gen):
@@ -228,7 +213,6 @@ class OutputPump:
             if not self._current("feed", gen):
                 return
 
-    # ── watchdog ─────────────────────────────────────────────────────────
     def _watch(self):
         while True:
             time.sleep(WATCH_EVERY)
@@ -259,7 +243,7 @@ class OutputPump:
             replaced.append(name)
         if replaced and ("collect" in replaced or "push" in replaced):
             try:
-                self._repaint()                    # what the stuck loop held is redrawn, not replayed
+                self._repaint()
             except Exception:
                 self._swallow("output_pump.repaint")
         return replaced

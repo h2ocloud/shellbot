@@ -23,10 +23,9 @@ from pathlib import Path
 import deliverables as dv
 import sf_lang
 
-JUDGE_MAX = 40                       # candidates in one message (the rest wait for the next press)
+JUDGE_MAX = 40
 SENTENCE_MAX = 160
 
-# a path inside a sentence: /a/b/c, C:\a\b (a ~/… path is already short and has no user name in it)
 _ABS = re.compile(r"(?<![\w~.\-])(?:(?:[A-Za-z]:[\\/])(?:[^\s\\/「」『』()（）\[\]<>\"']+[\\/])*[^\s\\/「」『』()（）\[\]<>\"'，。；、]+"
                   r"|/(?:[^\s/「」『』()（）\[\]<>\"']+/)+[^\s/「」『』()（）\[\]<>\"'，。；、]+)")
 
@@ -63,7 +62,7 @@ def source_line(row, home=None) -> str:
         return ""
     s = short_paths(s, home)
     ref = str(row.get("ref") or "")
-    if ref:                                                   # a clipped path the pattern did not see whole
+    if ref:
         rel = _home_rel(ref, home or Path.home())
         s = s.replace(ref, rel or os.path.basename(ref))
     return dv.mask_line(s, SENTENCE_MAX, strict=False)
@@ -73,7 +72,7 @@ def cleanup(now=None, path=None) -> dict:
     """Ignore the copies (the same ref: keep the newest) and the candidates whose file is gone. Returns
     {"dup": n, "gone": m, "left": [rows]}: how many of each were ignored and the candidates that remain, newest first."""
     now = time.time() if now is None else now
-    rows = dv.listing(states=("candidate",), limit=5000, path=path)                     # newest first, as the rail shows them
+    rows = dv.listing(states=("candidate",), limit=5000, path=path)
     dup = gone = 0
     left = []
     seen = set()

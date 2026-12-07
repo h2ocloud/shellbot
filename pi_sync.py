@@ -43,15 +43,14 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-TIMEOUT = 3.0                                   # seconds, for one gateway
-READ_MAX = 4 * 1024 * 1024                      # bytes of a gateway answer we are willing to read
+TIMEOUT = 3.0
+READ_MAX = 4 * 1024 * 1024
 OVERLAY_NAME = "models.overlay.json"
-ID_MAX = 80                                     # the longest id the picker lists (agent_model.MODEL_MAX)
+ID_MAX = 80
 ID_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+=,\[\]\-]*")
 _OPENAI_APIS = (None, "", "openai-completions", "openai-responses")
 _INPUTS = ("text", "image")
 
-# exit codes
 EXIT_OK, EXIT_FAILED, EXIT_USAGE = 0, 1, 2
 
 
@@ -83,7 +82,6 @@ def overlay_path() -> str:
     return os.path.join(pi_dir(), OVERLAY_NAME)
 
 
-# ── the overlay ───────────────────────────────────────────────────────────
 def parse_overlay(data) -> dict:
     """{key: {"name"?, "reasoning"?, "input"?, "hidden"?}} from a parsed overlay; ConfigError("bad_overlay") when
     its shape is wrong. Only the four fields are read; other fields (notes) are ignored."""
@@ -133,7 +131,6 @@ def overlay_for(overlay: dict, provider: str, model_id: str) -> dict:
     return row
 
 
-# ── resolving a key the way pi does ───────────────────────────────────────
 _INTERP = re.compile(r"\$\$|\$!|\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -213,9 +210,9 @@ def fetch_models(spec: dict, timeout: float = TIMEOUT) -> list:
         raise SyncError("timeout") from None
     except urllib.error.URLError as e:
         raise SyncError("timeout" if isinstance(getattr(e, "reason", None), TimeoutError) else "unreachable") from None
-    except ValueError:                                 # not JSON, or not UTF-8
+    except ValueError:
         raise SyncError("bad_json") from None
-    except (OSError, http.client.HTTPException):       # refused, reset, TLS, a half answer
+    except (OSError, http.client.HTTPException):
         raise SyncError("unreachable") from None
     rows = data.get("data") if isinstance(data, dict) else data
     if not isinstance(rows, list):
@@ -239,7 +236,6 @@ def fetch_models(spec: dict, timeout: float = TIMEOUT) -> list:
     return out
 
 
-# ── the merge ─────────────────────────────────────────────────────────────
 def merge_models(provider: str, local: list, gateway: list, overlay: dict, prune: bool):
     """(new models[], added, removed, kept) for one provider.
     Local entries keep their order and every field they have; an id the gateway lists gets its missing
@@ -252,7 +248,7 @@ def merge_models(provider: str, local: list, gateway: list, overlay: dict, prune
     for m in local:
         mid = m.get("id") if isinstance(m, dict) else None
         if not isinstance(mid, str) or mid in seen:
-            out.append(m)                              # not ours to judge (no id): carried as is
+            out.append(m)
             continue
         seen.add(mid)
         ov = overlay_for(overlay, provider, mid)
@@ -288,13 +284,12 @@ def _eligible(spec) -> str:
     if not spec.get("baseUrl"):
         return "no_base_url"
     if not isinstance(spec.get("models"), list):
-        return "no_models_list"                         # a built-in provider routed through a proxy: its models are pi's own
+        return "no_models_list"
     if spec.get("api") not in _OPENAI_APIS:
         return "unsupported_api"
     return ""
 
 
-# ── files ─────────────────────────────────────────────────────────────────
 def _read_doc(path):
     """(parsed dict, raw text, (mtime_ns, size)); ConfigError when the file is missing or is not a providers object."""
     try:
@@ -370,7 +365,7 @@ def run(providers=None, prune=False, dry_run=False, timeout=TIMEOUT, log=None) -
     rows, fetched = [], {}
     for n in ([] if providers else [p for p in all_provs if p not in names]):
         rows.append({"provider": n, "status": "skipped", "added": 0, "removed": 0, "kept": 0, "error": _eligible(all_provs[n])})
-    for n in names:                                    # the network part: no lock, no file touched
+    for n in names:
         try:
             fetched[n] = fetch_models(all_provs[n], timeout)
         except SyncError as e:
@@ -378,7 +373,7 @@ def run(providers=None, prune=False, dry_run=False, timeout=TIMEOUT, log=None) -
             if log:
                 log(f"{n}: {e.code}")
     with _RUN_LOCK:
-        doc, text, sig = _read_doc(path)               # fresh: another writer may have changed it meanwhile
+        doc, text, sig = _read_doc(path)
         changed = False
         for n in names:
             if n not in fetched:
@@ -413,7 +408,6 @@ def run(providers=None, prune=False, dry_run=False, timeout=TIMEOUT, log=None) -
             "providers": rows}
 
 
-# ── sfctl pi-sync ─────────────────────────────────────────────────────────
 HELP_EPILOG = """\
 Rebuilds `providers.<p>.models` of pi's models.json from each provider's OpenAI-compatible
 GET {baseUrl}/models, using the baseUrl, apiKey and headers already in that file. Nothing else in the
@@ -449,7 +443,7 @@ def main(argv, out=None, err=None) -> int:
     ap.add_argument("--prune", action="store_true", help="also drop ids the gateway no longer lists, and hidden ones")
     ap.add_argument("--dry-run", action="store_true", help="print +added -removed ~kept per provider; write nothing")
     ap.add_argument("--json", action="store_true", help="machine-readable result on stdout")
-    a = ap.parse_args(argv)                            # a usage error exits 2 by itself
+    a = ap.parse_args(argv)
     try:
         res = run(a.provider or None, prune=a.prune, dry_run=a.dry_run)
     except ConfigError as e:
@@ -468,10 +462,9 @@ def main(argv, out=None, err=None) -> int:
     return EXIT_OK if res["ok"] else EXIT_FAILED
 
 
-# ── the picker's opt-in background refresh ────────────────────────────────
 _BG = {"thread": None, "last": 0.0, "ok": 0.0}
 _BG_LOCK = threading.Lock()
-RETRY_GAP = 600.0                                      # seconds between two tries, a failed one included
+RETRY_GAP = 600.0
 
 
 def refresh_async(max_age_hours: float = 6.0, runner=None, log=None, now=time.time) -> bool:
@@ -497,7 +490,7 @@ def refresh_async(max_age_hours: float = 6.0, runner=None, log=None, now=time.ti
                 res = (runner or (lambda: run(log=log)))()
                 if not isinstance(res, dict) or res.get("ok"):
                     _BG["ok"] = now()
-            except Exception as e:                    # best effort: a log line with the kind of failure, no detail
+            except Exception as e:
                 if log:
                     log(f"background sync failed: {type(e).__name__}")
         _BG["thread"] = threading.Thread(target=work, daemon=True, name="pi-sync-refresh")

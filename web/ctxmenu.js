@@ -1,26 +1,9 @@
-/* A small pop-up menu at the pointer: the app's own, drawn by the page.
- *
- * What it is for: the terminal's right-click. A click with nothing selected used to paste on
- * its own, and the selection is often gone by the time the click arrives (the TUI redraws under
- * it), so a copy turned into text nobody meant to send. Now that click only opens this menu,
- * and a paste happens when an item is picked by hand.
- *
- *   SFMenu.open(x, y, [{ label, hint, onSelect }], { onClose(why) })
- *   SFMenu.close()        SFMenu.isOpen()
- *
- * One menu at a time (opening another closes the first). It closes on Esc, a click outside,
- * the window losing focus, a scroll and a resize; `why` is 'select', 'escape', 'outside' or
- * 'other'. The first item has the keyboard, so Enter or Space picks it, Esc leaves; the arrow
- * keys move. The keyboard goes back to where it was (the terminal, the chat view's box) unless
- * the close was a click elsewhere, which decides for itself. Words come from the caller (the
- * page's language is the caller's). The colours are the app's dark ones (ctxmenu.css).
- */
 (function (root) {
   'use strict';
   const doc = root.document;
   if (!doc) return;
 
-  let cur = null;       // { el, off(): remove the listeners }
+  let cur = null;
 
   function isOpen() { return !!cur; }
 
@@ -32,7 +15,7 @@
     if (c.el.parentNode) c.el.parentNode.removeChild(c.el);
     const back = c.prev;
     if (why !== 'outside' && back && back.isConnected && typeof back.focus === 'function') {
-      try { back.focus({ preventScroll: true }); } catch (_) { /* gone from the page */ }
+      try { back.focus({ preventScroll: true }); } catch (_) { }
     }
     if (c.onClose) { try { c.onClose(why || 'other'); } catch (_) { /* a caller's bug must not leave the menu up */ } }
   }
@@ -62,15 +45,13 @@
         e.preventDefault();
         e.stopPropagation();
         close('select');
-        // after the menu is gone: what the item does may open a dialog or move the focus
-        if (it.onSelect) { try { it.onSelect(); } catch (_) { /* nothing to do about it here */ } }
+        if (it.onSelect) { try { it.onSelect(); } catch (_) { } }
       });
       el.appendChild(b);
       return b;
     });
     doc.body.appendChild(el);
 
-    // at the pointer, a little off it (the button is still down on some systems when the menu
     // appears, and its release must not land on an item), kept inside the window
     const vw = root.innerWidth || doc.documentElement.clientWidth;
     const vh = root.innerHeight || doc.documentElement.clientHeight;
@@ -115,7 +96,7 @@
         root.removeEventListener('resize', onOther);
       },
     };
-    try { buttons[0].focus({ preventScroll: true }); } catch (_) { /* a hidden page cannot take focus */ }
+    try { buttons[0].focus({ preventScroll: true }); } catch (_) { }
     return { close };
   }
 

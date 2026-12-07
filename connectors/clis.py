@@ -35,12 +35,11 @@ from . import cli_files, secrets
 
 OWN_PREFIX = "shellbot-"
 TIMEOUT_S = 40.0
-VERSION_TTL_S = 60.0                  # how long a program's version is remembered (an update is seen within a minute)
-MIN_VERSION = {"pi": (1, 0)}          # the oldest version that has the commands ShellBot runs
-FILE_CLIS = ("opencode", "pi")        # looked up by reading the program's settings file
-CLI_IDS = ("claude", "codex", "pi", "opencode", "agy", "grok", "cursor")     # = usage_probe.PROVIDER_SPECS
+VERSION_TTL_S = 60.0
+MIN_VERSION = {"pi": (1, 0)}
+FILE_CLIS = ("opencode", "pi")
+CLI_IDS = ("claude", "codex", "pi", "opencode", "agy", "grok", "cursor")
 
-# The CLI a command runs: its program past `cd … &&`, `env`, `exec`, `VAR=…` and an `sf-` launcher prefix (sf-codex, sf-pi-x).
 _PROGRAM_CLI = {"claude": "claude", "codex": "codex", "pi": "pi", "opencode": "opencode", "agy": "agy", "grok": "grok",
                 "cursor-agent": "cursor", "cursor": "cursor"}
 
@@ -89,15 +88,12 @@ SUPPORT = {
     "cursor": {"label": "Cursor Agent", "mcp": "manual", "connector": False, "where": "~/.cursor/mcp.json",
                "note": _t("No add command: write the server into the file, then run `cursor-agent mcp enable <name>`.",
                           "沒有 add 指令：自己把伺服器寫進設定檔，再跑 `cursor-agent mcp enable <名稱>`。")},
-    # Pi: `pi mcp add/remove` came with 1.x; Pi 0.x has no `pi mcp` command, so an older Pi is `outdated`, not manual.
     "pi": {"label": "Pi", "mcp": "auto", "connector": False, "where": "~/.pi/agent/mcp.json", "update": "pi update self",
            "note": _t("Needs Pi 1.0 or newer (`pi --version`); an older Pi has no MCP commands. Update it with `pi update self`.",
                       "要 Pi 1.0 以上（用 `pi --version` 看）；更舊的版本沒有 MCP 指令。用 `pi update self` 更新。")},
 }
 
 
-# The programs a remote MCP server can be put into (remote_mcp.py): Claude Code and Codex through their `mcp` commands, Cursor
-# through ~/.cursor/mcp.json (looked up 2026-11 on the service's own install page; `cursor-agent mcp list` could not be run).
 REMOTE_MODES = {"claude": "auto", "codex": "auto", "cursor": "auto"}
 
 
@@ -162,7 +158,7 @@ def _argv(cli: str, op: str, binary: str, name: str, command=None, env=None) -> 
         return {"add": [binary, "mcp", "add", *_env_args(cli, env), "--scope", "user", name, "--", *(command or [])],
                 "remove": [binary, "mcp", "remove", name, "--scope", "user"],
                 "list": [binary, "mcp", "list"]}[op]
-    if cli == "pi":          # 1.x only; a look-up reads mcp.json (`pi mcp list` starts every server)
+    if cli == "pi":
         return {"add": [binary, "mcp", "add", name, *_env_args(cli, env), "--", *(command or [])],
                 "remove": [binary, "mcp", "remove", name]}[op]
     raise KeyError(cli)
@@ -184,8 +180,6 @@ def gateway_paths() -> dict:
     if os.path.basename(py).lower() == "pythonw.exe":
         py = os.path.join(os.path.dirname(py), "python.exe")
     elif not os.path.basename(py).lower().startswith("python"):
-        # The macOS app runs its venv's interpreter under the name ShellFrame (the name the system shows for its
-        # permissions); every AI starting the gateway under that name would look like another app.
         for name in ("python3", "python"):
             cand = os.path.join(os.path.dirname(py), name)
             if os.path.exists(cand):
@@ -244,11 +238,11 @@ class Clis:
         self.env = env
         self.win = win
         self.timeout = timeout
-        self.profiles = profiles or profile_dirs        # profiles(cli) -> the account folders of that CLI (replaceable)
-        self.paths = paths                              # what `{python}` / `{gateway}` stand for; None: this install's
+        self.profiles = profiles or profile_dirs
+        self.paths = paths
         self.files = files or cli_files.default_path
         self.clock = clock
-        self._versions = {}                             # cli -> (when, version | None): `pi --version` is not run on every page view
+        self._versions = {}
 
     def installed(self, cli: str) -> bool:
         return bool(self.finder(cli))
@@ -292,7 +286,7 @@ class Clis:
     def _run(self, argv, cli=None, home=None):
         """Run a program. `home` (None: the account folder a new tab would use) is "" for the CLI's default folder
         (`~/.claude`, `~/.codex`) or the path of one account folder."""
-        env = self.env(cli) if callable(self.env) else self.env       # a program's own account folder: env(cli) -> dict
+        env = self.env(cli) if callable(self.env) else self.env
         if home is not None and cli in _HOME_ENV:
             env = dict(env if env is not None else os.environ)
             env.pop(_HOME_ENV[cli], None)

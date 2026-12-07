@@ -79,7 +79,7 @@ def alive(pid):
         return False
     except PermissionError:
         return True
-    try:                                              # a zombie is gone for our purposes
+    try:
         return "Z" not in subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
     except Exception:
         return True

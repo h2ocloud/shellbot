@@ -1,8 +1,3 @@
-/* The guide (web/guide.js): the tour's spotlight and card, and the help list. Above every modal.
-   Reported twice, both ways: on a page that is dark already, a light dim and a dark card did not stand out;
-   then the hard dim (0.82) hid the page around the place, Settings text included, so it was hard to read where
-   it was. Now a medium dim (0.5): the page still reads, and what makes the place stand out is the bright ring
-   that breathes (still with Reduce Motion) and the light card. */
 .sfg-layer { position: fixed; inset: 0; z-index: 10000; }
 .sfg-spot {
   position: fixed; border-radius: 10px; pointer-events: none;
@@ -17,7 +12,6 @@
 @media (prefers-reduced-motion: reduce) { .sfg-spot { transition: none; } .sfg-spot::after { animation: none; opacity: .6; } }
 .sfg-spot.none { left: 50%; top: 50%; width: 0; height: 0; box-shadow: 0 0 0 9999px rgba(4, 5, 9, 0.5); }
 .sfg-spot.none::after { display: none; }
-/* After the card closes: the place it pointed at is ringed for about 3 s (guide.js takes the class off). */
 .sfg-linger { outline: 3px solid #7dcfff; outline-offset: 3px; animation: sfg-linger 3s ease-out forwards; }
 @keyframes sfg-linger { 0%, 55% { outline-color: #7dcfff; } 100% { outline-color: rgba(125, 207, 255, 0); } }
 @media (prefers-reduced-motion: reduce) { .sfg-linger { animation: none; } }
@@ -80,5 +74,4 @@
 .sfg-show { flex-shrink: 0; }
 .sfg-busy .sfg-card { opacity: .6; pointer-events: none; }
 
-/* icons (web/icons.js) */
 .sfg-x .sfi { width: 14px; height: 14px; vertical-align: -3px; }

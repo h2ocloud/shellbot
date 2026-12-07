@@ -1,14 +1,5 @@
-/* storage_shim.js — a localStorage for a page that has none.
-
-   pywebview starts in private mode, and on Linux (WebKitGTK) private mode turns HTML5 local
-   storage off: `localStorage` is not defined at all. Its first read threw a ReferenceError, and
-   on a fresh config that read is in init() (the sidebar state), so a new Linux install opened an
-   empty window: no tab launcher, nothing restored. This stand-in keeps what the page writes for as
-   long as the window is open; the settings that must last are in config.json anyway.
-
-   Loaded before every other script. Where localStorage exists (macOS, Windows) it does nothing. */
 (function (root) {
-  try { if (root.localStorage) return; } catch (e) { /* reading it is refused: replace it */ }
+  try { if (root.localStorage) return; } catch (e) { }
   const items = new Map();
   const store = {
     getItem: (k) => (items.has(String(k)) ? items.get(String(k)) : null),

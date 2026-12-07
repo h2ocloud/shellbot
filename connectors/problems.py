@@ -12,7 +12,6 @@ def _t(en, zh):
 
 
 CORE = {
-    # asking for something that is not there
     "unknown_service": {"text": _t("ShellBot does not know that service.", "ShellBot 不認得這個服務。"),
                         "next": _t("Open Settings → Connect and pick one from the list.", "到「設定 → 連結」，從清單裡選一個。")},
     "unknown_route": {"text": _t("That way of connecting is not offered for this service.", "這個服務沒有這種連結方式。"),
@@ -41,7 +40,6 @@ CORE = {
                      "next": _t("Check what the step asked for, then press 'I did it' again.", "對照這一步要你做的事，再按一次「我做好了」。")},
     "scope_not_allowed": {"text": _t("That permission is not one this service may ask for.", "這項權限不在這個服務可以要的範圍裡。"),
                           "next": _t("Pick only the permissions listed on the card.", "只選卡片上列出的權限。")},
-    # the AI programs
     "cli_missing": {"text": _t("That AI program is not installed on this computer.", "這台電腦沒有安裝那個 AI 程式。"),
                     "next": _t("Install it from Settings → Accounts, or leave it out.", "到「設定 → 帳號」安裝，或先不連結它。")},
     "cli_unsupported": {"text": _t("That AI program has no way to take this kind of connection.", "那個 AI 程式沒有辦法用這種連結方式。"),
@@ -63,7 +61,6 @@ CORE = {
                        "next": _t("Enter the key again.", "重新輸入一次金鑰。")},
     "secret_empty": {"text": _t("Nothing was entered.", "沒有輸入任何東西。"),
                      "next": _t("Paste the key into the box, then press Save.", "把金鑰貼進輸入框，再按「儲存」。")},
-    # the service itself
     "token_expired": {"text": _t("The sign-in has expired.", "登入已經過期。"),
                       "next": _t("Connect again.", "重新連結。")},
     "token_revoked": {"text": _t("The service no longer allows this connection (it was revoked or removed).", "服務那邊已經不允許這個連結（被撤銷或刪除了）。"),
@@ -74,7 +71,6 @@ CORE = {
                 "next": _t("Connect again.", "重新連結。")},
     "unreachable": {"text": _t("ShellBot could not reach the service just now.", "ShellBot 剛剛連不到這個服務。"),
                     "next": _t("Check the network. Nothing needs to be redone yet.", "看一下網路。目前不用重新連結。")},
-    # tests
     "test_failed": {"text": _t("The test did not go through.", "測試沒有通過。"),
                     "next": _t("Look at the step named under the result, fix it, then test again.", "看結果下面寫的那一步，修好再測一次。")},
     "test_timeout": {"text": _t("The test took too long.", "測試等太久了。"),
@@ -87,12 +83,10 @@ CORE = {
                    "next": _t("Do what the test asks, and it goes on by itself.", "照測試要求的做，它會自己繼續。")},
     "busy": {"text": _t("ShellBot is still working on the last request.", "ShellBot 還在處理上一個要求。"),
              "next": _t("Wait a moment, then try again.", "等一下再試。")},
-    # ShellBot's own file
     "state_write_failed": {"text": _t("ShellBot could not save where you are in these steps.", "ShellBot 存不了你做到哪一步。"),
                            "next": _t("Check that the disk is not full, then try again.", "確認磁碟沒滿，再試一次。")},
 }
 
-# What a core action came to (the engine's own buttons: add to the AI programs, save a key, …), as a result line.
 RESULTS = {
     "added": ("good", _t("Added to the AI programs.", "已加到 AI 程式裡。")),
     "replaced": ("good", _t("Added to the AI programs (replacing ShellBot's earlier entry).", "已加到 AI 程式裡（換掉 ShellBot 之前加的那一項）。")),
@@ -110,7 +104,6 @@ RESULTS = {
     "secret_missing": ("bad", _t("The key is not in the system's key store.", "金鑰不在系統的金鑰圈裡。")),
 }
 
-# What stopped one AI program being set up, in a line: {name} the program, {version} what it is (digits), {minimum}, {update} how.
 CLI_NOTES = {
     "cli_outdated": _t("Update {name}: this one is {version}, {minimum} or newer is needed ({update})",
                        "{name} 要更新：這台是 {version}，要 {minimum} 以上（{update}）"),
@@ -122,7 +115,6 @@ CLI_NOTES = {
                                 "ShellBot 寫不進 {name} 的設定檔。確認它的資料夾可以寫入，再試一次"),
 }
 
-# Notes the engine adds to a step by itself.
 NOTES = {
     "secret_in_cli": _t("The key is kept in the system's key store. To run the connection, each AI program is handed it "
                         "and keeps it in its own settings file; ShellBot never shows it, logs it or saves it in its own files.",

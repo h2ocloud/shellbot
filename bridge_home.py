@@ -31,15 +31,15 @@ import agent_link
 import sf_lang
 import tg_reply_route
 
-SEND = None                  # tests replace the Telegram call
+SEND = None
 RATE_PER_HOUR = 20
 WAKE_WAIT_S = 90.0
 PAIR_TTL_S = 600.0
 DEFAULTS = {"default_primary": True, "quiet": {"on": False, "from": "23:00", "to": "08:00"}}
 
 _lock = threading.Lock()
-_sent = collections.deque()  # tg-send times, for the hourly limit
-_waking = {}                 # role -> [updates to handle once it is awake]
+_sent = collections.deque()
+_waking = {}
 _pair = {"code": "", "until": 0.0}
 CACHE_S = 2.0                # the reply loop asks for every tab twice a second: do not reread config each time
 _cache = {"at": 0.0, "api": None, "value": ("", "", "")}
@@ -51,7 +51,7 @@ def _api(bridge):
 
 def _tg(bridge, method: str, payload: dict, timeout: float = None):
     if method == "sendMessage" and "disable_notification" not in payload:
-        try:      # the phone rings for it already (sf_push.telegram_quiet: push working, quiet asked for)
+        try:
             import sf_push
             if sf_push.telegram_quiet():
                 payload = dict(payload, disable_notification=True)
@@ -178,7 +178,7 @@ def handle_command(bridge, cmd: str, user_id, chat_id) -> bool:
         return True
     bridge._user_chat[user_id] = chat_id
     if sid and sid in bridge.slots:
-        bridge._user_active.pop(user_id, None)      # no pick of its own: the primary is home
+        bridge._user_active.pop(user_id, None)
         _tg(bridge, "sendMessage", {"chat_id": chat_id, "text": sf_lang.pick(
             f"Back to ⭐ {label}.", f"回到 ⭐ {label}。")})
         return True
@@ -193,9 +193,8 @@ def handle_command(bridge, cmd: str, user_id, chat_id) -> bool:
     return True
 
 
-# ── /list, plan A: what each tab is, the bots asleep, the temporary ones to keep ──────
-_LIST = {}                   # chat_id -> [("wake", role, label) | ("keep", sid, name)]: the last /list's buttons
-LIST_MAX = 12                # buttons per kind: a long roster is still one screen
+_LIST = {}
+LIST_MAX = 12
 
 
 def _bots_on(api) -> bool:
@@ -314,16 +313,13 @@ def _chats(bridge) -> set:
 _RED_LINE = re.compile(r"^[\s>❯›⏺•*\-]*\[\[\s*SF\s*:\s*RED\s*(?::[^\]]*)?\]\]\s*$", re.I)
 _OPTION = re.compile(r"^\s*(\d)[.)、]\s+(.+?)\s*$")
 _TG_TOKEN = re.compile(r"TG_REPLY_[0-9a-fA-F]+")
-_pushed_at = {}              # sid -> when a decision was last pushed (the two paths below share it)
+_pushed_at = {}
 PUSH_DEDUP_S = 30.0
-# Measured: the same "choice:s344:1" was tapped twice (once on the decision, once on an
-# older copy while a newer question was out) and "1" went in twice. Every message with
-# choice buttons counts once; a newer question for the tab retires the older copies.
-_answered = collections.OrderedDict()   # (chat_id, message_id) -> the option chosen
-_retired = collections.OrderedDict()    # (chat_id, message_id) of a question replaced by a newer one
-_open = {}                              # sid -> {"text", "copies": [(chat_id, message_id)]}: its newest question
+_answered = collections.OrderedDict()
+_retired = collections.OrderedDict()
+_open = {}
 KEEP = 500
-_red = {}                               # sid -> {"reason", "options", "at"}: the [[SF:RED]] its last turn ended on
+_red = {}
 
 
 def role_of(bridge, sid) -> str:
@@ -350,10 +346,7 @@ def forget(sid):
 
 
 # A question answered from one place must not be answered again from another: the second
-# answer would go into whatever the tab asks next. Telegram taps and the phone's
-# /link/answer both stamp the tab; for a moment after that the screen may still show the
-# old question, so the phone may not answer it then.
-_answered_at = {}                       # sid -> when its question was last answered, on Telegram or the phone
+_answered_at = {}
 ANSWER_SETTLE = 3.0
 
 
@@ -386,7 +379,7 @@ def phone_answered(api, sid, n, claimed, where="phone"):
     note = (sf_lang.pick(f"✅ Answered on the computer: {n}", f"✅ 已在電腦上選：{n}") if where == "desktop"
             else sf_lang.pick(f"✅ Answered on the phone: {n}", f"✅ 已在手機上選：{n}"))
     for c, m in copies if bridge else ():
-        try:      # editMessageText without reply_markup also takes the buttons away
+        try:
             _tg(bridge, "editMessageText", {"chat_id": c, "message_id": m, "text": f"{text}\n\n{note}".strip()})
         except Exception:
             pass
@@ -415,9 +408,7 @@ def red_block(evs, telegram_too=False):
     if not found:
         return None
     lines, at = found
-    # What the person reads is the agent's words without ShellBot's markers (agent_link.preview_of): a Telegram reply
-    # may open with its [[TG_REPLY_…]] on the question's own line, and close with its end marker on the last option's.
-    question = next((q for q in (agent_link.preview_of(ln, 300, agent=True) for ln in reversed(lines[:at])   # the sentence, not a list item above it
+    question = next((q for q in (agent_link.preview_of(ln, 300, agent=True) for ln in reversed(lines[:at])
                                  if not _OPTION.match(ln) and not ln.lstrip().startswith(("-", "•", "*"))) if q), "")
     options = [(m.group(1), agent_link.preview_of(m.group(2), 60, agent=True) or m.group(2)[:60])
                for m in (_OPTION.match(ln) for ln in lines[at + 1:]) if m][:9]
@@ -460,9 +451,6 @@ def on_turn_end(api, sid: str, read_events=None):
         seen = red_block(evs, telegram_too=True)
     except Exception:
         return
-    # Called twice for one turn (the Stop hook, and the status monitor when a phone has push):
-    # the same open question keeps its time, or its id (which hashes it) would change under the
-    # phone and its lock-screen answer would be refused. Asked again after a prompt, it is new.
     prompt_at = float(((getattr(api, "_hook_events", None) or {}).get(sid) or {}).get("prompt_at") or 0)
     with _lock:
         old = _red.get(sid)
@@ -494,7 +482,7 @@ def on_turn_end(api, sid: str, read_events=None):
                         f"{'⭐' if primary else '🤖'} {slot.label} 需要你決定")
     asks = ""
     try:
-        asks = api._connect_line(red_tag(evs))              # [[SF:RED:connect:<service>]]: one sentence on where to connect it
+        asks = api._connect_line(red_tag(evs))
     except Exception:
         pass
     text = "\n".join([head] + ([question] if question else []) + ([asks] if asks else []) + [f"{n}. {t}" for n, t in options])
@@ -566,13 +554,13 @@ def on_choice(bridge, data: str, chat_id, message_id, cq_id) -> bool:
     with _lock:
         why = ("answered" if key in _answered else "retired" if key in _retired else "")
         if not why:
-            _answered_at[sid] = time.time()          # the phone may not answer it too (claim_for_phone)
+            _answered_at[sid] = time.time()
             _remember(_answered, key, data.rsplit(":", 1)[-1])
             cur = _open.get(sid) or {"copies": []}
             copies = [k for k in cur["copies"] if k != key] if key in cur["copies"] else []
             if key in cur["copies"]:
                 _open.pop(sid, None)
-            for k in copies:                 # a tap racing the removal of their buttons
+            for k in copies:
                 _remember(_answered, k, _answered[key])
     if why:
         _tg(bridge, "answerCallbackQuery", {"callback_query_id": cq_id, "text": sf_lang.pick(
@@ -686,9 +674,8 @@ def announce_start(bridge):
             pass
 
 
-# ── who a bound user is: @username, else their name, with the id ────────────
-_names = {}                  # user id -> (label, fetched_at)
-NAME_RETRY_S = 60.0          # a failed lookup is tried again after this
+_names = {}
+NAME_RETRY_S = 60.0
 
 
 def user_label(bridge, user_id) -> str:
@@ -710,7 +697,6 @@ def user_label(bridge, user_id) -> str:
     return label
 
 
-# ── pairing: a code from the settings, `/start <code>` on the phone ─────────
 def pair_start(ttl: float = PAIR_TTL_S) -> dict:
     code = secrets.token_hex(4)
     with _lock:

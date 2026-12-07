@@ -41,55 +41,35 @@ import pi_sync
 import sf_config
 from sf_log import _dlog
 
-# provider -> what its CLI takes. One table; everything below is derived from it.
-#   flag    the command-line flag that pins a model
-#   models  (key, label) in the order the picker lists them; the key is what the CLI is given
-#   also    keys the CLI takes that the picker does not list
-#   suffix  what may follow a key or id (Claude Code's `[1m]` long-context form)
-#   ids     shapes of the full ids a family comes in (a regex each, matched whole). In a pattern,
-#           "<keys>" stands for the keys of `models` joined with "|": a family named there is a
-#           family the check knows, so a misspelt one (`claude-sonet-4`) is not taken for an id.
 # The list is what the picker offers, never a restriction on the CLI: a model released tomorrow
-# is typed under "Other (custom)" and checked against `also` and `ids`.
 _TABLE = {
     "claude": {
         "flag": "--model",
         "models": [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable")],
         "also": ("opusplan",),
         "suffix": r"(?:\[1m\])?",
-        "ids": (r"claude-(?:<keys>)-\d+(?:-\d+)?(?:-\d{8})?",      # claude-opus-4-8, claude-haiku-4-5-20251001
-                r"claude-\d+(?:-\d+)?-(?:<keys>)(?:-\d{8})?"),     # claude-3-5-sonnet-20241022
+        "ids": (r"claude-(?:<keys>)-\d+(?:-\d+)?(?:-\d{8})?",
+                r"claude-\d+(?:-\d+)?-(?:<keys>)(?:-\d{8})?"),
     },
     "codex": {
         "flag": "-m",
         "models": [("gpt-5.5", "GPT-5.5"), ("gpt-5.4", "GPT-5.4"), ("gpt-5.4-mini", "GPT-5.4 mini"), ("gpt-5.3-codex", "GPT-5.3 Codex"),
-                   ("gpt-5.2", "GPT-5.2")],          # Codex 0.142.1's own /model menu, measured
-        "ids": (r"gpt-\d+(?:\.\d+)?(?:-[a-z0-9]+(?:\.\d+)?)*",     # gpt-5.1-codex-max
-                r"o\d+(?:-[a-z0-9]+)*",                            # o4-mini
-                r"codex-[a-z0-9]+(?:[.\-][a-z0-9]+)*"),            # codex-mini-latest
+                   ("gpt-5.2", "GPT-5.2")],
+        "ids": (r"gpt-\d+(?:\.\d+)?(?:-[a-z0-9]+(?:\.\d+)?)*",
+                r"o\d+(?:-[a-z0-9]+)*",
+                r"codex-[a-z0-9]+(?:[.\-][a-z0-9]+)*"),
     },
-    # opencode names a model `provider/model`; no list of its own, so only the shape is checked.
     "opencode": {
         "flag": "--model",
         "models": [],
         "ids": (r"[a-z0-9][a-z0-9_.\-]*/[A-Za-z0-9][\w.:/\-]*",),
     },
-    # 注意：grok 啟動時帶 -m／--effort 會把值寫進 ~/.grok/config.toml 的 default，
-    # 等於改了使用者全域的預設，不只這個分頁。roster 角色要 pin 才這樣用。
     "grok": {
         "flag": "-m",
         "models": [("grok-4.7", "Grok 4.7"), ("grok-4.7-build-fast", "Grok 4.7 Build Fast"), ("grok-4.6", "Grok 4.6")],
         "ids": (r"grok-[a-z0-9]+(?:[.\-][a-z0-9]+)*",),
     },
-    # Must be listed: its model names carry other vendors' names (claude-…, grok-…),
     # and without this entry those tokens decided the provider, so pinning a model
-    # rewrote `cursor-agent --model grok-4` into `… --model grok-4 -m <model>`.
-    # Only the subscription model is offered; the others spend prepaid credit.
-    # pi: its list is the machine's own (models.json, `pi_models`), not this table's. A pi model is a
-    # (provider, id) pair: the picker's key is "<provider>/<id>" (pi's own `--model provider/id`), and a
-    # bare id (how older pins are stored) still works. Only a model of the provider the command starts on
-    # is pinned: pi exits on an id it cannot place, and a pin is applied at every wake, so a wrong one
-    # would be a bot that dies each time it opens.
     "pi": {
         "flag": "--model",
         "models": [],
@@ -105,10 +85,9 @@ _TABLE = {
     },
 }
 
-# provider -> (flag, known model names): the table's older shape, kept for what reads it.
 PROVIDERS = {name: (spec["flag"], [k for k, _ in spec["models"]]) for name, spec in _TABLE.items()}
 
-MODEL_MAX = 80                                       # a model is one short word
+MODEL_MAX = 80
 _SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+=,\[\]\-]*")
 
 
@@ -145,13 +124,12 @@ def provider_of(cmd: str) -> str:
     return ""
 
 
-# ── pi: the machine's own model list ──────────────────────────────────────
 LAUNCHER_PEEK = 64 * 1024
 _PI_CACHE = {"key": None, "models": []}
 _PI_OVERLAY = {"key": None, "overlay": {}}
 _PROVIDER_FLAG = re.compile(r"--provider(?:=|\s+)[\"']?([A-Za-z0-9][\w.\-]*)")
 _PI_PROVIDER_ARG = re.compile(r"(?:^|\s)--provider(?:=|\s+)(?:\"[^\"]*\"|'[^']*'|\S+)")
-PI_REFRESH_HOURS = 6                         # the opt-in background refresh (settings.pi_sync_auto) runs when models.json is older
+PI_REFRESH_HOURS = 6
 
 
 def _pi_dir() -> str:
@@ -438,8 +416,7 @@ def describe(cmd: str) -> str:
     return f"{provider}／{model}" if model else provider
 
 
-# ── the picker's list ─────────────────────────────────────────────────────
-CUSTOM = "__custom__"            # the last item of a picker's list: not a model, "type one yourself"
+CUSTOM = "__custom__"
 
 
 def label_of(provider: str, key: str, account_ref=None) -> str:
@@ -481,7 +458,6 @@ def choices(provider: str, zh: bool = False, account_ref=None) -> list:
     return out
 
 
-# ── the check ─────────────────────────────────────────────────────────────
 @functools.lru_cache(maxsize=None)
 def _shapes(provider: str):
     spec = _TABLE[provider]
@@ -498,7 +474,7 @@ def _kind(provider: str, model: str, account_ref=None) -> str:
     listed = [m["key"] for m in cm if m["listed"]]
     if model in listed or (not listed and any(k == model for k, _ in _TABLE[provider]["models"])):
         return "listed"
-    if any(m["key"] == model for m in cm):                     # Codex names it (off its menu): known
+    if any(m["key"] == model for m in cm):
         return "known"
     return "known" if any(p.fullmatch(model) for p in _shapes(provider)) else ""
 
@@ -533,7 +509,7 @@ def check(cmd: str, model: str, account_ref=None) -> dict:
           the editor warns that the account may refuse it
     Plain refusals: a model the check does not know is never saved, because the CLI would
     ignore it or refuse to start with it."""
-    model = ("" if model is None else str(model)).strip()      # a hand-edited config may hold a number
+    model = ("" if model is None else str(model)).strip()
     provider = provider_of(cmd)
     out = {"ok": True, "code": "", "kind": "default", "provider": provider, "suggestion": ""}
     if not model:
@@ -548,10 +524,10 @@ def check(cmd: str, model: str, account_ref=None) -> dict:
         if cands:
             if any(c[2] for c in cands) or len({c[0] for c in cands}) == 1:
                 return dict(out, kind="listed")
-            return dict(out, kind="listed", ambiguous=sorted({c[0] for c in cands}))   # a bare id two providers have
+            return dict(out, kind="listed", ambiguous=sorted({c[0] for c in cands}))
         if prov and prov not in {p for p, _ in pi_models()} and any(p.fullmatch(model) for p in _shapes("pi")):
             return dict(out, kind="known")
-        want = {}                                  # what may have been typed -> the key to offer instead
+        want = {}
         for p_, i_ in pi_models():
             if not prov or p_ == prov:
                 want[pi_key(p_, i_)] = pi_key(p_, i_)
@@ -572,5 +548,5 @@ def pinned(cmd: str, model: str, account_ref=None) -> dict:
     A stored key that fails the check is what the editor flags as "may not take effect"."""
     model = ("" if model is None else str(model)).strip() or current_model(cmd)
     res = check(cmd, model, account_ref=account_ref)
-    model = picker_key(cmd, model)                              # pi: a pin stored as a bare id is shown as its picker row
+    model = picker_key(cmd, model)
     return dict(res, model=model, label=label_of(res["provider"], model, account_ref=account_ref) if model else "")

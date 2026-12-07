@@ -33,16 +33,16 @@ STATUSES = ("todo", "doing", "waiting", "done", "dropped")
 OPEN = ("todo", "doing", "waiting")
 CLOSED = ("done", "dropped")
 KINDS = ("work", "decision")
-USER = "user"                       # the person, as an owner or a requester
+USER = "user"
 TITLE_MAX = 200
 TEXT_MAX = 2000
-DETAIL_MAX = 8000                   # a card's longer description (several lines)
+DETAIL_MAX = 8000
 DONE_WHEN_MAX = 200
 URGENCIES = ("urgent", "important", "low")
 BUDGET_COLS = ("bud_acct", "bud_owner", "bud_start", "bud_start_reset", "bud_end", "bud_end_at", "bud_over_at")
 NAME_MAX = 80
 STUCK_S = {"waiting": 2 * 3600, "doing": 24 * 3600, "todo": 7 * 86400}
-KEEP_CLOSED_S = 365 * 86400         # a task closed longer ago than this goes, with its events
+KEEP_CLOSED_S = 365 * 86400
 BACKUP_KEEP = 7
 MAINTAIN_EVERY_S = 86400
 FIELDS = ("title", "kind", "status", "owner", "waiting_on", "next_step", "due_at", "parent_id")
@@ -111,7 +111,6 @@ _MIGRATIONS = {
     CREATE INDEX deliverables_owner ON deliverables(owner_kind, owner_key, state);
     CREATE INDEX deliverables_state ON deliverables(state, seen_at);
     """,
-    # nullable, no default: an older task reads as NULL in every new column
     3: """
     ALTER TABLE tasks ADD COLUMN detail TEXT;
     ALTER TABLE tasks ADD COLUMN budget_pct REAL;
@@ -128,7 +127,7 @@ _MIGRATIONS = {
 }
 
 _lock = threading.Lock()
-_ready = set()                      # paths migrated in this process
+_ready = set()
 
 
 class Unavailable(Exception):
@@ -149,7 +148,7 @@ def db_path() -> Path:
 
 def _clean(text, limit: int) -> str:
     """One line, credentials masked, cut to `limit` (the shared rule for anything kept or shown)."""
-    import agent_status                         # late: a heavy module, and this one must import cheaply
+    import agent_status
     return agent_status.redact(str(text or ""), limit=limit)
 
 
@@ -213,8 +212,6 @@ def _migrate(con: sqlite3.Connection, p: Path) -> None:
     if have == SCHEMA:
         return
     if have > 0:
-        # Before the write lock: the backup API reads through this connection and retries
-        # for ever while that same connection holds a write transaction.
         dst = sqlite3.connect(str(p.with_name(f"{p.name}.bak-v{have}")))
         try:
             con.backup(dst)
@@ -240,8 +237,6 @@ def available(path=None) -> bool:
     except Unavailable:
         return False
 
-
-# ---- reading ----------------------------------------------------------------------------
 
 def _row(r) -> dict:
     return {k: r[k] for k in r.keys()} if r is not None else None
@@ -314,7 +309,6 @@ def question_context(ids, *, keep: int = 60, path=None) -> dict:
             t["note_events"] = evs
             made = con.execute("SELECT text FROM events WHERE task_id=? AND kind='created' ORDER BY id LIMIT 1", (raw,)).fetchone()
             full = str(made[0] or "") if made else ""
-            # the whole question only while the title is still the one it was asked with (a title changed later wins)
             same = full and _clean(full, TITLE_MAX) == (t.get("title") or "")
             t["full_title"] = full if same and len(full) > len(t.get("title") or "") else (t.get("title") or "")
             out[raw] = t
@@ -357,8 +351,6 @@ def stuck(now: float = None, *, limits: dict = None, path=None) -> list:
             out.append(t)
     return sorted(out, key=lambda t: -t["idle_s"])
 
-
-# ---- writing ----------------------------------------------------------------------------
 
 def _event(con, task_id, ts, actor, kind, text="", ref=""):
     con.execute("INSERT INTO events(task_id, ts, actor, kind, text, ref) VALUES(?,?,?,?,?,?)",
@@ -428,8 +420,6 @@ def add(title: str, *, actor: str = "", owner: str = "", requester: str = "", ki
             tid = cur.lastrowid
             for d in depends_on or ():
                 con.execute("INSERT OR IGNORE INTO task_deps(task_id, depends_on) VALUES(?,?)", (tid, int(d)))
-            # the title is cut at TITLE_MAX for lists and notes; the whole question is kept with its creation
-            # (TEXT_MAX), where the board's table and the card's history read it
             _event(con, tid, now, actor, "created", _clean(title, TEXT_MAX), origin)
             con.execute("COMMIT")
         except Exception:
@@ -551,8 +541,6 @@ def _show(field: str, value) -> str:
     return str(value)
 
 
-# ---- upkeep -----------------------------------------------------------------------------
-
 def maintain(now: float = None, *, path=None) -> dict:
     """Once a day at most: a backup (backup API, the last BACKUP_KEEP kept), then drop tasks
     closed more than KEEP_CLOSED_S ago with their events. Answers what it did."""
@@ -579,7 +567,7 @@ def maintain(now: float = None, *, path=None) -> dict:
         cur = con.execute("DELETE FROM tasks WHERE closed_at IS NOT NULL AND closed_at < ?", (now - KEEP_CLOSED_S,))
         gone = cur.rowcount
         con.execute("DELETE FROM events WHERE task_id IS NULL AND ts < ?", (now - KEEP_CLOSED_S,))
-        import deliverables                          # late: it imports this module
+        import deliverables
         deliverables.prune(con, now)
         con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('maintained_at', ?)", (str(now),))
         con.execute("COMMIT")
@@ -587,8 +575,6 @@ def maintain(now: float = None, *, path=None) -> dict:
     finally:
         con.close()
 
-
-# ---- words the callers share --------------------------------------------------------------
 
 _REL = re.compile(r"^\+(\d+(?:\.\d+)?)\s*([hdw])$", re.I)
 

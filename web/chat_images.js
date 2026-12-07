@@ -14,18 +14,17 @@
 (function (root) {
   'use strict';
   if (!root || typeof document === 'undefined') return;
-  let ctx = null;                            // { api, T, esc, remoteOf, sid, infoOf, reveal, files, pending, win }
+  let ctx = null;
   const T = (en, cn) => ctx.T(en, cn);
   const icon = (n, cls) => (root.SFIcons ? root.SFIcons.html(n, cls ? { cls } : undefined) : '');
-  const imgIcon = () => (root.SFIcons ? root.SFIcons.html('image') : '');        // literal calls: tests_icons.py reads the names off them
+  const imgIcon = () => (root.SFIcons ? root.SFIcons.html('image') : '');
   const IS_WIN = /Win/.test((root.navigator && root.navigator.platform) || '');
   const MAX_CACHE = 40, ERR_MS = 15000, PARALLEL = 2;
 
-  // ── reading one picture, once ───────────────────────────────────────────
-  const cache = new Map();                  // key → { res, at }
+  const cache = new Map();
   const inflight = new Map();
   function keyOf(d) { return d.data ? '' : d.ref !== undefined ? `r|${d.sid}|${d.ref}|${d.n}` : `p|${d.path}`; }
-  function cached(d) {                       // what was read before (a failure only for a while), kept as the newest
+  function cached(d) {
     const key = keyOf(d), hit = key && cache.get(key);
     if (!hit || (!hit.res.ok && Date.now() - hit.at >= ERR_MS)) return null;
     cache.delete(key); cache.set(key, hit);
@@ -47,7 +46,7 @@
           const info = await ctx.infoOf(d.path);
           res = info && info.kind === 'image' && info.data ? { ok: true, data: info.data, path: d.path } : { ok: false, code: 'missing' };
         }
-      } catch (_) { /* no backend: the chip says so */ }
+      } catch (_) { }
       cache.delete(key);
       cache.set(key, { res, at: Date.now() });
       while (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value);
@@ -58,7 +57,6 @@
     return job;
   }
 
-  // ── what an element stands for ──────────────────────────────────────────
   function descOf(el) {
     const d = el.dataset;
     if (d.pend) { const [uid, i] = d.pend.split(':'); const f = ctx.pending(uid, +i); return f ? fileDesc(f, `pend|${uid}|${i}`) : null; }
@@ -68,10 +66,9 @@
   }
   const fileDesc = (f, k) => (f.dataUrl ? { data: f.dataUrl, path: f.path, k } : { path: f.path, k });
 
-  // ── markup ──────────────────────────────────────────────────────────────
   const chip = (text, why) => `<span class="cm-pic-chip" title="${ctx.esc(why || '')}">${imgIcon()}<span>${ctx.esc(text)}</span></span>`;
   const label = (n, of) => T(`Picture ${n} of ${of}, click to see it full size`, `第 ${n} 張圖（共 ${of} 張），點一下看大圖`);
-  const grid = n => (n < 2 ? 'is-one' : n === 2 || n === 4 ? 'is-grid c2' : 'is-grid');       // one picture alone; several: 120px squares
+  const grid = n => (n < 2 ? 'is-one' : n === 2 || n === 4 ? 'is-grid c2' : 'is-grid');
   function gridHtml(sid, it) {
     const list = it.images || [];
     if (!list.length) return '';
@@ -98,9 +95,6 @@
       `<span class="cm-pic-sk"></span></button><button type="button" class="cm-tile-x" data-act="unattach" data-i="${i}" aria-label="${ctx.esc(T('Remove ', '移除 ') + name)}" title="${ctx.esc(T('Remove', '移除'))}">${icon('close')}</button></span>`;
   }
 
-  // ── filling the placeholders ────────────────────────────────────────────
-  // A picture keeps its waiting box until it has decoded; its size is kept with the result, so a redraw gives the box
-  // its real size at once. Whatever changes the height tells the view (ctx.settled), which stays at the bottom if it was.
   function show(el, res) {
     if (!el.isConnected) return;
     if (res.ok) {
@@ -132,7 +126,7 @@
       el.insertAdjacentHTML('beforeend', imgIcon());
     }
   }
-  const queue = [], observers = new Map();        // the box and the list each have their own observer
+  const queue = [], observers = new Map();
   let running = 0;
   function pump() {
     while (running < PARALLEL && queue.length) {
@@ -152,10 +146,10 @@
     const waiting = [];
     rootEl.querySelectorAll('.cm-pic.is-wait, .cm-tile-open:not(.is-ready):not(.is-lost)').forEach(el => {
       el.classList.add('is-wait');
-      if (el.querySelector('img')) return;                  // on its way: waiting for its decode
+      if (el.querySelector('img')) return;
       const d = descOf(el);
       const hit = d && (d.data ? { ok: true, data: d.data, path: d.path } : cached(d));
-      if (hit) show(el, hit);                // read before: no flicker on a redraw
+      if (hit) show(el, hit);
       else waiting.push(el);
     });
     if (!waiting.length) return;
@@ -167,13 +161,12 @@
     waiting.forEach(el => io.observe(el));
   }
 
-  // ── the lightbox ────────────────────────────────────────────────────────
   let box = null;
   function setSet(from) {
     const scope = from.closest('#chat-attach') ? document.getElementById('chat-attach') : document.getElementById('chat-list');
     const els = [...scope.querySelectorAll('.cm-pic:not(.is-lost):not([data-lost]), .cm-thumb, .cm-tile-open')];
     const me = from.closest('.cm-pic, .cm-thumb, .cm-tile-open') || from;
-    return els.includes(me) ? { els, at: els.indexOf(me) } : { els: [me], at: 0 };       // not on the page (yet): it alone
+    return els.includes(me) ? { els, at: els.indexOf(me) } : { els: [me], at: 0 };
   }
   function open(from) {
     if (!ctx || !from) return;
@@ -231,14 +224,14 @@
       if (t.closest('.cm-lb-reveal') && shownPath) {
         const asked = shownRes;
         Promise.resolve(ctx.reveal(shownPath)).then(ok => {
-          if (ok !== false) return;                           // it is gone since it was read: no button, and not again for this picture
+          if (ok !== false) return;
           if (asked) asked.path = '';
           if (shownRes === asked) { shownPath = ''; q('.cm-lb-reveal').hidden = true; q('.cm-lb-gone').hidden = false; }
         });
       }
     });
-    function shut() { ov.remove(); root.removeEventListener('keydown', onKey, true); if (box && box.ov === ov) box = null; try { if (prevFocus && prevFocus.isConnected) prevFocus.focus({ preventScroll: true }); } catch (_) { /* gone */ } }
-    root.addEventListener('keydown', onKey, true);       // the window, before termkeys.js's document listener: Esc is "interrupt" to the CLI
+    function shut() { ov.remove(); root.removeEventListener('keydown', onKey, true); if (box && box.ov === ov) box = null; try { if (prevFocus && prevFocus.isConnected) prevFocus.focus({ preventScroll: true }); } catch (_) { } }
+    root.addEventListener('keydown', onKey, true);
     document.body.appendChild(ov);
     box = { ov, close: shut };
     q('.cm-lb-close').focus({ preventScroll: true });

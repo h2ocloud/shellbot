@@ -28,7 +28,6 @@ _ = sf_lang.pick
 
 
 class BotMemoryApiMixin:
-    # ── a bot's own skills ──────────────────────────────────────────────
     @staticmethod
     def _own_skill_bot(role: str):
         """None when `role` is a bot that has a folder of its own (not an outside one), else the refusal."""
@@ -76,7 +75,6 @@ class BotMemoryApiMixin:
             return json.dumps({"success": False, "message": str(e)}, ensure_ascii=False)
         return json.dumps({"success": True, "message": str(path)}, ensure_ascii=False)
 
-    # ── a bot's own 執掌, from its own tab (`sfctl bots-self`) ────────────
     def _bots_self(self, args: dict) -> dict:
         """`sfctl bots-self [--job "…"]`, run in a bot's own tab ($SF_SID): its name, 執掌 and skills; with
         --job its 執掌 is rewritten (only that: not its name, CLI or face, and no other bot's), the old one
@@ -122,7 +120,6 @@ class BotMemoryApiMixin:
             f"Job of {bots.label_of(role, entry)} updated; the old one is in {bots.role_history(role)}. Your next wake carries it.",
             f"{bots.label_of(role, entry)} 的執掌已更新，舊的記在 {bots.role_history(role)}；下次叫醒時生效。")}
 
-    # ── asking an open bot to save its memory ───────────────────────────
     def _bot_memory_start(self):
         """Start the thread that looks at the open bots once a minute (bot_memory.tick). Once."""
         if self.__dict__.get("_bot_memory_started"):
@@ -130,7 +127,7 @@ class BotMemoryApiMixin:
         self._bot_memory_started = True
 
         def _loop():
-            time.sleep(bot_memory.TICK_SEC)          # the tabs have been restored by the first look
+            time.sleep(bot_memory.TICK_SEC)
             while True:
                 try:
                     for sid, role, why in bot_memory.tick(self, main.load_config()):
@@ -142,7 +139,6 @@ class BotMemoryApiMixin:
 
         threading.Thread(target=_loop, daemon=True, name="bot-memory").start()
 
-    # ── a bot's persona on its launch command (bots.with_persona) ─────────
     def _bots_tab_launch_cmd(self, sid: str, cmd: str) -> str:
         """The command an existing tab's CLI is started again with (a relaunch, a restore after the
         computer restarted): a bot's tab gets its persona, as a bot woken now does; anything else as it was."""

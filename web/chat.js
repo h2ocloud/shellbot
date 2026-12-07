@@ -21,18 +21,13 @@
 (function (root) {
   'use strict';
 
-  // The rules (language, a question and its options, tool summaries, the timeline, preview, safe Markdown) are in
-  // web/chat_rules.js (SFChatRules), so a page without this screen can use them; this file re-exports them.
   const RULES = (root && root.SFChatRules) || require('./chat_rules.js');
   const { isZh, CHAT_PROVIDERS, mapDecision, toolSummary, plainDoing, guessProvider, commandNamed, plainName, pastedLabel, buildTimeline, pendingCall, sentIn, escHtml, md, askContext } = RULES;
   if (typeof module === 'object' && module.exports) module.exports = RULES;
   if (typeof document === 'undefined' || !root) return;
 
-  // ════════════════════════════ the screen ════════════════════════════════
   const host = () => root.__sfHost || null;
   const api = () => (root.pywebview && root.pywebview.api) || null;
-  // A tab on another computer is shown the same way: the same calls go to that computer (link_chat →
-  // its POST /link/chat → its chat_<action>). Arguments travel by name.
   const REMOTE_ARGS = { view: ['limit', 'rev'], send: ['text', 'clear_draft'], send_now: ['qid'],
                         answer: ['n', 'qid'], login: ['action', 'code'] };
   function call(sid, action, ...args) {
@@ -53,27 +48,20 @@
   const IS_MAC = /MAC/i.test(navigator.platform || navigator.userAgent || '');
   const KEY_LABEL = IS_MAC ? '⌘⇧M' : 'Ctrl+Shift+M';
   const POLL_MS = 1200;
-  const HOLD_SENT_MS = 180000;             // the phone's ChatTimeline.holdFor
-  const QUEUE_HOLD_MS = 30 * 60000;        // tab_delivery's longest wait
-  const LONG_TEXT = 1200;                  // characters before "show all" (the phone's LongText.limit)
-  const NO_REPLY_S = 15;                   // seconds of silence after your message before the view says so
+  const HOLD_SENT_MS = 180000;
+  const QUEUE_HOLD_MS = 30 * 60000;
+  const LONG_TEXT = 1200;
+  const NO_REPLY_S = 15;
 
   function settings() {
     const h = host();
     const c = h && h.cfg && h.cfg();
     return (c && c.settings) || null;
   }
-  // The setting: what a tab opens on. Anything but "chat" is the terminal.
   const globalStyle = () => ((settings() || {}).ui_style === 'chat' ? 'chat' : 'cli');
 
-  // The switch (the button at the top, ⌘⇧M, the view's own Terminal button) changes every tab at once: it is
-  // the setting above, saved. Settings → Advanced → "Each tab switches on its own" (view_switch_per_tab, off
-  // by default) turns it back to one tab only.
   const perTab = () => (settings() || {}).view_switch_per_tab === true;
 
-  // One rule for the per-tab switch (only used while that option is on, or by setMode): it is kept on that
-  // tab (switching tabs does not undo it) until the tab closes or the setting is changed, which puts every
-  // tab back on the setting. Kept with the tab's own object, so a reused id starts clean.
   const tabChoice = new Map();
   function modeOf(sid) {
     const e = tabChoice.get(sid);
@@ -87,7 +75,6 @@
     return views[sid] || (views[sid] = { rev: '', data: null, provider: '', limit: 120, pending: [],
                                          atBottom: true, open: new Set(), answered: null, note: '' });
   }
-  // The name a tab shows in chat style (tab bar, sidebar, the view's header); see commandNamed.
   function label(sid, own) {
     const all = sessions();
     const s = all[sid];
@@ -110,7 +97,6 @@
     return label(sid, String((s && s.label) || '').trim());
   }
 
-  // ── DOM ────────────────────────────────────────────────────────────────
   let layer, list, live, ask, input, sendBtn, noteEl, headEl, notice, sw;
   const ICON_CHAT = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 13 11H7l-3 2.5V11H3a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 3 3z"/></svg>';
   const ICON_TERM = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11z"/><path d="M5 7l2 1.5L5 10M8.5 10.5H11"/></svg>';
@@ -135,7 +121,7 @@
     input = layer.querySelector('#chat-input');
     sendBtn = layer.querySelector('#chat-send');
     noteEl = layer.querySelector('#chat-note');
-    if (root.SFChatImages) {                    // web/chat_images.js: thumbnails, the box's tiles and the lightbox
+    if (root.SFChatImages) {
       root.SFChatImages.init({ api, T, esc: escHtml, remoteOf, sid: () => shownFor, infoOf, reveal: p => revealPath(p),
                                settled: () => { const v = shownFor && view(shownFor), sc = layer.querySelector('#chat-scroll'); if (v && sc && (v.atBottom || Date.now() < (v.pinUntil || 0))) sc.scrollTop = sc.scrollHeight; },
                                files: () => (view(shownFor).files || []),
@@ -147,25 +133,23 @@
     wrap.appendChild(notice);
 
     const scroller = layer.querySelector('#chat-scroll');
-    ['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach(n => scroller.addEventListener(n, () => { const v = view(activeSid()); v.pinUntil = 0; }, { passive: true }));   // the person scrolls: the view does not
+    ['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach(n => scroller.addEventListener(n, () => { const v = view(activeSid()); v.pinUntil = 0; }, { passive: true }));
     scroller.addEventListener('scroll', () => {
       const v = view(activeSid());
       v.atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
     });
     layer.addEventListener('click', onClick);
-    layer.addEventListener('keydown', e => {          // a bot's picture is a button too
+    layer.addEventListener('keydown', e => {
       const t = e.target;
       if ((e.key === 'Enter' || e.key === ' ') && t.classList && t.classList.contains('cm-thumb') && root.SFChatImages) { e.preventDefault(); root.SFChatImages.open(t); }
     });
     notice.addEventListener('click', onClick);
-    // Files dropped on the view go through the page's own drop path (index.html), which
-    // hands each one to attach() instead of typing it into the CLI. Pasted ones too:
     input.addEventListener('paste', onPaste);
     pickEl = document.createElement('div');
     pickEl.id = 'chat-pick';
     pickEl.hidden = true;
-    layer.querySelector('#chat-col-in').appendChild(pickEl);              // over the box, its left edge on the box's
-    pickEl.addEventListener('mousedown', e => e.preventDefault());      // the box keeps the caret
+    layer.querySelector('#chat-col-in').appendChild(pickEl);
+    pickEl.addEventListener('mousedown', e => e.preventDefault());
     pickEl.addEventListener('click', e => { const it = e.target.closest('[data-i]'); if (it) pickInsert(+it.dataset.i); });
     input.addEventListener('keydown', onPickKey);
     input.addEventListener('input', e => { if (!e.isComposing) pickUpdate(); });
@@ -175,7 +159,7 @@
     input.addEventListener('blur', () => setTimeout(pickClose, 120));
     input.addEventListener('keydown', e => {
       if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (e.isComposing || e.keyCode === 229) return;          // choosing a character, not sending
+      if (e.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       send();
     });
@@ -184,13 +168,11 @@
     document.addEventListener('copy', onCopy);
     micBtn = layer.querySelector('#chat-mic');
     micBtn.addEventListener('click', micClick);
-    document.addEventListener('keydown', e => {          // Esc while recording: throw the recording away
+    document.addEventListener('keydown', e => {
       if (e.key !== 'Escape' || micState !== 'rec' || !covers()) return;
       e.preventDefault(); e.stopPropagation();
       micCancel();
     }, true);
-    // Something focused the terminal hidden under the view (switchTab, a closing
-    // dialog): keys would go into the CLI unseen, so the input box takes it instead.
     document.addEventListener('focusin', e => {
       if (!covers()) return;
       const t = e.target;
@@ -227,7 +209,6 @@
     });
   }
 
-  // Settings → General: 介面風格 (Interface style), first in the panel.
   function mountSettings() {
     const panel = document.getElementById('settings-panel-general');
     const box = panel && panel.firstElementChild;
@@ -248,7 +229,6 @@
     }
     syncSettings();
   }
-  // Settings → Advanced: one switch, "each tab switches on its own".
   function mountPerTab() {
     const card = document.querySelector('#settings-panel-advanced .sx-card');
     if (!card || document.getElementById('setting-view-per-tab')) return;
@@ -261,11 +241,11 @@
       const st = settings();
       if (!st) return;
       st.view_switch_per_tab = !perTab();
-      tabChoice.clear();                       // either way, every tab goes back to the one setting
+      tabChoice.clear();
       syncSettings();
       apply(false);
       try { host().renderSidebar && host().renderSidebar(); host().renderTabs && host().renderTabs(); } catch (_) {}
-      try { await api().save_settings(JSON.stringify(st)); } catch (_) { /* the page keeps it; next save carries it */ }
+      try { await api().save_settings(JSON.stringify(st)); } catch (_) { }
     });
   }
   function syncPerTab() {
@@ -299,11 +279,11 @@
     const st = settings();
     if (!st || (style !== 'chat' && style !== 'cli')) return;
     st.ui_style = style;
-    tabChoice.clear();                          // every tab goes back to the setting
+    tabChoice.clear();
     syncSettings();
-    apply(true);                                // at once; the save below only has to keep it
+    apply(true);
     try { host().renderSidebar && host().renderSidebar(); host().renderTabs && host().renderTabs(); } catch (_) {}
-    try { await api().save_settings(JSON.stringify(st)); } catch (_) { /* the page keeps it; next save carries it */ }
+    try { await api().save_settings(JSON.stringify(st)); } catch (_) { }
   }
   function setMode(sid, mode) {
     const s = sessions()[sid];
@@ -311,7 +291,6 @@
     tabChoice.set(sid, { mode, obj: s });
     apply(true);
   }
-  // What the person's switch does: every tab (the setting, saved) or, with the Advanced option, this tab only.
   function switchView(sid, mode) {
     if (mode !== 'chat' && mode !== 'cli') return;
     if (perTab()) return setMode(sid, mode);
@@ -324,25 +303,21 @@
       if (!chatCapable(sid)) return;
       return setMode(sid, modeOf(sid) === 'chat' ? 'cli' : 'chat');
     }
-    // all tabs: a tab with no conversation can still send everyone back to the terminals, but "to chat" from it shows nothing
     if (globalStyle() === 'cli' && !chatCapable(sid)) return;
     return setStyle(globalStyle() === 'chat' ? 'cli' : 'chat');
   }
 
-  // ── show / hide ────────────────────────────────────────────────────────
-  let shownFor = '';          // the tab the view is showing, '' when the terminal shows
+  let shownFor = '';
   let lastLang = '';
   function covers() { return !!(layer && !layer.hidden && shownFor && shownFor === activeSid()); }
 
-  // `moveFocus`: the person just switched tabs or modes, so focus goes where they will type.
   function apply(moveFocus) {
     if (!mount()) return;
     const sid = activeSid();
     const s = sessions()[sid];
-    const local = !!s;                          // this computer's tab or another's (sfctl link-*): the same view
+    const local = !!s;
     const want = local && modeOf(sid) === 'chat';
     const show = want && chatCapable(sid);
-    // the guess only says no: ask the server once, or the Chat button stays greyed for good
     if (local && !chatCapable(sid) && !view(sid).provider) refresh(sid, true);
     document.body.classList.toggle('sf-chat-style', globalStyle() === 'chat');
     document.body.classList.toggle('sf-chat-shown', show);
@@ -353,7 +328,7 @@
     layout(sid);
     renderNotice(sid, want && !show);
     const mic = document.getElementById('mic-fab');
-    layer.classList.toggle('cm-has-mic', !!(mic && getComputedStyle(mic).display !== 'none'));   // position:fixed: no offsetParent
+    layer.classList.toggle('cm-has-mic', !!(mic && getComputedStyle(mic).display !== 'none'));
     if (lang() !== lastLang) { lastLang = lang(); syncSettings(); if (show) renderAll(sid); }
     if (show && was !== sid) {
       renderAll(sid);
@@ -368,15 +343,9 @@
       }
     }
   }
-  // The terminal is redrawn as the view goes (fitTerm hides its screen for a frame), and a
-  // hidden textarea takes no focus: the keys went nowhere. Focus it now and again once the
-  // redraw is done, unless the person has moved on by then (another tab, the view back, or
-  // focus somewhere of its own, a dialog say: only nowhere or the switch itself is ours).
   function focusTerminal(sid, s) {
     const go = () => {
       const el = document.activeElement;
-      // …or still inside the view just hidden (the button that was pressed): WebKit moves focus off a hidden
-      // element at once, Chromium (Windows' WebView2) only later, and until then it looked taken (CI caught it)
       const loose = !el || el === document.body || !!(el.closest && (el.closest('#chat-switch') || el.closest('#chat-layer')));
       if (!covers() && activeSid() === sid && loose) { try { s.term.focus(); } catch (_) {} }
     };
@@ -402,14 +371,10 @@
       : T(`Show this tab's terminal (${KEY_LABEL})`, `這個分頁看終端機（${KEY_LABEL}）`);
   }
 
-  // ── chat style: no tab bar ───────────────────────────────────────────────
-  // The sidebar is the tab list, with 「＋ 新對話」 on top and the bar's other controls (usage,
-  // Telegram, loops) at its foot. A tab's terminal gets a header like the view's, holding the
-  // Chat/Terminal switch: nothing is laid over the terminal's text, and a tab has one size in
   // both modes, so switching never resizes the CLI. Back in the CLI style all goes home.
   let termHead = null, termLeft = null, dock = null, newBtn = null, lastStyle = '';
   const marks = {};
-  function park(el, parent, before) {                  // move el, leaving a mark where it lived
+  function park(el, parent, before) {
     if (!el || !parent || el.parentNode === parent) return;
     if (!marks[el.id]) { marks[el.id] = document.createComment(el.id); el.parentNode.insertBefore(marks[el.id], el); }
     parent.insertBefore(el, before || null);
@@ -452,12 +417,11 @@
       if (termLeft.dataset.key !== sid + '|' + html) { termLeft.innerHTML = html; termLeft.dataset.key = sid + '|' + html; }
     }
     const style = chat ? 'chat' : 'cli';
-    if (lastStyle && style !== lastStyle && sid) {       // the terminal's height changed with the style
+    if (lastStyle && style !== lastStyle && sid) {
       try { host().fitTerm && host().fitTerm(sid); } catch (_) {}
     }
     lastStyle = style;
   }
-  // Chat style, but this tab has no conversation the view can draw: say why, once per tab.
   const noticeClosed = new Set();
   function renderNotice(sid, on) {
     if (!notice) return;
@@ -489,7 +453,6 @@
       `<button data-act="notice-close" title="${escHtml(T('Hide', '收起'))}">${SFIcons.html('close')}</button>`;
   }
 
-  // ── data ───────────────────────────────────────────────────────────────
   async function refresh(sid, force) {
     const a = api();
     if (!a || !a.chat_view || !sid) return;
@@ -498,7 +461,7 @@
     v.loading = true;
     try {
       const r = JSON.parse(await call(sid, 'view', v.limit, force ? '' : v.rev));
-      if (r && r.code === 'old_peer') {          // a computer whose ShellBot has no /link/chat: its terminal, and why
+      if (r && r.code === 'old_peer') {
         v.oldPeer = true;
         if (!v.provider) v.provider = 'old_peer';
         apply();
@@ -512,10 +475,9 @@
       if (v.answered && (!r.decision || r.decision.id !== v.answered.id)) v.answered = null;
       if (sid === shownFor) renderAll(sid);
       else apply();
-    } catch (_) { /* the next tick asks again */ } finally { v.loading = false; }
+    } catch (_) { } finally { v.loading = false; }
   }
 
-  // ── drawing ────────────────────────────────────────────────────────────
   function peerFace(who) {
     let svg = '';
     try { svg = (root.SFBots && root.SFBots.faceForName && root.SFBots.faceForName(who)) || ''; } catch (_) { svg = ''; }
@@ -555,9 +517,6 @@
     renderMic();
     noteEl.textContent = view(sid).note || '';
   }
-  // The box's hint names the tab (or the bot). It follows the name as it changes: it was set only
-  // when the view was drawn for a tab, so after a rename it kept the old name until the tab was left
-  // and come back to. Written only when it differs, so a person's focus or selection is not touched.
   function renderHint(sid) {
     const name = displayName(sessions()[sid]);
     const away = remoteOf(sid);
@@ -565,14 +524,11 @@
     const hint = SFJa.fill(T(...SFJa.source(key)), [name, away]);
     if (input.placeholder !== hint) input.placeholder = hint;
   }
-  // A tab was renamed (the dialog, the app's push, a bot's rename): what shows its name follows now,
-  // not at the next tick.
   function relabel() {
     if (!layer || !shownFor) return;
     renderHead(shownFor);
     renderHint(shownFor);
   }
-  // What a header says under the tab's name: what it is doing, or that it is waiting or ready.
   function stateWord(sid) {
     const s = sessions()[sid] || {};
     const state = stateOf(sid);
@@ -581,8 +537,6 @@
     return d.text ? (d.detail ? `${d.text} ${d.detail}` : d.text)
       : (asks ? T('Waiting for you', '等你決定') : ({ done: T('Ready', '可以說話'), idle: T('Ready', '可以說話') }[state] || ''));
   }
-  // A header's left end: in chat style the sidebar's ☰ (the tab bar is gone), then the face, the
-  // name and stateWord. With bots on the face opens this conversation's settings.
   function headLeft(sid) {
     const s = sessions()[sid] || {};
     const state = stateOf(sid);
@@ -597,7 +551,7 @@
     const chip = away ? `<span class="cm-remote" title="${escHtml(T(`This tab runs on ${away}, not on this computer`,
       `這個分頁在 ${away} 上跑，不是這台電腦`))}">${escHtml(T('Remote', '遠端'))} · ${escHtml(away)}</span>` : '';
     return `${side}${face}<div class="cm-who"><span class="cm-name-row"><b>${escHtml(displayName(s))}</b>${chip}</span>` +
-      `<span class="cm-state">${escHtml(stateWord(sid))}</span></div>${root.SFTabModel ? root.SFTabModel.chipHtml(sid) : ''}`;   // web/tabmodel.js
+      `<span class="cm-state">${escHtml(stateWord(sid))}</span></div>${root.SFTabModel ? root.SFTabModel.chipHtml(sid) : ''}`;
   }
   function renderHead(sid) {
     const html = headLeft(sid) +
@@ -618,25 +572,20 @@
     }
     const red = !!(data.decision && data.decision.id && String(data.decision.id) && data.activity !== 'decision');
     const items = buildTimeline(data.turns, { foldRed: red });
-    // What was sent from here and is not in the record yet stays on screen (the phone's rule).
-    // A queued one follows the server's queue (chat_view `queue`): while its id waits it says
     // why; once given up it says "not sent" and stays until resent or removed, never just
-    // vanishing; once it leaves the queue it went in, and waits for the record like any send.
     const now = Date.now();
     const q = data.queue || {};
     const waiting = new Set(q.queued || []);
-    v.busy = q.busy || null;                     // what holds them now, and since when (waitWords)
+    v.busy = q.busy || null;
     const gone = new Map((q.given_up || []).map(g => [g.id, g]));
     v.pending.forEach(p => {
       if (!p.id || p.failed !== undefined) return;
-      if (gone.has(p.id)) { p.failed = String(gone.get(p.id).why || ''); note(''); }   // the "it is busy" line no longer holds
+      if (gone.has(p.id)) { p.failed = String(gone.get(p.id).why || ''); note(''); }
       else if (waiting.has(p.id)) p.seen = true;
-      // Gone from a queue that listed it: it went in. Not before it was listed: the view's
-      // data can be older than the send (measured: the bubble said "sending" at once).
       else if (p.queued && p.seen) { p.queued = false; p.at = now; }
     });
     const held = v.pending.find(p => p.queued && p.failed === undefined);
-    if (v.note && v.note === v.waitNote && sid === activeSid())        // the minutes go on; once it went in, the line goes
+    if (v.note && v.note === v.waitNote && sid === activeSid())
       note(v.waitNote = held ? waitWords(held, true, sid) : '');
     v.pending = v.pending.filter(p => p.failed !== undefined ||
       (now - p.at < (p.queued ? QUEUE_HOLD_MS : HOLD_SENT_MS) && !sentIn(items, p)));
@@ -650,8 +599,6 @@
                            '從下面開始說吧。它回答之後這裡還是空的話，代表讀不到它的對話記錄，可以切到終端機看。'))}</span></div>`;
     }
     items.forEach((it, idx) => { html += itemHtml(sid, it, idx, items); });
-    // The last word is yours, it is not working and nothing came back: some failures
-    // (measured: Codex refusing a model it is too old for) are only on the screen.
     const last = items[items.length - 1];
     v.lastUserTs = last && last.type === 'user' ? last.ts || 0 : 0;
     v.noReply = noReplyDue(sid);
@@ -668,7 +615,7 @@
         : `<div class="cm-meta">${escHtml(p.queued ? waitWords(p, false, sid) : T('Sending…', '送出中…'))}</div>` +
           (p.queued && p.id ? `<div class="cm-now"><span>${escHtml(NOW_TIP())}</span>` +
             `<button class="cm-now-btn" data-act="send-now" data-key="${escHtml(p.uid)}">${escHtml(T('Send now', '插隊送出'))}</button></div>` : '');
-      const pics = root.SFChatImages ? root.SFChatImages.pendingHtml(p) : '';        // its pictures, not the 「附件：」 line
+      const pics = root.SFChatImages ? root.SFChatImages.pendingHtml(p) : '';
       const shownFiles = pics ? (p.files || []).filter(f => !root.SFChatImages.isPic(f)) : (p.files || []);
       const attLine = shownFiles.length ? `<div class="cm-meta">${escHtml(T('Attached: ', '附件：') + shownFiles.map(f => baseName(f.path)).join('、'))}</div>` : '';
       html += `<div class="cm-row cm-user is-pending${p.failed !== undefined ? ' is-failed' : ''}">${pics}` +
@@ -682,7 +629,7 @@
       if (root.SFChatImages) root.SFChatImages.hydrate(list);
       if (atBottom) scroller.scrollTop = scroller.scrollHeight;
       else scroller.scrollTop = keep;
-      v.pinUntil = atBottom ? Date.now() + 4000 : 0;       // pictures that grow after this draw (their sizes are not known before they load) keep the bottom in view
+      v.pinUntil = atBottom ? Date.now() + 4000 : 0;
     }
   }
   let listHtml = '';
@@ -698,7 +645,7 @@
     const long = text.length > LONG_TEXT && !v.open.has(key);
     const shown = long ? text.slice(0, LONG_TEXT).replace(/\s+\S*$/, '') + ' …' : text;
     let copy = '';
-    if (cls === 'cm-bubble') {             // the whole message, even while it shows only its start
+    if (cls === 'cm-bubble') {
       (v.copy || (v.copy = {}))[key] = text.replace(/\u2060/g, '');
       copy = `<button class="cm-copy" data-act="copy" data-key="${escHtml(key)}" data-label="${escHtml(T('Copy', '複製'))}" ` +
         `aria-label="${escHtml(T('Copy this message', '複製這則訊息'))}" title="${escHtml(T('Copy this message', '複製這則訊息'))}"></button>`;
@@ -708,8 +655,6 @@
         v.open.has(key) ? T('Show less', '收合') : T(`Show all (${text.length} characters)`, `顯示全部（${text.length} 字）`))}</button>` : '') +
       '</div>';
   }
-  // Something the person pasted among their own words: one folded block in their bubble, how many
-  // lines and how it starts; the text itself, as it was pasted, one click away.
   function pasteHtml(sid, key, text) {
     const open = view(sid).open.has(key);
     const n = text.split('\n').length;
@@ -725,18 +670,15 @@
     if (it.type === 'user') {
       const tag = it.tags.map(t => t.kind === 'telegram' ? T('from Telegram', '來自 Telegram')
         : T(`from ${t.who || 'another agent'}`, `來自 ${t.who || '另一個分頁'}`)).join(' · ');
-      const bubble = !it.text && !it.parts ? ''       // pictures alone: no empty bubble
+      const bubble = !it.text && !it.parts ? ''
         : it.parts
         ? `<div class="cm-bubble">${it.parts.map((p, n) => p.paste !== undefined ? pasteHtml(sid, `${key}:paste${n}`, p.paste)
                                                                                 : md(p.text, isZh(lang()))).join('')}</div>`
         : longText(sid, key, it.text, 'cm-bubble', true);
-      const pics = root.SFChatImages && it.images ? root.SFChatImages.gridHtml(sid, it) : '';       // above the words, on the right
+      const pics = root.SFChatImages && it.images ? root.SFChatImages.gridHtml(sid, it) : '';
       return `<div class="cm-row cm-user">${pics}${bubble}` + (tag ? `<div class="cm-meta">${escHtml(tag)}</div>` : '') + '</div>';
     }
     if (it.type === 'peer') {
-      // Another agent: on the left with its own face and name, its words in a bubble of
-      // their own colour; the same sender again shows them once. A message the chain limit
-      // stopped (it came as data only) carries a small tag, on every such bubble.
       const prev = items[idx - 1];
       const again = !!prev && prev.type === 'peer' && prev.who === it.who;
       const name = again ? '' : `<div class="cm-peer-name">${escHtml(it.who || T('Another agent', '另一個 AI'))}</div>`;
@@ -771,12 +713,12 @@
         (open ? `<div class="cm-compact-text">${md(it.text, isZh(lang()))}</div>` : '') + '</div>';
     }
     if (it.type === 'memory') {
-      const live = idx === items.length - 1 && !!v.data && v.data.activity === 'working';     // still writing
+      const live = idx === items.length - 1 && !!v.data && v.data.activity === 'working';
       return `<div class="cm-row cm-memory"><span class="cm-memory-line">${ICON_MEMORY}` +
         `<span>${escHtml(live ? T('Saving memory…', '正在更新記憶…') : T('Memory updated', '已更新記憶'))}</span></span></div>`;
     }
     if (it.type === 'file') {
-      if (IMG_RE.test(it.path) && !remoteOf(sid) && root.SFChatImages) {         // a picture's own record (no words): drawn as one
+      if (IMG_RE.test(it.path) && !remoteOf(sid) && root.SFChatImages) {
         return `<div class="cm-row cm-user">${root.SFChatImages.gridHtml(sid, { images: [{ n: 0, path: it.path }], ref: '' })}</div>`;
       }
       return `<div class="cm-row cm-user cm-sent-file"><span class="cm-file" title="${escHtml(it.path)}">${ICON_FILE}` +
@@ -788,7 +730,6 @@
     }
     return '';
   }
-  // The live line under the last message while it works: its face and one plain line.
   function renderLive(sid) {
     const s = sessions()[sid] || {};
     const state = stateOf(sid);
@@ -809,15 +750,11 @@
     const d = data.decision;
     let html = '';
     const m = d && (d.options || []).length ? mapDecision(d, lang()) : null;
-    // ✕ puts the card away for this question (handled in the terminal, or the state is late); the next
-    // question shows again, and so does this one once the tab is no longer waiting
     const askKey = m ? 'q:' + m.id : (data.activity === 'decision' ? 'term' : '');
     if (!askKey) v.askDismissed = '';
-    // [[SF:RED:connect:<service>]] (decision.tag): web/connect.js draws the card, "" for any other question
     const conn = d && root.SFConnect ? root.SFConnect.chatCard(d, { face: faceHtml(sid, 'decision'), options: m ? m.options : [],
       answered: v.answered && v.answered.id === d.id ? T(`Sent: ${v.answered.label}`, `已送出：${v.answered.label}`) : '' }) : '';
     if (askKey && v.askDismissed === askKey) {
-      // put away
     } else if (conn) {
       html = conn;
     } else if (m) {
@@ -840,13 +777,11 @@
                                             '這個畫面讀不到選項，所以不會從這裡替你選。'))}</div>` +
         `<div class="cm-opts"><button class="cm-opt" data-act="to-term">${escHtml(T('Open the terminal', '切到終端機處理'))}</button></div></div></div>`;
     }
-    // Signing in again, step by step, when the tab's sign-in expired (web/tablogin.js, tab_login.py)
     html = (root.SFLogin ? root.SFLogin.card(sid, data, faceHtml(sid, '')) : '') + draftCardHtml(sid) + html;
     ask.hidden = !html;
     if (ask.dataset.html !== html) { ask.innerHTML = html; ask.dataset.html = html; stickBottom(sid); }
   }
 
-  // ── attachments: the page's own save calls, the paths in the message ─────
   const baseName = p => String(p || '').split(/[\\/]/).pop();
   const ICON_MEMORY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg>';
   const ICON_FILE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5l3 3v10H4z"/><path d="M9 1.5v3h3"/></svg>';
@@ -869,7 +804,7 @@
     const pics = root.SFChatImages;
     const html = files.map((f, i) => pics && pics.isPic(f) ? pics.tileHtml(f, i) : `<span class="cm-file" title="${escHtml(f.path)}">` + ICON_FILE +
       `<span>${escHtml(baseName(f.path))}</span><button data-act="unattach" data-i="${i}" title="${escHtml(T('Remove', '移除'))}">${SFIcons.html('close')}</button></span>`).join('');
-    if (box.dataset.key !== html) { box.innerHTML = html; box.dataset.key = html; }       // the same tiles are not drawn again: a focus or a hover on one stays
+    if (box.dataset.key !== html) { box.innerHTML = html; box.dataset.key = html; }
     if (pics) pics.hydrate(box);
   }
   const readDataUrl = blob => new Promise((resolve, reject) => {
@@ -878,8 +813,6 @@
     r.onerror = () => reject(r.error);
     r.readAsDataURL(blob);
   });
-  // A picture or a file pasted into the box: saved by the same calls the terminal's paste
-  // uses (save_image, Finder's own paths, save_file_from_clipboard). Text pastes as text.
   async function onPaste(e) {
     const cd = e.clipboardData;
     if (!shownFor || !cd) return;
@@ -903,9 +836,6 @@
     } catch (err) { note(String(err), true); }
   }
 
-  // ── "＋" in chat style: a new conversation, by who to talk to ──────────────
-  // The CLI list (and a typed command) stays, folded under "Advanced"; in Native CLI
-  // style the dialog is as it was.
   const PURPOSE = {
     claude: ['Code, documents, research: anything', '寫程式、改文件、整理資料，什麼都能聊'],
     codex: ['Code and tests; good for a second opinion', '寫程式、跑測試，適合請它給第二意見'],
@@ -965,7 +895,7 @@
         (i === 0 ? `<i>${escHtml(T('default', '預設'))}</i>` : '') + `</b><span>${escHtml(why)}</span></span></button>`;
     });
     html += '</div>' + `<div class="cm-new-note">${escHtml(T('A new conversation is a temporary bot: it forgets when it closes. Keep it (the button beside its name) and it remembers.',
-      '新的對話是臨時 bot：關掉就忘了。按名字旁的「記住」，它就會記得。'))}</div>`;     // plan A
+      '新的對話是臨時 bot：關掉就忘了。按名字旁的「記住」，它就會記得。'))}</div>`;
     if (bots.length) {
       html += `<div class="cm-new-sec">${escHtml(T('Hand it to a bot', '交給 bot'))}</div><div class="cm-new-list">` +
         bots.map((b, i) => `<button class="cm-new-item" data-act="new-bot" data-b="${i}"><span class="cm-new-face">` +
@@ -1006,12 +936,10 @@
         const r = JSON.parse(await api().bots_open(bot.role));
         const sid = r && r.details && r.details.sid;
         if (sid) waitAndSwitch(sid);
-      } catch (_) { /* the tab may still come; the sidebar shows it */ }
+      } catch (_) { }
     }
   }
 
-  // What the pending call works on, named the way a person would.
-  // ── actions ────────────────────────────────────────────────────────────
   function note(text, warn) {
     const sid = activeSid();
     if (sid) view(sid).note = text || '';
@@ -1019,15 +947,9 @@
   }
   function autosize() {
     input.style.height = 'auto';
-    // The height is border-box: add the borders, or a single line overflows by 2px and shows a bar.
     input.style.height = Math.min(input.scrollHeight + input.offsetHeight - input.clientHeight, 180) + 'px';
   }
 
-  // ── copying ──────────────────────────────────────────────────────────────
-  // A selection in the conversation as plain text, the way a chat app copies: a list item as
-  // "• text" or "1. text", a code block as its lines, blocks on lines of their own, messages
-  // apart; no buttons, faces, names or labels. ⌘C (the Mac menu's copy:) and Ctrl+C (WebView2)
-  // both raise the page's copy event; the input box keeps its own copy.
   function plainOf(node) {
     let out = '';
     const nl = () => { if (out && !out.endsWith('\n')) out += '\n'; };
@@ -1043,14 +965,11 @@
       if (block) nl();
       n.childNodes.forEach(walk);
       if (block) nl();
-      if (n.nodeType === 1 && n.matches('.cm-row')) out += '\n';          // a blank line between messages
+      if (n.nodeType === 1 && n.matches('.cm-row')) out += '\n';
     };
     walk(node);
     return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   }
-  // The conversation's selection, null when nothing of it is selected (the input box is not it).
-  // A triple-click on the last message ends its range at the start of the next block, which is
-  // outside the conversation: that range is cut back to what is inside it.
   function selectedRange() {
     const sel = root.getSelection && root.getSelection();
     if (!covers() || !sel || sel.isCollapsed || !sel.rangeCount) return null;
@@ -1071,8 +990,6 @@
     e.clipboardData.setData('text/plain', text);
     e.preventDefault();
   }
-  // What a right-click copies: what ⌘C would take, the conversation's selection as plain text
-  // or the input box's own; '' when nothing is selected or the view is not showing.
   function selectedText() {
     if (!covers()) return '';
     if (document.activeElement === input && input.selectionStart !== input.selectionEnd) {
@@ -1081,7 +998,6 @@
     const range = selectedRange();
     return range ? plainOf(range.cloneContents()) : '';
   }
-  // A paste from the right-click's menu: into the input box at its cursor, as it is. The
   // terminal under the view never gets it (nobody would see a draft left there).
   function insert(text) {
     const t = String(text == null ? '' : text);
@@ -1092,29 +1008,19 @@
     input.setSelectionRange(a + t.length, a + t.length);
     autosize();
   }
-  // A message's or a code block's own button: through the app (copy_text, as the terminal's
-  // copy does), the browser's clipboard if that fails; the button says what happened.
   async function copyOut(text, btn) {
     if (!text) return;
     let ok = false;
     try { ok = (await api().copy_text(text, 'chat-view')) === 'ok'; } catch (_) { ok = false; }
     if (!ok) { try { await navigator.clipboard.writeText(text); ok = true; } catch (_) {} }
-    if (!btn.dataset.base) btn.dataset.base = btn.dataset.label;     // its word is CSS (::after), out of the bubble's text
+    if (!btn.dataset.base) btn.dataset.base = btn.dataset.label;
     btn.dataset.label = ok ? T('Copied ✓', '已複製 ✓') : T('Could not copy', '複製失敗');
     btn.classList.add('done');
     setTimeout(() => { btn.dataset.label = btn.dataset.base; btn.classList.remove('done'); }, 1500);
   }
 
-  // ── # in the input box: name a bot or a tab, as the terminal's # does ─────
-  // Typing # opens a list of the other tabs and the bots (asleep too, and those on the paired
-  // machines, bots.js mentionables); letters filter it (a machine's name too), ↑↓ move, Enter or Tab
-  // puts "#name " in ("#<machine>/<bot> " for a bot over there), Esc closes. What is sent is
-  // that text, as from the terminal: the agent reading it hands the work over, and its
-  // delegate wakes a sleeping bot. A # after a letter, a digit or a URL's characters (bots.js
-  // MENTION_AFTER), with a space after it (a Markdown heading) or inside `code` opens nothing;
-  // while the input method is choosing characters its keys are its own. ＃ works as #.
   const MENTION_AFTER = /[A-Za-z0-9\/&=?_.\-]/;
-  let pickEl = null, pick = null;            // pick: {start, items, sel} while the list is open
+  let pickEl = null, pick = null;
   function mentionToken() {
     const caret = input.selectionStart;
     if (caret !== input.selectionEnd) return null;
@@ -1123,8 +1029,8 @@
     if (!m) return null;
     const start = caret - m[0].length;
     if (start > 0 && MENTION_AFTER.test(before[start - 1])) return null;
-    if ((before.match(/^```/gm) || []).length % 2) return null;                       // in a code fence
-    if ((before.slice(before.lastIndexOf('\n') + 1, start).match(/`/g) || []).length % 2) return null;   // in `code`
+    if ((before.match(/^```/gm) || []).length % 2) return null;
+    if ((before.slice(before.lastIndexOf('\n') + 1, start).match(/`/g) || []).length % 2) return null;
     return { start, filter: m[1].toLowerCase() };
   }
   function mentionCandidates(filter) {
@@ -1136,7 +1042,7 @@
         .map(x => ({ name: sessions()[x].label, sid: x, state: 'tab', face: '', also: [] }));
     }
     return all.filter(c => !filter || [c.name, ...(c.also || [])].some(n => String(n || '').toLowerCase().includes(filter)))
-      .slice(0, 60);                          // the list scrolls: another machine's bots come after this one's
+      .slice(0, 60);
   }
   function pickUpdate() {
     const tok = layer && covers() ? mentionToken() : null;
@@ -1147,7 +1053,7 @@
     const word = { awake: T('awake', '醒著'), asleep: T('asleep: it will be woken', '休息中，會叫醒'),
                    external: T('external', '外部'), tab: T('tab', '分頁') };
     pickEl.innerHTML = items.map((c, i) => `<div class="cm-pick-item${i === pick.sel ? ' sel' : ''}" data-i="${i}">` +
-        `<span class="cm-face busy-dot">${c.face || ''}</span><b>${c.machine ? escHtml(c.label) +    // a bot on another machine: its name, then the machine's, dimmer
+        `<span class="cm-face busy-dot">${c.face || ''}</span><b>${c.machine ? escHtml(c.label) +
           `<span class="cm-pick-machine"> · ${escHtml(c.machine)}</span>` : escHtml(c.name)}</b><span class="cm-pick-sub">` +
         `${c.primary ? SFIcons.html('star') + ' ' + escHtml(T('primary', '主要') + ' · ') : ''}${escHtml(word[c.state] || '')}</span></div>`)
       .join('') + `<div class="cm-pick-hint">${escHtml(T('↑↓ choose · Enter put in · Esc close', '↑↓ 選擇 · Enter 放進去 · Esc 收起'))}</div>`;
@@ -1159,7 +1065,7 @@
   function pickInsert(i) {
     const c = pick && pick.items[i];
     if (!c) return pickClose();
-    const tag = '#' + (c.insert || c.name) + ' ';    // another machine's bot: #<machine>/<bot>, the A2A target
+    const tag = '#' + (c.insert || c.name) + ' ';
     const caret = input.selectionStart;
     input.value = input.value.slice(0, pick.start) + tag + input.value.slice(caret);
     const at = pick.start + tag.length;
@@ -1169,7 +1075,7 @@
     autosize();
   }
   function onPickKey(e) {
-    if (!pick || e.isComposing || e.keyCode === 229) return;       // the input method is choosing: its keys
+    if (!pick || e.isComposing || e.keyCode === 229) return;
     const n = pick.items.length;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       pick.sel = (pick.sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
@@ -1178,15 +1084,10 @@
     else if (e.key === 'Escape') pickClose();
     else return;
     e.preventDefault();
-    e.stopImmediatePropagation();                                  // Enter here picks, it does not send
+    e.stopImmediatePropagation();
   }
 
-  // ── the microphone, in the input row ─────────────────────────────────────
-  // The page's own recording (mic_record_start/stop: its permission, its speech-to-text), but
-  // asked without a tab, so the words come back instead of being typed into the CLI: they go
-  // into the input box to be read before sending. Esc throws a recording away; it stops by
-  // itself at 5 minutes, as the backend does. The floating mic hides while the view shows.
-  let micBtn = null, micState = 'idle', micT0 = 0, micIv = null;      // idle | rec | busy
+  let micBtn = null, micState = 'idle', micT0 = 0, micIv = null;
   function micSet(state) {
     micState = state;
     if (micIv) { clearInterval(micIv); micIv = null; }
@@ -1204,12 +1105,12 @@
     note(state === 'rec' ? T('Recording… press the mic again to stop, Esc to cancel', '錄音中…再按一次麥克風停止，Esc 取消')
       : state === 'busy' ? T('Turning it into words…', '正在轉成文字…') : '');
   }
-  function micPut(text) {                     // into the box where the cursor is, for a read before sending
+  function micPut(text) {
     const t = String(text || '').trim();
     if (!t) return;
     const a = input.selectionStart ?? input.value.length, b = input.selectionEnd ?? a;
     const before = input.value.slice(0, a), after = input.value.slice(b);
-    const pad = /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(t) ? ' ' : '';     // words, not 中文, get a space
+    const pad = /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(t) ? ' ' : '';
     input.value = before + pad + t + after;
     const at = (before + pad + t).length;
     input.focus();
@@ -1229,7 +1130,7 @@
       if (r.ok) { micSet('idle'); micPut(r.text); return; }
     }
     micSet('busy');
-    try { await host().micGuide(r, micPut); } catch (_) {}      // install ffmpeg / STT, or say why
+    try { await host().micGuide(r, micPut); } catch (_) {}
     micSet('idle');
   }
   async function micCancel() {
@@ -1237,17 +1138,15 @@
     try { await api().mic_record_stop('', true); } catch (_) {}
     micSet('idle');
   }
-  function renderMic() {                       // on each draw: shown or not, and its idle face in this language
+  function renderMic() {
     if (!micBtn) return;
-    micBtn.hidden = ((settings() || {}).stt_mic_button === false);       // the same setting as the floating one
+    micBtn.hidden = ((settings() || {}).stt_mic_button === false);
     if (micState !== 'idle') return;
     micBtn.innerHTML = SFIcons.html('mic');
     micBtn.title = T('Voice input: the words go into the box, not sent', '語音輸入：轉出來的字放進輸入框，不會直接送出');
   }
-  // A right-click's "Reply": the message under the pointer, its sender and its first lines, quoted into the
-  // box as "> " lines above what is there, the cursor after them.
   function quoteOf(target) {
-    const bubble = target && target.closest && target.closest('#chat-list .cm-bubble');      // on a message, not beside it
+    const bubble = target && target.closest && target.closest('#chat-list .cm-bubble');
     const row = bubble && bubble.closest('.cm-row.cm-user, .cm-row.cm-peer, .cm-row.cm-bot');
     const text = row ? bubble.innerText.trim() : '';
     if (!text) return null;
@@ -1266,7 +1165,6 @@
     autosize();
     return true;
   }
-  // `clearDraft`: the person answered the draft card with "clear it and send".
   async function send(clearDraft) {
     const sid = shownFor;
     const text = input.value;
@@ -1276,10 +1174,8 @@
     if (!sid || (!text.trim() && !files.length)) return;
     if (files.length && remoteOf(sid)) {
       files = await carryOver(sid, files);
-      if (!files) return;                                       // not there: the box keeps the words and the files
+      if (!files) return;
     }
-    // Attached files go in as their paths, ahead of the words: what the terminal types
-    // for an attachment, and what a paired phone sends for a photo.
     const body = files.length ? files.map(f => f.path).join('\n') + (text.trim() ? '\n\n' + text : '') : text;
     const shown = text.trim() ? text : files.map(f => baseName(f.path)).join('\n');
     v.files = [];
@@ -1287,15 +1183,12 @@
     input.value = '';
     autosize();
     const r = await sendBody(sid, { text: shown, body, key: text.trim() || baseName(files[0].path), files, words: !!text.trim() }, !!clearDraft);
-    if (!r || !r.success) {                                     // nothing went in: the words stay in the box
+    if (!r || !r.success) {
       if (!input.value) { input.value = text; autosize(); }
       v.files = local.concat(v.files || []);
       renderAttach(sid);
     }
   }
-  // A tab on another computer cannot read a path on this one: each file goes over first (that
-  // computer keeps it, as it does a picture pasted into its terminal from here) and the
-  // message carries the path there. null when one could not be sent.
   async function carryOver(sid, files) {
     const s = (sessions() || {})[sid], a = api();
     note(T(`Sending the file to ${remoteOf(sid)}…`, `把檔案傳到 ${remoteOf(sid)}…`));
@@ -1313,9 +1206,6 @@
       return null;
     }
   }
-  // One send: a pending bubble until the record has it. The server may say the terminal's
-  // input box holds a draft (the card asks what to do), or that it queued the text (its id
-  // is followed in chat_view's `queue`: still waiting, or given up → "not sent", resend).
   async function sendBody(sid, msg, clearDraft) {
     const v = view(sid);
     const item = { text: msg.text, body: msg.body, key: msg.key, files: msg.files || [], words: msg.words, at: Date.now(),
@@ -1348,8 +1238,6 @@
     refresh(sid, true);
     return r;
   }
-  // Why a queued message has not gone in yet, in plain words: what holds it now (chat_view's queue.busy,
-  // tab_delivery.busy_reason) and for how long its turn has run, else why it was queued.
   function waitWords(p, long, sid) {
     const b = (sid && view(sid).busy) || {};
     const reason = b.reason || p.reason;
@@ -1376,7 +1264,6 @@
   }
   const NOW_TIP = () => T('Send now types it in at once and may interrupt what it is doing.',
                           '插隊會馬上送進去，可能打斷它手上正在做的事。');
-  // The bubble's "send now" (sfctl send --now): out of the queue and into the tab at once.
   async function sendNow(sid, key) {
     const p = view(sid).pending.find(x => x.uid === key);
     if (!p || !p.queued || !p.id) return;
@@ -1387,7 +1274,6 @@
     renderList(sid);
     refresh(sid, true);
   }
-  // The card for a draft in the terminal: what it says, and clear-and-send or not now.
   function draftCardHtml(sid) {
     const c = view(sid).draftCard;
     if (!c) return '';
@@ -1423,10 +1309,6 @@
     renderAsk(sid);
     refresh(sid, true);
   }
-  // ── a path in a message ───────────────────────────────────────────────
-  // An inline `code` that is a path (/…, ~/…, C:\…) becomes a link: a picture shows under it as a thumbnail
-  // (a click shows it full size), anything else is shown in Finder / Explorer. Each path is asked about
-  // once; the answer is kept, so a redraw does not read the file again.
   const PATH_RE = /^(?:~\/|\/|[A-Za-z]:\\)[^\s<>"'`|]+$/;
   const IMG_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
   const pathInfo = new Map();
@@ -1436,7 +1318,7 @@
   };
   const IS_WIN = /Win/.test(navigator.platform || '');
   function decoratePaths(root) {
-    if (remoteOf(shownFor)) return;               // a path on another computer: nothing here to show
+    if (remoteOf(shownFor)) return;
     root.querySelectorAll('.cm-bubble code').forEach(code => {
       const p = code.textContent.trim();
       if (code.closest('pre') || !PATH_RE.test(p)) return;
@@ -1448,7 +1330,7 @@
       infoOf(p).then(info => {
         const bubble = code.closest('.cm-bubble');
         if (!info || info.kind !== 'image' || !bubble || !bubble.isConnected) return;
-        let row = bubble.querySelector(':scope > .cm-thumbs');          // the pictures go under the words, not in them
+        let row = bubble.querySelector(':scope > .cm-thumbs');
         if (!row) { row = document.createElement('div'); row.className = 'cm-thumbs'; bubble.appendChild(row); }
         if ([...row.children].some(x => x.dataset.path === p)) return;
         const img = document.createElement('img');
@@ -1461,13 +1343,13 @@
   }
   async function revealPath(p) {
     let r = {};
-    try { r = JSON.parse(await api().chat_reveal(p)); } catch (_) { /* no backend */ }
+    try { r = JSON.parse(await api().chat_reveal(p)); } catch (_) { }
     if (!r.success) note(r.code === 'missing' ? T('That file is not there', '找不到這個檔案') : (r.message || ''), true);
     return !!r.success;
   }
   async function openPath(p) {
     const info = IMG_RE.test(p) ? await infoOf(p) : null;
-    if (info && info.kind === 'image' && root.SFChatImages) {          // the same lightbox as every other picture
+    if (info && info.kind === 'image' && root.SFChatImages) {
       const thumb = [...list.querySelectorAll('.cm-thumb')].find(x => x.dataset.path === p);
       const solo = document.createElement('span');
       solo.dataset.path = p;
@@ -1491,8 +1373,8 @@
       return;
     }
     if (act === 'answer') return answer(el);
-    if (act === 'connect') {                               // open the wizard, and tell the bot option 1 so it waits
-      try { root.SFConnect.openFromChat(el.dataset.service, { tag: el.dataset.tag, from_sid: sid }); } catch (_) { /* the answer still goes */ }
+    if (act === 'connect') {
+      try { root.SFConnect.openFromChat(el.dataset.service, { tag: el.dataset.tag, from_sid: sid }); } catch (_) { }
       return /^\d+$/.test(el.dataset.n || '') ? answer(el) : undefined;
     }
     if (act && act.startsWith('login-') && root.SFLogin) {
@@ -1516,7 +1398,7 @@
     if (act === 'sidebar') { const b = document.getElementById('btn-sidebar'); if (b) b.click(); return; }
     if (act === 'copy') return copyOut((view(sid).copy || {})[el.dataset.key] || '', el);
     if (act === 'copy-code') { const c = el.closest('.cm-code'); return copyOut(c ? c.querySelector('pre').textContent : '', el); }
-    if (act === 'settings') {        // the header's face: this conversation's settings (bots.js), open past bots.js's outside-click
+    if (act === 'settings') {
       e.stopPropagation();
       if (root.SFBots && root.SFBots.openSettings) root.SFBots.openSettings(sid, el);
       return;
@@ -1533,7 +1415,6 @@
     }
   }
 
-  // ── wiring ─────────────────────────────────────────────────────────────
   function onSwitch() { apply(true); }
   function tick() {
     if (!mount()) return;
@@ -1546,8 +1427,6 @@
     if (noReplyDue(sid) !== !!view(sid).noReply) renderList(sid);
     refresh(sid, false);
   }
-  // A working tab's second line in the sidebar (web/bots.js previewOf), in plain words
-  // while the setting is on chat. '' leaves bots.js's own line.
   function sidebarLine(sid, st) {
     if (globalStyle() !== 'chat' || !st || !['working', 'decision', 'stuck'].includes(st.state)) return '';
     const d = plainDoing(st, lang());

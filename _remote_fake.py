@@ -13,7 +13,6 @@ def tmp():
     return Path(tempfile.mkdtemp(prefix="sf-remote-mcp-"))
 
 
-# What the real programs printed (lowercased, as the runner gives it).
 CLAUDE_GET = ("figma:\n  scope: user config (available in all your projects)\n  status: {status}\n  type: http\n  url: {url}\n\n"
               "to remove this server, run: claude mcp remove figma -s user\n")
 CLAUDE_MISSING = 'no mcp server named "figma". run `claude mcp add` to add one.\n'
@@ -25,9 +24,9 @@ class FakeProgram:
     """Claude Code, Codex and Cursor's `mcp` commands, with a state per account folder (the env's CLAUDE_CONFIG_DIR / CODEX_HOME)."""
 
     def __init__(self):
-        self.calls = []                  # (cli, folder, argv[1:])
-        self.state = {}                  # (cli, folder) -> {"url", "status"/"auth"}
-        self.silent = set()              # (cli, folder) that does not answer
+        self.calls = []
+        self.state = {}
+        self.silent = set()
         self.refuse_add = set()
 
     @staticmethod

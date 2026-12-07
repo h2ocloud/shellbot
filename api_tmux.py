@@ -19,8 +19,6 @@ from sf_log import _dlog
 
 
 class TmuxApiMixin:
-    # tmux pages back in within seconds to a minute; three spaced tries cover it
-    # without hammering a server that is already slow.
     _ATTACH_RETRY_DELAYS = (5.0, 20.0, 60.0)
 
     @staticmethod
@@ -28,7 +26,6 @@ class TmuxApiMixin:
         manifest = cfg.get("session_manifest") or []
         if manifest:
             return [e for e in manifest if e.get("sid") and e.get("cmd")]
-        # Backward compatibility with the old Windows/no-tmux soft list.
         return [e for e in (cfg.get("session_list") or []) if e.get("sid") and e.get("cmd")]
 
     @staticmethod
@@ -92,7 +89,6 @@ class TmuxApiMixin:
         labels = main.load_config().get("session_labels") or {}
         return tmux_sessions.find_orphans(details, self._owned_tmux_names(), labels)
 
-    # ── display sleep / wake ────────────────────────────────────────────
     _WAKE_ACK_TIMEOUT = 30.0
 
     def _on_display_sleep(self, reason: str = "screens"):
@@ -110,7 +106,7 @@ class TmuxApiMixin:
         """
         woke = time.time()
         if woke - getattr(self, "_display_woke_at", 0.0) < 2.0:
-            return  # screens + system wake arrive together
+            return
         self._display_woke_at = woke
         slept = getattr(self, "_display_slept_at", 0.0)
         _dlog("wake", f"{reason} did wake after {int(woke - slept) if slept else '?'}s; "

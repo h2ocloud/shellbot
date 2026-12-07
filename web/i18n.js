@@ -1,4 +1,3 @@
-// Strings extracted from the desktop page's settings panels.
 window.SF_I18N = {
   en: {
     boardPeerTitle: "Next door: {}'s board",

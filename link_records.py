@@ -47,8 +47,8 @@ class JsonStore:
 
 class LinkAudit:
     def __init__(self, log, peers):
-        self._log, self._peers = log, peers          # FrameLink._log, FrameLink.peers
-        self._last = {}                              # (peer, reason) -> when it was last logged
+        self._log, self._peers = log, peers
+        self._last = {}
         self._lock = threading.Lock()
 
     def label(self, peer_id: str) -> str:

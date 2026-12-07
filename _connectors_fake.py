@@ -78,7 +78,7 @@ class FakeAdapter(Adapter):
 
     def __init__(self):
         self.found = {"account_ok": "ok", "authorized": "ok", "tool_ok": "ok", "signed_in": "ok"}
-        self.test_script = [{"state": "done", "ok": True}]       # answers to successive test() calls
+        self.test_script = [{"state": "done", "ok": True}]
         self.health_answer = {"state": "ok"}
         self.calls = []
         self.boom = False
@@ -162,13 +162,13 @@ class FakeRunner:
         self.timeout_get = set()
         self.listing = {}
         self.timeout_list = set()
-        self.versions = {}                 # cli -> what `--version` prints (default: 1.0.0)
-        self.pi_file = None                # a path: a `pi mcp add|remove` writes Pi's mcp.json there, as a real Pi 1.x does
+        self.versions = {}
+        self.pi_file = None
 
     def __call__(self, argv, timeout=40, env=None):
         binary = str(argv[0]).rsplit("/", 1)[-1]
         cli = binary
-        if argv[1:] == ["--version"]:      # not recorded: a version look-up is not an add / remove / look-up
+        if argv[1:] == ["--version"]:
             return Result(0, self.versions.get(cli, "1.0.0"))
         self.calls.append(list(argv))
         op = argv[2] if len(argv) > 2 and argv[1] == "mcp" else ""

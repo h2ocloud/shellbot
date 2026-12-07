@@ -70,7 +70,6 @@ def _os_tag() -> str:
 @functools.lru_cache(maxsize=1)
 def _detected() -> str:
     tag = _os_tag().lower()
-    # Windows spells it out ("Chinese (Traditional)_Taiwan"); everyone else uses zh-*.
     return "zh" if tag.startswith(("zh", "chinese")) else "en"
 
 
@@ -146,8 +145,6 @@ def _ja(en: str, zh: str) -> str:
     return en
 
 
-# Text a command asked for (sfctl, the local HTTP API, a paired computer or phone, Telegram through sfctl) is read
-# by an AI or another machine: it stays English on a Japanese desktop, as the agent-facing text does. _execute_sfctl
 # runs inside plain(); the page's own calls do not, so the same sentence is Japanese in the window.
 _PLAIN = threading.local()
 

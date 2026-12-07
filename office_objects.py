@@ -58,13 +58,13 @@ import threading
 
 import agent_status
 
-HOOK_TIMEOUT = 3.0           # seconds a hook may take before the popup says it is not available
+HOOK_TIMEOUT = 3.0
 FURNITURE = ("bookshelf", "cabinet", "noticeboard", "mailbox", "tv", "generic")
-PLACES = ("lobby:wall", "lobby:near-primary", "button")     # `zone:<id>` stands where lobby:wall does; "button" has no furniture, only the toolbar button
+PLACES = ("lobby:wall", "lobby:near-primary", "button")
 OBJECTS_MAX = 12
-LIST_MAX = 400               # entries one answer may carry
+LIST_MAX = 400
 GROUPS_MAX = 200
-MARKDOWN_MAX = 60_000        # characters of one entry's body
+MARKDOWN_MAX = 60_000
 TITLE_MAX = 200
 VALUE_MAX = 600
 LINKS_MAX = 40
@@ -102,9 +102,6 @@ def words(code: str, lang="en") -> str:
     return zh if lang_of(lang) == "zh" else en
 
 
-# ── masking ──────────────────────────────────────────────────────────────────
-# agent_status.redact() makes one short line of a text; an entry's body has to stay Markdown, so the
-# same patterns are applied line by line here, plus the ones a notes file or a config page tends to
 # hold: `password: x`, `token = x`, a private key block, an AWS key id, a Slack token.
 _KEY_BLOCK = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
 _ASSIGN = re.compile(
@@ -119,7 +116,7 @@ _MASK = "<redacted>"
 
 
 def _long_run(m):
-    return m.group(0) if not re.search(r"[A-Za-z0-9]", m.group(0)) else _MASK   # a rule of dashes is not a key
+    return m.group(0) if not re.search(r"[A-Za-z0-9]", m.group(0)) else _MASK
 
 
 def redact_text(text, strict=True) -> str:
@@ -163,7 +160,6 @@ def _ident(v, n=300) -> str:
     return clip(str(v if v is not None else ""), n)
 
 
-# ── the declaration ──────────────────────────────────────────────────────────
 def normalize_declaration(raw, lang="en"):
     """A declaration as the page takes it (every text already in `lang`), or None when it has no
     usable id. Only the built-in furniture is known: the extension cannot draw its own."""
@@ -189,11 +185,11 @@ def normalize_declaration(raw, lang="en"):
         if isinstance(a, dict) and _ID.fullmatch(str(a.get("id") or "")):
             actions.append({"id": a["id"], "label": _name(loc(a.get("label"), lang), 80),
                             "needs_tab": bool(a.get("needs_tab")), "primary": bool(a.get("primary")),
-                            "input": _name(loc(a.get("input"), lang), 120)})      # a one-line box the person fills first (its placeholder)
+                            "input": _name(loc(a.get("input"), lang), 120)})
     return {
         "id": oid,
         "title": _name(loc(raw.get("title"), lang) or oid, 40),
-        "short": _name(loc(raw.get("short"), lang), 12),          # the toolbar button's word; the title when there is none
+        "short": _name(loc(raw.get("short"), lang), 12),
         "subtitle": _name(loc(raw.get("subtitle"), lang), 160),
         "furniture": furniture,
         "place": place,
@@ -206,7 +202,6 @@ def normalize_declaration(raw, lang="en"):
     }
 
 
-# ── what comes back from a hook ──────────────────────────────────────────────
 LEVELS = ("ok", "warn", "alert", "none", "muted")
 PRESSURES = ("normal", "warn", "critical")
 FACE_RANGES = {"cpu": (0, 100), "mem": (0, 100), "disk_free_pct": (0, 100), "net_in": (0, 1e12), "net_out": (0, 1e12),
@@ -259,7 +254,6 @@ def clean_summary(raw) -> dict:
     return out
 
 
-# ── a detail screen's widgets (`office_object_view`): eight kinds, drawn by the office ──
 WIDGET_KINDS = ("gauge", "bars", "stack", "spark", "strip", "table", "stat", "rules")
 STRIP_CELLS = ("ok", "warn", "alert", "none")
 SECTIONS_MAX, WIDGETS_MAX, POINTS_MAX = 12, 12, 600
@@ -329,7 +323,7 @@ def _widget(w):
                           "level": r.get("level") if r.get("level") in ("warn", "alert") else "warn",
                           "min": _vnum(r.get("min")), "max": _vnum(r.get("max")), "step": _vnum(r.get("step")) or 1})
     out = {"kind": "rules", "items": items}
-    if w.get("readonly") is True:                        # a paired computer's rules: shown, not changed from here
+    if w.get("readonly") is True:
         out["readonly"] = True
     return out
 
@@ -402,14 +396,14 @@ def clean_link(raw):
     if raw.get("note"):
         out["note"] = _name(raw["note"], 80)
     if raw.get("section") and _ID.fullmatch(str(raw["section"])):
-        out["section"] = str(raw["section"])        # drawn where the markdown says {{links:<section>}}; else at the end
+        out["section"] = str(raw["section"])
     if raw.get("tone") in TONES:
         out["tone"] = raw["tone"]
     return out
 
 
 _IMAGE = re.compile(r"data:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+")
-IMAGE_MAX = 6_000_000            # characters of one inline picture (a data: URL)
+IMAGE_MAX = 6_000_000
 
 
 def clean_item(raw, declared_actions=()) -> dict:
@@ -443,7 +437,7 @@ def clean_item(raw, declared_actions=()) -> dict:
             "image": raw["image"] if isinstance(raw.get("image"), str) and len(raw["image"]) <= IMAGE_MAX
             and _IMAGE.fullmatch(raw["image"]) else "",
             "owner": _name(raw.get("owner"), 60), "owner_key": _ident(raw.get("owner_key"), 80),
-            "refresh": bool(raw.get("refresh"))}          # opening it changed what the list says (a "seen" mark): the popup reads the list again
+            "refresh": bool(raw.get("refresh"))}
 
 
 def clean_action(raw, trusted=False) -> dict:
@@ -455,12 +449,12 @@ def clean_action(raw, trusted=False) -> dict:
     if isinstance(tell, dict) and tell.get("to") and str(tell.get("text") or "").strip():
         out["tell"] = {"to": _ident(tell["to"], 80),
                        "text": clip(" ".join(redact_text(tell["text"], strict=not trusted).split()), 600)}
-        after = tell.get("after")             # asked of the object once the line went in (a note on a task)
+        after = tell.get("after")
         if isinstance(after, dict) and _ID.fullmatch(str(after.get("action") or "")):
             out["tell"]["after"] = {"action": after["action"], "args": {str(k)[:40]: _ident(v, 300) for k, v in
                                                                          (after.get("args") or {}).items()}}
     if raw.get("refresh"):
-        out["refresh"] = True                 # the list changed: the popup reads it again
+        out["refresh"] = True
     conf = raw.get("confirm")
     if isinstance(conf, dict) and conf.get("text"):
         out["confirm"] = {"text": _name(conf["text"], 200), "label": _name(conf.get("label") or "OK", 40),
@@ -477,7 +471,6 @@ def clean_action(raw, trusted=False) -> dict:
     return out
 
 
-# ── the objects ──────────────────────────────────────────────────────────────
 class Ctx:
     """What a built-in hook is given: the page's language, `t(en, zh)`, and the host's data as
     callables passed by name (`Ctx("en", roster=lambda: {...})`; api_office_objects.py builds the
@@ -580,7 +573,7 @@ class Registry:
 
     def __init__(self, builtins, plugins=None):
         self.builtins = list(builtins)
-        self.plugins = plugins or (lambda: [])      # -> the enabled plugins (SFPlugin instances)
+        self.plugins = plugins or (lambda: [])
 
     def objects(self) -> dict:
         found = {o.id: o for o in self.builtins if o.id and o.visible()}

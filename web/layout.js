@@ -17,10 +17,9 @@
  */
 (function (root) {
   'use strict';
-  const SIDEBAR_MIN = 140;      // the narrowest a drag makes it
-  const MAIN_MIN = 400;         // what the terminal or the chat view keeps, in the window's pixels
+  const SIDEBAR_MIN = 140;
+  const MAIN_MIN = 400;
 
-  // All lengths in the window's pixels except the result, which is in the sidebar's own (zoomed) ones.
   function sidebarCap(total, boardPx, gutterPx, scale) {
     const s = scale > 0 ? scale : 1;
     return Math.max(SIDEBAR_MIN, Math.floor((total - boardPx - gutterPx - MAIN_MIN) / s));
@@ -36,13 +35,13 @@
     const scale = parseFloat(root.getComputedStyle(doc.documentElement).getPropertyValue('--ui-scale')) || 1;
     const board = doc.getElementById('board-panel');
     let boardPx = 0;
-    if (board && !board.classList.contains('collapsed')) {     // its saved width, not the one mid-transition
+    if (board && !board.classList.contains('collapsed')) {
       boardPx = (parseFloat(root.getComputedStyle(board).getPropertyValue('--board-w')) || 280) * scale;
     }
     let gutterPx = 0;
     ['sidebar-resizer', 'board-resizer'].forEach(id => {
       const r = doc.getElementById(id);
-      if (r) gutterPx += r.getBoundingClientRect().width;      // 0 while its panel is closed
+      if (r) gutterPx += r.getBoundingClientRect().width;
     });
     return { total: body.getBoundingClientRect().width, boardPx, gutterPx, scale };
   }
@@ -62,9 +61,9 @@
 
   root.addEventListener('resize', apply);
   const watch = (el, attrs) => { if (el && root.MutationObserver) new MutationObserver(apply).observe(el, { attributes: true, attributeFilter: attrs }); };
-  watch(doc.documentElement, ['style']);                       // the interface size
+  watch(doc.documentElement, ['style']);
   watch(doc.getElementById('board-panel'), ['class', 'style']);
-  watch(doc.getElementById('sidebar'), ['class']);             // opening it shows its drag handle
+  watch(doc.getElementById('sidebar'), ['class']);
   apply();
   root.addEventListener('load', apply);
 

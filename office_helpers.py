@@ -23,10 +23,10 @@ import agent_status
 WORKING_S = 120
 STUCK_S = 600
 ABANDONED_S = 6 * 3600
-META_MAX = 64 * 1024        # a meta file is a few hundred bytes; anything bigger is not one
+META_MAX = 64 * 1024
 CACHE_MAX = 4000
 
-_CACHE = {}                 # meta path → ((mtime, size), parsed dict or None)
+_CACHE = {}
 _LOCK = threading.Lock()
 
 

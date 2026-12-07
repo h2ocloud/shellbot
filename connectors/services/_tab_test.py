@@ -15,8 +15,8 @@ import uuid
 import sf_lang
 from connectors.adapter import Adapter
 
-TEST_TIMEOUT_S = 180.0                 # from the question going in, not counting a wait for the person's OK
-READY_TIMEOUT_S = 90.0                 # the tab getting to its prompt (the kit waits this long)
+TEST_TIMEOUT_S = 180.0
+READY_TIMEOUT_S = 90.0
 
 
 class TabTestAdapter(Adapter):
@@ -29,8 +29,8 @@ class TabTestAdapter(Adapter):
         self.id = service_id
         self.route = route
         self.prefix = prefix
-        self.prefixes = tuple(prefixes) if prefixes else (prefix,)      # every spelling of the tool names that counts (Codex may write a `-` as `_`)
-        self.clis = tuple(clis)                                          # the CLIs a test tab may be opened in (their transcripts are read)
+        self.prefixes = tuple(prefixes) if prefixes else (prefix,)
+        self.clis = tuple(clis)
         self.auth_tools = set(auth_tools)
         self.mark = mark
         self.name = tuple(name)
@@ -42,7 +42,6 @@ class TabTestAdapter(Adapter):
         self._runs = {}                 # handle -> one test (a temporary tab); this service's own, never another's
         self._lock = threading.Lock()
 
-    # ── the question and how its answer is read ────────────────────────────
     def pick_cli(self, ctx) -> str:
         """The CLI the test tab runs. Claude unless the service says otherwise (override, and list the CLIs in `clis`)."""
         return "claude"
@@ -110,7 +109,6 @@ class TabTestAdapter(Adapter):
             verdict = "unclear"
         return {"state": "done", "verdict": verdict, "calls": len(calls)}
 
-    # ── the test ───────────────────────────────────────────────────────────
     def _fail(self, code: str, sid: str = "", calls: int = 0) -> dict:
         return {"state": "done", "ok": False, "code": code, "failed_step": self.failed_step.get(code, ""), "calls": calls, "sid": sid}
 
@@ -124,7 +122,7 @@ class TabTestAdapter(Adapter):
         for r in left:
             try:
                 ctx.tabs.close(r["sid"])
-            except Exception:        # a tab that is already gone is what we wanted
+            except Exception:
                 pass
 
     def test(self, ctx, route, handle=None) -> dict:
@@ -142,9 +140,9 @@ class TabTestAdapter(Adapter):
         try:
             cli = self.pick_cli(ctx)
             cli = cli if cli in self.clis else "claude"
-            prog = "sf-codex" if cli == "codex" and ctx.find and ctx.find("sf-codex") else cli     # ShellBot's own Codex launcher when it is there
+            prog = "sf-codex" if cli == "codex" and ctx.find and ctx.find("sf-codex") else cli
             sid = kit.open(kit.command(prog), sf_lang.pick(f"{self.name[0]} test", f"{self.name[1]} 測試"))
-            kit.ask(sid, self.prompt(cli), READY_TIMEOUT_S)      # waits for the prompt in a thread of the kit's, then types the one line
+            kit.ask(sid, self.prompt(cli), READY_TIMEOUT_S)
         except Exception:
             return self._fail("start_failed")
         handle = uuid.uuid4().hex[:10]
@@ -157,7 +155,7 @@ class TabTestAdapter(Adapter):
         if not rec or rec["closed"]:
             return self._fail("closed")
         sid, kit = rec["sid"], ctx.tabs
-        if ctx.cancel:                                   # stopped on purpose: the core puts the service back as it was
+        if ctx.cancel:
             self._forget_tabs(ctx)
             return self._fail("test_cancelled", sid)
         phase = kit.phase(sid)
@@ -173,10 +171,10 @@ class TabTestAdapter(Adapter):
             rec["closed"] = True
             return self._fail("closed", sid)
         now = ctx.now()
-        if not rec["sent_at"]:                           # the question went in since the last poll: the clock starts now
+        if not rec["sent_at"]:
             rec["sent_at"] = rec["last_poll"] = now
         tab_state = str(snap.get("state") or "")
-        if tab_state == "decision":                      # waiting for the person's OK: that time does not count
+        if tab_state == "decision":
             rec["paused"] += now - rec["last_poll"]
         rec["last_poll"] = now
         elapsed = max(0.0, now - rec["sent_at"] - rec["paused"])

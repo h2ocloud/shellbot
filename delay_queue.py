@@ -28,7 +28,7 @@ import sf_config
 
 LOCK = threading.RLock()
 MAX_ATTEMPTS = 5
-RETRY_BASE_S = 30.0            # pause before try n+1 is RETRY_BASE_S * n, capped at RETRY_MAX_S
+RETRY_BASE_S = 30.0
 RETRY_MAX_S = 300.0
 
 
@@ -94,7 +94,7 @@ def _retry_later(path, did: str, attempts: int, now: float) -> bool:
                 x["attempts"] = attempts
                 x["retry_ts"] = now + min(RETRY_MAX_S, RETRY_BASE_S * attempts)
                 return _save(path, items)
-        return True            # cancelled while it was being sent
+        return True
 
 
 def tick(path, send, notify=None, log=None, now: float = None) -> dict:

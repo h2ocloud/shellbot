@@ -57,7 +57,7 @@ class OpsApiMixin:
 
     def _ops_shutdown(self) -> None:
         try:
-            office_ops.configure(False, tell=False)           # the app is closing: no call into the page
+            office_ops.configure(False, tell=False)
         except Exception:
             _swallow("ops:shutdown")
 
@@ -113,7 +113,6 @@ class OpsApiMixin:
         office_ops.collector().live(on is True or str(on).lower() == "true")
         return self._ops_json({"success": True})
 
-    # ── a paired computer's TV (link_ops.py) ──
     def _link_ops(self, cmd: str, args: dict) -> dict:
         """The answer to a paired computer's /link/ops route (api_remote's dispatcher)."""
         return link_ops.serve(self._ops_sync(), cmd, args)

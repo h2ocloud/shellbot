@@ -1,30 +1,17 @@
-/* ShellBot chat view: the rules (pure functions; no DOM, no network).
- *
- * Split out of web/chat.js so a page that has no chat screen (the phone app's office, web/office_app_host.js) can use the
- * same words and the same safe Markdown: chat.js takes them from SFChatRules; web/office.js chatShape and the app office
- * get `md` / `preview` / `plainDoing` from here. tests_chat_shell.js runs them in node (through chat.js, which re-exports
- * them). Text for the page leaves this file only through escHtml / md / inline. */
 (function (root) {
   'use strict';
 
-  // ── rules: language ──────────────────────────────────────────────────────
   const isZh = lang => /^zh/i.test(String(lang || ''));
-  const CHAT_PROVIDERS = ['claude', 'codex', 'opencode', 'grok', 'cursor', 'pi'];   // api_chat.CHAT_PROVIDERS
+  const CHAT_PROVIDERS = ['claude', 'codex', 'opencode', 'grok', 'cursor', 'pi'];
   const PROVIDER_NAME = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', grok: 'Grok', pi: 'Pi',
                           cursor: 'Cursor', agy: 'Antigravity' };
 
-  // ── rules: a question and its options ────────────────────────────────────
-  // A key hint at the end of an option: Claude's "(esc)" / "(shift+tab)", Codex's "(y)".
   const KEY_HINT = /\s*\((?:esc|tab|shift\+tab|enter|[a-z])\)\s*$/i;
-  // [pattern, English, 中文, tone]. Anchored; a captured part is kept as written.
-  // Wording measured in Claude Code 2.1.322 and Codex 0.142.1 (their own strings).
   const OPTION_RULES = [
-    // Claude Code
     [/^Yes$/, 'Allow', '允許', 'yes'],
     [/^No$/, "Don't allow", '不允許', 'no'],
     [/^No, and tell Claude what to do differently$/, "Don't allow, and tell it what to do instead", '不允許，告訴它要怎麼改', 'no'],
     [/^Yes, allow all edits during this session$/, 'Allow, and allow every edit this session', '允許，這次工作階段的修改都不再問', 'yes'],
-    // 2.1.322 in manual mode, an edit's second option (it wraps on an 80-column tab)
     [/^Yes, and switch to accept edits \(auto-approve file edits and common file commands\) for this session$/,
       'Allow, and allow edits and common file commands this session', '允許，這次工作階段的修改和常用檔案指令都不再問', 'yes'],
     [/^Yes, and don't ask again for (.+) commands in (.+)$/, "Allow, and don't ask again for $1 commands in $2", '允許，之後在 $2 執行 $1 指令都不再問', 'yes'],
@@ -32,9 +19,7 @@
     [/^Yes, and always allow access to (.+) from this project$/, 'Allow, and let this project always reach $1', '允許，而且這個專案以後都能存取 $1', 'yes'],
     [/^Yes, allow reading from (.+) from this project$/, 'Allow, and let this project always read $1', '允許，而且這個專案以後都能讀取 $1', 'yes'],
     [/^Yes, and always allow access to (.+) for this session$/, 'Allow, and let it reach $1 this session', '允許，這次工作階段都能存取 $1', 'yes'],
-    // 2.1.322 adds this to its permission prompts (with " · auto mode handles these prompts for you")
     [/^Yes, and switch to auto mode(?: · .*)?$/, 'Allow, and switch to auto mode (it decides these itself from now on)', '允許，並切到自動模式（之後這類詢問由它自己判斷）', 'yes'],
-    // Codex
     [/^Yes, proceed$/, 'Allow', '允許', 'yes'],
     [/^Yes, just this once$/, 'Allow this once', '只允許這一次', 'yes'],
     [/^Yes, and don't ask again for this command in this session$/, "Allow, and don't ask again for this command this session", '允許，這次工作階段這個指令不再問', 'yes'],
@@ -60,7 +45,6 @@
   ];
   const fill = (tpl, m) => tpl.replace(/\$(\d)/g, (_, i) => m[+i] || '');
 
-  // One option's plain words, or null when no rule knows it.
   function mapOption(text, zh) {
     const core = String(text || '').replace(KEY_HINT, '').trim();
     for (const [re, en, cn, tone] of OPTION_RULES) {
@@ -77,10 +61,7 @@
     }
     return '';
   }
-  // decision: {id, reason, options: [{n, text}]} as chat_view gives it.
-  // Every option known → plain words; any one unknown → every option as written.
   // `n` is always the option's own number, never its position on screen. Which menu, and
-  // whether it was read whole, is the shared reader's call (bridge_telegram.menu_block).
   function mapDecision(decision, lang) {
     const zh = isZh(lang);
     const d = decision || {};
@@ -99,7 +80,6 @@
     };
   }
 
-  // ── rules: tool calls ────────────────────────────────────────────────────
   const TOOL_KIND = {
     Read: 'read', NotebookRead: 'read', read_file: 'read', view_image: 'read',
     Edit: 'edit', MultiEdit: 'edit', Write: 'edit', NotebookEdit: 'edit', apply_patch: 'edit',
@@ -127,7 +107,6 @@
     if (TOOL_KIND_LC[String(name).toLowerCase()]) return TOOL_KIND_LC[String(name).toLowerCase()];
     return /^mcp__/.test(name) ? 'mcp' : 'other';
   }
-  // How many of each, in plain words: "查了 3 個檔案、跑了 1 個指令".
   const SUMMARY_ORDER = ['read', 'search', 'web', 'edit', 'run', 'agent', 'mcp', 'image', 'ask', 'other', 'plan'];
   const SUMMARY = {
     edit:   [n => `changed ${n} file${n > 1 ? 's' : ''}`, n => `改了 ${n} 個檔案`],
@@ -144,8 +123,6 @@
   };
   function toolSummary(calls, lang) {
     const zh = isZh(lang);
-    // Files are counted once each (read twice is still one file); a call that names
-    // no file (Codex's apply_patch) counts on its own.
     const counts = {};
     const files = { read: new Set(), edit: new Set() };
     for (const c of calls || []) {
@@ -161,8 +138,6 @@
     return zh ? s : s.charAt(0).toUpperCase() + s.slice(1);
   }
 
-  // ── rules: what it is doing right now ────────────────────────────────────
-  // agent_status.VERB words, for a status that only has its `action` line.
   const VERB_KIND = { Reading: 'read', Editing: 'edit', Writing: 'edit', Running: 'run', Searching: 'search',
                       Fetching: 'web', Delegating: 'agent', Planning: 'plan', Asking: 'ask', Calling: 'mcp',
                       Generating: 'image' };
@@ -184,8 +159,6 @@
     for (const [re, kind] of RUN_KINDS) if (re.test(c)) return translate(...RUN_WORDS[kind]);
     return translate('Running a command', '正在執行指令');
   }
-  // st: the status monitor's verdict for a tab (index.html's s._serverStatus).
-  // {text, detail}: the plain line, and the raw thing it is about (shown dimmer).
   function plainDoing(st, lang) {
     const zh = isZh(lang);
     const v = st || {};
@@ -218,18 +191,13 @@
     }
   }
 
-  // ── rules: a tab's command ───────────────────────────────────────────────
-  // Which CLI a launch command runs, before chat_view has said (only so a bash tab does
-  // not flash the chat view; the backend's answer replaces it).
-  // The program it starts: past `cd … &&`, VAR=… and env with its options
-  // (`env -u CLAUDE_CONFIG_DIR claude --resume …` starts claude).
   function launched(cmd) {
     const words = String(cmd || '').split(/&&|;/).pop().trim().split(/\s+/);
     let i = 0;
     for (let env = false; i < words.length; i++) {
       const w = words[i];
       if (/(^|\/)env$/.test(w)) env = true;
-      else if (env && /^(-[uCPS]|--unset|--chdir)$/.test(w)) i++;      // its value is the next word
+      else if (env && /^(-[uCPS]|--unset|--chdir)$/.test(w)) i++;
       else if (!(env && w.startsWith('-')) && !/^\w+=/.test(w)) break;
     }
     return (words[i] || '').split(/[\\/]/).pop().replace(/\.(cmd|exe|ps1)$/i, '').toLowerCase();
@@ -242,9 +210,6 @@
     return base;
   }
   const SHELLS = new Set(['bash', 'zsh', 'sh', 'fish', 'powershell', 'pwsh', 'cmd', 'nu']);
-  // A tab still called by its command ("claude", "codex", "bash"): in chat style it shows
-  // as "Claude 對話" / "終端機", numbered when there are several. Display only: the tab's
-  // own name (sfctl, Telegram, A2A) is untouched.
   function commandNamed(label, cmd) {
     const l = String(label || '').trim().toLowerCase();
     if (!l) return true;
@@ -257,25 +222,16 @@
     return zh ? '終端機' : 'Terminal';
   }
 
-  // ── rules: what a turn shows ─────────────────────────────────────────────
-  // The phone's own test for a compaction summary (ChatTimeline.isCompactionSummary).
   const COMPACT_PREFIX = 'This session is being continued from a previous conversation';
   const isCompaction = t => !!t && t.kind === 'user_msg' && String(t.text || '').startsWith(COMPACT_PREFIX);
   const TG_TOKEN = /(?:\[\[|<<)\/?TG_REPLY_[0-9a-fA-F]+(?:\]\]|>>)/;
-  // Context Codex writes as a message of its own, not something anyone said.
   const CODEX_CONTEXT = /^\s*(?:<environment_context>|<user_instructions>|<permissions instructions>|# AGENTS\.md instructions)/;
-  const RED_MARK = /^[\s>❯›⏺•*-]*\[\[\s*SF\s*:\s*RED\s*(?::[^\]]*)?\]\]\s*$/i;     // bridge_home._RED_LINE
-  // Claude Code keeps a pasted block as <pasted_content id="…">…</pasted_content id="…">. ShellBot
-  // types a long message into a tab as a paste (another agent's, one from Telegram, the chat view's
-  // own send), so a wrapper that is the whole message is only how it went in: its words are the
-  // message. A wrapper among the person's own words is something they pasted: a folded block of its
+  const RED_MARK = /^[\s>❯›⏺•*-]*\[\[\s*SF\s*:\s*RED\s*(?::[^\]]*)?\]\]\s*$/i;
   // own. The tags are never shown, and the CLI keeps the text as it got it. (agent_link.unwrap_paste
-  // is the same rule for who sent a message.)
   const PASTE_TAG = /<pasted_content(?:\s[^>]*)?>\n?|\n?<\/pasted_content(?:\s[^>]*)?>/g;
   const PASTE_OPEN = /<pasted_content(?:\s[^>]*)?>/g;
   const PASTE_BLOCK = /<pasted_content(?:\s[^>]*)?>\n?([\s\S]*?)\n?<\/pasted_content(?:\s[^>]*)?>/g;
   const PASTE_WHOLE = /^\s*<pasted_content(?:\s[^>]*)?>\n?([\s\S]*?)\n?<\/pasted_content(?:\s[^>]*)?>\s*$/;
-  // → { inner: the words without tags, parts: [{text} | {paste}] when something was pasted among them }
   function pasteParts(t) {
     const opens = (t.match(PASTE_OPEN) || []).length;
     const whole = opens === 1 && t.match(PASTE_WHOLE);
@@ -291,10 +247,6 @@
     return { inner: t.replace(PASTE_TAG, ''), parts: parts.some(x => x.paste !== undefined) ? parts : null };
   }
 
-  // The [[A2A…]] header an agent message starts with (agent_link.format_delivery /
-  // format_handoff, or format_blocked: `[[A2A（未轉達）：` / `[[A2A (not passed on):`, a message the
-  // chain limit stopped, which still came, for reference only). It can hold a [[SF:TO:…]] of its own,
-  // so it ends at the ]] that closes its own [[, not at the first one. null when there is none, or it
   // never closes. (agent_link.header_parts is the same rule.)
   function a2aHeader(t) {
     const open = t.match(/^\s*\[\[A2A(?:[:：]|\s*[（(](?:未轉達|not passed on)[)）]\s*[:：])/);
@@ -310,33 +262,27 @@
 
   const pastedLabel = (n, zh) => (zh ? `貼上的內容 · ${n} 行` : `Pasted · ${n} ${n === 1 ? 'line' : 'lines'}`);
 
-  // A user turn: the words, minus what ShellBot itself put around them.
   function userView(text) {
     const pasted = pasteParts(String(text || ''));
     let t = pasted.inner;
     const tags = [];
-    const a2a = pasted.parts ? null : a2aHeader(t);     // a header in something the person pasted is theirs
+    const a2a = pasted.parts ? null : a2aHeader(t);
     if (a2a) {
       const who = a2a.inner.match(/「([^」]+)」|"([^"]+)"/) || [];
       const tag = { kind: 'a2a', who: who[1] || who[2] || '' };
-      if (a2a.blocked) tag.blocked = true;                // came as data: the chain limit stopped it
+      if (a2a.blocked) tag.blocked = true;
       tags.push(tag);
       t = t.slice(a2a.length);
     }
-    // Cursor Agent stores a prompt stamped and wrapped: <timestamp>…</timestamp><user_query>…</user_query>
     t = t.replace(/^\s*<timestamp>[^<]*<\/timestamp>\s*/i, '');
     const q = t.match(/^\s*<user_query>([\s\S]*)<\/user_query>\s*$/i);
     if (q) t = q[1];
-    if (TG_TOKEN.test(t)) {      // Telegram's reply-marker instruction is a paragraph of its own
+    if (TG_TOKEN.test(t)) {
       t = t.split(/\n{2,}/).filter(p => !TG_TOKEN.test(p)).join('\n\n');
       tags.push({ kind: 'telegram' });
     }
     return pasted.parts ? { text: t.trim(), tags, parts: pasted.parts } : { text: t.trim(), tags };
   }
-  // An agent's words, minus ShellBot's protocol markers. `foldRed`: the [[SF:RED]]
-  // question at the end is on screen as buttons, so its tail is left out.
-  // `drawn`: the text goes on screen (the timeline), where the hourglass of a yellow marker becomes the icon: it is
-  // tagged with a word joiner so a ⏳ an agent typed itself stays a character (previews and Python's rule stay plain text).
   function botView(text, foldRed, drawn) {
     let lines = String(text || '').replace(/(?:\[\[|<<)\/?TG_REPLY_[0-9a-fA-F]+(?:\]\]|>>)/g, '').split('\n');
     const red = lines.findIndex(l => RED_MARK.test(l));
@@ -347,32 +293,22 @@
       .trim();
   }
 
-  // One line for a card, a list row or a notification (agent_link.preview_of is the same rule): the words of a
-  // message as this view draws them (userView, botView), whitespace folded to one space, at most `limit`
-  // characters, the last one "…" when it was cut. A message from another agent leads with its sender
-  // ("研究：…", "排程（未轉達）：…" when the chain limit stopped it); something pasted among the person's own words
-  // is "貼上的內容 · N 行"; the lines the harness typed (a rule, a <tag>, a picture's placeholder, a
-  // <system-reminder>) are not words. opts.agent: the text is an agent's own words (only its markers go);
-  // opts.lang: 'zh…' or not. Not redacted, markdown left alone: that is for the caller.
-  // The first line of what ShellBot asks an open bot to save its memory with (bot_memory.MARK). The round it
-  // starts (that message, the bot's tool calls and words after it, up to the next message) is one line in the
-  // conversation (buildTimeline), and the request is no message a card or a list has anything to say about.
   const MEMORY_MARK = '[[ShellBot: memory autosave]]';
   const NOISE_LINE = ['---', '[[SF:', '<', '[Image'];
-  const NOTICE = /^\[\[ShellBot[:：].*\]\]$/;     // ShellBot's own line ("this waited 2 h in the queue"): words only when alone
+  const NOTICE = /^\[\[ShellBot[:：].*\]\]$/;
   const READ_MAX = 20000;      // characters read: a line of at most `limit` never depends on more, and a paste can be megabytes
   function preview(text, limit, opts) {
     const o = opts || {};
     const zh = isZh(o.lang);
     if (!(limit > 0)) return '';
     text = String(text || '');
-    if (text.length > READ_MAX) text = Array.from(text).slice(0, READ_MAX).join('');     // code points, as Python counts them
+    if (text.length > READ_MAX) text = Array.from(text).slice(0, READ_MAX).join('');
     let who = null, blocked = false, words;
     if (o.agent) {
       words = botView(text, false);
     } else {
       const u = userView(text);
-      if (u.text.startsWith(MEMORY_MARK)) return '';        // ShellBot's own request to a bot: nobody said it
+      if (u.text.startsWith(MEMORY_MARK)) return '';
       const a = u.tags.find(x => x.kind === 'a2a');
       if (a) { who = a.who || ''; blocked = !!a.blocked; }
       words = u.parts ? u.parts.map(x => (x.paste !== undefined ? pastedLabel(x.paste.split('\n').length, zh) : x.text)).join('\n') : u.text;
@@ -386,37 +322,28 @@
       const name = (who || (zh ? '另一個 AI' : 'Another agent')) + (blocked ? (zh ? '（未轉達）' : ' (not passed on)') : '');
       line = line ? name + (zh ? '：' : ': ') + line : name;
     }
-    const chars = Array.from(line);                       // code points, as Python counts them
+    const chars = Array.from(line);
     return chars.length <= limit ? line : chars.slice(0, limit - 1).join('').trimEnd() + '…';
   }
 
-  // The pictures the person sent with a message (a turn's `images`: [{n, path}], api_chat.chat_image) and the marks the CLI
-  // wrote into its text for them: "[Image #n]" and "[Image: source: <path>]". Marks are no words once the pictures are drawn;
-  // a turn that has no `images` (a computer that does not send them yet) keeps its text as it was, marks and all.
   const pictureList = v => (Array.isArray(v) ? v : []).filter(x => x && Number.isInteger(x.n) && x.n >= 0).map(x => ({ n: x.n, path: String(x.path || '') }));
   const PIC_MARKS = /\[Image #\d+\]|\[Image: source: [^\]\n]+\]/g;
   function stripMarks(text) {
     const raw = String(text || '');
     const bare = raw.replace(PIC_MARKS, '');
-    return bare === raw ? raw : bare.trim();                // no marks: not touched at all (a paste keeps its spaces)
+    return bare === raw ? raw : bare.trim();
   }
-  // Is the message just sent from here (`p`: text, key, words, files, at) in the record yet? By its words; one that was only
-  // pictures has no words, so by a message with pictures that came after it was sent.
   function sentIn(items, p) {
     const w = p.key || p.text;
     return (items || []).some(it => it.type === 'user' && (sameWords(it.text, w) ||
       (!p.words && (p.files || []).length > 0 && (it.images || []).length > 0 && (it.ts || 0) * 1000 >= (p.at || 0) - 5000)));
   }
 
-  // turns (chat_view) → what the view draws, in order:
-  //   {type:'user', text, tags} {type:'bot', text} {type:'tools', calls} {type:'compact', text} {type:'error', text}
-  //   {type:'memory'}
-  // Consecutive tool calls become one 'tools' item; nothing is dropped from it.
   function buildTimeline(turns, opts) {
     const o = opts || {};
     const out = [];
     let lastUser = '';
-    let saving = false;                  // inside a memory round: the bot's calls and words are not drawn
+    let saving = false;
     const list = turns || [];
     const lastBot = (() => { for (let i = list.length - 1; i >= 0; i--) if (list[i].kind === 'assistant_text' && String(list[i].text || '').trim()) return i; return -1; })();
     list.forEach((t, i) => {
@@ -431,11 +358,8 @@
       } else if (kind === 'user_msg') {
         if (isCompaction(t)) { out.push({ type: 'compact', text: String(t.text || ''), ts: t.ts || 0 }); return; }
         const imgs = pictureList(t.images);
-        const pic = String(t.text || '').match(/^\s*\[Image: source: ([^\]\n]+)\]\s*$/);   // Claude's record of an attached picture
+        const pic = String(t.text || '').match(/^\s*\[Image: source: ([^\]\n]+)\]\s*$/);
         if (pic && !imgs.length) {
-          // Its message already shows it: by its path, or (a message sent while the agent works is recorded with its
-          // picture and no path, and Claude Code writes this record after it) as that message's picture with no path
-          // yet. Reported: the picture drawn twice, above the words and again below them. Tool calls may come between.
           const path = pic[1].trim();
           for (let k = out.length - 1; k >= 0 && k >= out.length - 4; k--) {
             const p = out[k];
@@ -451,16 +375,13 @@
           return;
         }
         const u = userView(t.text);
-        if (imgs.length) {                     // the marks are no words once the pictures are drawn; what is a paste is still read with them in front
+        if (imgs.length) {
           u.text = stripMarks(u.text, true);
           if (u.parts) u.parts = u.parts.map(x => (x.text !== undefined ? { text: stripMarks(x.text, true) } : x)).filter(x => x.paste !== undefined || x.text);
         }
-        if (!u.text && !imgs.length) return;               // Codex's turn-start record carries no words
+        if (!u.text && !imgs.length) return;
         if (u.text.startsWith(MEMORY_MARK)) { saving = true; out.push({ type: 'memory', ts: t.ts || 0 }); return; }
         lastUser = u.text;
-        // Another agent's message (A2A): its sender, not the person. The server names it
-        // (`from`, agent_link.sender_of, what a phone reads); the header is the same rule.
-        // `blocked`: the chain limit stopped it and it came as data only, so it says so.
         const a2aTag = u.tags.find(x => x.kind === 'a2a') || {};
         const peer = (t.from && t.from.kind === 'a2a') ? t.from.name : a2aTag.who;
         if (peer !== undefined) {
@@ -475,12 +396,12 @@
         out.push(mine);
       } else if (kind === 'assistant_text') {
         const raw = String(t.text || '').trim();
-        if (!raw || CODEX_CONTEXT.test(raw)) return;           // reasoning, or Codex's own context
-        if (raw === lastUser) return;                          // Codex repeats the prompt as a message
+        if (!raw || CODEX_CONTEXT.test(raw)) return;
+        if (raw === lastUser) return;
         const prev = out[out.length - 1];
         const text = botView(raw, !!o.foldRed && i === lastBot, true);
         if (!text) return;
-        if (prev && prev.type === 'bot' && prev.text === text) return;   // Codex writes each answer twice
+        if (prev && prev.type === 'bot' && prev.text === text) return;
         out.push({ type: 'bot', text, ts: t.ts || 0 });
       } else if (kind === 'error') {
         const prev = out[out.length - 1];
@@ -490,8 +411,6 @@
     });
     return out;
   }
-  // The tool call a question is about: the last one since the last user turn.
-  // Is a bubble's text in this record of the person's? Line breaks, runs of spaces and the CLI's own [Image #n] marks may
   // differ between what was typed and what the record keeps (a message with pictures taken in mid-turn), so they do not count.
   const wordsOf = s => String(s || '').replace(/\[Image #\d+\]/g, ' ').replace(/\s+/g, ' ').trim();
   function sameWords(recorded, sent) {
@@ -507,10 +426,6 @@
     return null;
   }
 
-  // ── rules: markdown, safely ──────────────────────────────────────────────
-  // Agent text is untrusted and this page can type into every tab, so: escape
-  // everything first, then add a fixed set of tags. No HTML from the text survives,
-  // and a link is only ever http(s), opened outside the page.
   const escHtml = s => String(s == null ? '' : s).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   function inline(src) {
@@ -527,7 +442,7 @@
     s = s.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
     return s.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[+i]);
   }
-  const CODE_FOLD = 24;                    // lines of code shown before "show all"
+  const CODE_FOLD = 24;
   function codeBlock(body, lang, zh) {
     const lines = body.split('\n');
     const long = lines.length > CODE_FOLD;
@@ -596,16 +511,11 @@
     return html;
   }
 
-  // A tool call's kind in a word, for the question card.
   function callWord(call, lang) {
     const w = { run: ['Command', '指令'], edit: ['File', '檔案'], read: ['File', '檔案'], web: ['Web', '網址'],
                 search: ['Looking for', '要找'], agent: ['Sub-task', '子任務'], mcp: ['Tool', '工具'] }[toolKind(call.tool)];
     return w ? w[isZh(lang) ? 1 : 0] : call.tool;
   }
-  // Under a question, what it is about: its dialog's own words when the screen gave them
-  // (`detail`: whole, as the CLI wrote them). Else the call it is about, which agent_status
-  // keeps as a command's first line, 40 characters: shown as its start, with the terminal
-  // offered. A question not put in plain words is also shown as written.
   function askContext(d, m, call, lang) {
     const zh = isZh(lang);
     const toTerm = `<button class="cm-more-text" data-act="to-term">${escHtml(zh ? '完整內容看終端機' : 'See it all in the terminal')}</button>`;
@@ -613,7 +523,7 @@
       ? `<div class="cm-ask-ctx"><code>${escHtml(m.question)}</code></div>` : '';
     if (d && d.detail) return `<pre class="cm-ask-detail">${escHtml(d.detail)}</pre>` + asked + (/…$/.test(d.detail) ? toTerm : '');
     if (asked || !call || !call.target) return asked;
-    const whole = ['edit', 'read'].includes(toolKind(call.tool));       // a file is named whole
+    const whole = ['edit', 'read'].includes(toolKind(call.tool));
     return `<div class="cm-ask-ctx"><span class="cm-ask-k">${escHtml(callWord(call, lang) + (whole ? '' : zh ? '開頭' : ' (start)'))}</span>` +
       `<code>${escHtml(call.target + (whole ? '' : '…'))}</code></div>` + (whole ? '' : toTerm);
   }

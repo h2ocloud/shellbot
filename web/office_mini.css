@@ -33,7 +33,6 @@ body.sf-chat-shown #omini { display: none; }
 
 #omini[data-theme="wood"] { --om-wall: #3a3634; --om-floor: #513d2e; --om-desk: #5a514b; --om-deskf: #463f3a; }
 #omini[data-theme="nordic"] { --om-wall: #f1ece4; --om-floor: #e0cba9; --om-desk: #f6f3ee; --om-deskf: #dad4ca; --om-ink: #2d2a26; --om-line: rgba(80, 60, 40, .3); --om-badge: #fff; box-shadow: 0 3px 12px rgba(60, 40, 20, .25); }
-/* the screen's colours are the office's (SCREEN in office.html) */
 #omini[data-st="working"] { --om-screen: #1c2c55; --om-glow: #7aa2f7; }
 #omini[data-st="decision"] { --om-screen: #3a1d2a; --om-glow: #f7768e; }
 #omini[data-st="stuck"] { --om-screen: #3a2c17; --om-glow: #e0af68; }
@@ -53,7 +52,6 @@ body.sf-chat-shown #omini { display: none; }
 #omini .om-hand { top: calc(56 * var(--u)); width: calc(8 * var(--u)); height: calc(7 * var(--u)); border-radius: 50%; background: color-mix(in srgb, var(--omc) 80%, #fff); will-change: transform; }
 #omini .om-hand.l { left: calc(22 * var(--u)); }
 #omini .om-hand.r { left: calc(40 * var(--u)); }
-/* the monitor: its glow is the state (working blue, a question red, stuck amber, done green, idle grey, asleep dark) */
 #omini .om-mon { left: calc(66 * var(--u)); top: calc(34 * var(--u)); width: calc(34 * var(--u)); height: calc(24 * var(--u)); border-radius: calc(3 * var(--u)); background: #11121a; border: 1px solid #3b4261; box-sizing: border-box; }
 #omini .om-screen { left: calc(2 * var(--u)); top: calc(2 * var(--u)); right: calc(2 * var(--u)); bottom: calc(2 * var(--u)); border-radius: calc(1.5 * var(--u)); background: var(--om-screen); overflow: hidden; }
 #omini .om-ln { left: calc(3 * var(--u)); height: calc(2 * var(--u)); border-radius: 1px; background: var(--om-glow); transform-origin: left center; will-change: transform; }
@@ -74,8 +72,7 @@ body.sf-chat-shown #omini { display: none; }
 #omini[data-theme="nordic"][data-st="stuck"] .om-cap { color: #8a6418; }
 #omini[data-theme="nordic"][data-st="done"] .om-cap { color: #2e7d32; }
 
-/* the marks: a question on the monitor's corner (waiting on you), a tick (done), Zs (asleep) */
-#omini .om-mark { position: absolute; right: calc(4 * var(--u)); top: calc(25 * var(--u));   /* on the monitor's top-right corner, clear of the state word */
+#omini .om-mark { position: absolute; right: calc(4 * var(--u)); top: calc(25 * var(--u));
   width: calc(18 * var(--u)); height: calc(18 * var(--u)); border-radius: 50%; display: none; align-items: center; justify-content: center; pointer-events: none; }
 #omini[data-st="decision"] .om-mark { display: flex; background: #f7768e; color: #1a1b26; font: 800 calc(13 * var(--u))/1 -apple-system, "Helvetica Neue", Arial, sans-serif; }
 #omini[data-st="decision"] .om-mark::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid #f7768e; animation: om-ring 1.4s ease-out infinite; }
@@ -87,7 +84,6 @@ body.sf-chat-shown #omini { display: none; }
 #omini[data-st="asleep"] .om-z.z3 { animation-delay: 2s; left: calc(62 * var(--u)); }
 #omini[data-st="asleep"] .om-scene { filter: saturate(.7) brightness(.85); }
 
-/* working: the hands type (two small circles, a transform each) and the monitor's lines grow */
 #omini[data-st="working"] .om-hand.l { animation: om-type .26s steps(2, jump-none) infinite; }
 #omini[data-st="working"] .om-hand.r { animation: om-type .26s steps(2, jump-none) -.13s infinite; }
 #omini[data-st="working"] .om-ln.a { animation: om-line 1.7s steps(6, jump-none) infinite; }

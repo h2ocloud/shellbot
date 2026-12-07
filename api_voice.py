@@ -25,7 +25,6 @@ def _lang(en, zh):
 
 
 class VoiceApiMixin:
-    # ── STT (Speech-to-Text) settings ──
     def stt_status(self) -> str:
         """Return diagnostic info: which STT backends are available."""
         cfg = main.load_config().get("bridge", {})
@@ -55,7 +54,6 @@ class VoiceApiMixin:
                     return json.dumps({"success": False, "message": f"invalid JSON: {e}"})
             cfg["bridge"] = bridge_cfg
             main.save_config(cfg)
-        # Apply to running bridge
         if self.bridge:
             self.bridge.config.stt_backend = bridge_cfg.get("stt_backend", "auto")
         return json.dumps({"success": True})
@@ -79,7 +77,6 @@ class VoiceApiMixin:
             steps = []
 
             if main.IS_WIN:
-                # Windows: try winget first, then chocolatey
                 winget = shutil.which("winget")
                 choco = shutil.which("choco")
                 installed = False
@@ -110,7 +107,6 @@ class VoiceApiMixin:
                         "steps": steps,
                     })
             else:
-                # macOS / Linux: prefer Homebrew
                 brew = shutil.which("brew")
                 if not brew:
                     hint = ""
@@ -130,7 +126,6 @@ class VoiceApiMixin:
                         "steps": steps,
                     })
 
-            # Download model (cross-platform via urllib.request)
             model_dir = main.TelegramBridge.LOCAL_MODEL_DIR
             model_dir.mkdir(parents=True, exist_ok=True)
             model_path = model_dir / main.TelegramBridge.LOCAL_MODEL_NAME
@@ -177,7 +172,6 @@ class VoiceApiMixin:
         out = os.path.join(tempfile.gettempdir(), f"sf_mic_{int(time.time())}.wav")
 
         def _spawn(in_args):
-            # stdin=PIPE：之後寫 'q' 讓 ffmpeg 優雅收尾（正確寫 WAV header）
             return subprocess.Popen(
                 [ffmpeg, "-hide_banner", "-loglevel", "error", *in_args,
                  "-ac", "1", "-ar", "16000", "-t", str(self._MIC_MAX_SEC), "-y", out],
@@ -186,7 +180,7 @@ class VoiceApiMixin:
         if sys.platform == "darwin":
             proc = _spawn(["-f", "avfoundation", "-i", ":default"])
             time.sleep(0.8)
-            if proc.poll() is not None:  # 舊版 ffmpeg 不認 :default → 退 :0
+            if proc.poll() is not None:
                 proc = _spawn(["-f", "avfoundation", "-i", ":0"])
                 time.sleep(0.8)
         elif main.IS_WIN:
@@ -248,7 +242,6 @@ class VoiceApiMixin:
             size = os.path.getsize(path)
         except OSError:
             size = 0
-        # 16kHz mono s16 ≈ 32KB/s；小於這個幾乎必是沒收到聲音（含 TCC 拒絕）
         if size < 12000:
             try:
                 os.unlink(path)
@@ -271,8 +264,6 @@ class VoiceApiMixin:
             if br is not None:
                 text = br._transcribe_voice(path)
             else:
-                # TG bridge 沒開也能轉：借 TelegramBridge 的 STT 鏈（方法只用
-                # config.stt_backend 與 class 屬性，不碰 bridge 執行狀態）
                 import types as _t
                 backend = (main.load_config().get("bridge", {}) or {}).get("stt_backend", "auto")
                 shim = _t.SimpleNamespace(config=_t.SimpleNamespace(
@@ -288,7 +279,7 @@ class VoiceApiMixin:
                 ready = bool(st["local"]["ready"] or st["plugin"]["ready"] or st["remote"]["ready"])
             except Exception:
                 pass
-            self._mic_last_wav = path  # 留檔給裝完後 mic_retry_transcribe
+            self._mic_last_wav = path
             return json.dumps({"ok": False, "reason": "stt_failed" if ready else "no_backend"})
         try:
             if br is not None:
@@ -305,11 +296,9 @@ class VoiceApiMixin:
             return json.dumps({"ok": True, "text": text, "injected": False})
         is_ai = bool(main.bridge_telegram._detect_ai(getattr(s, "cmd", "") or ""))
         if is_ai:
-            # 下 tag 讓 AI 知道這是語音轉文字、要先解析語意再動作
             payload = main.MIC_STT_TAG + "\n" + text
             self._send_text_to_session(s, payload, submit=True)
         else:
-            # 非 AI 分頁（shell 等）：純文字貼進輸入行、不送出，避免誤執行
             self._send_text_to_session(s, text, submit=False)
         return json.dumps({"ok": True, "text": text, "injected": True, "ai": is_ai})
 

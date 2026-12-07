@@ -51,19 +51,16 @@ import sf_lang
 STATE_DIR = sf_config.state_dir()
 LOG_FILE = STATE_DIR / "agent_link.json"
 
-MAX_DEPTH = 4            # hops in one causal chain before it is cut
-MAX_PER_MINUTE = 6       # messages a single tab may send per minute
-MAX_CHARS = 4000         # per message
-LOG_KEEP = 500           # rolling audit entries
+MAX_DEPTH = 4
+MAX_PER_MINUTE = 6
+MAX_CHARS = 4000
+LOG_KEEP = 500
 
 _lock = threading.RLock()
-_recent = {}             # sid -> [timestamps] for the rate limit
-# sid -> depth of the message most recently delivered INTO that tab. A message
-# that tab then sends inherits depth+1, which is what bounds a back-and-forth.
+_recent = {}
 _inbound_depth = {}
-# 訊息 id 的去重不放進 authorize()：速率測試直接打 authorize，同一句要能送滿額度。
 _seen_ids = set()
-_fingerprints = {}       # (from, kind, target, text) -> ts
+_fingerprints = {}
 _SID_RE = re.compile(r"s\d+")
 
 
@@ -205,14 +202,9 @@ def authorize(*, enabled: bool, from_sid: str, from_label: str,
     return True, "", depth
 
 
-# `[[A2A:` (a message, a hand-off) or `[[A2A (not passed on):` / `[[A2A（未轉達）：` (format_blocked);
-# web/chat.js a2aHeader is the same rule.
 _HEADER_OPEN = re.compile(r"^\s*\[\[A2A(?:[:：]|\s*[（(](?:未轉達|not passed on)[)）]\s*[:：])")
 _HEADER_WHO = re.compile(r"「([^」]+)」|\"([^\"]+)\"")
 _TG_MARK = re.compile(r"(?:\[\[|<<)/?TG_REPLY_[0-9a-fA-F]+(?:\]\]|>>)")
-# Claude Code keeps a pasted block in its record as <pasted_content id="…">…</pasted_content id="…">,
-# and ShellBot types a long message into a tab as a paste, so a header can sit inside one
-# (web/chat.js pasteParts is the same rule).
 _PASTE_OPEN = re.compile(r"<pasted_content(?:\s[^>]*)?>")
 _PASTE_WHOLE = re.compile(r"\s*<pasted_content(?:\s[^>]*)?>\n?(.*?)\n?</pasted_content(?:\s[^>]*)?>\s*", re.S)
 
@@ -297,21 +289,17 @@ def sender_of(text: str):
     return None
 
 
-# ── one line of a message: a card's second line, a list row, a notification ──────────────────
-# web/chat.js `preview` is the same rule, and both are the chat view's own (userView, botView): what the
-# conversation draws as a message's words is what a card says of it. The wrappers ShellBot and the CLI put
 # around a message are never part of the line: an agent's A2A header, Claude Code's paste wrapper, the
-# Telegram reply-marker instruction and its markers, [[SF:…]] signals.
 _PASTE_CLOSE = re.compile(r"</pasted_content(?:\s[^>]*)?>")
 _PASTE_TAG = re.compile(r"<pasted_content(?:\s[^>]*)?>\n?|\n?</pasted_content(?:\s[^>]*)?>")
-_CURSOR_STAMP = re.compile(r"^\s*<timestamp>[^<]*</timestamp>\s*", re.I)       # Cursor Agent stores a prompt
-_CURSOR_QUERY = re.compile(r"^\s*<user_query>(.*)</user_query>\s*$", re.I | re.S)  # stamped and wrapped
+_CURSOR_STAMP = re.compile(r"^\s*<timestamp>[^<]*</timestamp>\s*", re.I)
+_CURSOR_QUERY = re.compile(r"^\s*<user_query>(.*)</user_query>\s*$", re.I | re.S)
 _RED_MARK = re.compile(r"^[\s>❯›⏺•*-]*\[\[\s*SF\s*:\s*RED\s*(?::[^\]]*)?\]\]\s*$", re.I)
 _SF_QUIET = re.compile(r"\[\[\s*SF\s*:\s*(?:GREEN|WORKING|MEMORY\s*:\s*SAVED)\s*\]\]", re.I)
-MEMORY_MARK = "[[ShellBot: memory autosave]]"   # first line of the request that has an open bot save its memory (bot_memory.py)
+MEMORY_MARK = "[[ShellBot: memory autosave]]"
 _SF_YELLOW = re.compile(r"\[\[\s*SF\s*:\s*YELLOW\s*:\s*([^\]]*)\]\]", re.I)
-_NOISE_LINE = ("---", "[[SF:", "<", "[Image")   # a line the harness typed, or the placeholder of a picture: not words
-_NOTICE = re.compile(r"\[\[ShellBot[:：].*\]\]")   # ShellBot's own line ("this waited 2 h in the queue"): words only when alone
+_NOISE_LINE = ("---", "[[SF:", "<", "[Image")
+_NOTICE = re.compile(r"\[\[ShellBot[:：].*\]\]")
 _READ_MAX = 20000      # characters read: a line of at most `limit` never depends on more, and a paste can be megabytes
 
 
@@ -323,12 +311,12 @@ def _paste_parts(t: str):
     if not opens or whole:
         return (whole.group(1) if whole else t), None
     parts, at = [], 0
-    for m in _PASTE_OPEN.finditer(t):          # a block runs from its opener to the first closer after it (chat.js PASTE_BLOCK)
+    for m in _PASTE_OPEN.finditer(t):
         if m.start() < at:
-            continue                           # an opener inside the block before it
+            continue
         end = _PASTE_CLOSE.search(t, m.end())
         if not end:
-            break                              # no closer here, so none after a later opener: a regex would try them all
+            break
         body = t[m.end():end.start()]
         body = body[1:] if body.startswith("\n") else body
         body = body[:-1] if body.endswith("\n") else body
@@ -360,7 +348,7 @@ def _user_words(text, lang=None):
     is one "Pasted · N lines" line in `words`."""
     inner, parts = _paste_parts(str(text or ""))
     who, blocked = None, False
-    head = None if parts else _header_at(inner)        # a header inside something the person pasted is theirs
+    head = None if parts else _header_at(inner)
     if head:
         blocked, inside, inner = head
         m = _HEADER_WHO.search(inside)
@@ -368,7 +356,7 @@ def _user_words(text, lang=None):
     inner = _CURSOR_STAMP.sub("", inner)
     q = _CURSOR_QUERY.match(inner)
     inner = q.group(1) if q else inner
-    if _TG_MARK.search(inner):                          # Telegram's reply-marker instruction is a paragraph of its own
+    if _TG_MARK.search(inner):
         inner = "\n\n".join(x for x in re.split(r"\n{2,}", inner) if not _TG_MARK.search(x))
     if parts:
         n = lambda x: len(x.split("\n"))
@@ -415,7 +403,6 @@ def is_memory_ask(text) -> bool:
     return words.startswith(MEMORY_MARK) or words.startswith(_CLOSE_ASKS)
 
 
-# The request a bot gets before its tab closes (bots.summary_prompt): the same kind of round as MEMORY_MARK's.
 _CLOSE_ASKS = ("[ShellBot: this bot conversation is about to close", "【ShellBot：這個 bot 對話要關閉了")
 
 
@@ -434,7 +421,7 @@ def preview_of(text, limit: int = 140, *, agent: bool = False, lang: str = None)
     text = str(text or "")[:_READ_MAX]
     who, blocked, words = (None, False, _bot_words(text)) if agent else _user_words(text, lang)
     if not agent and words.lstrip().startswith(MEMORY_MARK):
-        return ""                      # ShellBot's own request to a bot: nobody said it, so a card has nothing to show
+        return ""
     if not agent:
         lines = [x for x in (y.strip() for y in _drop_reminders(words).split("\n"))
                  if x and not x.startswith(_NOISE_LINE) and "system-reminder" not in x]
@@ -664,16 +651,9 @@ def remember_outbound(msg_id: str, *, origin_sid: str, target: str, from_label: 
 
 
 # ── a hand-off that is never reported ─────────────────────────────────────
-# Measured: whether a2a-result was run depended on the model remembering it. Now
-# every hand-off typed into a tab gets one reminder if it stays unanswered:
-#   * Claude Code: its Stop hook asks (stop_check) and blocks that stop once;
-#   * any CLI: a tab that sits idle NUDGE_IDLE_S without a result gets the same
-#     reminder typed in (followups);
-#   * still nothing OVERDUE_S after the reminder, or the tab closed: the
-#     requester is told.
 NUDGE_IDLE_S = 60.0
 OVERDUE_S = 1800.0
-_early_delivered = {}         # hid -> when it was typed in, before its record was written
+_early_delivered = {}
 
 
 def note_tab_delivered(sid: str, what: str, at: float):
@@ -722,7 +702,7 @@ def stop_check(sid: str, prompt_at: float, now: float = None, lang: str = None):
     for hid, rec in sorted(data.items(), key=lambda kv: kv[1].get("at") or 0):
         got = float(rec.get("delivered_at") or 0)
         if rec.get("to_sid") != sid or not got or got > prompt_at + 5:
-            continue                 # not this tab's, or typed in after this turn began
+            continue
         if _claim_flag(hid, "nudged", now):
             return hid, reminder_text(hid, rec.get("from_label") or "", lang)
     return "", ""
@@ -791,7 +771,7 @@ def _fail(reason: str, **extra) -> dict:
             **{k: v for k, v in extra.items() if k != "text"},
             "text": (extra.get("text") or "")[:200]})
     m = _DEPTH_REASON.fullmatch(reason)
-    if m:        # the chain limit, and nothing was delivered: the sender is told so in plain words
+    if m:
         depth, limit = int(m.group(1)), int(m.group(2))
         return {"success": False, "message": blocked_notice(depth, delivered=False, limit=limit),
                 "details": {"reason": reason, "blocked": True, "delivered": False,
@@ -842,16 +822,13 @@ def deliver(ctx, *, role: str, sid: str, text: str, from_sid: str, from_label: s
 
     to_sid, to_label = ctx.resolve(role, sid)
     if role and not remote and hasattr(ctx, "role_key"):
-        role = ctx.role_key(role) or role      # its label, an alias or another case: the roster key authorize checks
+        role = ctx.role_key(role) or role
     if kind == "handoff" and _is_coordinator(ctx, role, to_label):
         release_id(msg_id)
         _release_fp(fp)
         return _fail("總管只派工與驗收", text=text, target=target_key, msg_id=msg_id,
                      from_sid=from_sid, from_label=from_label)
     roster = {} if remote else (ctx.roster() or {})
-    # One layer past the cap, into a tab that is open: it still gets the text, as data. Decided
-    # before authorize, so only that path skips the depth check and spends a rate slot; a plain
-    # refusal (deeper, or no tab open) stays free, as before.
     refer = reference_only(from_sid, bool(to_sid), depth)
     ok, reason, depth = authorize(
         enabled=True, from_sid=from_sid, from_label=from_label,
@@ -874,9 +851,6 @@ def deliver(ctx, *, role: str, sid: str, text: str, from_sid: str, from_label: s
         body = format_handoff(from_label, text, msg_id, hint, external=ext_from)
     else:
         body = format_delivery(from_label, text, external=ext_from)
-    # A bot that lives outside ShellFrame (a cloud bot behind a webhook) has no
-    # tab: POST it. Every message carries an id so it can answer with
-    # `sfctl a2a-result --as <role> <id>` and the answer reaches the sender's tab.
     external = (not remote and not to_sid and role
                 and bool(getattr(ctx, "external", None) and ctx.external(role)))
     if external and not msg_id:
@@ -884,7 +858,7 @@ def deliver(ctx, *, role: str, sid: str, text: str, from_sid: str, from_label: s
         claim_id(msg_id)
     if to_sid:
         try:
-            ctx.sender = from_sid        # so a queue timeout can tell the sender
+            ctx.sender = from_sid
             ctx.what = f"handoff:{msg_id}" if kind == "handoff" and msg_id and not refer else ""
         except Exception:
             pass
@@ -909,9 +883,6 @@ def deliver(ctx, *, role: str, sid: str, text: str, from_sid: str, from_label: s
                 "details": details}
 
     if refer:
-        # Not a hop: no hand-off record (nothing is asked of the tab, nothing is reported back) and
-        # the sender's own count stays where it was. The recipient is booked like any recipient,
-        # which puts it at the end of the chain (reference_only says why that matters).
         note_delivered(to_sid, depth)
         queued = bool(res.get("queued"))
         record({"kind": "blocked", "reason": f"chain depth {depth} over limit {MAX_DEPTH}", "text": text,
@@ -923,9 +894,8 @@ def deliver(ctx, *, role: str, sid: str, text: str, from_sid: str, from_label: s
     if to_sid:
         note_delivered(to_sid, depth)
     if external:
-        note_delivered(f"ext:{role}", depth)   # its reply continues this chain, not a fresh one
+        note_delivered(f"ext:{role}", depth)
     if (kind == "handoff" or external) and msg_id:
-        # In front of the agent once typed in: now, or (queued) when the queue says so.
         with _lock:
             early = _early_delivered.pop(msg_id, None)
         delivered = early or ((0.0 if res.get("queued") else _now()) if to_sid else 0.0)
@@ -997,7 +967,6 @@ def dispatch_worker(ctx, *, name: str, target: str, text: str, from_sid: str = "
         return _fail(gate_err, text=text, target=target, msg_id=msg_id, from_sid=from_sid)
     handoff = kind == "handoff" and bool(msg_id)
     if handoff:
-        # 先寫記錄：結果回來之前，continue_handoff 看到 answered=False 會擋。
         _put_handoff(msg_id, {
             "direction": "local", "origin_sid": from_sid, "reply_peer": "",
             "depth": depth, "answered": False, "target": target,
@@ -1092,8 +1061,6 @@ def dispatch(ctx, *, target: str, text: str, from_sid: str = "", from_label: str
         return _fail("duplicate message", text=text, target=target, msg_id=msg_id,
                      from_sid=from_sid)
     remote_role = parsed["role"] or parsed["sid"]
-    # One layer past the cap still goes out, carrying that depth: the other machine knows whether
-    # the tab is open and hands it over as data (deliver). One that is older refuses it, as depth.
     refer = reference_only(from_sid, True)
     ok, reason, depth = authorize(
         enabled=True, from_sid=from_sid, from_label=from_label or from_sid,
@@ -1104,14 +1071,13 @@ def dispatch(ctx, *, target: str, text: str, from_sid: str = "", from_label: str
     payload = {"kind": kind, "id": msg_id, "target": remote_role, "text": text,
                "from_sid": from_sid, "from_label": from_label or from_sid,
                "depth": depth, "hint": hint}
-    if kind == "handoff" and not refer:      # stopped by the cap: nobody is asked for a result
+    if kind == "handoff" and not refer:
         _put_handoff(msg_id, {"direction": "out", "origin_sid": from_sid,
                               "reply_peer": pid, "depth": depth, "answered": False,
                               "target": target, "from_label": from_label or from_sid})
     res = ctx.remote(pid, payload) or {}
     det = res.get("details") or {}
     if det.get("blocked") and det.get("delivered"):
-        # The other machine stopped it at its own cap (or ours) and has handed it over as data.
         _drop_handoff(msg_id)
         shown = int(det.get("depth") or depth)
         queued = bool(det.get("queued"))
@@ -1129,7 +1095,7 @@ def dispatch(ctx, *, target: str, text: str, from_sid: str = "", from_label: str
         why = res.get("message") or "peer unreachable"
         details = {"id": msg_id, "reason": res.get("message") or ""}
         cap = _DEPTH_REASON.search(why) or _DEPTH_REASON.search(str(det.get("reason") or ""))
-        if cap:      # refused at the cap over there, whichever version said it: in plain words
+        if cap:
             depth_now, limit_now = int(cap.group(1)), int(cap.group(2))
             why = blocked_notice(depth_now, delivered=False, limit=limit_now)
             details.update(blocked=True, delivered=False, depth=depth_now, limit=limit_now)
@@ -1148,9 +1114,8 @@ def _inject_result(ctx, rec: dict, text: str, from_label: str, hid: str = "", ex
     if not sid:
         return {"success": False, "message": "missing origin"}
     if sid == "ui":
-        return {"success": True, "message": "recorded"}   # the user's own panel: the log is the thread
+        return {"success": True, "message": "recorded"}
     if sid.startswith("ext:") and getattr(ctx, "deliver_external", None):
-        # the hand-off came from a bot outside ShellFrame: its result goes back out
         return ctx.deliver_external(sid[4:], {"kind": "result", "id": hid, "text": text,
                                               "from_label": from_label}) or {}
     return ctx.send(sid, format_delivery(from_label, text, external=external)) or {}
@@ -1185,7 +1150,7 @@ def report_result(ctx, hid: str, text: str, from_sid: str = "", from_label: str 
         }) or {}
     else:
         try:
-            ctx.sender = from_sid        # the reporter hears about a queue timeout
+            ctx.sender = from_sid
         except Exception:
             pass
         res = _inject_result(ctx, rec, text, from_label or from_sid, hid, external=is_external_sender(from_sid))
@@ -1245,8 +1210,6 @@ def accept_remote(ctx, payload: dict) -> dict:
     else:
         role, sid = target, ""
     rate_sid = f"peer:{source}" if source else (payload.get("from_sid") or "")
-    # Its depth is the one it carries: the sending machine counts it for the tab that sent it, the
-    # way this one counts its own tabs. Not kept per machine: one count for all of a machine's
     # tabs, raised by every message and never lowered, stopped its fifth message of any kind.
     try:
         claimed = int(payload.get("depth") or 0)

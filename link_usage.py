@@ -44,8 +44,6 @@ def window(w: dict, now: float) -> dict:
     if epoch:
         out["reset_epoch"] = epoch
     if epoch and float(epoch) <= now:
-        # The reset has passed: this is the last window's reading, not this one's. Measured on 11/16: two
-        # Codex accounts read 74 % and 53 % with a reset in the past, and their pace (100 %) said "26 % to spare".
         out["reset_passed"] = True
         return out
     if epoch and minutes:
@@ -56,7 +54,7 @@ def window(w: dict, now: float) -> dict:
             out["pace"] = round(pace, 1)
             out["ahead"] = round(float(out["pct"]) - pace, 1)
             if gone > 60 and 0 < float(out["pct"]) < 100:
-                rate = float(out["pct"]) / gone                     # % per second so far
+                rate = float(out["pct"]) / gone
                 full = now + (100.0 - float(out["pct"])) / rate
                 if full < float(epoch):
                     out["full_at"] = int(full)
@@ -86,7 +84,6 @@ def phone_accounts(providers: dict, now: float = None) -> list:
             if groups:
                 entry["groups"] = groups
             out.append(entry)
-    # The one to look at first: the furthest ahead of its pace, then the most used.
     def urgency(e):
         ws = [e.get("five_hr") or {}, e.get("week") or {}]
         ahead = [w["ahead"] for w in ws if w.get("ahead") is not None]

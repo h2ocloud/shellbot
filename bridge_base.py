@@ -18,7 +18,7 @@ class BridgeConfigBase:
 class BridgeBase(ABC):
     """Abstract base for all communication bridges."""
 
-    PLATFORM = "unknown"  # Override in subclass: "telegram", "discord", "line", etc.
+    PLATFORM = "unknown"
 
     def __init__(self, bridge_id: str, config, write_fn, on_status_change=None):
         self.bridge_id = bridge_id

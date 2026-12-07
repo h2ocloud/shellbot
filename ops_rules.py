@@ -40,12 +40,11 @@ RECOVER_SAMPLES = 3
 SWAP_WINDOW_S = 1800
 SWAP_KEEP_EVERY_S = 10.0
 CPU_LINE = 90.0
-TEMP_MINUTES = 5                         # how long a temperature stays over its line before it is an event
-TEMP_RULES = {"cpu_temp_high": "cpu_temp", "gpu_temp_high": "gpu_temp"}     # rule id -> the sample field it judges
+TEMP_MINUTES = 5
+TEMP_RULES = {"cpu_temp_high": "cpu_temp", "gpu_temp_high": "gpu_temp"}
 SAVED_VERSION = 2
 GB = 1024 ** 3
 
-# id, level, on by default, default, min, max, step, unit (en, zh), label (en, zh)
 SPECS = (
     ("mem_pressure_high", "alert", True, 10, 1, 120, 1, ("min", "分鐘"),
      ("Memory pressure is high for", "記憶體壓力「高」連續")),
@@ -103,9 +102,9 @@ class Engine:
         self.cfg = {s[0]: {"on": s[2], "value": s[3]} for s in SPECS}
         self.muted_until = None
         self._st = {i: self._blank() for i in IDS}
-        self._swap = deque()                 # (t, swap used) over the last SWAP_WINDOW_S
+        self._swap = deque()
         self._last_t = None
-        self.last = {}                       # the newest sample's fields a reason text quotes
+        self.last = {}
         self._swap_rise = 0
         if saved:
             self.load(saved)
@@ -114,13 +113,12 @@ class Engine:
     def _blank():
         return {"over": None, "ok": 0, "active": False, "since": None, "told": None}
 
-    # ── settings ──
     def load(self, saved) -> None:
         """Rules and mute from what was saved; anything unknown or out of range is dropped or clamped."""
         if not isinstance(saved, dict):
             return
         rules = saved.get("rules")
-        old = not (isinstance(saved.get("v"), int) and saved["v"] >= SAVED_VERSION)      # before v2 the temperature rules' number was minutes
+        old = not (isinstance(saved.get("v"), int) and saved["v"] >= SAVED_VERSION)
         for rid, got in (rules.items() if isinstance(rules, dict) else ()):
             if rid in self.cfg and isinstance(got, dict):
                 if isinstance(got.get("on"), bool):
@@ -143,8 +141,8 @@ class Engine:
         if value is not None:
             c["value"] = clamp_value(rule_id, value)
         if not c["on"]:
-            self._st[rule_id] = self._blank()         # switched off: its event ends at once
-        return True                                   # a running event goes on until the readings recover under the new number
+            self._st[rule_id] = self._blank()
+        return True
 
     def reset_rules(self) -> None:
         for s in SPECS:
@@ -162,7 +160,6 @@ class Engine:
     def muted(self, now) -> bool:
         return self.muted_until is not None and now < self.muted_until
 
-    # ── what a sample says about each rule: True over the line, False under it, None unknown ──
     def _judge(self, rid, sample, now):
         v = self.cfg[rid]["value"]
         if rid == "mem_pressure_high":
@@ -204,7 +201,7 @@ class Engine:
         """Take one sample (a dict with the fields of ops_sampler.SAMPLE_KEYS that were read) taken at `now`;
         return the events that started with it."""
         if self._last_t is not None and now - self._last_t > self.max_gap:
-            for rid, st in self._st.items():             # a gap: what was building up starts over
+            for rid, st in self._st.items():
                 if not st["active"]:
                     self._st[rid] = self._blank()
             self._swap.clear()
@@ -239,7 +236,6 @@ class Engine:
                     self._st[rid]["told"] = old_told
         return started
 
-    # ── what is going on ──
     @property
     def swap_rise(self) -> int:
         """Bytes the swap used has grown within the last 30 minutes (over its lowest point in that time)."""

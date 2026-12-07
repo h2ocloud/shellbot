@@ -1,5 +1,3 @@
-/* The Even Realities endpoint's panel under its switch in Settings → Advanced (web/even_panel.js). The settings card's own
- * palette: card #24283b, field #1a1b26, border #3b4261, text #c0caf5, muted #787c99; green / amber / red as the rest of the app. */
 #modal-settings .ev-panel { display: block; padding: 4px 0 16px; border-top: 0; }
 .ev-panel .ev-sec { margin-top: 14px; }
 .ev-panel .ev-h { font-size: 13px; font-weight: 600; color: #c0caf5; margin: 0 0 6px; }
@@ -57,7 +55,6 @@
   color: #c0caf5; background: #1f2335; border: 1px solid #3b4261; border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); pointer-events: none; }
 .ev-toast.bad { color: #f7768e; }
 
-/* the Tailscale guide (top of the panel): a three-step checklist while Tailscale is not up, one collapsed line once it is */
 .ev-panel .ev-ts { margin-bottom: 14px; padding: 10px 12px; border-radius: 8px; background: #1a1b26; border: 1px solid #3b4261; }
 .ev-panel .ev-ts.ok { border-color: rgba(158, 206, 106, .35); }
 .ev-panel .ev-ts.todo { border-color: rgba(224, 175, 104, .45); }

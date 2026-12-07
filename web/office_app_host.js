@@ -46,9 +46,9 @@
 (function (root) {
   'use strict';
 
-  const BRIDGE = 1;                         // the bridge version this file speaks (/link/ping office.bridge)
+  const BRIDGE = 1;
   const TICK_MS = 3000, TASKS_MS = 9000, OBJECTS_MS = 30000, BOTS_MS = 30000, BACKOFF_MAX = 30000, FIRST_MS = 30000, SCRIPT_GRACE_MS = 5000, SKY_MS = 600000, SKY_RETRY_MS = 60000;
-  const SHARED_KEYS = ['seats', 'items', 'groups', 'arrange'];   // this computer's own, read only here
+  const SHARED_KEYS = ['seats', 'items', 'groups', 'arrange'];
   const clone = v => (v == null ? v : JSON.parse(JSON.stringify(v)));
   const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -58,9 +58,8 @@
     const setT = env.setTimeout || ((f, ms) => setTimeout(f, ms)), clearT = env.clearTimeout || (id => clearTimeout(id));
     const warn = env.warn || (() => {});
     const app = () => win.SFOfficeApp || {};
-    const sets = [];                        // a store.set on a shared key (a control that should have been hidden), for the tests
+    const sets = [];
 
-    // ── the bridge ────────────────────────────────────────────────────────────
     const channel = () => { try { return win.webkit.messageHandlers.sfoffice; } catch (_) { return null; } };
     function post(msg) {
       const c = channel();
@@ -85,17 +84,15 @@
       return { ok: true, data };
     }
 
-    // ── what the polling keeps ────────────────────────────────────────────────
     let botsState = { enabled: false, roster: {}, primary: '', primaries: [] }, tabsAns = null, peers = {}, peerTasks = {};
     let tasks = { open: [], stuck: [], decisions: [] }, objs = [], deliv = null;
     let botsAt = 0, tasksAt = 0, objsAt = 0, failures = 0;
     const seen = {}, mem = {};
-    let lastSnap = null, keyTab = {};         // the last snapshot drawn; key → {sid} for the people of this computer
+    let lastSnap = null, keyTab = {};
     let timer = 0, readyTimer = 0, running = false, busy = false, wasLive = '', ready = false, failed = false;
 
-    // ── the same four sync answers office.html asks at its top level ──────────
     const prefsNow = () => { const p = app().prefs; return isObj(p && p.prefs) ? p.prefs : isObj(p) ? p : {}; };
-    const local = {};                         // the display keys this page changes for itself (zoning, mode, legendMin, panelTab, calMode)
+    const local = {};
     const store = {
       get: k => (Object.prototype.hasOwnProperty.call(local, k) ? clone(local[k]) : Object.prototype.hasOwnProperty.call(prefsNow(), k) ? clone(prefsNow()[k]) : null),
       set(k, v) {
@@ -104,9 +101,7 @@
       },
     };
 
-    // ── people ────────────────────────────────────────────────────────────────
     const paired = pid => Array.isArray(app().pairedIds) && app().pairedIds.indexOf(pid) >= 0;
-    // 'b:<role>' / 't:<sid>' → {sid}; 'p:<pid>/<role>' / 'q:<pid>/<rsid>' → {peer, rsid}; null for one with no tab, or not ours to open
     function targetOf(key) {
       const k = String(key || ''), snap = lastSnap;
       if (!snap) return null;
@@ -119,7 +114,6 @@
       const b = (p.bots || []).find(x => x && String(x.role) === m[3]);
       return b && b.sid && b.state !== 'asleep' ? { peer: m[2], rsid: String(b.sid) } : null;
     }
-    // the last snapshot's word: does this person have a tab (the build() `tab` flag; a bot asleep has none)
     function has(key) {
       const k = String(key || ''), snap = lastSnap;
       if (!snap || !(app().caps && app().caps.openChat)) return false;
@@ -142,7 +136,6 @@
       openUrl(url) { if (/^https?:\/\//i.test(String(url || ''))) native('openUrl', { url: String(url) }); },
     };
 
-    // ── the board and the calendar: read only ─────────────────────────────────
     const board = {
       async detail(id) {
         const r = await api('task_detail', [/^\d+$/.test(String(id)) ? Number(id) : String(id)]);
@@ -156,8 +149,6 @@
       takeFocus: () => null,
     };
 
-    // ── the objects (bookshelf, personnel cabinet, deliverables, the ops board) ───
-    // item.actions → only the one that asks the desktop for nothing: 編輯執掌 (the personnel cabinet) hands the bot to the app's editor.
     const OWN_ACTION = { personnel: ['edit_duty'] };
     const roleOfItem = iid => { const m = /^bot:(.+)$/.exec(String(iid || '')); return m ? m[1] : ''; };
     let liveId = '';
@@ -184,22 +175,21 @@
       },
       async live(id, on) {
         liveId = on ? String(id) : '';
-        if (!running && on) return { success: true };            // in the background: asked again when the app comes back
+        if (!running && on) return { success: true };
         const r = await api('office_ops_live', [!!on]);
         return r.ok ? r.data : { success: false };
       },
-      async peerView() { return { success: false, code: 'old' }; },        // a paired computer's TV: not in this version
+      async peerView() { return { success: false, code: 'old' }; },
       async peerLive() { return { success: false }; },
     };
 
-    // ── the sky (the desktop's place and weather): asked only when the page calls host.sky(), at most every 10 min ──
     let skyAns = null, skyNext = 0, skyJob = null;
     function sky() {
       if (now() < skyNext) return Promise.resolve(skyAns);
       if (!skyJob) {
         skyJob = api('office_sky').then(r => {
           const good = r.ok && r.data.success !== false;
-          if (good) skyAns = r.data;                              // a failure keeps the last answer
+          if (good) skyAns = r.data;
           skyNext = now() + (good ? SKY_MS : SKY_RETRY_MS);
           skyJob = null;
           return skyAns;
@@ -208,7 +198,6 @@
       return skyJob;
     }
 
-    // ── the host office.html is given ─────────────────────────────────────────
     const host = {
       get: store.get, set: store.set,
       lang: () => lang(),
@@ -219,7 +208,6 @@
       chat, board, objects, sky,
       objectsChanged() { objsAt = 0; tasksAt = 0; tick(); },
       md: text => (rules && rules.md ? rules.md(String(text || ''), isZh()) : null),
-      // a bot's settings editor is the app's: the page keeps open under it (it is the app that decides to leave)
       editBot(role) {
         if (!(app().caps && app().caps.editBot) || !role) return false;
         native('editBot', { role: String(role) });
@@ -227,12 +215,11 @@
       },
     };
 
-    // ── the snapshot ──────────────────────────────────────────────────────────
     const DOT = { working: 'sig-working', decision: 'sig-decision', stuck: 'sig-stuck', done: 'sig-done' };
     function tabsFor() {
       return ((tabsAns && tabsAns.tabs) || []).map(x => {
         let said = String(x.narration || '');
-        try { said = rules && rules.preview ? rules.preview(said, 140, { agent: true, lang: lang() }) : said; } catch (_) { /* the raw line */ }
+        try { said = rules && rules.preview ? rules.preview(said, 140, { agent: true, lang: lang() }) : said; } catch (_) { }
         return { sid: String(x.sid), label: x.label || '', kind: x.kind || 'terminal', role: x.role || '', dot: DOT[x.state] || '',
                  cmd: x.cmd || '', line: x.line || '', said, loop: x.loop || null };
       });
@@ -252,7 +239,6 @@
         helpers: (tabsAns && tabsAns.helpers) || {}, seen, now: t,
         kit: { palette: kit.PALETTE || {}, shapes: Object.keys(kit.SHAPES || {}), defaultAvatar: kit.defaultAvatar },
       });
-      // key → sid, as build() picks it (the first tab of a bot's role; every other AI tab is an intern); build() leaves sids out
       const known = new Set(Object.keys(botsState.roster).filter(r => botsState.roster[r] && botsState.roster[r].bot && !botsState.roster[r].bot.external));
       keyTab = {};
       for (const x of tabs) {
@@ -274,7 +260,7 @@
       if (!ready && !failed) {
         ready = true; clearT(readyTimer); readyTimer = 0; clearT(heldTimer); heldTimer = 0;
         post({ op: 'ready', v: app().v });
-        if (held) { tell(held); held = null; }          // an error before the drawing that did not stop it
+        if (held) { tell(held); held = null; }
       }
       return true;
     }
@@ -286,11 +272,6 @@
       post(Object.assign({ op: 'error', why }, detail || {}));
       if (why === 'off' || why === 'app_too_old') stop();
     }
-    // A script error on the page is reported, and only ends the page when the room cannot be drawn. A stray error (a
-    // handler, a timer, something the app injected) leaves the room on screen: once ready, each is posted with fatal:false
-    // (at most 5 different messages, for the app's debug view). Before the first drawing the page gets SCRIPT_GRACE_MS to
-    // draw anyway (the next round tries again); if it has not, that first error ends it. WebKit's "ResizeObserver loop
-    // completed with undelivered notifications" is a warning about layout, not an error, and is not passed on at all.
     const said = [];
     let held = null, heldTimer = 0;
     function scriptError(ev) {
@@ -311,7 +292,6 @@
       post(Object.assign({ op: 'error', why: 'script', fatal: false }, detail));
     }
 
-    // ── the rounds ────────────────────────────────────────────────────────────
     async function round() {
       const t = now(), jobs = {};
       jobs.tabs = api('office_tabs');
@@ -324,7 +304,7 @@
       if (!running) return;
       if (names.some(n => r[n].code === 'off' && (n === 'tabs' || n === 'objs'))) { fail('off'); return; }
       if (r.bots && r.bots.ok) { botsState = { enabled: !!r.bots.data.enabled, roster: r.bots.data.roster || {}, primary: r.bots.data.primary || '', primaries: r.bots.data.primaries || [] }; botsAt = t; }
-      else if (r.bots) botsAt = t;                                   // asked: ask again in 30 s, not every 3
+      else if (r.bots) botsAt = t;
       if (r.peers && r.peers.ok && isObj(r.peers.data.peers)) peers = r.peers.data.peers;
       if (r.tasks) {
         tasksAt = t;
@@ -342,7 +322,6 @@
         if (!push()) waitOffice();
       } else if (r.tabs.code === 'offline' || r.tabs.code === 'timeout') failures = Math.min(failures + 1, 4);
     }
-    // office.html's own script (which defines Office.update) runs after this file: wait for it without asking the desktop again
     let waiting = false;
     function waitOffice() {
       if (waiting) return;
@@ -353,7 +332,7 @@
     async function tick() {
       if (!running || busy) return;
       busy = true;
-      try { await round(); } catch (_) { /* what was kept stays */ } finally { busy = false; }
+      try { await round(); } catch (_) { } finally { busy = false; }
     }
     function again(ms) {
       clearT(timer);
@@ -367,29 +346,25 @@
     }
     function stop() { running = false; clearT(timer); timer = 0; }
 
-    // Back in the foreground: the desktop's office style may have changed (Settings → Office) while the page was kept. The app
-    // injects office_prefs only when it opens the office, so this asks it again and hands a new `theme` to the page; the
-    // other shared keys stay as injected (they change with the next opening, as before).
     let styleNow = null;
-    let holidayWas = null;                                          // the festival-decorations mode (auto / off) last handed to the page
+    let holidayWas = null;
     function restyle() {
       return api('office_prefs').then(r => {
         const p = r.ok && r.data && isObj(r.data.prefs) ? r.data.prefs : null;
         if (!p) return;
         const th = typeof p.theme === 'string' ? p.theme : 'night', was = styleNow == null ? (isObj(prefsNow()) && typeof prefsNow().theme === 'string' ? prefsNow().theme : 'night') : styleNow;
         styleNow = th;
-        if (th !== was && win.Office && typeof win.Office.setTheme === 'function') { try { win.Office.setTheme(th); } catch (_) { /* an older page */ } }
+        if (th !== was && win.Office && typeof win.Office.setTheme === 'function') { try { win.Office.setTheme(th); } catch (_) { } }
         const ho = p.holiday === 'off' ? 'off' : 'auto', hw = holidayWas == null ? (isObj(prefsNow()) && prefsNow().holiday === 'off' ? 'off' : 'auto') : holidayWas;
-        holidayWas = ho;                                            // Settings → Office → Festival decorations on the desktop: Off / auto; read only here
-        if (ho !== hw && win.Office && typeof win.Office.setHoliday === 'function') { try { win.Office.setHoliday({ mode: ho }); } catch (_) { /* an older page */ } }
+        holidayWas = ho;
+        if (ho !== hw && win.Office && typeof win.Office.setHoliday === 'function') { try { win.Office.setHoliday({ mode: ho }); } catch (_) { } }
       });
     }
 
-    // the app's side: background / foreground
     function active(on) {
       const go = on !== false;
-      win.__sfInactive = !go;                                       // office.html's hidden() looks at this too (WKWebView's document.hidden is not trusted)
-      try { win.document.dispatchEvent(new win.Event('visibilitychange')); } catch (_) { /* no document */ }
+      win.__sfInactive = !go;
+      try { win.document.dispatchEvent(new win.Event('visibilitychange')); } catch (_) { }
       if (!go) {
         wasLive = liveId;
         stop();
@@ -408,7 +383,7 @@
       if (!a) return false;
       a.active = active;
       if (!(Number(a.v) >= BRIDGE)) { fail('app_too_old'); return false; }
-      try { win.addEventListener('error', ev => scriptError(ev)); } catch (_) { /* no events */ }
+      try { win.addEventListener('error', ev => scriptError(ev)); } catch (_) { }
       readyTimer = setT(() => { if (!ready) fail('no_snapshot'); }, FIRST_MS);
       start();
       return true;
@@ -419,7 +394,7 @@
   if (typeof module === 'object' && module.exports) { module.exports = { create, BRIDGE }; }
   if (root && root.SFOfficeApp && !root.SFOfficeHost && root.SFOfficeCore) {
     const h = create({ window: root, core: root.SFOfficeCore, rules: root.SFChatRules, kit: root.SFBotsKit || {},
-                       warn: m => { try { root.console.warn(m); } catch (_) { /* no console */ } } });
+                       warn: m => { try { root.console.warn(m); } catch (_) { } } });
     root.SFOfficeHost = h.host;
     root.SFOfficeAppHost = h;
     h.init();

@@ -67,7 +67,6 @@ def probe(home=None, wait_s=8.0, socket=None):
         f"/bin/ls '{home}/{name}' >/dev/null 2>'{out}.{name}'; echo {name}=$? >> '{out}'" for name, _ in FOLDERS)
     name = f"_sf_tcc_probe_{os.getpid()}"
     try:
-        # tmux runs this through sh itself: no second sh -c, or the outer one expands $? early
         r = _tmux("new-session", "-d", "-s", name, f"{lines}; echo end >> '{out}'", socket=socket)
         if r.returncode != 0:
             return {}

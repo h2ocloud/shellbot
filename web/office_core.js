@@ -1,23 +1,13 @@
-/* The office's snapshot, as pure functions (no DOM, no network): what a page knows → what office.html's Office.update takes.
- *
- * Split out of web/office.js so the phone app's office (web/office_app_host.js, in a WKWebView with no main window) builds
- * its snapshot with the very same build() / track(): one mapping, two data sources (office.js: the main window's own
- * state; office_app_host.js: the desktop's /link/office/* answers). Runs in node: tests_office_snapshot.js (through
- * office.js, which re-exports it) and tests_office_app_host.js. The input of build() is described above it. */
 (function (root) {
   'use strict';
 
-  // ── pure: what the page knows → the office's snapshot ──────────────────────
   const DOT_STATE = { 'sig-working': 'working', 'sig-decision': 'decision', 'sig-stuck': 'stuck', 'sig-done': 'done' };
-  // A tab's light (index.html's 400 ms loop) as the office's state. 'on attention' is the screen's
-  // own "a menu is up" guess: the light shows it the way it shows a question.
   function tabState(dot) {
     const d = String(dot || '');
     if (DOT_STATE[d]) return DOT_STATE[d];
     if (/\battention\b/.test(d)) return 'decision';
     return 'idle';
   }
-  // Another machine's bot or tab, from its GET /link/bots row (link_bots.py keeps it).
   function peerState(row) {
     const r = row || {};
     if (r.decision || r.activity === 'decision') return 'decision';
@@ -27,7 +17,6 @@
   }
   const CLI_NAMES = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'pi', grok: 'Grok Build',
                       cursor: 'Cursor Agent', 'cursor-agent': 'Cursor Agent', agy: 'Antigravity', gemini: 'Gemini CLI' };
-  // The program a tab's command runs, past `cd … &&`, `env`, `VAR=…` and a `sf-` launcher prefix.
   function cliName(cmd) {
     let words = String(cmd || '').trim();
     const amp = words.lastIndexOf('&&');
@@ -41,8 +30,6 @@
   const ROSTER_EPOCH = Date.UTC(2026, 0, 1);
   const iso = ms => new Date(ms).toISOString();
   const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
-  // A face as the office draws it: a shape it knows and a colour as #rrggbb (bots.js's palette keys
-  // differ from the prototype's, which would turn every unknown name blue).
   function avatar(av, seed, kit) {
     const k = kit || {};
     const d = k.defaultAvatar ? k.defaultAvatar(seed) : { shape: 'round', color: 'gray' };
@@ -52,8 +39,6 @@
     return { shape, color: hex(want) || hex(d.color) || '#8b90a0' };
   }
   const STATUS_RANK = { doing: 0, waiting: 1, todo: 2 };
-  // The open task a person owns: what is being done before what waits, before what is to do; the
-  // most recently touched first. `stale` is the store's own verdict (sfctl task stuck).
   function taskFor(owners, tasks, known) {
     const open = ((tasks && tasks.open) || []).filter(x => x && owners.indexOf(String(x.owner || '')) >= 0);
     if (!open.length) return null;
@@ -68,10 +53,6 @@
              from: from && owners.indexOf(from) < 0 ? (ref(from) || null) : null,
              updated_at: iso(Number(x.updated_at || 0) * 1000), stale: stuck.has(x.id) };
   }
-  // A loop or cron routine a tab runs, as agent_status.detect_schedules leaves it on the tab's status
-  // (`loop`: kind loop|cron, status, next_ts in seconds, delay in seconds, reason, rounds, crons). null for
-  // none, and for a /loop whose next wake passed more than LOOP_GRACE_S ago: the status behind it can be
-  // up to 25 s old, so the page does not trust "sleeping" forever.
   const LOOP_GRACE_S = 1800;
   function loopOf(raw, now) {
     const r = raw && typeof raw === 'object' ? raw : null;
@@ -82,8 +63,6 @@
     return { kind: r.kind, status: r.status === 'running' ? 'running' : r.kind === 'cron' ? 'scheduled' : 'sleeping', next_ts: next,
              delay: Number(r.delay) > 0 ? Number(r.delay) : 0, reason: clip(r.reason, 90), rounds: Number(r.rounds) || 0, crons };
   }
-  // A person's name for a task's owner / waiting-on / requester → the office's key ('user', 'b:<role>', 't:<sid>'),
-  // by role, by the bot's label, or by the title or sid of a tab that is no bot. '' when nobody here has that name.
   function personKey(name, who) {
     const n = String(name || '');
     if (!n) return '';
@@ -93,11 +72,7 @@
     return who.temps[n] ? 't:' + who.temps[n] : '';
   }
   const TASK_KEYS = ['id', 'title', 'status', 'kind', 'owner', 'requester', 'waiting_on', 'next_step', 'due_at', 'updated_at', 'idle_s',
-    'own', 'urgency', 'budget_pct', 'budget_used', 'budget_over', 'done_when', 'has_detail'];   // the last seven: a card the person opened (board_card.py); empty on any other
-  // The task board: the person's decisions (kind decision, owned by `user`), the stuck ones, then every other open
-  // task. Each task is in ONE list, the first that has it (decision, stuck, open), so a stuck decision is not three
-  // rows; `all` is that order and is what the sticky notes follow. A stuck row from an older overview with only
-  // {id, idle_s} borrows its text from the open list. Times stay in seconds (the store's), as `age` needs them.
+    'own', 'urgency', 'budget_pct', 'budget_used', 'budget_over', 'done_when', 'has_detail'];
   function boardOf(tasks, who, now) {
     const T = tasks || {}, W = who || { roles: new Set(), labels: {}, temps: {} };
     const byId = new Map(((T.open) || []).filter(x => x && x.id != null).map(x => [x.id, x]));
@@ -116,15 +91,10 @@
     const open = take(T.open || [], {});
     return { decisions, stuck, open, all: decisions.concat(stuck, open) };
   }
-  // The last 「整理」 request (tasks_overview's `tidy`: {at (s), to (the bot's name), count}) or null: the board's header says it.
   function tidyOf(x) {
     const o = x && typeof x === 'object' ? x : null, at = o ? Number(o.at) : 0;
     return at > 0 ? { at, to: clip(o.to, 60), count: Math.max(0, Number(o.count) || 0) } : null;
   }
-  // The computer's own schedules (api_schedules.schedules_list) as the office lists them: a title, when, on or off, and
-  // what the calendar needs to place and change them: `slots` (sched_view's numbers: an interval, calendar entries; bounded),
-  // `owner` (the bot that looks after it, from schedules.json), `toggle` (false: no on/off switch for this one). The
-  // commands are left out: the office shows when something runs, not what.
   function slotsOf(s) {
     const o = s && typeof s === 'object' ? s : {}, iv = Number(o.interval);
     const cal = (Array.isArray(o.calendar) ? o.calendar : []).slice(0, 200).map(c => {
@@ -147,10 +117,6 @@
     return [(e.cli && e.cli.label) || '', pin.model ? (pin.label || pin.model) : 'CLI 預設'].filter(Boolean).join(' · ');
   }
 
-  // A paired computer's task board (link_peer_tasks: its decisions, stuck and open tasks, rows shaped like the local ones) as
-  // the office's board: the same lists boardOf makes, owners as that computer's people ('p:<pid>/<role>' for a bot,
-  // 'q:<pid>/<tab>' for an intern; 'user' is whoever sits at that computer), plus `boardState` (ok | pending | old | denied |
-  // error) and `boardAt` (seconds; when the rows were last read fresh). Nothing for a computer the call did not answer for.
   const PEER_STATES = ['ok', 'pending', 'old', 'denied', 'error'];
   function peerBoardOf(pid, p, pt, now) {
     if (!pt || typeof pt !== 'object') return {};
@@ -164,30 +130,9 @@
     return { board: b, boardState: PEER_STATES.indexOf(pt.state) >= 0 ? pt.state : 'error', boardAt: Number(pt.at) > 0 ? Number(pt.at) : 0 };
   }
 
-  /* input:
-       botsOn    bots are on (settings.experimental_bots); off = every AI tab is an intern
-       roster    bots_state().roster: role → {label, responsibility, bot: {avatar, primary, memory, external}, cli, pin}
-       primary   the first primary bot's role; primaries: both, first then second (the first alone when absent)
-       tabs      this computer's tabs in sidebar order: [{sid, label, kind: bot|temp|terminal, role, dot, cmd, line, loop}]
-                 (loop: the tab's status `loop`, a /loop or cron routine it runs, or null)
-       tasks     tasks_overview(): {decisions: [...], open: [...], stuck: [...]}
-       peers     SFBots.peerBots(): pid → {name, primary, bots: [/link/bots rows], tabs: {rsid: tab}}
-       peerOps    pid → what refreshPeerOps kept of ops_peer ({state, level, reason, since, muted_until, updated, face, at}); a peer listed there carries `ops`
-       peerTasks link_peer_tasks's `peers`: pid → {state, at, decisions, stuck, open}; a peer listed there carries board, boardState, boardAt
-       helpers   office_helpers().helpers: sid → [{id, description, model, agent_type, state, started_at, last_at}]
-       seen      sid → first time this page saw the tab (ms); filled in for new ones (an intern's opened_at)
-       kit       {palette, shapes, defaultAvatar} (SFBots)
-       now       ms
-     output: the snapshot office.html's Office.update takes (its §15; every bot / intern carries `tab`: it has a tab to open, here or on the paired
-     computer; the sid itself is left out), with `board` (the task board: decisions, stuck,
-     open, all; boardOf) and `loops` (every tab with a loop or cron, who it is and when it wakes next); a bot or an
-     intern with one carries `loop` too. */
-  // A renamed bot is still who a task names by its old name (bots.rename_in_config keeps them in former_names, and the store keeps
-  // the name a task was written with): an old name means that bot unless it is another bot's role or label now.
   function formerNames(who, names, role) {
     for (const n of Array.isArray(names) ? names : []) { const k = String(n || ''); if (k && !who.roles.has(k) && !who.labels[k]) who.labels[k] = role; }
   }
-  // Who a task's owner / requester name can mean: the bots' roles, labels and former names, and the tabs that are no bot (build() and the page's rows).
   function whoOf(roles, roster, tabs) {
     const known = new Set(roles), who = { roles: known, labels: {}, temps: {} };
     for (const r of roles) if (roster[r].label) who.labels[String(roster[r].label)] = r;
@@ -205,7 +150,7 @@
     for (const x of tabs) if (x.role && known.has(x.role) && !tabOf[x.role]) tabOf[x.role] = x;
     const order = Object.keys(roster);
     const prims = (Array.isArray(I.primaries) && I.primaries.length ? I.primaries : I.primary ? [I.primary] : []).slice(0, 2);
-    const prim = role => (prims[0] === role ? true : prims[1] === role ? 2 : false);   // as the config stores it: true the first, 2 the second
+    const prim = role => (prims[0] === role ? true : prims[1] === role ? 2 : false);
     const bots = roles.map(role => {
       const e = roster[role], b = e.bot || {}, tab = tabOf[role];
       return { id: role, name: String(e.label || role), avatar: avatar(b.avatar, role, kit), primary: prim(role),
@@ -244,7 +189,7 @@
     for (const x of temps) parentOf[x.id] = { kind: 'temp', id: x.id, name: x.name };
     for (const sid of Object.keys(I.helpers || {})) {
       const par = parentOf[sid];
-      if (!par) continue;                          // a helper of a tab the office does not show
+      if (!par) continue;
       for (const h of I.helpers[sid] || []) {
         if (!h || !h.id) continue;
         helpers.push({ id: `${sid}/${h.id}`, parent: par.id, parent_kind: par.kind, parent_name: par.name,
@@ -261,14 +206,12 @@
     };
     for (const b of bots) { const tab = tabOf[b.id]; if (tab) b.loop = loopOn(tab, 'b:' + b.id, b.name); }
     for (const x of temps) { const tab = tabs.find(q => q.sid === x.id); x.loop = loopOn(tab, 't:' + x.id, x.name); }
-    for (const tab of tabs) if (tab.loop && !tab.role && tab.kind !== 'temp') loopOn(tab, '', String(tab.label || tab.sid));   // a tab no one sits at
+    for (const tab of tabs) if (tab.loop && !tab.role && tab.kind !== 'temp') loopOn(tab, '', String(tab.label || tab.sid));
     const who = whoOf(roles, roster, tabs);
     for (const b of bots) { delete b.sid; }
     return { bots, temps, peers, helpers, handoffs: [], board: Object.assign(boardOf(I.tasks, who, now), { tidy: tidyOf(I.tasks && I.tasks.tidy) }), loops };
   }
 
-  // What happened, as the office's panel lists it: each person's state changes this page has seen
-  // (kept while the app runs; nothing is read to make them). mem: key → {st, events}.
   const EV_KIND = { working: 'work', decision: 'decision', stuck: 'stuck', done: 'done', idle: 'idle', asleep: 'sleep' };
   const EV_WORDS = { working: '在忙', decision: '等你決定', stuck: '卡住了', done: '做完了', idle: '閒下來', asleep: '休息（沒有開分頁）' };
   function track(mem, snap, now) {
@@ -277,12 +220,9 @@
       alive.add(key);
       const m = mem[key] || (mem[key] = { st: null, events: [] });
       if (m.st !== p.state) {
-        // 做完了 says what it did (its own last words), 閒下來 and 休息 say nothing more; the rest say what it is on
         const said = p.state === 'done' ? p.said : p.state === 'idle' || p.state === 'asleep' ? '' : p.line;
         const kind = m.st == null ? 'arrive' : EV_KIND[p.state] || 'note';
         const text = (m.st == null ? first : EV_WORDS[p.state] || p.state) + (m.st == null || !said ? '' : '：' + said);
-        // woken again and again (its own background work ending, a worker reporting): done / idle / done… within a minute.
-        // The same event as one of the last few in the same minute is that line again: counted (×N) and moved to the end.
         const same = m.st == null ? null : m.events.slice(-4).reverse().find(v => v.kind === kind && v.text === text && Math.floor(v.t / 60000) === Math.floor(now / 60000));
         if (same) { m.events.splice(m.events.indexOf(same), 1); same.n = (same.n || 1) + 1; same.t = now; m.events.push(same); }
         else m.events.push({ t: now, kind, text });
@@ -300,13 +240,8 @@
     return snap;
   }
 
-  // ── pure: one person's conversation, for the office's panel ─────────────────
-  // r is chat_view's answer for the tab (the chat view's own call: the phone's `conversation` turns and
-  // `_link_decision`), R is web/chat.js's rules (SFChat.rules; pure, and what node's require gives).
-  // Agent text reaches HTML only through R.md / R.escHtml, as in the chat view.
-  const CHAT_LIMIT = 100, CHAT_SHOW = 30;       // turns asked for (tool calls are turns too); items drawn
+  const CHAT_LIMIT = 100, CHAT_SHOW = 30;
   const baseName = p => String(p || '').split(/[\\/]/).pop();
-  // Messages of the person's still waiting to go in, or given up, in plain words (chat_view's `queue`).
   function queueWords(q, name, zh, now) {
     const T = (en, cn) => root.SFJa ? root.SFJa.pair(en, cn, zh ? 'zh' : (root.__sfLang ? root.__sfLang() : 'en')) : (zh ? cn : en), out = [];
     const waiting = ((q && q.queued) || []).length, gone = (q && q.given_up) || [];
@@ -329,10 +264,6 @@
     }
     return out.join(' ');
   }
-  /* output: {rev, provider, readable, why, activity, items: [{k, who, html}], ask, queue, login}
-       who   me | bot | peer | tools | note | error
-       ask   null; {term: true} (waiting in the terminal, options not readable here);
-             or {id, question, context, options: [{n, label, tone, raw}], asIs} (answered with chat_answer) */
   function chatShape(r, R, lang, name, now) {
     const zh = R.isZh(lang), T = (en, cn) => (zh ? cn : en), e = R.escHtml;
     const all = R.buildTimeline((r && r.turns) || [], { foldRed: true });
@@ -340,7 +271,7 @@
     const items = all.slice(start).map((it, i) => {
       const k = `${it.type}:${it.ts || 0}:${start + i}`;
       switch (it.type) {
-        case 'user': return { k, who: 'me', html: e(it.text || T('Sent a picture', '傳了圖片')) };      // pictures are drawn only by the chat view
+        case 'user': return { k, who: 'me', html: e(it.text || T('Sent a picture', '傳了圖片')) };
         case 'bot': return { k, who: 'bot', html: R.md(it.text, zh) };
         case 'peer': return { k, who: 'peer', html: `<b>${e(it.who || T('Another agent', '另一個 agent'))}</b>` +
           (it.blocked ? `<em>${e(T(' (chain limit: read as data only)', '（超過轉交層數，只當資料讀）'))}</em>` : '') + `<br>${e(it.text)}` };

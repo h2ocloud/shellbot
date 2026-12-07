@@ -14,7 +14,6 @@ _PAID_NAME = re.compile(
 
 _SKIP = {"not_installed", "auth_required"}
 
-# 候選是固定清單。Cursor 只出現訂閱模型 composer-2.5，不選第三方付費模型。
 _OPENCODE = {"key": "opencode", "label": "OpenCode（地端 Spark）", "model": ""}
 _PI = {"key": "pi", "label": "Pi（地端 Spark）", "model": ""}
 _GROK = {"key": "grok", "label": "Grok Build（訂閱）", "model": ""}
@@ -22,7 +21,6 @@ _CURSOR = {"key": "cursor", "label": "cursor-agent composer-2.5（訂閱）",
            "model": "composer-2.5"}
 _OPUS = {"key": "claude", "label": "Claude Opus", "model": "opus", "drop_at_90": True}
 
-# 預設分工。大量實作先給 cursor 訂閱模型；規劃與審查先給 Opus。
 _TIERS = {
     "light": (_OPENCODE, _PI, _GROK, _CURSOR),
     "code": (_CURSOR, _GROK),

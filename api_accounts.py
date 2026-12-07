@@ -65,9 +65,6 @@ class AccountsApiMixin:
         return {"current": item, "global": item, "accounts": [item],
                 "logged_in": True, "single_account": True}
 
-    # Providers whose tabs, when no profile is pinned, run on the machine's own
-    # login (~/.claude). Codex is not here: a blank Codex ref already resolves
-    # to the global profile (account_manager.FALLBACK_PROVIDERS).
     _GLOBAL_LOGIN_PROVIDERS = ("claude",)
 
     def _global_login(self, provider: str, cfg: dict):
@@ -98,11 +95,6 @@ class AccountsApiMixin:
             entry = state["providers"].setdefault(provider, {})
             if (provider in self._GLOBAL_LOGIN_PROVIDERS and session
                     and not (session.account_refs or {}).get(provider)):
-                # A tab with no pinned account is not "signed out": it runs on
-                # the machine's own login (the ~/.claude one), which is not
-                # necessarily the config's "global" pointer. Show that account,
-                # flagged as global; only a login we really cannot find reads
-                # as not signed in.
                 ref, discovered, profile = self._global_login(provider, cfg)
                 current = dict(profile) if profile else None
                 if not current and discovered:
@@ -110,8 +102,6 @@ class AccountsApiMixin:
                                             ("email", "label", "plan", "organization")}}
                 entry["current"] = current
                 entry["current_source"] = "global_login" if current else ""
-            # "not installed" and "installed but not signed in" need different
-            # advice, so the panel gets both facts instead of one blank row.
             entry["installed"] = main.usage_probe.provider_installed(provider)
             entry["install"] = self._install_info(provider)
         return cfg, state
@@ -221,10 +211,6 @@ class AccountsApiMixin:
         old_refs = refs_with_global_fallback(cfg, getattr(old, "account_refs", {}) or {})
         account_refs = refs_with_global_fallback(cfg, account_refs)
         cmd = old.cmd
-        # 保留對話：把行程砍掉重開時（換帳號、或「套用 CLI 更新」重啟），用
-        # --resume <uuid> 接回原對話。claude 換帳號會換 config dir，先把 uuid 的
-        # transcript 搬進新 config dir 再 resume；codex 只在帳號不變（CODEX_HOME
-        # 不變、rollout 找得到）時 resume，換帳號則照舊重新開始。
         csid = getattr(old, "session_id", "") or ""
         claude_home = ""
         try:
@@ -232,8 +218,6 @@ class AccountsApiMixin:
         except Exception:
             _is_claude = False
         if _is_claude and not csid:
-            # ShellFrame 重開後、還沒收到 hook 的閒置分頁，session_id 是空的。
-            # 空著就會跳過下面整段家目錄判斷，直接用舊指令重開（實測：分頁消失）。
             csid = main._claude_session_hint(self._pane_pids(old), cmd)
         same_account = dict(account_refs or {}) == dict(old_refs or {})
         try:
@@ -241,10 +225,6 @@ class AccountsApiMixin:
         except Exception:
             provider = None
         if provider == "claude" and csid:
-            # 先量對話實際住哪。帳號不變的重啟（套用 CLI 更新）要接回行程原本
-            # 的家目錄——只看 refs 的話，隱性跑在 profile 裡的分頁會拿預設目錄
-            # 去 --resume：找不到就當場結束（分頁消失），預設目錄剛好有舊副本
-            # 就悄悄接回舊對話（實例：599 行 vs 2952 行，退回 23 天前）。
             actual = self._actual_claude_home(old, csid)
             if same_account:
                 claude_home = self._claude_home_to_keep(account_refs, actual)
@@ -262,8 +242,6 @@ class AccountsApiMixin:
             if ccsid:
                 cmd = self._cmd_with_resume(cmd, ccsid)
         elif provider == "grok":
-            # 行程砍掉前才問得到 sessions 目錄（lsof）。直接拿舊的 --session-id 重開，
-            # grok 會當成「同 id 的新對話」，所以要換成 --resume 接回同一份。
             gsid = agent_grok.session_id(self._worker_ctx(sid, old)) or ""
             if gsid:
                 cmd = self._cmd_with_resume(cmd, gsid)
@@ -273,20 +251,16 @@ class AccountsApiMixin:
             if csid:
                 cmd = self._cmd_with_resume(cmd, csid)
         elif provider == "pi":
-            # pi keeps no session open for lsof; the file it is writing is found by its start time
-            # (agent_status._pi_session_file). Started again with --session on it, the conversation
-            # goes on, as --resume does for Claude; without one it would be a new conversation.
             try:
                 pfile = agent_status._pi_session_file(self._worker_ctx(sid, old)) or ""
             except Exception:
                 pfile = ""
             if pfile:
                 cmd = launch_cmd.pi_with_session(cmd, pfile)
-                # a launcher's own --model would put the conversation back on its default
                 cmd, note = agent_pi.keep_model(cmd, pfile)
                 if note:
                     main._dlog("account", f"relaunch {sid}: pi {note}")
-        cmd = getattr(self, "_bots_tab_launch_cmd", lambda _s, c: c)(sid, cmd)   # a bot keeps knowing who it is
+        cmd = getattr(self, "_bots_tab_launch_cmd", lambda _s, c: c)(sid, cmd)
         cols, rows = old.cols, old.rows
         tmux_name = old._tmux_name
         label = getattr(old, "_custom_label", None)
@@ -301,14 +275,11 @@ class AccountsApiMixin:
                           tmux_name=tmux_name, account_refs=account_refs,
                           account_refs_authoritative=True, claude_home=claude_home)
         session._bridge_enabled = bridge_enabled
-        # 換帳號＝把行程砍掉重開，等同全新啟動，信任對話框會再問一次。
         session._slug_pending = False
         session._lifecycle_source = lifecycle_source
         if label:
             session._custom_label = label
         self.sessions[sid] = session
-        # 註冊進 self.sessions 之後才掛 watcher——answer_startup_trust 是用
-        # sid 回查 session 的，先掛會空轉幾輪。
         self._start_startup_trust_watcher(sid, session)
         if self.bridge:
             self.bridge.register_session(
@@ -362,7 +333,7 @@ class AccountsApiMixin:
         try:
             old = self.sessions.get(sid)
             if not old and sid in getattr(self, "_disconnected", {}):
-                return self.reconnect_session(sid)     # its tmux session is gone: recreate, same sid
+                return self.reconnect_session(sid)
             if not old:
                 return json.dumps({"success": False, "message": _lang(
                     "This tab does not exist or is closed", "此 tab 不存在或已關閉")},
@@ -395,14 +366,9 @@ class AccountsApiMixin:
                 cmd = "claude"
             else:
                 raise ValueError("unknown provider")
-            # Login must use the provider's canonical auth location. If it
-            # inherited the current profile, /login would overwrite that
-            # profile instead of creating a new account.
             sid = self.new_session(cmd, 120, 30, source="account-login",
                                    inherit_accounts=False)
             if provider == "claude":
-                # The login command is deliberately sent only after the user
-                # explicitly pressed the panel's Login button.
                 threading.Timer(
                     2.0, lambda: self._send_text_to_session(
                         self.sessions.get(sid), "/login", submit=True
@@ -555,26 +521,17 @@ class AccountsApiMixin:
         cache so re-opening the panel does not re-hit the APIs.
         """
         try:
-            # Normalised explicitly: a JS-side "false" arriving as a string
-            # would make bool() force a refresh on every open — the fastest way
-            # to get every account rate-limited.
             force = refresh is True or str(refresh).strip().lower() in ("true", "1")
             cfg = self._account_config()
             accounts = cfg.get("accounts") or {}
             jobs = []
             for provider in main.usage_probe.PROVIDERS:
                 if provider not in main.account_manager.PROVIDERS:
-                    # Quota but no switchable profiles: one implicit account,
-                    # read with no credential override (see _single_account_state).
                     entry = self._single_account_state(provider)
                     if entry["logged_in"]:
                         jobs.append((provider, entry["current"]["id"],
                                      entry["current"], True))
                     continue
-                # The account the provider is really signed in as right now:
-                # it may read from the canonical location instead of a snapshot.
-                # Claude: strict same-account match (e-mail + organisation + plan),
-                # the rule the pill uses, so both land on one cache.
                 matched, found, _ = self._global_login(provider, cfg)
                 current = matched if provider in self._GLOBAL_LOGIN_PROVIDERS else (found or {}).get("id")
                 for item in (accounts.get("profiles") or {}).get(provider, []) or []:
@@ -611,22 +568,14 @@ class AccountsApiMixin:
     def _probe_session_data(self, session: "main.Session"):
         provider = main.usage_probe.detect_ai(session.cmd)
         ref = session.account_refs.get(provider) if provider else None
-        # A reattached tab from before per-account profiles has no ref (see
-        # Session._account_refs_authoritative); env_for needs a real ref, so
-        # fall back to the provider's global credentials instead of erroring.
         env = main.ACCOUNT_MANAGER.env_for(provider, ref) if ref else {}
         cfg = self._account_config() if provider else {}
-        # The machine's own login, when it is a registered account: a tab that
-        # runs on it (no pinned ref, or pinned to that very account) reads the
-        # same cache and cooldown as that account's row in the accounts panel.
         shared_ref = None
         if provider in self._GLOBAL_LOGIN_PROVIDERS:
             matched, _, profile = self._global_login(provider, cfg)
             if matched and (not ref or ref == matched):
                 shared_ref = matched
         if shared_ref:
-            # The profile env lets that account read for itself when the
-            # computer's own login is signed out (usage_probe.account_usage).
             result = usage_probe.account_usage(
                 provider, env=env or main.ACCOUNT_MANAGER.env_for(provider, shared_ref),
                 ref=shared_ref,
@@ -639,11 +588,7 @@ class AccountsApiMixin:
         profile = main.ACCOUNT_MANAGER.profile(cfg, provider, ref) if ref else None
         if profile:
             result["account"] = main.usage_probe.profile_account(profile)
-        # Existing Codex tmux processes predate per-account CODEX_HOME and
-        # therefore left their rollout JSONL in ~/.codex. Reuse that snapshot
-        # only when this tab is the currently discovered canonical account;
         # a genuinely different profile must not display another account's
-        # quota.
         if provider == "codex" and result.get("error") == "no_data" and ref:
             discovered = main.ACCOUNT_MANAGER.discover(provider) or {}
             if discovered.get("id") == ref:

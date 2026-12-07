@@ -57,9 +57,9 @@ STATUS_WORDS = {"todo": ("to do", "待辦"), "doing": ("doing", "進行中"), "w
                 "done": ("done", "完成"), "dropped": ("dropped", "放棄")}
 USER_WORDS = ("the user", "使用者")
 USER_NAMES = {"user", "me-user", "使用者", "主人", "老闆"}
-TIDY_IDLE_S = 3 * 86400         # a task nothing happened to for this long is worth a look
-TIDY_COOLDOWN_S = 30 * 60       # a second request inside this is refused unless forced
-TIDY_MAX = 40                   # tasks in one request, longest idle first
+TIDY_IDLE_S = 3 * 86400
+TIDY_COOLDOWN_S = 30 * 60
+TIDY_MAX = 40
 
 
 def _when(ts) -> str:
@@ -104,7 +104,6 @@ def _lines(tasks: list, empty: tuple) -> str:
 
 
 class TasksApiMixin:
-    # ── who is asking ─────────────────────────────────────────────────────
     def _tasks_actor(self, sid: str) -> str:
         sid = (sid or "").strip()
         if not sid:
@@ -137,7 +136,6 @@ class TasksApiMixin:
             _swallow("tasks:name")
         return raw
 
-    # ── sfctl task ────────────────────────────────────────────────────────
     def _tasks_sfctl(self, args: dict) -> dict:
         args = args or {}
         action = str(args.get("action") or "")
@@ -268,7 +266,7 @@ class TasksApiMixin:
             return json.dumps({"success": False, "code": "invalid", "message": _(f"Not accepted: {e}", f"不接受：{e}")}, ensure_ascii=False)
 
     def _task_user_act(self, task_id, action: str, text: str) -> dict:
-        def other(*names):                      # the first of these that is somebody (not the person, not empty)
+        def other(*names):
             return next((n for n in names if n and n != ss.USER), "")
 
         def refuse(code, en, zh):
@@ -301,7 +299,6 @@ class TasksApiMixin:
                     "task": t, "tell": other(t["owner"])}
         return refuse("not_waiting", "This task is not waiting on you.", "這件不是在等你")
 
-    # ── tidy: hand the idle tasks to the primary bot to check ─────────────────
     def task_tidy(self, days=3) -> str:
         """The board's 「整理」: ask the primary bot to check every open task nothing happened to for `days` days
         and close the ones already resolved. JSON {success, code, message, count, to}; code is "sent" / "queued"
@@ -318,7 +315,7 @@ class TasksApiMixin:
         shown = tasks[:TIDY_MAX]
         rows = []
         for t in shown:
-            first, sep, rest = line(dict(t, idle_s=0)).partition("\n")     # line() words the idle time in hours: say days instead
+            first, sep, rest = line(dict(t, idle_s=0)).partition("\n")
             q = t["idle_s"]
             quiet = _(f" · quiet {q // 86400} d", f" · {q // 86400} 天沒動") if q >= 86400 else \
                 _(f" · quiet {max(1, round(q / 3600))} h", f" · {max(1, round(q / 3600))} 小時沒動")
@@ -357,7 +354,7 @@ class TasksApiMixin:
             return {"success": False, "code": code, "message": _(en, zh)}
 
         days = TIDY_IDLE_S // 86400 if days in (None, "") else int(days)
-        if not 0 <= days <= 365:                 # 0: every open task (the board offers it when none is 3 days quiet)
+        if not 0 <= days <= 365:
             raise ValueError(_("--days: 0 (every open task) to 365", "--days：0（全部開著的）到 365"))
         now = time.time() if now is None else now
         role, sid, label = self._bots_primary_tab()
@@ -380,7 +377,7 @@ class TasksApiMixin:
             return dict(base, **refuse("recent", f"Already asked {last['label']} at {_when(last['at'])[-5:]}; wait {int((TIDY_COOLDOWN_S - (now - last['at'])) // 60) + 1} min, or use --force.",
                                        f"{_when(last['at'])[-5:]} 已經請 {last['label']} 整理過了，再等 {int((TIDY_COOLDOWN_S - (now - last['at'])) // 60) + 1} 分鐘，或加 --force。"))
         mark = {"at": now, "role": role, "label": label, "ids": [t["id"] for t in tasks]}
-        if not sid:             # resting: woken the way A2A wakes one, and the message goes in with its brief
+        if not sid:
             self._tidy_last = mark
             self._tidy_spawn(lambda: self._tidy_wake_send(role, label, text, mark))
             return dict(base, success=True, code="waking", message=_(
@@ -411,7 +408,7 @@ class TasksApiMixin:
         attribute that remembers it), so the board offers the button again."""
         err = ""
         try:
-            for sid in list(self.sessions):         # a tab bound to it whose process is gone would take the message and lose it
+            for sid in list(self.sessions):
                 if self._bots_role_of(sid) == role and self._bots_tab_gone(sid):
                     self.close_session(sid, reason="bot-dead")
             res = self.delegate_task(role, text)
@@ -424,7 +421,6 @@ class TasksApiMixin:
             if getattr(self, last, None) is mark:
                 setattr(self, last, None)
 
-    # ── the board's table: read the questions, answer them in one go, ask the primary bot to find the coupled ones ──
     def task_table_data(self, ids_json) -> str:
         """For the board's table view (web/board_table.js): what a list row does not carry, for each of these tasks (a JSON
         list of ids): the full text and next step, when it was asked, its parent / children / depends_on, the latest plain
@@ -440,10 +436,6 @@ class TasksApiMixin:
         except (ValueError, TypeError):
             return json.dumps({"success": False, "code": "invalid", "message": _("a list of task numbers", "要給任務編號的清單")}, ensure_ascii=False)
 
-    # A picture pasted into a board box (a card's reply / done / note, the table's answers, the decisions panel): kept
-    # as a file and its path typed into the box. Not the terminal's clipboard copies, which go after an hour: a note
-    # stays on the card. In the state folder's board-images, at most BOARD_IMAGE_MAX, only real picture bytes; files
-    # older than half a year are cleared on the next save.
     BOARD_IMAGE_MAX = 20 * 1024 * 1024
 
     def task_save_image(self, data_url: str) -> str:
@@ -532,7 +524,7 @@ class TasksApiMixin:
             results.append({"id": tid, "action": action, "success": bool(r.get("success")), "code": r.get("code") or ("sent" if r.get("success") else "error"),
                             "message": r.get("message") or "", "tell": r.get("tell") or ""})
             tell = row.get("tell") if isinstance(row.get("tell"), dict) else None
-            if r.get("success") and tell:            # the one to hear it, in a tab here, the page's line: told in this call, not after it
+            if r.get("success") and tell:
                 results[-1]["told"] = self._answer_tell(str(tell.get("sid") or ""), str(tell.get("line") or ""))
             if r.get("success"):
                 sent.append((tid, question, text, action))
@@ -607,7 +599,6 @@ class TasksApiMixin:
             f"Asked {label} to mark the related questions" + (" (it is busy: the request goes in when its turn ends)." if queued else "."),
             f"已請 {label} 標出相關題目" + ("（它正在忙，做完手上的就會看到）。" if queued else "。")))
 
-    # ── hand-offs tied to a task (a2a_host calls these; none of them may break A2A) ──
     def _tasks_link_check(self, task_id):
         """Before an A2A message `--for-task N` goes: (int id, "") or (None, why not)."""
         try:
@@ -625,7 +616,7 @@ class TasksApiMixin:
 
     def _tasks_link_line(self, task_id: int, remote: bool) -> str:
         """The line the message carries, so the other side can write on the same task."""
-        if remote:      # the task lives on this computer; the other side reports with a2a-result
+        if remote:
             return _(f"\n\n(Part of task #{task_id} on the sender's computer; report back with a2a-result.)",
                      f"\n\n（這是對方電腦上任務 #{task_id} 的一部分；用 a2a-result 回報即可。）")
         return _(f"\n\n(Part of task #{task_id}: `sfctl task show {task_id}` to see it, "
@@ -683,10 +674,7 @@ class TasksApiMixin:
             rows.extend(line(t) for t in waiting[:limit])
         return "\n".join(rows)
 
-    # ── cards the person opens on the board (board_card.py, web/board_new.js): the app's own window only ──
-    # Three js_api methods, none of them in `_execute_sfctl`, the command-file RPC, the HTTP API, Frame Link or the phone's lists
-    # (the phone's board only reads): `task_card_form`, `task_card_usage`, `task_user_create`.
-    BUDGET_TICK_S = 300             # the over-budget look at doing cards: at most this often, on a thread
+    BUDGET_TICK_S = 300
 
     def _card_roles(self, cfg: dict = None) -> dict:
         """{role: label} of the bots that live on this computer (an external bot is not one)."""
@@ -781,7 +769,7 @@ class TasksApiMixin:
             role = t["owner"]
             sid = next((x for x in self._live_sids() if self._bots_role_of(x, cfg) == role), "")
             label = self._card_roles(cfg).get(role, role)
-            if sid:                                      # awake: one line now (a resting bot reads the card in its next brief)
+            if sid:
                 self._budget_spawn(lambda: self._card_announce(sid, label, t, assign))
                 self._budget_observe(t, started=True)
             return json.dumps({"success": True, "task": board_card.decorate(t), "to": label, "awake": bool(sid), "assign": assign,
@@ -803,7 +791,6 @@ class TasksApiMixin:
         except Exception:
             _swallow("tasks:card-announce")
 
-    # Budget: readings of the weekly quota, kept on the card. Store, show and hand over only: nothing stops a bot.
     @staticmethod
     def _budget_spawn(fn) -> None:
         threading.Thread(target=fn, daemon=True, name="tasks-budget").start()
@@ -816,7 +803,7 @@ class TasksApiMixin:
             if t.get("budget_pct") is None or not board_card.is_own(t):
                 return
             st = t.get("status")
-            begin = (started or st == "doing") and st in ss.OPEN and t.get("bud_owner") != t.get("owner")   # bud_owner: who the last start was read for, also when that read failed
+            begin = (started or st == "doing") and st in ss.OPEN and t.get("bud_owner") != t.get("owner")
             end = st in ss.CLOSED and t.get("bud_start") is not None and (t.get("bud_end_at") or 0) < (t.get("closed_at") or 0)
             if not (begin or end):
                 return
@@ -899,7 +886,6 @@ class TasksApiMixin:
         finally:
             self._budget_busy = False
 
-    # ── upkeep ────────────────────────────────────────────────────────────
     def _tasks_tick(self, now: float) -> None:
         """Called by the status monitor on every pass: cheap, never raises. The first upkeep runs a few
         minutes after the app starts, then once a day (state_store.maintain keeps its own day)."""
@@ -926,23 +912,22 @@ class TasksApiMixin:
         finally:
             self._tasks_busy = False
 
-    # ── for a page or the phone (read only) ─────────────────────────────────
     def _tasks_lists(self) -> dict:
         """The three lists, from the store (raises ss.Unavailable): what the page, a paired machine's office
         board and the phone read."""
         out = {"decisions": ss.listing(owner=ss.USER, kind="decision"),
                "stuck": ss.stuck(),
                "open": ss.listing(limit=100)}
-        return {k: [board_card.decorate(t) for t in v] for k, v in out.items()}      # no detail text in a list row
+        return {k: [board_card.decorate(t) for t in v] for k, v in out.items()}
 
     def tasks_overview(self) -> str:
         """The person's three lists: waiting for their decision, stuck, open. JSON."""
         try:
             out = {"success": True, **self._tasks_lists()}
-            last = getattr(self, "_tidy_last", None)        # the board's header: when, whom and how many (not the peer's: _tasks_lists)
+            last = getattr(self, "_tidy_last", None)
             out["tidy"] = {"at": last["at"], "to": last["label"], "count": len(last["ids"])} if last else None
             deliv = self._deliv_overview() if hasattr(self, "_deliv_overview") else None
-            if deliv is not None:                   # the deliverables' counts and list ride on this read (api_deliverables)
+            if deliv is not None:
                 out["deliverables"] = deliv
             return json.dumps(out, ensure_ascii=False)
         except ss.Unavailable as e:

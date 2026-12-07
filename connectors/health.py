@@ -51,7 +51,7 @@ def _cli_states(desc: dict, route: dict, rec: dict) -> dict:
             out[cli] = "unsupported"
         elif mode == "manual":
             out[cli] = saved.get(cli) or "manual"
-        elif saved.get(cli) == "manual":            # saved before ShellBot set this program up itself: not known until it is looked at
+        elif saved.get(cli) == "manual":
             out[cli] = "unknown"
         elif mode == "connector":
             out[cli] = "connected" if rec.get("state") == "connected" else "unknown"
@@ -192,7 +192,6 @@ _WORDS = {
 }
 
 
-# A route's kind in a few words: what a connected service's line says it goes through.
 KIND_WORDS = {
     "claude_connector": ("the Claude account's connector: Claude tabs only", "Claude 帳號連接器：只有 Claude 分頁能用"),
     "local_mcp": ("a local MCP server", "本機 MCP 伺服器"),

@@ -1,13 +1,9 @@
-/* The chat view's sign-in card (tab_login.py, api_chat.chat_login): when a tab's Claude sign-in expired,
- * it takes a person who knows neither the product nor the CLI through signing in again, with buttons
- * only. chat_view's `login` says the step: expired → menu → browser / code → done; afterwards it offers
- * to send the last message again. Words follow the page's language. */
 (function (root) {
   'use strict';
   const T = (en, zh) => SFJa.pair(en, zh);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const api = () => (root.pywebview && root.pywebview.api) || null;
-  const after = {};               // sid -> {text}: signed in, offer the last message again
+  const after = {};
 
   const btn = (act, label, primary) =>
     `<button class="cm-opt${primary ? ' tone-primary' : ''}" data-act="${act}">${esc(label)}</button>`;
@@ -67,7 +63,6 @@
       `<div class="cm-opts">${opts}</div></div></div>`;
   }
 
-  // A button on the card. `done(login)` redraws the view with the step it is at now.
   async function click(el, sid, data, done) {
     const act = el.dataset.act.replace(/^login-/, '');
     const a = api();
@@ -88,7 +83,7 @@
     }
     el.closest('.cm-ask-body').querySelectorAll('button').forEach(b => { b.disabled = true; });
     let r = {};
-    const go = root.SFChat && root.SFChat.call ? root.SFChat.call(sid, 'login', act, code) : a.chat_login(sid, act, code);   // another computer's tab too
+    const go = root.SFChat && root.SFChat.call ? root.SFChat.call(sid, 'login', act, code) : a.chat_login(sid, act, code);
     try { r = JSON.parse(await go); } catch (_) { r = {}; }
     if (act === 'finish') after[sid] = { text: lastWords(data && data.turns) };
     done(r.login);

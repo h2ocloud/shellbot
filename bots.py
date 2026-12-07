@@ -45,29 +45,27 @@ from pathlib import Path
 import bots_primary
 import sf_lang
 
-# Must match SHAPES / PALETTE in web/bots.js (tests_bots.py checks both ways).
 SHAPES = ("round", "pill", "squircle", "blob", "drop", "hex",
           "cloud", "ghost", "tilt", "star", "egg", "tri")
 COLORS = ("red", "orange", "amber", "yellow", "green", "teal", "sky", "blue",
           "indigo", "purple", "pink", "brown", "gray", "ink")
 
-MEMORY_CAP = 6000        # chars of MEMORY.md a waking bot receives; also the size it must keep
-MEMORY_NEAR_FULL = 0.8   # of MEMORY_CAP: the bookshelf says "almost full", and (settings.bot_memory_compact) a save also tidies
-MEMORY_COMPACT_TO = 0.6  # …down to this share of MEMORY_CAP
-COMPACT_WAIT_SEC = 120   # a closing bot asked to tidy MEMORY.md: how long after its summary shows for the turn to end
-TOPICS_MAX = 30          # memory/*.md files named in the wake-up brief
-TOPICS_BRIEF_CAP = 1500  # chars of that whole section
-SUMMARY_CAP = 2500       # chars of the latest conversation summary handed over
+MEMORY_CAP = 6000
+MEMORY_NEAR_FULL = 0.8
+MEMORY_COMPACT_TO = 0.6
+COMPACT_WAIT_SEC = 120
+TOPICS_MAX = 30
+TOPICS_BRIEF_CAP = 1500
+SUMMARY_CAP = 2500
 NAME_MAX = 40
 RESP_MAX = 600
 SKILLS_MAX = 24
-ROOT_ENV = "SHELLFRAME_BOTS_DIR"   # tests (and anyone who wants it elsewhere) point this at a dir
+ROOT_ENV = "SHELLFRAME_BOTS_DIR"
 SAVED_MARK = "[[SF:MEMORY:SAVED]]"
 
 SKILL_ROOTS = ("~/.claude/skills", "~/.codex/skills", "~/.grok/skills", "~/.agents/skills")
 
 
-# ── where things live ──────────────────────────────────────────────────────
 def memory_root() -> Path:
     env = os.environ.get(ROOT_ENV, "").strip()
     return Path(env).expanduser() if env else Path.home() / ".config" / "shellframe" / "bots"
@@ -132,7 +130,7 @@ Edit these files freely; the next time the bot wakes it uses what you wrote.
 可以直接編輯這些檔案；下次叫醒 bot 時就會用新的內容。
 """,
 }
-_OLD_README = (   # what an earlier version wrote: still replaced, as long as nobody edited it
+_OLD_README = (
     "# ShellBot bots\n\nEach folder is one bot's memory:\n\n"
     "- `MEMORY.md`: long-term memory the bot curates itself (handed over when it wakes, capped)\n"
     "- `sessions/`: the summary the bot wrote before each conversation closed (the newest is handed over when it wakes)\n\n"
@@ -155,12 +153,11 @@ def ensure_dirs(role) -> Path:
             pass
     d = bot_dir(role)
     if d.is_symlink() and not d.exists():
-        d.unlink()                     # an old name's link to a folder no longer there: a new bot gets its own
+        d.unlink()
     (d / "sessions").mkdir(parents=True, exist_ok=True)
     return d
 
 
-# ── validation ─────────────────────────────────────────────────────────────
 def clean_name(name) -> str:
     return re.sub(r"[\x00-\x1f]", "", str(name or "")).strip()[:NAME_MAX]
 
@@ -190,15 +187,11 @@ def normalize_avatar(av):
     return {"shape": shape, "color": color}
 
 
-# What each colour name draws: web/bots.js PALETTE, for a phone that lets the user pick one
-# (/link/bots "choices"; tests_link_bots.py compares the two).
 PALETTE = {"red": "#F04E5E", "orange": "#F57C2B", "amber": "#F0A934", "yellow": "#DDBB3C",
            "green": "#3FB97A", "teal": "#1FA99E", "sky": "#38B2E8", "blue": "#3E7BF6",
            "indigo": "#6A5CF0", "purple": "#A15BF0", "pink": "#F0679E", "brown": "#A8714C",
            "gray": "#8B90A0", "ink": "#23262F"}
 
-# The face a tab or bot gets when nobody picked one: web/bots.js defaultAvatar, to the
-# bit, so a phone shows the same face as the desktop (tests_link_bots.py runs both).
 DEFAULT_COLORS = ("red", "orange", "amber", "green", "teal", "sky",
                   "blue", "indigo", "purple", "pink", "brown", "yellow")
 
@@ -236,7 +229,6 @@ def normalize_external(raw, previous=None):
         raise ValueError(sf_lang.pick("The webhook must start with http:// or https://",
                                       "webhook 要是 http:// 或 https:// 開頭的網址"))
     out = {"kind": "webhook", "url": url, "auth": auth}
-    # the key lives in the system key store when the external-bot card saved it: a key typed in the editor wins
     if (raw["auth_store"] if "auth_store" in raw else prev.get("auth_store")) == "secret" and not auth:
         out["auth_store"] = "secret"
     return out
@@ -317,7 +309,6 @@ def label_of(role, entry) -> str:
     return str((entry or {}).get("label") or role)
 
 
-# ── renaming a bot ─────────────────────────────────────────────────────────
 def former_names(entry) -> list:
     """The names a bot had before it was renamed. They still reach it (bot_names.resolve,
     so A2A to an old name gets there) and no other bot may take them."""
@@ -363,9 +354,9 @@ def move_dir(old, new) -> str:
         return ""
     if dst.exists() or dst.is_symlink():
         if dst.is_symlink() and dst.resolve() == src.resolve():
-            dst.unlink()                           # back to a name it had: the link it left goes
+            dst.unlink()
         elif dst.exists() and not dst.is_symlink() and os.path.samefile(src, dst):
-            pass                                   # only the case changes, on a disk that ignores case
+            pass
         elif dst.is_dir() and not dst.is_symlink() and not any(dst.iterdir()):
             dst.rmdir()
         else:
@@ -401,7 +392,6 @@ def drop_links_to(role) -> int:
     return n
 
 
-# ── what the UI may see ────────────────────────────────────────────────────
 def mask_url(url) -> str:
     m = re.match(r"^(https?://)([^/\s?#@]*@)?([^/\s?#]+)(.*)$", str(url or ""))
     if not m:
@@ -427,7 +417,7 @@ def public_roster(raw_roster) -> dict:
         if is_bot(e):
             b = dict(e["bot"])
             if bots_primary.rank_of(b.get("primary")):
-                b["primary"] = bots_primary.rank_of(b.get("primary"))      # 1 first, 2 second: the page tells them apart
+                b["primary"] = bots_primary.rank_of(b.get("primary"))
             ext = b.pop("external", None)
             if isinstance(ext, dict):
                 b["external"] = {"kind": ext.get("kind") or "webhook",
@@ -438,7 +428,6 @@ def public_roster(raw_roster) -> dict:
     return out
 
 
-# ── memory in, memory out ──────────────────────────────────────────────────
 def _read(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8")
@@ -489,12 +478,7 @@ def compact_step(role, lang: str = None) -> str:
         "只搬不刪事實，過時的照常刪。", lang)
 
 
-# ── once a day: a bot looks at its own 執掌 and skills (settings.bot_role_review) ──────────────────
-# Reported: bots nobody wrote a 執掌 for stay blank, and a written one drifts from what the bot really
-# does. So the first save request of a day also asks the bot to look at both, from the work it was
-# given; it rewrites its 執掌 with `sfctl bots-self --job` (its own, nothing else; the old one is kept
-# in role-history.md) and its own skills as files. The next wake carries the new 執掌 (persona.md).
-RESP_HEAD_MAX = 120      # what other bots' briefs show of a 執掌 (compose_brief): the first sentence must stand alone in it
+RESP_HEAD_MAX = 120
 
 
 def review_enabled(cfg) -> bool:
@@ -503,11 +487,11 @@ def review_enabled(cfg) -> bool:
 
 
 def review_file(role) -> Path:
-    return bot_dir(role) / ".role-reviewed"      # the day the bot was last asked (YYYY-MM-DD)
+    return bot_dir(role) / ".role-reviewed"
 
 
 def role_history(role) -> Path:
-    return bot_dir(role) / "role-history.md"     # every 執掌 the bot wrote itself, the one before it too
+    return bot_dir(role) / "role-history.md"
 
 
 def _day(now=None) -> str:
@@ -768,12 +752,6 @@ def brief_skills(role, names, roots=None):
     return [(k["name"], k["path"]) for k in own], shared
 
 
-# Everything below is text an agent reads. Each piece exists in English and in
-# Traditional Chinese; sf_lang.prompt_lang() (the OS language) picks one, so the
-# same build works for anyone. Keep the two versions saying the same thing.
-
-# What makes the primary bot the primary: the same conversation as any bot, plus
-# the job of taking stock and handing work out, and the commands to do it with.
 PRIMARY_PLAYBOOK = {
     "en": (
         "You are the primary bot: the user's first stop for everyday work. Your job is taking stock and "
@@ -897,15 +875,9 @@ _BRIEF = {
 }
 
 
-# ── persona: who the bot is, in the CLI's system prompt ─────────────────────────
-# Reported: a bot asked "what are your settings" described its CLI (pi's own prompt) and nothing of
-# its name or 執掌; colleagues found bots no different from a plain tab. The brief arrives as a first
 # message: weaker than the system prompt, gone after a compaction, and never sent to a bot without
-# memory. Where the CLI takes an added system prompt at launch (Claude Code, pi; their sf-* launchers
-# pass arguments on), the bot's name and 執掌 go there, from a file in its folder written at each wake.
 PERSONA_FLAGS = {"claude": "--append-system-prompt-file", "pi": "--append-system-prompt"}
 _PERSONA = {
-    # The first two lines carry it: a small local model reads those and little else.
     "en": ("Your name is \"{label}\". You are a bot in ShellBot (a desktop app that runs AI agents in tabs), "
            "not the program you run on.\n"
            "You look after: {resp}\n"
@@ -990,20 +962,20 @@ def compose_brief(role, entry, roster, *, memory="", last="", last_name="", skil
         if other:                     # two primaries: split the stock-taking and the handing out, never both do it
             lines.append(T["other_primary"].format(name=label_of(other[0], (roster or {}).get(other[0]))))
     for head, rows in ((T["own_skills"].format(dir=skills_dir(role)), own_skills), (T["skills"], skills)):
-        if rows:                      # its own first: where a name is in both, brief_skills left the shared one out
+        if rows:
             lines.append(head)
             lines.extend(f"- {n}" + (f"{T['skill_sep']}{p}" if p else "") for n, p in rows)
     lines.append(T["folder"].format(dir=bot_dir(role)))
     lines.append("")
     lines.append(T["memory"])
     lines.append(memory or T["no_memory"])
-    if topics:                        # memory/*.md the bot moved detail into (topics_brief)
+    if topics:
         lines.append("")
         lines.append(topics)
     lines.append("")
     lines.append(T["last"].format(name=T["last_name"].format(name=last_name) if last_name else ""))
     lines.append(last or T["no_last"])
-    if tasks:                         # its open tasks and what other bots wait on it (api_tasks._tasks_brief)
+    if tasks:
         lines.append("")
         lines.append(T["tasks"])
         lines.append(tasks)
@@ -1069,7 +1041,6 @@ def fallback_summary(label, sid, captured, why, lang=None) -> str:
             "下面是關閉前最後的畫面，不是 bot 自己寫的摘要。\n\n---\n\n" + body + "\n")
 
 
-# ── external bots (e.g. a cloud bot reached through a webhook) ─────────────
 def reply_command(to_role, msg_id, lang=None) -> str:
     return f'sfctl a2a-result --as {to_role} {msg_id} "{sf_lang.pick("<reply>", "<回覆>", lang)}"'
 

@@ -27,7 +27,7 @@ EXPIRED_RE = re.compile(r"Login expired|Please run /login|OAuth token (?:has )?e
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 URL_RE = re.compile(r"https://[^\s\"'<>]+")
 
-_active = {}             # sid -> when a sign-in was started from here (the card follows it until done)
+_active = {}
 _lock = threading.Lock()
 
 
@@ -45,7 +45,6 @@ def screen(api, sid: str) -> str:
         return ""
 
 
-# A URL's characters (RFC 3986), for the pieces of a URL the program itself broke over lines.
 _URL_PIECE_RE = re.compile(r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+")
 _EDGE = " \t│┃|╎┆"
 
@@ -68,7 +67,7 @@ def urls(text: str) -> list:
             out.append(m.group(0))
         last = found[-1]
         url = last.group(0)
-        if last.end() == len(line):               # it reaches the end of the line: it may go on below
+        if last.end() == len(line):
             j = i + 1
             while j < len(lines):
                 piece = lines[j].strip(_EDGE)
@@ -124,7 +123,7 @@ def view(api, sid: str, turns=None) -> dict:
     if expired:
         return {"step": "expired"}
     with _lock:
-        _active.pop(sid, None)            # it went away (signed in, or the person left it): no card
+        _active.pop(sid, None)
     return {}
 
 
@@ -139,7 +138,7 @@ def act(api, sid: str, action: str, code: str = "") -> dict:
             _active[sid] = time.time()
         api._send_text_to_session(s, "/login", submit=True)
     elif action == "subscription":
-        s.write("\r")                     # the first choice is the highlighted one
+        s.write("\r")
     elif action == "console":
         s.write("\x1b[B")
         time.sleep(0.15)
@@ -159,5 +158,5 @@ def act(api, sid: str, action: str, code: str = "") -> dict:
             _active.pop(sid, None)
     else:
         return {"success": False, "code": "unknown"}
-    time.sleep(0.8)                       # the CLI draws the next step
+    time.sleep(0.8)
     return {"success": True, "login": view(api, sid)}

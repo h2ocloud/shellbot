@@ -24,7 +24,7 @@
   const isZh = () => {
     try { return /^zh/i.test(root.__sfHost.lang()); } catch (_) { return /^zh/i.test((root.navigator && root.navigator.language) || ''); }
   };
-  let chain = Promise.resolve();      // the dialogs asked for, one after another
+  let chain = Promise.resolve();
   let shown = 0;
 
   function present(kind, message, opts) {
@@ -72,15 +72,12 @@
         doc.removeEventListener('keydown', onKey, true);
         doc.removeEventListener('focusin', onFocusIn, true);
         if (ov.parentNode) ov.parentNode.removeChild(ov);
-        // after this turn, so the keystroke that closed it does not reach what has the keyboard next:
-        // back to where it was (the terminal, a dialog this one was asked from); if nothing had it, or
-        // that is gone from the page (the rename box that asked), the terminal, unless another dialog is up
         setTimeout(() => {
           if (prev && prev !== doc.body && prev.isConnected && typeof prev.focus === 'function') {
-            try { prev.focus({ preventScroll: true }); } catch (_) { /* nothing to do */ }
+            try { prev.focus({ preventScroll: true }); } catch (_) { }
           } else if (!doc.querySelector('.modal-overlay.open')) {
             const h = root.__sfHost, s = h && h.sessions && h.sessions()[h.active && h.active()];
-            try { if (s && s.term) s.term.focus(); } catch (_) { /* no terminal to go back to */ }
+            try { if (s && s.term) s.term.focus(); } catch (_) { }
           }
         }, 0);
         resolve(kind === 'confirm' ? !!answer : undefined);
@@ -96,8 +93,6 @@
           buttons[(i + (e.shiftKey ? buttons.length - 1 : 1) + (i < 0 ? 1 : 0)) % buttons.length].focus();
         }
       }
-      // something else took the keyboard (a window regaining focus, a deferred focus of the
-      // terminal): it comes back to the dialog, whose buttons are all there is to type into
       function onFocusIn(e) { if (!ov.contains(e.target)) okBtn.focus(); }
       ov.addEventListener('mousedown', (e) => { if (e.target === ov) { stop(e); finish(false); } });
       doc.addEventListener('keydown', onKey, true);

@@ -57,8 +57,6 @@ def sfctl_path() -> str:
     return "sfctl"
 
 
-# The skill's command is the resolved path (sfctl_path), which on Windows ends in .BAT or .cmd: a check
-# for the bare words "sfctl skill" called an installed skill missing there (Settings, reported).
 _POINTER_RE = re.compile(r"sfctl(?:\.(?:bat|cmd|exe|ps1))?\s+skill\b", re.I)
 
 
@@ -137,7 +135,7 @@ def apply_marked_block(text: str, block: str) -> str:
     pattern = re.compile(re.escape(MARK_START) + r".*?" + re.escape(MARK_END) + r"\n?",
                          re.DOTALL)
     if pattern.search(text):
-        return pattern.sub(lambda _m: block, text, count=1)   # a function: the block's Windows paths (C:\Users\…) are not escapes
+        return pattern.sub(lambda _m: block, text, count=1)
     sep = "" if (not text or text.endswith("\n\n")) else ("\n" if text.endswith("\n") else "\n\n")
     return text + sep + block
 

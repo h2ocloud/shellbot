@@ -426,7 +426,6 @@ PLACES = {
     "Pacific/Wallis": (-13.3, -176.17),
 }
 
-# Names older browsers and systems still return, mapped to the current zone.tab name.
 ALIASES = {
     "Asia/Calcutta": "Asia/Kolkata",
     "Asia/Saigon": "Asia/Ho_Chi_Minh",

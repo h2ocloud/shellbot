@@ -23,9 +23,9 @@ import re
 import threading
 import time
 
-FRESH = 15.0           # an answer this young is used as it is (the Frame Link poll loop's cadence)
-REFUSED_RETRY = 300.0  # after a 403 / 404: the answer will not change soon
-KEEP = 60.0            # a failed ask (a timeout) keeps the last good answer this long; offline drops it at once
+FRESH = 15.0
+REFUSED_RETRY = 300.0
+KEEP = 60.0
 
 _ADDR_OK = re.compile(r"[^\s/#＃]+")     # a name that survives `#name/bot` in a message as one token
 
@@ -67,7 +67,7 @@ def compact(res: dict) -> dict:
                               "blocked": bool(t.get("blocked")), "decision": bool(t.get("decision"))}
     primary = str(res.get("primary") or "")
     primaries = [str(r) for r in (res.get("primaries") or []) if r][:2] if isinstance(res.get("primaries"), list) else []
-    if not primaries and primary:                       # an older machine names only its one primary
+    if not primaries and primary:
         primaries = [primary]
     return {"enabled": bool(res.get("enabled")), "primary": primary, "primaries": primaries,
             "bots": bots, "tabs": tabs}
@@ -111,7 +111,7 @@ class PeerBots:
         self._spawn = spawn or (lambda fn: threading.Thread(target=fn, daemon=True, name="link-bots").start())
         self._clock = clock
         self._lock = threading.Lock()
-        self._kept = {}       # pid -> {"rev", "data", "ok_at", "asked_at", "next_at", "busy"}
+        self._kept = {}
 
     def view(self) -> dict:
         """{"peers": {pid: {name, addr, enabled, primary, bots, tabs}}, "pending": n}: machines with a
@@ -121,12 +121,12 @@ class PeerBots:
             return {"peers": {}, "pending": 0}
         peers = fl.peers()
         want = targets(peers)
-        addr = addresses(peers, fl.frame_name())   # unique among all: agent_link._peer_id takes the first match
+        addr = addresses(peers, fl.frame_name())
         now = self._clock()
         out, ask = {}, []
         with self._lock:
             for gone in [pid for pid in self._kept if pid not in want]:
-                del self._kept[gone]                      # unpaired, or no longer ours to control
+                del self._kept[gone]
             for pid, p in want.items():
                 k = self._kept.setdefault(pid, {"rev": "", "data": None, "ok_at": 0.0, "asked_at": 0.0,
                                                 "next_at": 0.0, "busy": False})
@@ -171,7 +171,7 @@ class PeerBots:
             now = self._clock()
             with self._lock:
                 k = self._kept.get(pid)
-                if k is None:                          # unpaired while it was being asked
+                if k is None:
                     return
                 k["asked_at"] = now
                 code = res.get("code")
@@ -179,9 +179,9 @@ class PeerBots:
                     k["ok_at"], k["next_at"] = now, now + FRESH
                 elif res.get("success") and not res.get("unchanged"):
                     k.update(rev=str(res.get("rev") or ""), data=compact(res), ok_at=now, next_at=now + FRESH)
-                elif code in (403, 404):               # may not look, or too old to know the route
+                elif code in (403, 404):
                     k.update(rev="", data=None, next_at=now + REFUSED_RETRY)
-                else:                                  # offline, a timeout, a bad answer
+                else:
                     if code == "offline" or now - k["ok_at"] > KEEP:
                         k.update(rev="", data=None)
                     k["next_at"] = now + FRESH
@@ -191,9 +191,9 @@ class PeerBots:
                     self._kept[pid]["busy"] = False
 
 
-TASKS_FRESH = 20.0     # task lists change slower than a bot's state; the office asks every ~9 s while it is open
+TASKS_FRESH = 20.0
 TASK_LISTS = ("decisions", "stuck", "open")
-TASK_ROWS = 100        # at most this many rows of a list are kept (the serving side already caps open at 100)
+TASK_ROWS = 100
 
 
 def compact_tasks(res: dict) -> dict:
@@ -215,7 +215,7 @@ class PeerTasks:
         self._spawn = spawn or (lambda fn: threading.Thread(target=fn, daemon=True, name="link-tasks").start())
         self._clock, self._wall = clock, wall
         self._lock = threading.Lock()
-        self._kept = {}       # pid -> {"rev", "data", "ok_at", "at", "state", "next_at", "busy"}
+        self._kept = {}
 
     @staticmethod
     def _entry(k: dict) -> dict:
@@ -264,7 +264,7 @@ class PeerTasks:
             now = self._clock()
             with self._lock:
                 k = self._kept.get(pid)
-                if k is None:                          # unpaired while it was being asked
+                if k is None:
                     return
                 code = res.get("code")
                 if res.get("success") and res.get("unchanged") and k["data"] is not None:
@@ -272,13 +272,13 @@ class PeerTasks:
                 elif res.get("success") and not res.get("unchanged"):
                     k.update(rev=str(res.get("rev") or ""), data=compact_tasks(res), ok_at=now, at=int(self._wall()),
                              state="ok", next_at=now + TASKS_FRESH)
-                elif code == 404:                      # older than the route
+                elif code == 404:
                     k.update(rev="", data=None, state="old", next_at=now + REFUSED_RETRY)
-                elif code == 403:                      # one-way pairing: it may not be looked at from here
+                elif code == 403:
                     k.update(rev="", data=None, state="denied", next_at=now + REFUSED_RETRY)
-                else:                                  # offline, a timeout, a bad answer, its store unavailable:
-                    if k["state"] != "ok" or code == "offline" or now - k["ok_at"] > KEEP:   # the last good lists stay,
-                        k["state"] = "error"                                                  # marked error (with their `at`)
+                else:
+                    if k["state"] != "ok" or code == "offline" or now - k["ok_at"] > KEEP:
+                        k["state"] = "error"
                     k["next_at"] = now + TASKS_FRESH
         finally:
             with self._lock:

@@ -15,16 +15,14 @@
 (function (root) {
   'use strict';
 
-  // The parts each festival draws. `hat` names the hat; every other flag is a part.
   const SETS = {
     christmas: { tree: true, gifts: true, wreaths: true, lights: true, hat: 'santa' },
     newyear: { hat: 'party', confetti: true, banner: true },
   };
   const has = id => !!SETS[id];
 
-  // One bulb's brightness (0.45 – 1) at time t (seconds): slow, about 7 seconds a round, each bulb on its own phase; still when `still`.
   const bulbAlpha = (i, t, still) => still ? .92 : .45 + .55 * (.5 + .5 * Math.sin(t * .85 + i * 2.1));
-  const BULBS = ['#f2cf8a', '#7fcf8e', '#6f9df0', '#e58fb8'];     // warm white, green, blue, pink (a little deeper than white: they must show on the light walls too)
+  const BULBS = ['#f2cf8a', '#7fcf8e', '#6f9df0', '#e58fb8'];
   const PARTY = ['#7aa2f7', '#bb9af7', '#73daca', '#f5a8d4'];
   const CONFETTI = ['#7aa2f7', '#bb9af7', '#73daca', '#f5a8d4', '#c3e88d', '#89ddff', '#e8e4d6'];
   const SANTA = '#b83a3f', SANTA_D = '#962f34', FUR = '#f2f0ea';
@@ -35,16 +33,12 @@
     const reset = () => { for (const k in stats) stats[k] = k === 'bannerText' ? '' : 0; };
     const lerp = (a, b, k) => a + (b - a) * k;
 
-    // A frame lying in a wall: local (a, b) = (px along the wall at the iso scale, z px downward) from the world point (wx, wy) at height z.
-    // Text and round things are drawn in it, so they lean with the wall in 3D and lie straight in the flat view.
     function wallFrame(x, wx, wy, z, dx, dy) {
       const O = P(wx, wy, z), A = P(wx + dx, wy + dy, z), Z = P(wx, wy, z - 1);
       x.save(); x.transform((A.x - O.x) / 32, (A.y - O.y) / 32, Z.x - O.x, Z.y - O.y, O.x, O.y);
       return { unit: Math.hypot(A.x - O.x, A.y - O.y) / 32 };
     }
 
-    // ── the tree ──
-    // pos: floor point (world units). Drawn in screen space like the desk accessories: the same in 3D and flat. `far`: the plain tree only.
     function tree(x, pos, far) {
       const p = P(pos.x, pos.y, 0), t = T();
       x.save(); x.translate(p.x, p.y); x.scale(1.2, 1.2);
@@ -59,7 +53,7 @@
       stats.tree++;
       if (far) { x.restore(); return; }
       [[-7, -15, '#cdb98a'], [8, -19, '#7aa2f7'], [-3, -27, '#e9a0c4'], [6, -33, '#cdb98a'], [-7, -35, '#c0caf5'], [2, -47, '#7aa2f7'], [-3, -44, '#cdb98a']].forEach(([ox, oy, c]) => { ellipse(x, ox, oy, 1.9, 1.9, c); ellipse(x, ox - .5, oy - .6, .6, .6, 'rgba(255,255,255,.6)'); });
-      let n = 0;     // the lights: four to a tier, on their own phases, slowly
+      let n = 0;
       for (const [yb, yt, hw] of tiers) for (let k = 0; k < 4; k++, n++) {
         const q = lerp(-.72, .72, (k + .5) / 4), bx = q * hw, by = yb + (yt - yb) * (1 - Math.abs(q)) * .55 + (k % 2 ? -2.5 : 0), a = bulbAlpha(n, t, RM);
         ellipse(x, bx, by, 3.6, 3.6, `rgba(255,244,214,${(a * .22).toFixed(3)})`); ellipse(x, bx, by, 1.5, 1.5, BULBS[n % 4]); x.globalAlpha = a; ellipse(x, bx, by, 1.1, 1.1, '#ffffff'); x.globalAlpha = 1;
@@ -68,7 +62,6 @@
       x.restore();
     }
 
-    // The gifts under the tree: pos is the tree's floor point; they stand in front of it.
     function gifts(x, pos) {
       const G = [[-.62, .42, .34, .3, 10, '#4f8f8a', '#e6e9f5'], [-.1, .62, .3, .3, 13, '#8a7fc8', '#efe9d8'], [.5, .38, .3, .28, 8, '#6a9fc8', '#efe9d8'], [.18, .2, .22, .22, 6, '#c8a07b', '#e6e9f5']];
       for (const [dx, dy, w, h, H, col, rib] of G) {
@@ -81,8 +74,6 @@
       }
     }
 
-    // ── walls: a string of lights along the top, and wreaths ──
-    // r: the room; W: its walls ({back, left}, each {x0, y0, x1, y1}); wreaths: where on the wall to hang them ([{ wall: 'back'|'left', u }] u = 0..1 along it).
     function lights(x, r, W) {
       const t = T(), zTop = r.wallH - 5; let n = stats.bulbs;
       for (const key of ['back', 'left']) {
@@ -102,7 +93,7 @@
       stats.bulbs = n;
     }
     function wreath(x, wx, wy, dx, dy, z, rz) {
-      const f = wallFrame(x, wx, wy, z, dx, dy), rx = rz / (f.unit || 1);                   // a circle: rz screen px high, and as many px long along the wall
+      const f = wallFrame(x, wx, wy, z, dx, dy), rx = rz / (f.unit || 1);
       x.beginPath(); x.ellipse(0, 0, rx, rz, 0, 0, 6.2832); x.ellipse(0, 0, rx * .56, rz * .56, 0, 0, 6.2832, true); x.fillStyle = '#2f6b44'; x.fill('evenodd');
       x.beginPath(); x.ellipse(0, 0, rx * .98, rz * .98, 0, Math.PI * 1.1, Math.PI * 1.9); x.strokeStyle = '#58996a'; x.lineWidth = .9; x.stroke();
       [[-.55, -.62, '#cdb98a'], [.62, -.42, '#c0caf5'], [.2, .78, '#cdb98a'], [-.78, .25, '#e9a0c4'], [.8, .35, '#7aa2f7']].forEach(([ux, uy, c]) => { x.beginPath(); x.ellipse(ux * rx * .78, uy * rz * .78, rx * .14, rz * .14, 0, 0, 6.2832); x.fillStyle = c; x.fill(); });
@@ -110,13 +101,11 @@
       x.fillStyle = SANTA_D; x.beginPath(); x.ellipse(0, rz * .88, rx * .1, rz * .12, 0, 0, 6.2832); x.fill();
       x.restore(); stats.wreaths++;
     }
-    // hang: the wreaths this room gets, as {wx, wy, dx, dy, z}; the office page decides where (it knows the windows and the wall pieces)
     function walls(x, r, W, hang) {
       lights(x, r, W);
       for (const h of hang || []) wreath(x, h.wx, h.wy, h.dx, h.dy, h.z, h.rz || 8);
     }
 
-    // ── a hat over a head (x is at the head's centre; r its radius) ──
     function hat(x, id, r, seed) {
       const kind = SETS[id] && SETS[id].hat; if (!kind) return;
       x.save(); x.translate(r * .08, -r * .74); x.rotate(.16);
@@ -133,8 +122,6 @@
       x.restore(); stats.hats++;
     }
 
-    // ── New Year ──
-    // The banner on the lobby wall: a wall segment {x0, y0, x1, y1} (back wall) between z1 and z2; `year` the coming year; `zh` / `en` the words.
     function banner(x, s, z1, z2, year, zh, en) {
       const dx = (s.x1 - s.x0) / Math.hypot(s.x1 - s.x0, s.y1 - s.y0), dy = (s.y1 - s.y0) / Math.hypot(s.x1 - s.x0, s.y1 - s.y0), wlen = Math.hypot(s.x1 - s.x0, s.y1 - s.y0);
       const f = wallFrame(x, s.x0, s.y0, z2, dx, dy), W = wlen * 32, H = z2 - z1;
@@ -149,7 +136,6 @@
       x.restore(); stats.banner++; stats.bannerText = `${zh} ${en} ${year}`;
       return f;
     }
-    // Confetti on the floor of a rectangle (world units): fixed pieces, no motion.
     function confetti(x, rect, n) {
       for (let i = 0; i < n; i++) {
         const wx = rect.x0 + hash2(i, 3) * (rect.x1 - rect.x0), wy = rect.y0 + hash2(5, i) * (rect.y1 - rect.y0), p = P(wx, wy, .1), a = hash2(i, 9) * 6.28, w = 1.8 + hash2(i, 13) * 1.4;

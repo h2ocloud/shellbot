@@ -46,12 +46,11 @@ from sf_log import _dlog, _swallow
 
 _ = sf_lang.ui
 TURN_MEMO_MAX = 400
-JUDGE_COOLDOWN_S = 120          # a second press while the first question still waits for answers is refused
-JUDGE_WAIT_S = 900             # the page says 「判讀中」 for at most this long after a question
+JUDGE_COOLDOWN_S = 120
+JUDGE_WAIT_S = 900
 
 
 class DeliverablesApiMixin:
-    # ── who a tab is ──────────────────────────────────────────────────────
     def _deliv_opened(self, sid: str, s, details=None) -> str:
         """When the tab was opened, as a stable string: tmux's session_created (the same after a restart of the app, and a
         new tab with a used id has a new one), else (no tmux: a plain pty tab) the spawn time. Kept on the tab's own object
@@ -74,7 +73,7 @@ class DeliverablesApiMixin:
             except Exception:
                 _swallow("deliv:opened")
             if not opened:
-                return str(int(float(getattr(s, "_spawn_ts", 0) or 0)))      # tmux did not say: this time only
+                return str(int(float(getattr(s, "_spawn_ts", 0) or 0)))
         else:
             opened = str(int(float(getattr(s, "_spawn_ts", 0) or 0)))
         try:
@@ -127,7 +126,6 @@ class DeliverablesApiMixin:
         s = self.sessions.get(sid) if sid else None
         return ("tab", f"{sid}@{self._deliv_opened(sid, s)}") if s is not None else None
 
-    # ── sfctl deliver ─────────────────────────────────────────────────────
     @staticmethod
     def _deliv_line(r) -> str:
         where = dv.mask_line(r["ref"], 200, strict=False)
@@ -198,7 +196,6 @@ class DeliverablesApiMixin:
                     "details": {"id": n, "suggest": s["suggest"], "reason": s["reason"]}}
         raise ValueError(_(f"unknown action: {action}", f"不認得的動作：{action}"))
 
-    # ── 一鍵判讀: the question to the first primary bot ───────────────────
     def _deliv_judge(self, rows, now=None) -> dict:
         """`ctx.judge` of the candidate group's button: ONE message to the first primary bot (an awake one through the tidy's
         `_tidy_send`, a resting one woken by `_tidy_wake_send`) listing `rows`. {code, to, count}: sent / queued / waking, or
@@ -215,7 +212,7 @@ class DeliverablesApiMixin:
             sent = rows[:deliv_judge.JUDGE_MAX]
             text = deliv_judge.judge_text(rows)
             mark = {"at": now, "role": role, "label": label, "ids": [r["id"] for r in sent]}
-            if not sid:                                          # resting: woken the way A2A wakes one
+            if not sid:
                 self._deliv_judge_last = mark
                 self._tidy_spawn(lambda: self._tidy_wake_send(role, label, text, mark, last="_deliv_judge_last", what="deliverables judgment"))
                 return {"code": "waking", "to": label, "count": len(sent)}
@@ -238,7 +235,6 @@ class DeliverablesApiMixin:
         age = now - last["at"]
         return {"active": age < JUDGE_WAIT_S, "cool": age < JUDGE_COOLDOWN_S, "pending": pending, "to": last["label"]}
 
-    # ── the page ──────────────────────────────────────────────────────────
     def _deliv_overview(self):
         """Counts per person, the rail's list and the candidates, for tasks_overview (one more small read); None when the
         store cannot be used."""
@@ -275,7 +271,7 @@ class DeliverablesApiMixin:
         try:
             res = office_deliverables.Deliverables().action(self._deliv_ctx(lang), str(deliverable_id), action, a)
             out = dict(office_objects.clean_action(res, trusted=True), success=True)
-            if isinstance(res.get("data"), dict):            # the counts and the code the page words itself (numbers and a short name only)
+            if isinstance(res.get("data"), dict):
                 out["data"] = {str(k)[:20]: (v if isinstance(v, int) else str(v)[:80]) for k, v in res["data"].items()}
         except ss.Unavailable as e:
             return json.dumps({"success": False, "message": _(e.en, e.zh)}, ensure_ascii=False)
@@ -285,7 +281,6 @@ class DeliverablesApiMixin:
         self._oo_open_result(out, lang)
         return json.dumps(out, ensure_ascii=False)
 
-    # ── auto-pickup, at the end of a turn ───────────────────────────────────
     def _deliv_observe(self, out: dict) -> None:
         """Once per status-monitor pass (api_status._notify_transitions): a tab that was seen working and is now done or idle
         has finished a turn: it is read once (on a thread of its own). A tab first seen already done is a baseline, not a turn
@@ -313,7 +308,7 @@ class DeliverablesApiMixin:
             path = agent_status.resolve_transcript(self._worker_ctx(sid, s)) if s else None
             evs = agent_status._read_tail_events(path)[1] if path else []
             if bot_memory.ended_by_request(evs):
-                return                                          # a bot saving its memory: nothing was handed over
+                return
             texts = [e.get("text") or "" for e in evs if e.get("kind") == "assistant_text"]
             text = texts[-1] if texts else ""
             if not text.strip():
@@ -321,7 +316,7 @@ class DeliverablesApiMixin:
             memo = self.__dict__.setdefault("_deliv_memo", {})
             key = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
             if memo.get(sid) == key:
-                return                                          # this reply was read already
+                return
             memo[sid] = key
             if len(memo) > TURN_MEMO_MAX:
                 memo.pop(next(iter(memo)))

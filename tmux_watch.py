@@ -24,10 +24,9 @@ from __future__ import annotations
 import subprocess
 
 OK, GONE, UNKNOWN = "ok", "gone", "unknown"
-CHECK_EVERY_S = 3.0          # one list-sessions per check; the monitor's pass is 0.6 s
-CONFIRM = 2                  # missing on this many checks in a row before a tab is marked
+CHECK_EVERY_S = 3.0
+CONFIRM = 2
 
-# What tmux says when there is no server to answer (it exits when its last session ends, or was killed).
 _NO_SERVER = ("no server running", "error connecting to", "connection refused",
               "no such file or directory", "server exited")
 
@@ -62,14 +61,14 @@ class Watch:
         """`tabs`: sid -> tmux session name of each tmux-backed tab. Returns (newly lost, back again)."""
         for sid in [s for s in self._miss if s not in tabs]:
             self._miss.pop(sid, None)
-        self.flagged &= set(tabs)                    # a closed tab leaves the incident
+        self.flagged &= set(tabs)
         self.quiet &= set(tabs)
         if status not in (OK, GONE):
             return [], []
         missing = {sid for sid, name in tabs.items() if not (status == OK and name in names)}
         started = [sid for sid in missing if sid not in self._miss and sid not in self.flagged and sid not in self.quiet]
         if len(started) == 1 and not [s for s in self._miss if s not in self.flagged]:
-            self.quiet.add(started[0])               # one session ended alone: its program exited
+            self.quiet.add(started[0])
         newly, back = [], []
         for sid in tabs:
             if sid not in missing:

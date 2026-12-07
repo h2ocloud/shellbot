@@ -1,5 +1,3 @@
-/* The Grok Bot card and the Dot / Muse cards under the catalog in Settings → Connect (web/grok_link.js).
- * The settings card's own palette: card #24283b, field #1a1b26, border #3b4261, text #c0caf5, muted #787c99; green / amber / red as the rest of the app. */
 .gl { display: block; margin-top: 22px; padding-top: 16px; border-top: 1px solid #2f354d; }
 .gl .gl-head h3 { font-size: 15px; font-weight: 600; color: #c0caf5; margin: 0 0 4px; }
 .gl .gl-intro { font-size: 12px; line-height: 1.55; color: #787c99; max-width: 680px; margin: 0 0 12px; }

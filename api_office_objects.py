@@ -139,7 +139,7 @@ class OfficeObjectsApiMixin:
             a = {}
         res = self._oo_registry().action(obj_id, self._oo_ctx(lang), lang, item_id, action_id,
                                          a if isinstance(a, dict) else {})
-        self._oo_open_result(res, lang)             # `open` (a file), `reveal` (in the file manager), `url` (the browser)
+        self._oo_open_result(res, lang)
         return self._oo_json(res)
 
     def _oo_open_result(self, res: dict, lang: str = "") -> None:

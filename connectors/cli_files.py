@@ -25,7 +25,7 @@ import threading
 from pathlib import Path
 
 OPENCODE_SCHEMA = "https://opencode.ai/config.json"
-_LOCK = threading.Lock()                       # this process's own writers; another program can still write at the same time
+_LOCK = threading.Lock()
 
 
 class NotPlainJson(ValueError):
@@ -85,13 +85,13 @@ def _write(path, data: dict, existed: bool) -> None:
     real = os.path.realpath(path)
     folder = os.path.dirname(real)
     os.makedirs(folder, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".shellbot-", suffix=".tmp", dir=folder)       # same folder: os.replace stays on one disk
+    fd, tmp = tempfile.mkstemp(prefix=".shellbot-", suffix=".tmp", dir=folder)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
             f.write("\n")
         if existed:
-            shutil.copymode(real, tmp)                                               # a new file stays private (0600): it may hold a key
+            shutil.copymode(real, tmp)
         os.replace(tmp, real)
     except BaseException:
         try:

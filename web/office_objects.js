@@ -1,25 +1,3 @@
-/* The office's objects: furniture on the lobby wall and the ONE popup they share (office_objects.py is the other half).
- *
- * Loaded by office.html (the iframe). Nothing here knows the bookshelf or the personnel cabinet: an object is a
- * declaration {id, title, furniture, place, button, filters, sorts, actions, badge …} and the popup draws whatever the
- * host answers, so a new object (a deliverables desk) is a backend object plus a line of furniture, not new UI. The one exception is the ops TV
- * (furniture 'tv'): it hangs on the wall and has its own window, web/office_ops.js.
- *
- *   OfficeObjects.create(env) -> ctl            env: { host, tr, doc, kick, callbacks… } (office.html passes them)
- *   ctl.setObjects(list)    the declarations with their badge (the snapshot's `objects`); builds the toolbar buttons
- *   ctl.keys() / wall(k) / hull(k, t2s) / draw(x, g)   the furniture: a hit target like the whiteboard (keys are 'obj:<id>')
- *   ctl.open(id, {filters, query, item}) / close() / isOpen() / esc()
- *
- * The popup: a list on the left (search, filters, sort, groups; a row may carry a small picture, E.rowIcon), a preview on the right (title, chips, meta,
- * Markdown or a picture the host read for this entry, links), the actions at the bottom (an action may first ask for one line, or for a yes: the
- * host answers `confirm`; an answer with `refresh` makes the list read again; E.changed() tells the office the numbers moved); under 900 px wide the list is above the preview. host.objects answers:
- *   list(id, {query, filters, sort}) -> {success, groups, items, total}      item(id, itemId) -> {success, item}
- *   action(id, itemId, actionId)     -> {success, ok, message, tell, go}      md(text) -> html | null
- * and host.chat.has(key) / send(key, text, false) is how 「Ask X to update」 reaches a bot's tab (one line; the button is
- * disabled when the bot has none). A `go` or a link leads to another object, the whiteboard or calendar, or a bot's editor.
- * Texts are the host's, already in the page's language and masked; they reach the page through esc() only (Markdown through
- * the chat view's own safe renderer).
- */
 (function (root) {
   'use strict';
 
@@ -36,7 +14,7 @@
   const WALL_X0 = 6.25, GAP = .2, WALL_X1 = 13.2;        // the lobby's back wall right of the calendar; the secretary's desk starts at 9.4 in front of it
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  function hullOf(pts) {                                     // convex hull (monotone chain) of screen points
+  function hullOf(pts) {
     const p = pts.slice().sort((a, b) => a.x - b.x || a.y - b.y), cr = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
     const lo = [], up = [];
     for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
@@ -51,20 +29,12 @@
     const find = id => objs.find(o => o.id === id) || null;
     const guideOf = id => id;
 
-    // ── the furniture ────────────────────────────────────────────────────────
-    // Where furniture may stand: [x0, x1] stretches of the lobby's back wall that the office page keeps free of its own
-    // furniture, the wall's boards and the walkways (env.slots; reported: the bookshelf stood inside the counter). Each piece
-    // goes into the first stretch with room left, in declaration order; one that fits nowhere gets no furniture (its
-    // toolbar button still opens it).
     const SLOTS = Array.isArray(E.slots) && E.slots.length ? E.slots.map(s => [Number(s[0]), Number(s[1])]) : [[WALL_X0, WALL_X1]];
-    // Furniture the room already has and draws itself (env.fixtures: {furniture, x0, x1, y0, y1, h, on}): an object of that kind
-    // becomes that piece (its badge, its outline, its click) instead of a second one beside it (reviewed: two bookshelves in one
-    // lobby). One object per fixture, first come.
     const FIXTURES = Array.isArray(E.fixtures) ? E.fixtures : [];
-    function place() {                                      // id → {x0, x1, y0, y1, k, given}
+    function place() {
       const out = {}, next = SLOTS.map(s => s[0]), used = new Set();
       for (const o of objs) {
-        if (o.place === 'button' || o.furniture === 'tv') continue;      // the ops TV hangs on the wall (office.html's WALL_OBJ.tv); it takes no floor
+        if (o.place === 'button' || o.furniture === 'tv') continue;
         const f = FIXTURES.findIndex((x, j) => !used.has(j) && x.furniture === o.furniture);
         if (f < 0) continue;
         used.add(f);
@@ -72,7 +42,7 @@
         out[o.id] = { x0: x.x0, x1: x.x1, y0: x.y0, y1: x.y1, k: { w: x.x1 - x.x0, d: x.y1 - x.y0, h: x.h }, given: true, on: x.on || '' };
       }
       for (const o of objs) {
-        if (o.place === 'button' || o.furniture === 'tv' || out[o.id]) continue;        // no furniture: only the toolbar button (the deliverables' desks are on the people's desks)
+        if (o.place === 'button' || o.furniture === 'tv' || out[o.id]) continue;
         const k = KINDS[o.furniture] || KINDS.generic;
         const i = SLOTS.findIndex((s, j) => next[j] + k.w <= s[1] + 1e-9);
         if (i < 0) continue;
@@ -81,8 +51,6 @@
       }
       return out;
     }
-    // Each piece's floor rectangle against the back wall (y 0 to its depth) and its height: what the office checks for overlaps.
-    // A fixture's footprint is the room's own piece (`on` names it), not new floor.
     const footprints = () => Object.entries(place()).map(([id, p]) => ({ id: 'obj:' + id, x0: p.x0, x1: p.x1, y0: p.y0, y1: p.y1, z0: p.k.z0 || 0, z1: (p.k.z0 || 0) + p.k.h, given: !!p.given, on: p.on || '' }));
     const keys = () => Object.keys(place()).map(id => 'obj:' + id);
     const wall = k => { const o = find(String(k).slice(4)); return o ? { name: o.title, room: 'lobby' } : null; };
@@ -101,18 +69,16 @@
       g.x.font = `700 ${n > 9 ? 8 : 9.5}px ${g.FONT}`; g.x.fillStyle = '#fff'; g.x.textAlign = 'center'; g.x.textBaseline = 'middle';
       g.x.fillText(n > 9 ? '9+' : String(n), q.x, q.y + .6);
     };
-    // g: {x (ctx), P, poly, box, ellipse, wq, COL, FONT, alpha, hover (key), active (id), given (the fixtures' pass)}
     function draw(x, g0) {
       const g = Object.assign({ x }, g0), at = place();
       for (const o of objs) {
         const p = at[o.id];
-        if (!p || !!p.given !== !!g.given) continue;            // the room's own pieces are drawn after the room draws them (g.given)
+        if (!p || !!p.given !== !!g.given) continue;
         const k = p.k, w = p.x1 - p.x0, z0 = k.z0 || 0;
         const front = (u1, u2, z1, z2) => g.wq(p.x0, k.d, p.x1, k.d, u1, u2, z0 + z1, z0 + z2);
         if (p.given) {
-          // the room draws this piece itself: only its badge and its outline here
         } else if (o.furniture === 'bookshelf') {
-          const bk = (g.TH && g.TH.book) || { t: '#6a5a86', l: '#4b3f66', r: '#3a3052', back: '#2e2742', board: '#5b4d79' };   // the office's theme (office.html THEMES)
+          const bk = (g.TH && g.TH.book) || { t: '#6a5a86', l: '#4b3f66', r: '#3a3052', back: '#2e2742', board: '#5b4d79' };
           g.box(x, p.x0, 0, w, k.d, 0, k.h, bk, 'rgba(192,202,245,.14)');
           g.poly(x, front(.06, .94, 3, k.h - 4), bk.back);
           for (let r = 0; r < 3; r++) {
@@ -149,14 +115,13 @@
       }
     }
 
-    // ── the toolbar buttons (one per object that wants one) ──────────────────
     function paintButtons() {
       const bar = doc.getElementById('tools');
       if (!bar) return;
       for (const b of Array.from(bar.querySelectorAll('button[data-obj]'))) if (!find(b.dataset.obj) || !find(b.dataset.obj).button || find(b.dataset.obj).furniture === 'tv') b.remove();
       let anchor = doc.getElementById('resetSeats');
       for (const o of objs) {
-        if (!o.button || o.furniture === 'tv') continue;      // the ops TV has its own button and window (web/office_ops.js)
+        if (!o.button || o.furniture === 'tv') continue;
         let b = bar.querySelector(`button[data-obj="${o.id}"]`);
         if (!b) {
           b = doc.createElement('button');
@@ -167,7 +132,7 @@
           b.addEventListener('click', () => (S && S.id === o.id ? close() : open(o.id)));
           bar.insertBefore(b, anchor);
         }
-        b.textContent = o.short || o.title;              // a short word on the toolbar (人事), the full name on the popup (人事檔案櫃)
+        b.textContent = o.short || o.title;
         b.title = o.subtitle || o.title;
         b.setAttribute('aria-label', o.title + (o.badge ? ` (${o.badge})` : ''));
         b.classList.toggle('has-badge', o.badge > 0);
@@ -184,7 +149,6 @@
       kick();
     }
 
-    // ── the popup ────────────────────────────────────────────────────────────
     const T = tr;
     function ensureVeil() {
       if (veil) return veil;
@@ -239,10 +203,9 @@
       kick();
       if (E.onClose) E.onClose();
     }
-    // Esc: the popup closes (the search box first clears itself); true when it took the key
     function esc2() {
       if (!S) return false;
-      if (ask) { hideAsk(); return true; }                    // an open question (one line, a yes) is put away first
+      if (ask) { hideAsk(); return true; }
       const s = $('#ooSearch');
       if (s && doc.activeElement === s && s.value) { s.value = ''; S.query = ''; reload(false); return true; }
       close();
@@ -259,7 +222,7 @@
         o.sorts.map(p => `<option value="${esc(p[0])}"${S.sort === p[0] ? ' selected' : ''}>${esc(p[1])}</option>`).join('') + '</select></label>' : '';
       $('#ooBar').innerHTML = `<label class="oo-search"><span class="oo-mag" aria-hidden="true">⌕</span><input id="ooSearch" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(o.search_hint || T('Search…', '搜尋…'))}" aria-label="${esc(o.search_hint || T('Search', '搜尋'))}" value="${esc(S.query)}"></label>${filt}${sort}`;
     }
-    function facetsFrom(o, r) {                              // a filter with no options of its own takes the list's groups (seen unfiltered)
+    function facetsFrom(o, r) {
       if (Object.keys(S.filters).some(k => S.filters[k])) return;
       let changed = false;
       for (const f of o.filters) if (!(f.options && f.options.length)) { S.facets[f.id] = (r.groups || []).map(g => ({ id: g.id, title: g.title })); changed = true; }
@@ -276,7 +239,7 @@
       if (!r || r.success === false) { S.list = null; S.error = (r && r.message) || T('This object is not available right now.', '這個物件現在打不開。'); }
       else {
         S.list = r; S.error = '';
-        if (Object.keys(S.filters).some(k => S.filters[k])) {            // opened with a filter (a link from another object): the other choices still need to be known
+        if (Object.keys(S.filters).some(k => S.filters[k])) {
           if (first && o.filters.some(f => !(f.options && f.options.length))) {
             let all = null; try { all = await host.objects.list(id, {}); } catch (_) { all = null; }
             if (S && S.id === id && all && all.success !== false) { const f = S.filters; S.filters = {}; facetsFrom(o, all); S.filters = f; paintBar(o); }
@@ -327,7 +290,7 @@
       if (!r || r.success === false || !r.item) { S.item = null; S.itemError = (r && r.message) || T('That entry is gone.', '這一筆已經不在了。'); }
       else S.item = r.item;
       paintView(); paintActs();
-      if (S.item && S.item.refresh) changed(false);                 // seeing it changed the list (a 看過 mark, the numbers elsewhere)
+      if (S.item && S.item.refresh) changed(false);
     }
     function md(text) {
       let html = null;
@@ -344,15 +307,13 @@
       const chips = (it.chips || []).map(c => `<span class="oo-chip ${esc(c.tone || '')}">${esc(c.text)}</span>`).join('');
       const meta = (it.meta || []).map(m => `<span><i>${esc(m[0])}</i> ${esc(m[1])}</span>`).join('');
       const linkHtml = (l, n) => `<button type="button" class="oo-link${l.tone ? ' ' + esc(l.tone) : ''}" data-link="${n}"><span>${esc(l.label)}</span>${l.note ? `<em>${esc(l.note)} ›</em>` : '<em>›</em>'}</button>`;
-      // A link with a `section` goes where the markdown has a line {{links:<section>}} (under its own heading); the others,
-      // and any whose marker is missing, at the end. data-link stays the index into it.links.
       const placed = new Set();
       let body = md(it.markdown).replace(/<p>\s*\{\{links:([a-z0-9_-]{1,40})\}\}\s*<\/p>/g, (m, sec) => {
         const here = (it.links || []).map((l, n) => [l, n]).filter(([l]) => l.section === sec);
         here.forEach(([, n]) => placed.add(n));
         return here.length ? `<div class="oo-links oo-links-in">${here.map(([l, n]) => linkHtml(l, n)).join('')}</div>` : '';
       });
-      body = body.replace(/\{\{links:[a-z0-9_-]{1,40}\}\}/g, '');    // a marker the renderer did not put on a line of its own
+      body = body.replace(/\{\{links:[a-z0-9_-]{1,40}\}\}/g, '');
       const links = (it.links || []).map((l, n) => (placed.has(n) ? '' : linkHtml(l, n))).join('');
       V.innerHTML = '<div class="oo-view-in">' +
         `<h3>${esc(it.title)}</h3>${it.subtitle ? `<p class="oo-sub">${esc(it.subtitle)}</p>` : ''}` +
@@ -383,7 +344,6 @@
       clearTimeout(msgTimer);
       if (text) msgTimer = setTimeout(() => { if (m) m.textContent = ''; }, 6000);
     }
-    // an action that needs one line from the person first, or a yes (the host's `confirm`): a bar above the buttons
     function hideAsk() { ask = null; const b = veil && veil.querySelector('#ooAsk'); if (b) { b.hidden = true; b.innerHTML = ''; } }
     function showAsk(aid, a, conf) {
       const bar = $('#ooAsk');
@@ -395,7 +355,7 @@
       const inp = bar.querySelector('input');
       try { (inp || bar.querySelector('[data-ask="yes"]')).focus({ preventScroll: true }); } catch (_) {}
     }
-    async function changed(keep) {                           // the host changed what is listed: read it again, keep the entry open when it is still there
+    async function changed(keep) {
       if (E.changed) { try { E.changed(); } catch (_) {} }
       if (!S) return;
       const sel = S.sel;
@@ -419,7 +379,7 @@
         try { sent = E.send ? await E.send(r.tell.to, r.tell.text) : null; } catch (_) { sent = null; }
         if (!S) return;
         if (sent && sent.success !== false) {
-          if (r.tell.after) { try { await host.objects.action(id, iid, r.tell.after.action, r.tell.after.args || {}); } catch (_) {} }   // e.g. a note on the task, only now that the line went in
+          if (r.tell.after) { try { await host.objects.action(id, iid, r.tell.after.action, r.tell.after.args || {}); } catch (_) {} }
           say(T(`Sent to ${it.owner || 'the bot'}: it is in their tab.`, `已傳給${it.owner || '那個 bot'}，在它的分頁裡。`));
         } else if (sent && sent.code === 'draft') say(T('Their tab has an unsent draft: it was not sent. Clear it in the tab first.', '它的分頁裡有還沒送出的草稿，這句沒送。先到分頁處理草稿。'), true);
         else say((sent && sent.message) || T('Could not send: it has no open tab.', '沒送出去：它沒有開著的分頁。'), true);
@@ -430,7 +390,6 @@
       if (r.refresh) await changed();
       say(msg);
     }
-    // where a link or a `go` leads: another object (with a filter), a wall view, a bot's tab or its editor
     function go(l) {
       if (l.object) { open(l.object, { filters: l.filters, query: l.query, item: l.item }); return; }
       if (l.settings) { if (E.editBot && E.editBot(l.settings)) { close(); return; } say(T('The editor could not be opened here.', '這裡打不開設定頁。'), true); return; }
@@ -439,7 +398,6 @@
       else if (l.follow && E.follow) E.follow(l.follow);
     }
 
-    // ── events ───────────────────────────────────────────────────────────────
     function onClick(ev) {
       if (!S) return;
       if (ev.target === veil || ev.target.closest('#ooClose')) { close(); return; }
@@ -485,13 +443,11 @@
       }
     }
 
-    // what an object said per person (its summary's `by_owner`): the office draws a pile on each desk from it
     const byOwner = (id, key) => { const o = find(id); return (o && o.by_owner && o.by_owner[key]) || null; };
     return { setObjects, keys, wall, hull, draw, open, close, esc: esc2, isOpen: () => !!S, find, guideOf, byOwner, footprints,
              state: () => ({ open: S ? S.id : null, objects: objs.map(o => ({ id: o.id, title: o.title, badge: o.badge, furniture: o.furniture, place: o.place, onWall: Object.prototype.hasOwnProperty.call(place(), o.id) })) }) };
   }
 
-  // A stand-in for the page's own host when the office is opened alone (demo data; nothing here is real).
   function demoHost(tr) {
     const T = tr || ((en) => en);
     const items = [

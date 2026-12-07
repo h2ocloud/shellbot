@@ -19,12 +19,12 @@ import sf_lang
 
 _ = sf_lang.pick
 RELATED_RE = re.compile(r"^\s*(?:相關|Related)\s*[#＃]\s*(\d{1,9})\s*[:：，,\-—]?\s*(.*)$", re.I | re.S)
-RELATED_KEEP = 8                    # related notes kept per question (newest first)
-PLAIN_KEEP = 3                      # plain notes shown under 背景
+RELATED_KEEP = 8
+PLAIN_KEEP = 3
 NOTE_CLIP = 400
 ANSWER_CLIP = 300
 QUESTION_CLIP = 40
-RELATED_MAX = 40                    # questions in one request to the primary bot
+RELATED_MAX = 40
 
 
 def clip(text, n: int) -> str:
@@ -52,7 +52,7 @@ def table_rows(context: dict) -> dict:
     out = {}
     for tid, t in context.items():
         related, seen, plain = [], set(), []
-        for e in t.get("note_events") or []:                    # newest first
+        for e in t.get("note_events") or []:
             hit = parse_related(e.get("text")) if e.get("kind") == "note" else None
             if hit:
                 if hit[0] != tid and hit[0] not in seen and len(related) < RELATED_KEEP:
@@ -67,7 +67,7 @@ def table_rows(context: dict) -> dict:
     return out
 
 
-ACTIONS = ("reply", "note", "done")  # what one row of a round does: 回覆 (the question's answer, done with it), 留言, 我做好了
+ACTIONS = ("reply", "note", "done")
 
 
 def action_of(raw) -> str:
@@ -95,7 +95,7 @@ def answers_text(sent: list) -> str:
     zh = [f"使用者一次回了 {len(r)} 題：{rows(r)}" if r else "",
           f"{'另外留言' if r else '使用者留言'} {len(n)} 則：{rows(n)}" if n else "",
           f"{'另外標成做好了' if r or n else '使用者標成做好了'} {len(d)} 件：{rows(d)}" if d else ""]
-    if not (n or d):                                        # replies only: the wording the bots already know
+    if not (n or d):
         return _(f"(Board batch reply) {en[0]}. Please check whether these decisions affect each other, and whether anything needs adjusting or handing out again.",
                  f"（看板批次回覆）{zh[0]}。請看這些決定之間有沒有互相影響、要不要調整或重新派工。")
     return _("(Board batch reply) " + ". ".join(x for x in en if x) + ". Please check whether these affect each other, and whether anything needs adjusting or handing out again.",

@@ -42,17 +42,16 @@ import time
 from . import registry as reg_mod, secrets
 from .clis import OWN_PREFIX
 
-LIST_TIMEOUT_S = 90.0              # `claude mcp list` checks every server before it answers
+LIST_TIMEOUT_S = 90.0
 STATES = ("checked", "found", "broken")
 RANK = {"checked": 3, "broken": 2, "found": 1}
-READS = ("claude", "codex")        # the programs whose list is read; the others are not looked at yet
+READS = ("claude", "codex")
 _LAUNCHERS = {"npx", "npm", "node", "bun", "bunx", "pnpm", "pnpx", "yarn", "uv", "uvx", "pipx", "python", "python3",
               "deno", "docker", "cmd", "sh", "bash", "powershell", "pwsh"}
 _PINNED = re.compile(r"^(@[a-z0-9._-]+/[a-z0-9._-]+(@[^/\s]+)?|[a-z0-9._-]+@[0-9][^/\s]*)$")
 _CONNECTOR = "claude.ai "
 
 
-# ── reading what a program says ────────────────────────────────────────────
 def _claude_state(tail: str):
     """(finding, why) for the end of one `claude mcp list` line."""
     s = tail.strip().lower()
@@ -62,7 +61,7 @@ def _claude_state(tail: str):
         return "broken", "failed"
     if "pending" in s or "⏸" in s or "disabled" in s:
         return "found", "pending"
-    if re.match(r"^[^a-z0-9]*connected\b", s):          # ✔, ✓, √ or another mark (a console without the glyph)
+    if re.match(r"^[^a-z0-9]*connected\b", s):
         return "checked", ""
     return "found", "unknown"
 
@@ -83,7 +82,7 @@ def parse_claude(out: str) -> list:
             entries.append({"name": name, "kind": "connector", "label": name[len(_CONNECTOR):], "words": [], "state": state, "why": why})
         elif re.match(r"^[a-z]+://", middle, re.I):
             entries.append({"name": name, "kind": "remote", "label": "", "words": [], "state": state, "why": why,
-                            "url": middle.split()[0]})          # the address, kept in memory for matching only
+                            "url": middle.split()[0]})
         else:
             entries.append({"name": name, "kind": "local", "label": "", "words": middle.split(), "state": state, "why": why})
     return entries
@@ -125,14 +124,13 @@ def parse_codex(out: str):
         entries.append({"name": name, "kind": "local" if local else "remote", "label": "", "words": [w for w in words if w],
                         "state": state, "why": why, "url": cell.get("url", ""), "auth": auth})
     if not seen and re.search(r"no mcp servers configured", str(out or ""), re.I):
-        return []                                   # its words for an empty list
+        return []
     return entries if seen else None
 
 
 PARSERS = {"claude": (["mcp", "list"], parse_claude), "codex": (["mcp", "list"], parse_codex)}
 
 
-# ── what a route is recognized by (its description) ────────────────────────
 def same_url(a, b) -> bool:
     """The same address: case and a trailing slash aside."""
     n = lambda u: str(u or "").strip().lower().rstrip("/")
@@ -209,7 +207,6 @@ def match(entries, cli: str, registry) -> list:
                         hits.append({"service": sid, "route": route["id"], "entry": "", "state": e["state"], "why": e["why"],
                                      "own": False, "adopted": False})
             elif via == "remote" and route.get("remote"):
-                # a remote server the person added under the route's name, at the route's address: theirs, used as it is
                 want = route["remote"]
                 for e in entries:
                     if e["kind"] == "remote" and e["name"] == want["name"] and same_url(e.get("url"), want["url"]):
@@ -227,7 +224,6 @@ def match(entries, cli: str, registry) -> list:
     return hits[:400]
 
 
-# ── one look ───────────────────────────────────────────────────────────────
 def scan(clis, registry, prev=None, now=time.time) -> dict:
     """Ask each program that can be read for its servers, once, and match them: {"at", "clis": {cli: {"read":
     ok | missing | unknown, "at", "hits": […]}}}. Synchronous (seconds): the caller decides on which thread. A

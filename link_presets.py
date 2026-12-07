@@ -54,7 +54,7 @@ def public_presets(cfg) -> dict:
             break
     want = _clean(cfg.get("default_preset"), MAX_NAME)
     default = want if want in seen else ""
-    if default:                                   # the primary button comes first
+    if default:
         out.sort(key=lambda p: p["name"] != default)
     return {"success": True, "presets": out, "default": default}
 
@@ -66,7 +66,7 @@ def remote_presets(link, peer_id: str) -> dict:
         return err
     try:
         res = link._signed_request(peer, "GET", "/link/presets", timeout=FETCH_TIMEOUT)
-    except Exception as e:                        # an older peer (404), a timeout: the caller falls back
+    except Exception as e:
         return {"success": False, "message": str(e)}
     if not isinstance(res, dict) or not res.get("success"):
         return {"success": False, "message": (res or {}).get("message", "no presets") if isinstance(res, dict) else "bad answer"}

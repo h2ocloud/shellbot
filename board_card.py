@@ -23,11 +23,11 @@ import state_store as ss
 
 _ = sf_lang.pick
 ORIGIN = "board"
-TITLE_MAX = ss.TITLE_MAX            # 200
-DETAIL_MAX = ss.DETAIL_MAX          # 8000
-DONE_WHEN_MAX = ss.DONE_WHEN_MAX    # 200
-BRIEF_DETAIL = 400                  # how much of the detail a wake-up brief carries (the rest: `sfctl task show N`)
-WINDOW_SLOP_S = 3600                # two readings of one weekly window may differ by this much in their reset instant
+TITLE_MAX = ss.TITLE_MAX
+DETAIL_MAX = ss.DETAIL_MAX
+DONE_WHEN_MAX = ss.DONE_WHEN_MAX
+BRIEF_DETAIL = 400
+WINDOW_SLOP_S = 3600
 URGENCY_WORDS = {"urgent": ("urgent", "緊急"), "important": ("important", "重要"), "low": ("not urgent", "不急")}
 
 
@@ -61,7 +61,7 @@ def parse_budget(v):
         n = float(v)
     except (TypeError, ValueError):
         raise Refused("budget", "The budget must be a number from 0 to 100.", "預算要是 0 到 100 的數字。") from None
-    if not 0 <= n <= 100:                       # also false for nan
+    if not 0 <= n <= 100:
         raise Refused("budget", "The budget must be from 0 to 100 percent.", "預算要在 0 到 100 % 之間。")
     return round(n, 1)
 
@@ -104,7 +104,6 @@ def parse_form(raw, *, roles: dict, primary: str = "", now: float = None) -> dic
             "due_at": due_at, "done_when": done_when, "urgency": urgency}
 
 
-# ── reading a card ─────────────────────────────────────────────────────────────────────────────
 def is_own(t: dict) -> bool:
     """The person opened this card on the board (a bot's task, even one that names the person as its requester, is not)."""
     return (t or {}).get("origin") == ORIGIN
@@ -153,7 +152,6 @@ def decorate(t: dict, *, detail: bool = False) -> dict:
     return out
 
 
-# ── words a bot reads ───────────────────────────────────────────────────────────────────────────
 def _pct(n) -> str:
     n = float(n)
     return f"{int(n)}%" if n == int(n) else f"{n:g}%"

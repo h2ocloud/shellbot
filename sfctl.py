@@ -30,21 +30,17 @@ import sys
 import tempfile
 import time
 
-try:        # test mode: tmux cannot reach the app's server (tmux_guard.py); a no-op otherwise
-    if os.path.dirname(os.path.realpath(__file__)) not in sys.path:     # run through a symlink
+try:
+    if os.path.dirname(os.path.realpath(__file__)) not in sys.path:
         sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     import tmux_guard  # noqa: F401
 except ImportError:
     pass
 
-# Cross-platform temp dir — must match main.py + bridge_telegram.py
 _TMP = tempfile.gettempdir() if sys.platform == "win32" else "/tmp"
 CMD_DIR = os.path.join(_TMP, "shellframe_cmds")
 PID_FILE = os.path.join(_TMP, "shellframe.pid")
 
-# Records the tmux binary path + cdhash that was last walked through the
-# Full Disk Access grant flow, so we can detect when `brew upgrade tmux`
-# swaps the binary (new cdhash → stale TCC grant → prompts come back).
 TMUX_TCC_STATE = os.path.expanduser("~/.config/shellframe/tmux_tcc.json")
 
 
@@ -142,20 +138,17 @@ def _print_result(result: dict, verbose: bool = True):
     print(f"{'OK' if success else 'ERR'} {message}")
     if verbose and result.get("details"):
         d = result["details"]
-        # Pretty-print text blobs directly, dict keys indented
         if "text" in d and len(d) == 1:
             print(d["text"])
         elif "sessions" in d and isinstance(d["sessions"], list):
             for s in d["sessions"]:
                 alive = "*" if s.get("alive") else "-"
                 bridge = "" if s.get("bridge_enabled", True) else " (unbridged)"
-                pos = f"  #{s['position']}" if s.get("position") else ""   # appended: scripts read the rest as before
+                pos = f"  #{s['position']}" if s.get("position") else ""
                 print(f"  {alive} {s.get('sid')}  {s.get('label')}{bridge}  - {s.get('cmd', '')[:60]}{pos}")
         elif "bots" in d and isinstance(d["bots"], list):
-            pass                            # `sfctl bots`: the message already lists them, one per line
+            pass
         elif "groups" in d and isinstance(d["groups"], list):
-            # Checked before "roles": group-list carries both, and its `roles`
-            # is a plain list of role names rather than roster entries.
             for g in d["groups"]:
                 print(f"  {g.get('name')}  <-  {'、'.join(g.get('roles') or [])}")
             if d.get("roles"):
@@ -171,8 +164,6 @@ def _print_result(result: dict, verbose: bool = True):
                 print(f"  (分頁剛開，還沒有對話記錄：{'、'.join(d['quiet'])})")
         elif "roles" in d and isinstance(d["roles"], list):
             for r in d["roles"]:
-                # The model is part of the role's identity now: a worker may be
-                # deliberately on a smaller one than the tab dispatching to it.
                 runs = f"  ({r.get('runs_on')})" if r.get("runs_on") else ""
                 print(f"  {r.get('role')}  ->  {r.get('label')}  [{r.get('agent_code')}]{runs}")
                 if r.get("responsibility"):
@@ -213,10 +204,7 @@ def _restart_macos_direct() -> dict:
     if not app_path:
         return {"success": False, "message": "ShellBot.app not found"}
 
-    # The old instance can take over 10 s to close its tabs and exit. The helper waits for
-    # that pid (SIGKILL after 30 s), opens the app, and marks the restart so the new instance
-    # waits for the old one rather than stepping aside (restart_wait).
-    _load_sf_notify()          # puts the install directory on sys.path
+    _load_sf_notify()
     import restart_wait
     restart_wait.spawn_relaunch(pid, app_path, os.path.join(_TMP, "shellframe_debug.log"), PID_FILE)
     os.kill(pid, signal.SIGTERM)
@@ -250,7 +238,6 @@ def _cmd_permissions(args):
     sys.exit(0)
 
 
-# ── macOS ───────────────────────────────────────────────────────────────────
 _MAC_PANES = [
     ("Files & Folders",  "Privacy_FilesAndFolders",
      "Enable your terminal app (Terminal / iTerm / Ghostty) for Downloads, "
@@ -289,8 +276,6 @@ def _tmux_cdhash(path: str) -> str:
     try:
         r = subprocess.run(["codesign", "-dvvv", path],
                            capture_output=True, text=True, timeout=5)
-        # cdhash is printed on stderr as e.g. "CDHash=ab12..." (newer) or
-        # "cdhash=ab12..."; fall back to the Identifier line if absent.
         for line in (r.stderr + r.stdout).splitlines():
             low = line.strip().lower()
             if low.startswith("cdhash="):
@@ -396,7 +381,6 @@ def _tmux_fda_flow(args):
 
     _prompt("\n加好 tmux（與 ShellBot.app）後按 Enter 繼續…", default="")
 
-    # Record the cdhash we just granted so we can warn on drift later.
     if cur:
         _save_tmux_tcc_state({
             "cdhash": cur,
@@ -406,8 +390,6 @@ def _tmux_fda_flow(args):
         })
         print(f"\n已記錄授權 cdhash → {TMUX_TCC_STATE}")
 
-    # brew pin recommendation — keeps `brew upgrade` from silently swapping
-    # the binary (and invalidating the grant) behind the user's back.
     pinned = False
     try:
         r = subprocess.run(["brew", "list", "--pinned"],
@@ -424,9 +406,6 @@ def _tmux_fda_flow(args):
             r = subprocess.run(["brew", "pin", "tmux"], capture_output=True, text=True, timeout=30)
             print("已 pin tmux。" if r.returncode == 0 else f"pin 失敗：{r.stderr.strip()}")
 
-    # Restarting the server is OPTIONAL and destructive — it kills every tab,
-    # including the master/orchestration session. The already-running server
-    # picks up the new FDA grant on its next file access without a restart, so
     # we never auto-kill; we only explain it as a last resort.
     print()
     print("驗證：")
@@ -439,8 +418,6 @@ def _tmux_fda_flow(args):
 
 
 def _permissions_macos(args):
-    # tmux FDA one-shot is the headline flow — it's what actually silences the
-    # 'tmux wants to access data from other apps' prompts ShellFrame triggers.
     if getattr(args, "check", False):
         sys.exit(_tmux_tcc_check())
     if getattr(args, "tmux", False):
@@ -451,8 +428,6 @@ def _permissions_macos(args):
         _tmux_fda_flow(args)
         print("\n" + "─" * 60 + "\n")
 
-    # Generic Privacy-pane walk is now opt-in via --panes; the tmux FDA grant
-    # above already covers file access for everything running under ShellFrame.
     do_panes = args.panes
     do_fw = not args.panes
 
@@ -510,7 +485,6 @@ def _firewall_targets_macos() -> list:
             targets.append(os.path.realpath(bun))
         except OSError:
             targets.append(bun)
-    # de-dup while preserving order
     seen = set()
     out = []
     for t in targets:
@@ -520,10 +494,7 @@ def _firewall_targets_macos() -> list:
     return out
 
 
-# ── Windows ─────────────────────────────────────────────────────────────────
 def _permissions_windows(args):
-    # Windows has no TCC analogue — only Defender Firewall nags when a
-    # listening socket opens. Pre-adding inbound allow rules silences it.
     install = os.path.join(os.environ.get("USERPROFILE", ""),
                            ".local", "apps", "shellframe")
     scripts = os.path.join(install, ".venv", "Scripts")
@@ -548,8 +519,6 @@ def _permissions_windows(args):
             print("Skipped. Re-run `sfctl permissions` when ready.")
             return
 
-    # Build one elevated PowerShell call that adds all rules. Quoting is
-    # escaped for cmd → powershell → netsh.
     cmds = []
     for path in targets:
         name = f"ShellFrame ({os.path.basename(path)})"
@@ -615,7 +584,6 @@ def _print_state(result: dict, as_json: bool = False) -> int:
         print(f"OK {result.get('message', '')}")
         return 0
     for st in states:
-        # The name first, then which tab it is (#N in the tab bar), then the sid.
         pos = f"#{st['position']}" if st.get("position") else ""
         bits = [_cells(st.get("label") or "", 20), f"{pos:<4}", f"{st.get('sid', '?'):<6}",
                 f"{(st.get('agent_state') or '?'):<7}"]
@@ -628,10 +596,8 @@ def _print_state(result: dict, as_json: bool = False) -> int:
             bits.append(f"· {st['runs_on']}")
         bits.append(f"· {_fmt_age(st.get('idle_for_s'))} 無輸出")
         print("  " + " ".join(bits))
-    if details.get("long_idle"):     # finished or idle a long time: not a problem, just a count
+    if details.get("long_idle"):
         print(f"  （另有 {details['long_idle']} 個做完或閒著超過 {details.get('long_idle_min', 15)} 分鐘，不算出事）")
-    # 退出碼只看「有沒有需要介入的」。單獨問一個分頁時它也要準——原本是看
-    # 有沒有 checked 欄位，那等於在問「你用的是不是 --all」，不是在問狀態。
     return 1 if any(st.get("needs_attention") for st in states) else 0
 
 
@@ -658,7 +624,7 @@ def _tab_label(sid: str) -> str:
 
 
 def _load_sf_push():
-    _load_sf_notify()          # puts the install directory on sys.path
+    _load_sf_notify()
     import sf_push
     return sf_push
 
@@ -772,14 +738,14 @@ def _app_running() -> bool:
         if sys.platform != "win32":
             os.kill(pid, 0)
             return True
-        import ctypes          # signal 0 is CTRL_C_EVENT on Windows: ask the process table instead
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)      # PROCESS_QUERY_LIMITED_INFORMATION
+        import ctypes
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
         if not handle:
             return False
         code = ctypes.c_ulong()
         ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
         ctypes.windll.kernel32.CloseHandle(handle)
-        return bool(ok) and code.value == 259          # STILL_ACTIVE
+        return bool(ok) and code.value == 259
     except Exception:
         return False
 
@@ -813,7 +779,7 @@ def _cmd_deliver(args) -> int:
     if args.action == "add":
         ref = " ".join(words).strip()
         if ref and not re.match(r"https?://", ref, re.I):
-            ref = os.path.abspath(os.path.expanduser(ref))       # the app's directory is not this tab's: say where it is
+            ref = os.path.abspath(os.path.expanduser(ref))
         payload["ref"] = ref
     elif args.action == "show":
         payload["id"] = words[0] if words else ""
@@ -833,12 +799,10 @@ def main():
     if len(sys.argv) >= 2 and sys.argv[1] == "even":
         # The Even Realities endpoint's connections and tokens: files and the Keychain, handled here and
         # never sent to the app (so Telegram, A2A, the HTTP API and Frame Link cannot reach them).
-        _load_sf_notify()          # puts the install directory on sys.path
+        _load_sf_notify()
         import even_cli
         return even_cli.main(sys.argv[2:])
     if len(sys.argv) >= 2 and sys.argv[1] == "pi-sync":
-        # pi's models.json model lists from the provider gateways: a file operation done in this process
-        # (the app need not run, nothing goes through the app's command dispatch), like `sfctl even`.
         _load_sf_notify()
         import pi_sync
         return pi_sync.main(sys.argv[2:])
@@ -1029,7 +993,7 @@ def main():
     p_new.add_argument("--source", default="sfctl",
                        help="Where the tab came from, kept with it (e.g. scheduler)")
     p_new.add_argument("--handoff", action="store_true",
-                       help=argparse.SUPPRESS)      # retired (no note to the main tab); accepted so old scripts run
+                       help=argparse.SUPPRESS)
 
     p_send = sub.add_parser("send", help="Send text to a session (submits with Enter by default)")
     p_send.add_argument("sid", help="Session id (e.g. s3) or a bot's or tab's name — see `sfctl list`")
@@ -1064,7 +1028,6 @@ def main():
     sub.add_parser("version", help="ShellBot version + which experimental features are on")
     sub.add_parser("skill", help="Print the agent-facing reference for this build (read this first)")
 
-    # ── role groups (experimental_groups): one message, several agents ──
     sub.add_parser("group-list", help="List role groups and who is in them")
     p_gs = sub.add_parser("group-send", help="Send one message to every role in a group")
     p_gs.add_argument("name", help="Group name — see: sfctl group-list")
@@ -1074,7 +1037,6 @@ def main():
     p_gc.add_argument("name", help="Group name")
     p_gc.add_argument("--limit", type=int, default=120, help="Turns to return (default 120)")
 
-    # ── cross-machine (Frame Link): same verbs, with a paired computer in front ──
     p_ll = sub.add_parser("link-list", help="List sessions on a paired computer")
     p_ll.add_argument("peer", help="Peer name or frame_id (see: sfctl link-status)")
     p_lk = sub.add_parser("link-peek", help="Read a session's screen on a paired computer")
@@ -1143,7 +1105,7 @@ def main():
     p_close.add_argument("--reason", default="sfctl",
                          help="Why it is closed (kept in the debug log)")
     p_close.add_argument("--handoff", action="store_true",
-                         help=argparse.SUPPRESS)    # retired (no note to the main tab); accepted so old scripts run
+                         help=argparse.SUPPRESS)
 
     p_audit = sub.add_parser(
         "history-audit",
@@ -1187,8 +1149,6 @@ def main():
         for k in ("state", "bot", "sessions", "paused"):
             if k in d:
                 print(f"  {k}: {d[k]}")
-        # docs/ai-skill.md 說 status 是「roster ＋ live per-tab state」，但它一直
-        # 只印 bridge 那幾行；照著文件用的人看不到任何分頁狀態。
         if d.get("states"):
             print()
             _print_state({"success": True, "details": {"states": d["states"]}})
@@ -1199,12 +1159,7 @@ def main():
         if sys.platform == "darwin":
             direct = _restart_macos_direct()
             if direct.get("success"):
-                _print_result(direct)          # _print_result 會 exit
-            # 失敗就往下走 RPC。直接路徑要讀 /tmp 的 PID 檔，而 macOS 會清掉
-            # 三天沒被碰過的 /tmp 檔案——開著超過三天的安裝，那個檔就不見了，
-            # 而 _print_result 結尾會 sys.exit，於是 fallback 從來沒機會跑：
-            # `sfctl restart` 對長時間運作的機器等於永久失效（實測：行程已跑
-            # 五天，restart 只回「PID file not found」，app 動都沒動）。
+                _print_result(direct)
             print(f"（直接重啟不可用：{direct.get('message', '')}，改走 app 自己重啟）")
         _print_result(_rpc("restart", timeout=30))
     elif args.cmd == "list":
@@ -1256,7 +1211,7 @@ def main():
         if not args.call_list and not (args.service and args.tool):
             print("ERR call needs <service> <tool> (or --list)")
             return 2
-        _load_sf_notify()          # puts the install directory on sys.path
+        _load_sf_notify()
         import shellbot_mcp
         code, out = shellbot_mcp.cli_call(args.service, args.tool, args.call_args, args.call_list)
         print(json.dumps(out, ensure_ascii=False, indent=2))
@@ -1268,7 +1223,7 @@ def main():
     elif args.cmd == "tg-send":
         _print_result(_rpc("tg_send", {"text": args.text, "from_sid": os.environ.get("SF_SID", "")}, timeout=20))
     elif args.cmd == "tg-push":
-        _load_sf_notify()          # puts the install directory on sys.path
+        _load_sf_notify()
         import tg_push
         return tg_push.cli(args, _rpc, _app_running)
     elif args.cmd == "bots-save":
@@ -1331,8 +1286,6 @@ def main():
     elif args.cmd == "version":
         _print_result(_rpc("version"))
     elif args.cmd == "skill":
-        # Straight to stdout: this is a document to be read, and the generic
-        # "  key: value" rendering would bury it.
         r = _rpc("skill_doc", timeout=20)
         if not r.get("success"):
             print(f"ERR {r.get('message', '')}")
@@ -1342,7 +1295,6 @@ def main():
     elif args.cmd == "group-list":
         _print_result(_rpc("group_list"))
     elif args.cmd == "group-send":
-        # Fan-out opens tabs and starts turns, so give it the same room as send.
         _print_result(_rpc("group_send", {"name": args.name, "text": args.text},
                            timeout=180.0))
     elif args.cmd == "group-conversation":

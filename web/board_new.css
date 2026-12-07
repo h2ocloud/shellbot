@@ -1,5 +1,3 @@
-/* The board's 「＋ 開卡」 form (web/board_new.js). A sheet of paper over the dimmed whiteboard: dark ink on a light page, the same chips and
-   buttons as the board (.wsc, .wa are office.html's). Plain system font: this is text to write in. Nothing needs to scroll sideways. */
 .bnhead{display:flex;flex-wrap:wrap;gap:8px 10px;align-self:flex-end;align-items:center;justify-content:flex-end}
 .bn-open{border-color:#1f4aa8;background:#1f4aa8;color:#fff}
 .bn-open:hover{background:#17398a;color:#fff}

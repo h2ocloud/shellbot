@@ -35,14 +35,10 @@ from datetime import datetime
 from pathlib import Path
 from queue import SimpleQueue
 
-# The PATH this process started with. A few hundred lines down it is rewritten with
-# ShellBot's own bin folder first, and a process a running ShellBot spawns inherits
-# that: win_instance reads it to tell a restart from a second launch.
 _PATH_AT_START = os.environ.get("PATH", "")
 
 import webview
 
-# Add app dir to path for bridge imports
 sys.path.insert(0, str(Path(__file__).parent))
 import bridge_telegram
 import agent_link
@@ -68,8 +64,6 @@ import output_pump
 import sf_trail
 from api_history import HistoryApiMixin
 from api_schedules import SchedulesApiMixin
-# Api 的各領域 mixin 透過 api_host 的 late-bound `main` 取用本模組的全域；
-# 必須在任何 mixin 方法被呼叫前綁定（見 api_host.py）。
 import api_host
 api_host.bind(globals())
 from api_accounts import AccountsApiMixin
@@ -117,20 +111,13 @@ if not IS_WIN:
 CLAUDE_TMP = Path.home() / ".claude" / "tmp"
 CLAUDE_TMP.mkdir(parents=True, exist_ok=True)
 
-# 延遲送出佇列（TG /delay）——持久化到檔案，App 端排程器每幾秒掃、到點注入。
-# 放檔案是為了 restart 後不遺失（怕用量不夠時排隊等重置再送）。
 SF_STATE_DIR = Path.home() / ".local" / "state" / "shellframe"
 DELAYS_FILE = SF_STATE_DIR / "tg_delays.json"
 
-# AI CLI tools that should receive the init prompt.
-# Matched against the base command name (last path component, no extension).
-# Providers with usage/quota support come from the registry, so adding one there
-# is enough for it to be treated as an AI tab here too; the extras are CLIs we
 # recognise but don't meter.
 OTHER_AI_CLI_TOOLS = {"aider", "cursor", "copilot", "goose", "gemini"}
 AI_CLI_TOOLS = set(usage_probe.provider_binaries()) | OTHER_AI_CLI_TOOLS
 STARTUP_TRUST_AI_TOOLS = {"claude", "codex", "sf-codex"}
-# UI 麥克風錄音注入 AI 分頁時的前置 tag——告訴 AI 這是 STT 逐字稿、要先解析
 # 語意/意圖（辨識誤差、口語贅字）再行動，不要逐字照辦。
 MIC_STT_TAG = "🎙[語音輸入（STT 逐字稿）｜可能有辨識誤差，請先解析語意與意圖再執行]"
 TRUSTED_STARTUP_CWDS = {str(Path.home()), str(Path.home().resolve())}
@@ -142,10 +129,8 @@ CODEX_AUTONOMOUS_FLAGS = "--dangerously-bypass-approvals-and-sandbox --search --
 CODEX_LAUNCHER = "codex" if IS_WIN else "sf-codex"
 SHELLFRAME_CODEX_CMD = f"{CODEX_LAUNCHER} {CODEX_AUTONOMOUS_FLAGS}"
 
-# What the user sees (menu bar, window, About). Everything a machine reads keeps the
-# old name: ~/.config/shellframe, sfctl, the bundle id, tmux sf_*, Frame Link.
 APP_DISPLAY_NAME = "ShellBot"
-CONFIG_DIR = sf_config.config_dir()        # a test run gets a folder of its own
+CONFIG_DIR = sf_config.config_dir()
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_FILE = CONFIG_DIR / "config.json"
 sf_config.tighten(CONFIG_FILE)             # holds tokens and peer secrets: an older 0644 file becomes 0600 (a missing one is skipped)
@@ -226,8 +211,6 @@ AGENT_ROLE_ALIASES = {
 }
 
 DEFAULT_CONFIG = {
-    # Account refs are safe metadata only. Credential snapshots are kept under
-    # ACCOUNT_MANAGER.root with private filesystem permissions.
     "accounts": account_manager._empty_accounts(),
     "user_prompt_paths": ["~/.claude/CLAUDE.md"],
     "plugins": {
@@ -235,15 +218,8 @@ DEFAULT_CONFIG = {
         "enabled": []
     },
     "presets": [
-        # Shell first so the "+" menu has a sensible default for any user.
         {"name": "PowerShell", "cmd": "powershell", "icon": "\u25b6"} if IS_WIN else
         {"name": "Bash", "cmd": "bash", "icon": "\u25b6"},
-        # AI CLIs ship as defaults — most shellframe users come for these.
-        # `cmd` is the bare command name; the user just needs `claude` / `codex`
-        # on PATH (Anthropic / OpenAI install scripts put them in ~/.local/bin
-        # or /usr/local/bin). Missing binary surfaces as "command not found"
-        # in the new session, which is clear enough — no need to gate on a
-        # which-check at config-build time.
         {"name": "Claude", "cmd": "claude --permission-mode bypassPermissions --dangerously-skip-permissions", "icon": "\U0001F680"},   # 🚀
         {"name": "Codex",  "cmd": SHELLFRAME_CODEX_CMD,  "icon": "\U0001F916"},   # 🤖
         {"name": "Antigravity", "cmd": "agy", "icon": "\U0001FA90"},              # 🪐
@@ -252,65 +228,26 @@ DEFAULT_CONFIG = {
         "fontSize": 14,
         "language": sf_lang.default_ui_lang(),
         "experimental_loops": False,
-        # The office (web/office.js + office.html): bots, AI tabs and their subagents drawn as an
-        # office floor behind the 辦公室 button of the sidebar's top row. On for a new install; one that predates it
-        # keeps off (bots.keep_old_install_office_setting). Off: the button shows an intro card, no iframe, no timer.
         "experimental_office": True,
-        # The office themes' windows show the real sky: the sun from this computer's time zone, and the current weather from
-        # MET Norway (office_sky.py; sends this computer's rough location, the zone's main city, to api.met.no). Off: no request.
         "office_weather": True,
-        # The little office in the terminal's bottom-right corner (web/office_mini.js): the active tab's bot at its desk, a click opens the office there.
-        # Shown only while experimental_office is on. Off: nothing is drawn.
         "office_mini": True,
-        # The office's ops TV (office_ops.py): a lobby-wall TV for this computer's CPU, memory, network and disk,
-        # a red dot and one system notification when something stays wrong. Off: no sampler thread runs.
         "experimental_ops": False,
-        # The Even Realities custom-agent endpoint (even_agent.py): while on, the app keeps it running as a child.
-        # It answers the glasses' phone app over Tailscale (and the private LAN while even_agent.lan is on); connections and
         # tokens: the panel under this switch in Settings → Advanced, or `sfctl even`.
         "experimental_even_agent": False,
-        # The Chat/Terminal switch (the button at the top, Cmd+Shift+M) changes every tab at once, the same as
-        # `ui_style`. True: it changes only the tab you are on (web/chat.js: perTab).
         "view_switch_per_tab": False,
-        # Agents addressing each other with [[SF:TO:<role>|<text>]]. Off by
-        # default: delivery writes into another agent's prompt unattended, and
-        # every tab runs with permissions bypassed. Rules live in agent_link.py.
         "experimental_a2a": False,
-        # Role groups: one message to several agents, replies in one thread.
-        # Off by default — sending drives several permission-bypassed agents at
-        # once. Rules live in agent_group.py.
         "experimental_groups": False,
-        # Bots: avatar faces, per-bot memory written before a bot tab closes, the
-        # primary-bot card, external bots over a webhook. Rules live in bots.py.
-        "experimental_bots": True,     # a new install; one that predates it keeps off (bots.keep_old_install_bots_setting)
-        # An open bot saves its memory after real work and a quiet spell (bot_memory.py): one turn of
-        # the bot's own quota each time. Off = only when its tab closes. Idle minutes: 5 to 1440.
+        "experimental_bots": True,
         "bot_memory_autosave": True,
         "bot_memory_idle_min": 45,
-        # When MEMORY.md is past 80% of its size, a save also moves the detail into memory/<topic>.md
-        # and leaves an index (bots.compact_step). Off = the save only asks to keep it under the cap.
         "bot_memory_compact": True,
-        # The first save of a day also asks the bot to look at its own 執掌 and skills (bots.review_step) and
         # rewrite them from the work it was given (`sfctl bots-self --job`). Off = it never touches its 執掌.
         "bot_role_review": True,
-        # Install a pointer skill into ~/.claude/skills/shellframe/ on start, so
-        # an agent in a tab discovers `sfctl skill` without being told. On by
-        # default: it is a directory only ShellFrame writes, and it holds a
-        # pointer rather than a copy, so there is nothing to go stale. See
-        # ai_skill.py.
         "ai_skill_autoinstall": True,
-        # Emoji receipts on the user's own Telegram messages (👀 / 🫡). Off:
-        # they mark up the user's chat history, and the delivery warning covers
-        # the silence they were added for.
         "tg_reactions": False,
         "show_model_badge": True,
-        # What a tab opens on: the chat view ("chat", web/chat.js) or its terminal ("cli").
-        # A first launch gets this; a computer that already ran ShellBot keeps "cli"
-        # (api_chat.ensure_ui_style, from load_config).
         "ui_style": "chat"
     },
-    # The guide (guide.json, web/guide.js): a first launch gets the tour once; a computer that
-    # already ran ShellBot gets "skip" (guide.keep_old_install). `seen`: a version. Not in settings.
     "guide": {"tour": "pending", "seen": ""},
     "idle_reaper": {
         "enabled": False,
@@ -326,16 +263,14 @@ DEFAULT_CONFIG = {
         "self_sediment": False,
         "reflection_file": ""
     },
-    "even_agent": {"port": 18790, "model": "sonnet", "timeout_s": 90},     # the endpoint's own settings (even_agent.py); `lan` (off unless true): also the private LAN addresses
-    "agent_roster": {},          # plan A: a new user starts with no roles; any AI tab is a temporary bot
-    # Optional local HTTP API. Disabled by default. When enabled, exposes the
-    # sfctl command surface over loopback so a local agent (e.g. OpenClaw) can
+    "even_agent": {"port": 18790, "model": "sonnet", "timeout_s": 90},
+    "agent_roster": {},
     # drive tabs. Loopback host + token + IP whitelist enforced. Swagger at /docs.
     "api_server": {
         "enabled": False,
         "host": "127.0.0.1",
         "port": 8765,
-        "token": "",                      # auto-generated on first enable if blank
+        "token": "",
         "allowed_ips": ["127.0.0.1", "::1"]
     }
 }
@@ -389,8 +324,6 @@ def _ensure_frame_link_defaults(cfg: dict) -> bool:
         "listen_port": 8767,
         "frame_name": "",
         "peers": {},
-        # 公網／手機：relay = TG 式出站長輪詢（電腦不用開 port）；public_host =
-        # 有 port-forward 時對外的 IP／網域，會一起放進配對 QR。
         "relay": {"url": "", "token": ""},
         "public_host": "",
     }
@@ -477,26 +410,13 @@ def _ensure_plugins_defaults(cfg: dict) -> bool:
     return changed
 
 
-# Presets offered in the "+" menu for supported AI CLIs. Appending an entry
-# here is all a new provider needs: existing installs pick it up on next launch
-# (see the seen-list migration in load_config), and anything the user deleted
-# stays deleted. Commands stay model-agnostic on purpose — every CLI persists
-# its own model choice, and a hard-coded model name goes stale fast.
 _DEFAULT_AI_PRESETS = [
     {"name": "Claude", "cmd": "claude --permission-mode bypassPermissions --dangerously-skip-permissions", "icon": "\U0001F680"},
     {"name": "Codex",  "cmd": SHELLFRAME_CODEX_CMD,  "icon": "\U0001F916"},
     {"name": "Antigravity", "cmd": "agy", "icon": "\U0001FA90"},   # 🪐
-    # 通用 pi（接自己的 provider）。地端 Spark 版本走使用者自訂 preset
-    # sf-pi-spark——那支啟動器帶 SPARK_API_KEY 與 ~/.pi/agent/models.json，
-    # 是機器特有設定，不適合當預設。沒安裝時由 registry 的 install 引導。
-    {"name": "Pi", "cmd": "pi", "icon": "\U0001D70B"},              # 𝜋
-    # 裸指令即可——opencode 自己管模型 provider／登入，不需要 ShellFrame 加旗標。
-    # 沒安裝時走既有的「未安裝→安裝」gate（usage_probe.PROVIDER_SPECS['opencode']）。
+    {"name": "Pi", "cmd": "pi", "icon": "\U0001D70B"},
     {"name": "OpenCode", "cmd": "opencode", "icon": "\U0001F9E9"},  # 🧩
-    # 同 Claude／Codex 是自主模式；bypassPermissions 不會寫進 grok 的 config。
-    # 模型刻意不指定，交給 grok 自己的預設（/model 的選擇它會自己存）。
-    {"name": "Grok Build", "cmd": "grok --permission-mode bypassPermissions", "icon": "\U0001D54F"},  # 𝕏
-    # 預設釘訂閱模型。第三方模型會花預付額度，不放進預設。
+    {"name": "Grok Build", "cmd": "grok --permission-mode bypassPermissions", "icon": "\U0001D54F"},
     {"name": "Cursor Agent", "cmd": "cursor-agent --model composer-2.5 --trust --force", "icon": "\U0001F5B1"},
 ]
 
@@ -594,11 +514,6 @@ def _normalize_dashes(cmd: str) -> str:
     return _DASH_RE.sub(lambda m: m.group(1) + '--', cmd)
 
 
-# In-process lock for config read-modify-write. 14+ threads (UI RPC, bridge
-# poll, geometry flush, session lifecycle) all do load→mutate→save; without
-# this the last writer silently clobbers the others' keys. Writers should
-# use update_config(); bare load/save stay for read-only or legacy sites.
-# 所有 config.json 寫入者共用的鎖（見 sf_config.py）；TG bridge 與 mixin 也用同一把。
 _CONFIG_LOCK = sf_config.CONFIG_LOCK
 
 
@@ -614,8 +529,6 @@ def update_config(mutator):
         return cfg
 
 
-# 最後一次成功解析的 config.json 原文。讀到壞檔（另一個寫入者寫到一半、磁碟錯誤）
-# 時退回這份，而不是 DEFAULT_CONFIG——後者一旦被任何呼叫端 save 回去，使用者的
 # presets、帳號、bot token、配對對象就全被洗掉。
 _LAST_GOOD_CONFIG_TEXT = None
 
@@ -643,15 +556,11 @@ def _read_config_json():
     return None
 
 
-# load_config() is called from about forty places, some of them loops. A parsed and migrated copy
-# is kept while config.json is the same file: (path, mtime_ns, size, inode) unchanged. It is kept
-# only for a file that has not been written in the last _CFG_SETTLE_NS: a rewrite inside one
-# timestamp tick with the same size would look unchanged. A caller always gets a deep copy, and
 # the entry is what was read from disk, never a caller's dict.
 _CFG_SETTLE_NS = 2 * 10 ** 9
-_CFG_CACHE = None                      # (key, cfg) or None
+_CFG_CACHE = None
 _CFG_CACHE_LOCK = threading.Lock()     # never held while anything else runs
-_cfg_read = threading.local()          # _read_config_json() says here whether it fell back to the last good copy
+_cfg_read = threading.local()
 
 
 def _cfg_key():
@@ -676,7 +585,7 @@ def load_config():
     thread saved in between (measured: a bot saved through update_config was dropped by a reader
     thread whose preset migration had read the file just before)."""
     global _CFG_CACHE
-    probe = _cfg_key()                         # before the read: a write after it only makes the entry stale-looking
+    probe = _cfg_key()
     if probe:
         with _CFG_CACHE_LOCK:
             hit = _CFG_CACHE
@@ -702,22 +611,12 @@ def _load_config_pass(save):
         cfg = _read_config_json()
         if cfg is None:
             return copy.deepcopy(DEFAULT_CONFIG)
-        # Offer a preset for every supported AI CLI, once each. Tracking which
-        # ones were already offered (rather than a single "migrated" flag) is
-        # what makes supporting another CLI a one-line change: append it to
-        # _DEFAULT_AI_PRESETS and every existing install gains the preset on
-        # next launch, while presets the user deleted stay deleted.
         offered = set(cfg.get("_default_ai_presets_offered") or [])
         if not offered and cfg.get("_default_ai_presets_migrated"):
-            offered = {"Claude", "Codex"}      # what the old flag stood for
+            offered = {"Claude", "Codex"}
         if len(offered) < len(_DEFAULT_AI_PRESETS):
             existing = cfg.get("presets", []) or []
             existing_cmds = {(p.get("cmd") or "").strip() for p in existing}
-            # 名稱也要比。cmd 比對是精確字串，使用者一旦改過內建 preset 的指令
-            # （例如把 opencode 換成絕對路徑）就對不上了；此時只要 offered 記錄
-            # 因為任何原因回退——config 從舊備份還原、或只剩舊的
-            # _default_ai_presets_migrated 旗標（它只代表 Claude/Codex）——同名的
-            # preset 就會被再加一次，清單裡出現兩個一樣的東西。
             existing_names = {(p.get("name") or "").strip() for p in existing}
             for preset in _DEFAULT_AI_PRESETS:
                 if preset["name"] in offered:
@@ -729,13 +628,11 @@ def _load_config_pass(save):
                     existing_cmds.add(preset["cmd"])
                 offered.add(preset["name"])
             cfg["_default_ai_presets_offered"] = sorted(offered)
-            cfg["_default_ai_presets_migrated"] = True   # kept for older builds
+            cfg["_default_ai_presets_migrated"] = True
             try:
                 save(cfg)
             except Exception:
                 _swallow("load_config:428")
-        # One-shot migration: fix em/en-dash typos introduced by macOS smart
-        # substitution (e.g. "codex —full-auto" → "codex --full-auto").
         if not cfg.get("_dash_normalized_v1"):
             changed = False
             for p in cfg.get("presets", []):
@@ -749,10 +646,6 @@ def _load_config_pass(save):
                     save(cfg)
                 except Exception:
                     _swallow("load_config:443")
-        # One-shot migration: ShellFrame is often driven remotely (e.g. through
-        # the Telegram bridge), where an agent stopping to ask for tool approval
-        # just stalls. Upgrade the stock Claude/Codex presets to the
-        # low-friction launchers, but only while they are still bare commands.
         if not cfg.get("_autonomous_ai_presets_v1"):
             changed = False
             for p in cfg.get("presets", []) or []:
@@ -771,8 +664,6 @@ def _load_config_pass(save):
                     save(cfg)
                 except Exception:
                     _swallow("load_config:465")
-        # Ongoing cleanup for installs that already passed the one-shot
-        # migration while the Codex preset still used a literal "~" path.
         changed = False
         for p in cfg.get("presets", []) or []:
             upgraded = _canonical_cmd(p.get("cmd") or "")
@@ -816,9 +707,7 @@ def _load_config_pass(save):
             except Exception:
                 _swallow("load_config:499")
         return cfg
-    cfg = copy.deepcopy(DEFAULT_CONFIG)       # nothing in it may be the module's own lists or dicts
-    # A first launch offers every supported CLI at once (the branch above only runs once a
-    # config file exists), without touching DEFAULT_CONFIG's own list: copy() is shallow.
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
     names = {p["name"] for p in DEFAULT_CONFIG["presets"]}
     cfg["presets"] = [dict(p) for p in DEFAULT_CONFIG["presets"]] + [
         dict(p) for p in _DEFAULT_AI_PRESETS if p["name"] not in names]
@@ -840,12 +729,12 @@ def _save_config_locked(cfg):
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     data = json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"
     try:
-        sf_config.write_private_atomic(CONFIG_FILE, data)   # unique temp file, 0600 from creation, os.replace
+        sf_config.write_private_atomic(CONFIG_FILE, data)
     finally:
         _cfg_forget()
 
 
-TMUX_PREFIX = "sf_"  # tmux session name prefix
+TMUX_PREFIX = "sf_"
 
 _SLUG_STRIP_RE = re.compile(r'[^\w\s-]')
 _SLUG_COLLAPSE_RE = re.compile(r'[\s_]+')
@@ -857,7 +746,7 @@ def _slugify(text: str, max_len: int = 22) -> str:
     text = text.encode('ascii', errors='ignore').decode()
     text = _SLUG_STRIP_RE.sub('', text).lower()
     text = _SLUG_COLLAPSE_RE.sub('-', text).strip('-')
-    if len(text) > max_len:   # end on a whole word: "remember-blue-whale", not "remember-blue-whale-te"
+    if len(text) > max_len:
         cut = text[:max_len + 1].rfind('-')
         text = text[:cut] if cut >= max_len // 2 else text[:max_len]
     return text.rstrip('-') or 'sf'
@@ -874,7 +763,7 @@ def _unique_tmux_name(base: str) -> str:
     return name
 
 
-SLUG_TIMEOUT_S = 30   # `claude --print` loads its hooks and MCP servers first: 12.8 s measured on one Mac
+SLUG_TIMEOUT_S = 30
 
 
 def _haiku_slug(prompt: str) -> str:
@@ -893,7 +782,7 @@ def _haiku_slug(prompt: str) -> str:
             [claude_bin, "--model", "claude-haiku-4-5", "--print", meta_prompt],
             capture_output=True, text=True, timeout=SLUG_TIMEOUT_S,
         )
-        if r.returncode != 0:      # its error is no name (measured, logged out: "failed to authenticate")
+        if r.returncode != 0:
             _dlog("slug", f"no name: exit {r.returncode}")
             return ""
         raw = r.stdout.strip().splitlines()
@@ -929,10 +818,10 @@ def _maybe_claude_session_id(cmd: str):
     any command that already resumes a session. Returns (new_cmd, session_id)
     or (cmd, None) when not applicable."""
     try:
-        if not launch_cmd.launches_claude(cmd):     # the program, not a word in a path (a pi tab under .claude/)
+        if not launch_cmd.launches_claude(cmd):
             return cmd, None
         prefix, rest = launch_cmd.split_prefix(cmd)
-        if launch_cmd.runs_in_shell(rest):          # `zsh -lc 'claude …'`: the id goes inside the quotes, or nowhere
+        if launch_cmd.runs_in_shell(rest):
             new_id = str(uuid.uuid4())
             wrapped = launch_cmd.wrapped_session_id(rest, new_id)
             return (f"{prefix} {wrapped}".strip(), new_id) if wrapped else (cmd, None)
@@ -1116,17 +1005,9 @@ def _session_env() -> dict:
         p for p in os.pathsep.join(path_parts).split(os.pathsep)
         if p and not (p in seen or seen.add(p))
     )
-    # 配色用帶外的方式告訴應用程式。想知道背景是深是淺的 TUI 會送 OSC 11 查詢，
-    # 而終端的回覆是走「輸入」這條路回去的——問的那一方只要已經不在讀了（啟動
-    # 過程中很常見），那段回覆就原封不動變成使用者輸入框裡的一串亂碼。前端因此
-    # 不在頻內回答那個查詢（見 web/index.html 的 swallowColorQueries），改用這個
-    # 幾十年來就有的環境變數：15;0＝淺前景、深背景，對應 ShellFrame 固定的深色
-    # 主題。應用程式讀得到答案，而且它不可能變成輸入。
     env.setdefault("COLORFGBG", "15;0")
     return env
 
-# macOS GUI launches often get a minimal PATH. Normalize the parent process
-# PATH once so all later subprocess calls can find Homebrew/user binaries.
 os.environ["PATH"] = _session_env()["PATH"]
 
 
@@ -1237,9 +1118,6 @@ def _should_auto_accept_startup_trust(cmd: str, cwd: str) -> bool:
         trusted = cwd in TRUSTED_STARTUP_CWDS
     return trusted and _cmd_uses_startup_trust_agent(cmd)
 
-# Logging primitives + temp-dir constants live in sf_log so the Api mixin
-# modules (api_history / api_schedules) can share them without importing
-# main. Names are re-exported here — every existing call site is untouched.
 from sf_log import TMP_DIR, DEBUG_LOG, _LOG_MAX_BYTES, _dlog, _swallow  # noqa: F401
 
 
@@ -1317,10 +1195,6 @@ def _cwd_trusted_in_any_config(cwd: str) -> bool:
     return False
 
 
-# Mirror these one-time first-run flags from the canonical ~/.claude.json into
-# an account profile so a tab pinned to a switched account does not re-ask
-# onboarding / the fullscreen-renderer upsell. Only values the canonical config
-# already carries are copied -- nothing is fabricated.
 _FIRST_RUN_MIRROR_KEYS = (
     "hasCompletedOnboarding",
     "hasCompletedProjectOnboarding",
@@ -1376,16 +1250,8 @@ def close_inherited_fds():
     os.closerange(3, _FD_CEILING)
 
 
-# ── Windows: Esc to a ConPTY tab ──────────────────────────────────────────────
-# Reported: in a Codex tab on Windows, Esc did not interrupt the turn. The page sends a lone ESC byte, which is
-# also how every escape sequence starts, so ConPTY's input parser has no way to tell the key from the start of a
-# sequence. ConPTY asks its host for win32-input-mode at start (`CSI ? 9001 h`, microsoft/terminal spec #4999),
-# in which each key is one unambiguous record `CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`; Windows Terminal sends all
-# keys that way. While ConPTY has asked for it, a keystroke that is only Esc goes as Escape's press and release,
-# in a Codex tab only (Session.write): the cause is inferred, not measured on Windows, and Esc may already work in
-# the other CLIs. Everything else is written as before. Each lone Esc leaves a debug line either way.
 _W32_MODE = re.compile(rb"\x1b\[\?9001([hl])")
-_W32_ESC = "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_"        # VK_ESCAPE, scan code 1, char 27: down, then up
+_W32_ESC = "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_"
 
 
 def _w32_mode_after(tail: bytes, on: bool) -> bool:
@@ -1409,11 +1275,7 @@ class Session:
                  on_data=None, tmux_name: str = None, account_refs: dict | None = None,
                  account_refs_authoritative: bool = False, claude_home: str = ""):
         self.sid = sid
-        # 沒 pin 帳號、對話卻住在某個 claude 家目錄（從環境繼承來的）時，重開要
-        # 照原樣只帶 CLAUDE_CONFIG_DIR。不改 pin：pin 會連帶把 profile 當下的
         # access token 寫死進環境變數，那個 token 幾小時就過期、行程又不會自己
-        # 換新，分頁之後就變成 401 要重新 /login。只給家目錄，claude 會自己更新
-        # 那個目錄裡的憑證。
         self._claude_home_override = claude_home or ""
         self.cmd = cmd
         self.cols = int(cols)
@@ -1422,16 +1284,9 @@ class Session:
             provider: (account_refs or {}).get(provider)
             for provider in account_manager.PROVIDERS
         }
-        # 舊 tmux tab 可能是在帳號 profile 功能加入前建立，manifest 只代表
-        # 設定檔快照，不代表正在跑的 CLI 真正吃哪個帳號。切換動作明確傳入
-        # authoritative 時才保留傳入 refs；一般 reattach 要以 tmux env 為準。
         self._account_refs_authoritative = bool(account_refs_authoritative)
-        # Transcript correlation: claude tabs get a stable --session-id so the
-        # auto status detector can find their JSONL. None for codex/other (codex
-        # is mapped via lsof) and for reattached sessions (recovered from tmux env).
         self.cmd, self.session_id = _maybe_claude_session_id(self.cmd)
         if self.session_id is None:
-            # grok 沒有 hook 會回報 session，只能自己指定 uuid（見 agent_grok.pin_session_id）
             self.cmd, self.session_id = agent_grok.pin_session_id(self.cmd)
         if self.session_id is None:
             self.cmd, self.session_id = agent_cursor.pin_session_id(self.cmd)
@@ -1443,9 +1298,6 @@ class Session:
         self.win_proc = None
         self.alive = True
         now = time.time()
-        # codex 分頁在 Windows 上要靠這個時間錨點認自己的 rollout：那裡沒有
-        # lsof、也沒有 tmux pane 可查，只能問「哪一份 rollout 是我開起來之後
-        # 才出現的」。
         self._spawn_ts = now
         self._last_activity_time = now
         self._last_user_activity_time = now
@@ -1453,15 +1305,13 @@ class Session:
         self._idle_reap_state = ""
         self._idle_summary_requested_at = 0.0
         self._idle_close_after = 0.0
-        self._slug_pending = True   # True until first user Enter triggers tmux auto-rename
-        self._recent = bytearray()  # ring buffer for peeking/startup checks (last 8KB), not consumed by read()
-        self._on_data = on_data     # callback to signal new data (e.g. threading.Event.set)
-        self._tmux_name = tmux_name  # tmux session name (None = no tmux)
+        self._slug_pending = True
+        self._recent = bytearray()
+        self._on_data = on_data
+        self._tmux_name = tmux_name
         self._startup_trust_pending = _should_auto_accept_startup_trust(cmd, self.cwd)
         self._startup_trust_deadline = time.monotonic() + 45 if self._startup_trust_pending else 0
-        # Stateful UTF-8 decoder — carries incomplete multi-byte sequences
         # across read() calls so CJK / box-drawing chars never get split
-        # into U+FFFD replacement characters (the "─���─" garble).
         self._decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
         self._start(self.cols, self.rows)
 
@@ -1516,9 +1366,6 @@ class Session:
             if not trusted and not config_dir:
                 return
 
-            # Canonical: only correct it inside the implicit range (home dir
-            # + AI tab -- the same circle the watcher already auto-accepts)
-            # and only when the entry is missing / not True. Trust for any
             # other dir is never decided on the user's behalf.
             if trusted and implicit:
                 cblob = _read_json_obj(canonical)
@@ -1609,31 +1456,12 @@ class Session:
             self._tmux_name = f"{TMUX_PREFIX}{self.sid}"
 
         if not _tmux_session_exists(self._tmux_name):
-            # Create new tmux session (detached) running the command. We
-            # explicitly pass `-c $HOME` so the spawned shell / AI CLI
-            # starts in the user's home directory, not in shellframe's
-            # install dir (which is just the chrome that hosts them).
-            # That way `claude`, `codex`, bash etc. behave the same as if
-            # the user opened them from a fresh Terminal — relative paths
-            # mean what the user expects, and AI agents that run `pwd`
             # don't think the user wants to work on shellframe internals.
-            # The init-prompt still tells the AI "shellframe source lives
-            # at ~/.local/apps/shellframe/" if it's asked to self-modify.
-            # -e SF_SID=…: the spawned CLI (and thus its Claude Code hooks,
-            # which inherit the process env) can identify which ShellFrame
-            # tab it belongs to. See sf_agent_hook.py.
             launch_env = self._launch_env()
-            # 在 spawn 之前把信任決定帶進 profile——之後才寫就來不及，對話框
-            # 已經跳出來了。
             self._carry_trust_to_profile(launch_env)
-            # Per-session env vars must be passed with `-e KEY=VAL`, NOT via
-            # subprocess env: `tmux new-session` spawns the pane from the tmux
-            # SERVER's environment, so `env=launch_env` is silently ignored
             # whenever a server already exists (i.e. any time there's more than
-            # the first tab). The account overrides (CLAUDE_CONFIG_DIR /
             # CLAUDE_CODE_OAUTH_TOKEN / CODEX_HOME) live here — without `-e`
             # they never reach the child, so an account switch launches with the
-            # wrong/default credentials and the tab looks logged-out
             # (reported in daily use: 切換 token 後對話消失、要重新 /login).
             new_session_env_args = ["-e", f"SF_SID={self.sid}"]
             for _k, _v in self._account_env_overrides().items():
@@ -1651,21 +1479,16 @@ class Session:
                 _dlog("lifecycle", f"tmux new-session failed name={self._tmux_name} cmd={self.cmd!r} error={detail!r}")
                 self.alive = False
                 raise RuntimeError(f"tmux failed to create session {self._tmux_name}: {detail or 'unknown error'}")
-            # Store original command in tmux environment for recovery
             subprocess.run([
                 "tmux", "set-environment", "-t", self._tmux_name,
                 "SF_CMD", self.cmd,
             ], capture_output=True, timeout=3, env=launch_env)
-            # Persist the claude --session-id so reattach/restart can recover
-            # the transcript correlation without guessing.
             if self.session_id:
                 subprocess.run([
                     "tmux", "set-environment", "-t", self._tmux_name,
                     "SF_SESSION_ID", self.session_id,
                 ], capture_output=True, timeout=3, env=launch_env)
         else:
-            # Existing session: the freshly generated session_id is wrong (the
-            # running claude already chose one at creation). Recover the real one.
             self.session_id = _tmux_get_env(self._tmux_name, "SF_SESSION_ID") or None
             for provider in account_manager.PROVIDERS:
                 runtime_ref = _tmux_get_env(
@@ -1674,15 +1497,10 @@ class Session:
                 if runtime_ref:
                     self.account_refs[provider] = runtime_ref
                 elif not self._account_refs_authoritative:
-                    # 沒有 runtime marker 的舊 tab 要視為未知，避免 UI 把
-                    # manifest 的 Team 誤當成實際正在跑的帳號並鎖住按鈕。
                     self.account_refs[provider] = None
-            # Resize existing tmux session to match terminal
             _tmux_quiet("resize-window", "-t", self._tmux_name,
                         "-x", str(cols), "-y", str(rows), env=_session_env())
 
-        # Store stable metadata on both new and existing sessions. tmux names
-        # can be renamed for readability; SF_SID is the durable tab identity.
         _tmux_quiet("set-environment", "-t", self._tmux_name, "SF_SID", self.sid)
         _tmux_quiet("set-environment", "-t", self._tmux_name, "SF_CMD", self.cmd)
         for provider in account_manager.PROVIDERS:
@@ -1691,7 +1509,6 @@ class Session:
                 _tmux_quiet("set-environment", "-t", self._tmux_name,
                             f"SF_ACCOUNT_{provider.upper()}={ref}")
 
-        # Attach via PTY fork — child runs `tmux attach`, parent reads master_fd
         self.child_pid, self.master_fd = pty.fork()
         if self.child_pid == 0:
             env = self._launch_env()
@@ -1723,9 +1540,6 @@ class Session:
             env["COLORTERM"] = "truecolor"
             env["SF_SID"] = self.sid
             env.setdefault("LANG", "en_US.UTF-8")
-            # chdir to the user's home before exec so the spawned process
-            # doesn't inherit shellframe's install dir as its cwd. See
-            # _start_tmux for the full rationale.
             try:
                 os.chdir(self.cwd)
             except Exception:
@@ -1748,10 +1562,9 @@ class Session:
         args = shlex.split(self.cmd)
         env = self._launch_env()
         self._carry_trust_to_profile(env)
-        exe = win_shell.resolve(args[0], env.get("PATH"))       # a plain `bash` is Git Bash, not the WSL launcher
+        exe = win_shell.resolve(args[0], env.get("PATH"))
         cmd_args = [exe] + args[1:] if exe else ["powershell", "-NoProfile", "-Command", self.cmd]
 
-        # Try pywinpty for full ConPTY support (colors, TUI)
         try:
             import winpty
             self._winpty = winpty.PtyProcess.spawn(
@@ -1766,7 +1579,6 @@ class Session:
         except ImportError:
             pass
 
-        # Fallback: plain subprocess (no PTY, limited interactivity)
         self._use_winpty = False
         self.win_proc = subprocess.Popen(
             cmd_args,
@@ -1783,8 +1595,6 @@ class Session:
         _last_data = time.time()
         while self.alive and self.master_fd is not None:
             try:
-                # idle 退避：近 2s 有輸出用 0.05s（低延遲），閒置則 0.3s，砍掉 idle tab
-                # 的空轉喚醒（select 一有資料即返回，不影響輸出延遲）。
                 _timeout = 0.05 if (time.time() - _last_data) < 2.0 else 0.3
                 r, _, _ = select.select([self.master_fd], [], [], _timeout)
                 if r:
@@ -1816,14 +1626,9 @@ class Session:
                     raw = data.encode("utf-8", errors="replace") if isinstance(data, str) else data
                     with self.lock:
                         self.buffer.extend(raw)
-                        # ConPTY asking for win32-input-mode (or no longer): how a lone Esc is written (_w32_keys).
-                        # The window reaches back 16 bytes, so a sequence split across two reads is still seen.
                         seen = bytes(self._recent[-16:]) + raw
                         if b"9001" in seen:
                             self._w32_input = _w32_mode_after(seen, getattr(self, "_w32_input", False))
-                        # _recent 一定要跟 unix reader 一樣餵：Windows 上 peek_fn、
-                        # startup-trust 自動接受、TG 送達驗證的 fallback 全靠它，
-                        # 漏餵等於這些機制在 Windows 整組失明。
                         self._recent.extend(raw)
                         if len(self._recent) > 8192:
                             self._recent = self._recent[-8192:]
@@ -1868,8 +1673,6 @@ class Session:
         self._note_exit(self.win_proc.poll() if self.win_proc else None)
 
     def write(self, data: str, user_activity: bool = True):
-        # Only log multi-char writes (init prompt, paste) — single keystrokes
-        # are too noisy and the file open/close adds measurable latency.
         if len(data) > 2:
             preview = data[:80].replace('\r', '\\r').replace('\n', '\\n').replace('\x1b', '\\e')
             _dlog("write", f"sid={self.sid} len={len(data)} preview={preview!r}")
@@ -1879,7 +1682,6 @@ class Session:
             if user_activity:
                 self._last_user_activity_time = now
         if IS_WIN and hasattr(self, '_use_winpty') and self._use_winpty:
-            # Codex tabs only for now: the cause is inferred, not measured, and Esc may already work in the others
             codex = agent_status.worker_kind(getattr(self, "cmd", "") or "") == "codex"
             keys = _w32_keys(data, getattr(self, "_w32_input", False) and codex)
             if keys is not data:
@@ -1913,9 +1715,6 @@ class Session:
                 return ""
             data = bytes(self.buffer)
             self.buffer.clear()
-        # Incremental decode: any trailing partial multi-byte sequence is
-        # stashed in self._decoder and emitted on the next call, so CJK or
-        # box-drawing characters spanning a 16KB read boundary stay intact.
         return self._decoder.decode(data)
 
     def resize(self, cols, rows):
@@ -1932,9 +1731,6 @@ class Session:
                 fcntl.ioctl(self.master_fd, termios.TIOCSWINSZ, winsize)
             except OSError:
                 _swallow("Session.resize:1167")
-            # Also resize the tmux window (window-size manual: nothing else will). Off the caller's thread,
-            # retried: a busy tmux server (right after a restart, every tab restoring) timed the one call
-            # out, the window stayed at 80x24 and the tab drew in its top-left corner until the next resize.
             if self._tmux_name:
                 self._tmux_want = (int(cols), int(rows))
                 threading.Thread(target=self._tmux_resize, daemon=True, name=f"tmux-resize-{self.sid}").start()
@@ -1956,7 +1752,7 @@ class Session:
 
     def kill(self, kill_tmux=True):
         """Kill the session. If kill_tmux=False, only detach (tmux session stays alive)."""
-        self._killed = True          # a reader that ends after this is not an early exit (_note_exit)
+        self._killed = True
         self.alive = False
         if IS_WIN:
             if hasattr(self, '_use_winpty') and self._use_winpty:
@@ -1967,7 +1763,6 @@ class Session:
             elif self.win_proc:
                 self.win_proc.terminate()
         else:
-            # Close master fd first — sends SIGHUP to the attach process (not the tmux session)
             if self.master_fd is not None:
                 try:
                     os.close(self.master_fd)
@@ -1975,11 +1770,9 @@ class Session:
                     _swallow("Session.kill:1192")
                 self.master_fd = None
             if self._tmux_name and kill_tmux:
-                # Kill the tmux session (and the process inside it)
                 subprocess.run(["tmux", "kill-session", "-t", self._tmux_name],
                                capture_output=True, timeout=3)
             elif not self._tmux_name and self.child_pid:
-                # No tmux — kill child process directly
                 try:
                     os.killpg(os.getpgid(self.child_pid), signal.SIGTERM)
                 except (OSError, ProcessLookupError):
@@ -1991,7 +1784,7 @@ class Session:
             try:
                 os.waitpid(self.child_pid, os.WNOHANG)
             except ChildProcessError:
-                return  # already dead
+                return
             except OSError:
                 return
             try:
@@ -2012,7 +1805,7 @@ def _clipboard_utf16(text: str) -> bytes:
     return (t + "\0").encode("utf-16le", "surrogatepass")
 
 
-_WIN_CLIP = None  # (user32, kernel32) with prototypes set, built on first use
+_WIN_CLIP = None
 
 
 def _win_clip_api():
@@ -2021,8 +1814,6 @@ def _win_clip_api():
         from ctypes import wintypes as wt
         u32 = ctypes.WinDLL("user32", use_last_error=True)
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        # Explicit prototypes: without them ctypes marshals handles as 32-bit
-        # ints and truncates them on 64-bit Windows.
         u32.OpenClipboard.argtypes = [wt.HWND]
         u32.OpenClipboard.restype = wt.BOOL
         u32.CloseClipboard.argtypes = []
@@ -2059,7 +1850,7 @@ def _win_set_clipboard_text(text: str) -> None:
     a literal U+FEFF. Raises OSError (with the Win32 error code) on failure."""
     u32, k32 = _win_clip_api()
     data = _clipboard_utf16(text)
-    hmem = k32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
+    hmem = k32.GlobalAlloc(0x0002, len(data))
     if not hmem:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
@@ -2068,14 +1859,10 @@ def _win_set_clipboard_text(text: str) -> None:
             raise ctypes.WinError(ctypes.get_last_error())
         ctypes.memmove(ptr, data, len(data))
         k32.GlobalUnlock(hmem)
-        # A real owner window: documented behaviour when OpenClipboard(NULL) is
-        # used is that EmptyClipboard leaves no owner and SetClipboardData fails.
         hwnd = u32.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, None, None, None, None)
         if not hwnd:
             raise ctypes.WinError(ctypes.get_last_error())
         try:
-            # Another process (clipboard manager, remote session) can hold the
-            # clipboard open for a moment; retry ~0.5s before giving up.
             for _ in range(20):
                 if u32.OpenClipboard(hwnd):
                     break
@@ -2085,9 +1872,9 @@ def _win_set_clipboard_text(text: str) -> None:
             try:
                 if not u32.EmptyClipboard():
                     raise ctypes.WinError(ctypes.get_last_error())
-                if not u32.SetClipboardData(13, hmem):  # CF_UNICODETEXT
+                if not u32.SetClipboardData(13, hmem):
                     raise ctypes.WinError(ctypes.get_last_error())
-                hmem = None  # the system owns the buffer now
+                hmem = None
             finally:
                 u32.CloseClipboard()
         finally:
@@ -2117,30 +1904,24 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
 
     def __init__(self):
         self.sessions: dict[str, Session] = {}
-        self.bridge: TelegramBridge = None  # single global bridge
-        self.line_bridge: LineBridge = None  # optional LINE bridge plugin
+        self.bridge: TelegramBridge = None
+        self.line_bridge: LineBridge = None
         self._counter = 0
         self._window = None
         self._pusher_started = False
         self._status_started = False
         self._status_tracker = agent_status.StatusTracker()
-        self._active_sid = ""                     # 當前顯示 tab；背景 tab 的 webview push 節流用
-        self._output_event = threading.Event()   # signalled by reader threads
-        self._bridge_queue = SimpleQueue()        # feed_output off the hot path
+        self._active_sid = ""
+        self._output_event = threading.Event()
+        self._bridge_queue = SimpleQueue()
         self._plugins = None
         self._idle_reaper_started = False
-        # The tab manifest is not rewritten before the restore has read it (see _persist_session_manifest).
         self._manifest_hold_until = time.monotonic() + self._MANIFEST_HOLD_S
-        self._api_httpd = None        # Local HTTP API server handle (Settings hot-toggle)
-        self.frame_link = None        # FrameLink instance (created lazily in _start_frame_link)
-        self._hook_events = {}        # sid -> hook-driven state (see _on_agent_event)
-        self._status_cache = {}       # sid -> cached status result (idle gating)
-        # sid -> (checked_at, reason). Why a quiet tab is quiet: a dialog it is
-        # waiting on, or '' for genuinely idle. Rate-limited; see _BLOCKED_TTL.
+        self._api_httpd = None
+        self.frame_link = None
+        self._hook_events = {}
+        self._status_cache = {}
         self._blocked_cache = {}
-        # sid -> manifest entry of a tab whose tmux session is gone (restored next to live ones,
-        # or lost while the app runs). Kept in the manifest and the tab list as disconnected
-        # until the user reconnects it (reconnect_session) or closes it.
         self._disconnected: dict[str, dict] = {}
         self._plugins_reload()
         self._start_idle_reaper()
@@ -2177,7 +1958,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         if include_disconnected:
             for sid in self._disconnected_entries():
                 known.setdefault(sid, None)
-            # A drag sends only the tabs the page shows; a disconnected tab keeps its saved place.
             if preferred_order:
                 for i, sid in enumerate(cfg.get("session_order") or []):
                     if sid in known and sid not in raw_order:
@@ -2216,8 +1996,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             _dlog("lifecycle", "manifest not written yet: the restore of the tabs has not run")
             return
         try:
-            # grok 的 session 目錄要跑 pgrep／lsof（快取未命中時好幾次子行程），
-            # 不能拿著 config 鎖去做——所以在鎖外先解析好，鎖裡只讀結果。
             grok_sids = {sid: agent_grok.session_id(self._worker_ctx(sid, s))
                          for sid, s in list(self.sessions.items())
                          if _session_provider(getattr(s, "cmd", "")) == "grok"}
@@ -2236,7 +2014,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 for idx, sid in enumerate(order):
                     s = self.sessions.get(sid)
                     if not s:
-                        # Its tmux session is gone but the user did not close it: keep it as saved,
                         # so a restart or a reconnect can bring it back. Never drop it here.
                         if sid in gone:
                             kept = dict(gone[sid])
@@ -2260,17 +2037,11 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                         "order": idx,
                         "updated_at": int(time.time()),
                     }
-                    # 模型 badge 的即時真相是 hook 回報的 transcript 路徑（見
-                    # agent_event）。它原本只活在記憶體裡：ShellFrame 一重啟，所有
-                    # 分頁的 hint 就消失，偵測掉回 cmd 的 --resume uuid ＝ 啟動時
-                    # 指定的那份舊 transcript，badge 於是顯示過期模型。
                     hook_tp = getattr(s, "_hook_transcript_path", "") or ""
                     if hook_tp:
                         entry["transcript_path"] = hook_tp
                     hook_csid = getattr(s, "session_id", "") or ""
                     if _session_provider(getattr(s, "cmd", "")) == "grok":
-                        # grok 的 uuid 不是 claude 的 transcript id，寫進 claude_session_id
-                        # 會被當成 claude 的 --resume。目錄以 lsof 為準，/new 之後會跟到新的。
                         grok_sid = grok_sids.get(sid) or hook_csid
                         if grok_sid:
                             entry["grok_session_id"] = grok_sid
@@ -2279,9 +2050,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                             entry["cursor_session_id"] = cursor_sids[sid]
                     elif hook_csid:
                         entry["claude_session_id"] = hook_csid
-                    # codex 沒有 hook 可以回報，得自己認 rollout。Windows 關掉
-                    # ShellFrame 等於整批 session 斷線（沒有 tmux 撐著），這個 id
-                    # 是重開後唯一能接回原本對話的線索。
                     if _worker_is_codex(getattr(s, "cmd", "")):
                         codex_sid = self._codex_session_id(sid, s)
                         if codex_sid:
@@ -2336,10 +2104,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             clean["role"] = str(role)
             clean["label"] = str(clean.get("label") or role).strip()
             clean["cmd"] = _canonical_cmd(str(clean.get("cmd") or "claude").strip())
-            # A role may pin its own model. The dispatcher is usually the strong
-            # model and the workers it opens need not be, and leaving that to
-            # whatever the CLI defaults to is how a tab ends up stopped on a
-            # model chooser with a delegated message stuck behind it.
             clean["model"] = str(clean.get("model") or "").strip()
             if clean["model"]:
                 try:
@@ -2394,9 +2158,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         consumed: list[tuple[int, int]] = []
         seen: set[str] = set()
         found = []
-        # The excluded session (the delegation target itself) still consumes its
-        # matched spans — otherwise a shorter label that is its prefix
-        # (#研究 in #研究-CLD) would false-positive on the leftover text.
         for needle, label, sid in candidates:
             target = ("#" + needle).casefold()
             start = 0
@@ -2405,7 +2166,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 if pos < 0:
                     break
                 end = pos + len(target)
-                if lowered[end:end + 1] == "/":      # #<machine>/<bot>: a bot on a paired machine, not this tab
+                if lowered[end:end + 1] == "/":
                     start = pos + 1
                     continue
                 if sid not in seen and not any(pos < e and s < end for s, e in consumed):
@@ -2476,13 +2237,13 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         created = False
         if not session:
             sid = self.new_session(
-                self._bots_launch_cmd(resolved_role, entry, entry.get("cmd", "claude")),   # a bot: its persona too
+                self._bots_launch_cmd(resolved_role, entry, entry.get("cmd", "claude")),
                 200,
                 50,
                 source="delegate",
                 handoff=bool(entry.get("handoff", True)),
             )
-            renamed = json.loads(self.rename_session(sid, label, manual=True))   # its name: no auto rename on the first Enter
+            renamed = json.loads(self.rename_session(sid, label, manual=True))
             if not renamed.get("success"):
                 return {"success": False, "message": f"Created {sid} but rename to {label} failed"}
             session = self.sessions.get(sid)
@@ -2492,14 +2253,9 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
 
         tagged = self._extract_tab_tags(task, exclude_sid=sid)
         prompt = self._delegate_prompt(resolved_role, entry, task, tagged=tagged)
-        if created:                         # a sleeping bot wakes with its memory
+        if created:
             prompt = self._bots_first_prompt(sid, resolved_role, prompt)
         if created and not self._wait_until_ready(sid):
-            # Measured: an AI CLI needs seconds to reach its prompt, and text
-            # pasted before then is eaten by the startup screen — the tab exists,
-            # the call reports success, and nothing was ever asked. Rare when
-            # delegating to a tab that is already open; the normal case for a
-            # group fan-out, which opens every member that is not running.
             return {"success": False,
                     "message": sf_lang.pick(
                         f"{label} ({sid}) started, but it did not become ready in time; "
@@ -2699,8 +2455,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 slot.stall_warned = False
 
 
-    # ── 延遲送出佇列（TG /delay）──────────────────────────────────────────
-    # The list, its lock and the send-then-remove rule live in delay_queue.py.
     @staticmethod
     def _load_delays() -> list:
         return delay_queue.load(DELAYS_FILE)
@@ -2848,7 +2602,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
     _CODEX_ROLLOUT_RE = re.compile(r"rollout-.*?-([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-"
                                    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\.jsonl$")
 
-    # provider → 那個 CLI 用哪個環境變數指 config 目錄
     _CONFIG_DIR_ENV = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}
 
     @staticmethod
@@ -2890,10 +2643,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         if tmux_name and not IS_WIN:
             value = (_tmux_get_env(tmux_name, env_key) or "").strip()
             if value and not os.path.isdir(value):
-                value = ""          # 目錄不在就當沒設，別把解析導到不存在的樹
+                value = ""
         if not value and provider == "claude" and tmux_name and not IS_WIN:
-            # session env 沒有、不代表行程沒吃：從 tmux 全域環境繼承來的值只
-            # 存在行程自己身上。claude 會在它真正的家目錄寫 sessions/<pid>.json。
             home = _claude_dir_for_live_pids(self._pane_pids(s),
                                              getattr(s, "session_id", "") or "")
             if home and not _same_dir(home, os.path.expanduser("~/.claude")):
@@ -2959,8 +2710,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                          if k != sid}
                 spawn = float(getattr(s, "_spawn_ts", 0.0) or 0.0)
                 best = None
-                # 掃描限定這個分頁自己的 sessions 根目錄——認領表跨分頁共用，
-                # 但候選檔不能跨帳號，否則會認領到別的帳號的 rollout。
                 for f in glob.glob(os.path.join(
                         agent_status.codex_sessions_root(ctx),
                         "*", "*", "*", "rollout-*.jsonl")):
@@ -2971,7 +2720,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                         born = os.path.getmtime(f)
                     except OSError:
                         continue
-                    # 給 5 秒寬容：rollout 可能在 spawn 之前一瞬間就建好
                     if born < spawn - 5:
                         continue
                     if best is None or born < best[0]:
@@ -3017,10 +2765,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             return False
         try:
             import glob as _glob
-            # 兩個地方都要找：預設帳號在 ~/.claude/projects，而切過帳號的分頁
-            # 在 ~/.config/shellframe/account-profiles/<provider>/<acct>/
-            # projects/。只找前者的話，切過帳號的分頁重開機一律被判成「找不到
-            # transcript」而開新對話——上滾歷史也是栽在同一個假設上。
             roots = [
                 os.path.expanduser("~/.claude/projects"),
                 os.path.join(str(CONFIG_DIR), "account-profiles", "*", "*", "projects"),
@@ -3054,10 +2798,10 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             new = Api._cmd_with_resume(rest, csid)
             return cmd if new == rest else f"{prefix} {new}"
         wrapped = launch_cmd.wrapped_resume(cmd, lambda inner: Api._cmd_with_resume(inner, csid))
-        if wrapped is not None:         # `zsh -lc 'claude …'`: --resume goes inside the quotes (anything too complex stays as is)
+        if wrapped is not None:
             return wrapped
         try:
-            tokens = shlex.split(cmd.replace("\\", "/") if IS_WIN else cmd)   # a Windows path: posix shlex would eat its backslashes
+            tokens = shlex.split(cmd.replace("\\", "/") if IS_WIN else cmd)
         except ValueError:
             return cmd
         if not tokens:
@@ -3066,10 +2810,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             return agent_cursor.cmd_with_resume(cmd, csid)
         exe = tokens[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
         exe = exe[:-4] if exe.endswith((".cmd", ".bat", ".exe")) else exe
-        # ShellFrame 自己的啟動器（sf-codex、sf-claude-home…）都是
-        # `exec <真的 CLI> "$@"`，參數原樣透傳——所以續接的處理跟裸指令一樣，
-        # 只是名字要認得出來。漏掉的話那些分頁重開機後一律開新對話，而那正是
-        # 大家實際在用的指令。
         if exe.startswith("sf-"):
             for part in exe.split("-")[1:]:
                 if part in ("claude", "codex", "grok"):
@@ -3084,19 +2824,15 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             return agent_grok.cmd_with_resume(cmd, csid)
 
         if exe == "codex":
-            # `codex resume <SESSION_ID>` —— resume 是子指令，必須緊接在
-            # 執行檔後面。舊指令若已經是 `codex resume …`（帶 id、帶 --last
-            # 或什麼都沒帶的 picker 形式），先把那段拆掉再重組，否則會變成
-            # `codex resume resume …`。
             rest = tokens[1:]
             if rest and rest[0] == "resume":
                 rest = rest[1:]
                 if rest and not rest[0].startswith("-"):
-                    rest = rest[1:]          # 舊的 session id
+                    rest = rest[1:]
                 rest = [t for t in rest if t != "--last"]
             return shlex.join([tokens[0], "resume", csid, *rest])
 
-        return cmd          # agy / 一般 shell 各有自己的續接方式，不碰
+        return cmd
 
     @staticmethod
     def _restore_transcript_hint(session, entry: dict):
@@ -3128,14 +2864,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         cmd = _canonical_cmd(entry.get("cmd", ""))
         if not sid or not cmd or sid in self.sessions:
             return None
-        # 這條路是「tmux 沒了」才走的（機器重開機）。接回原本的對話，
-        # 否則每個分頁都會是一個空白的新 session。transcript 檔不在就
-        # 不接——與其 resume 失敗讓分頁開不起來，不如開新的。
         if _worker_is_codex(cmd):
             csid = str(entry.get("codex_session_id") or "").strip()
-            # rollout 要在「這個分頁的帳號目錄」底下找。帳號 profile 的
-            # rollout 不在全域樹裡，用全域路徑找一定落空，然後就會判定
-            # 「找不到記錄檔」而開一個空白對話。
             entry_refs = ACCOUNT_MANAGER.refs_with_global_fallback(
                 cfg, dict(entry.get("account_refs") or {}))
             found = self._codex_rollout_exists(
@@ -3143,7 +2873,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     {"config_dir": self._provider_config_dir("codex",
                                                              entry_refs.get("codex"))}))
         elif _session_provider(cmd) == "grok":
-            # grok 的對話在 ~/.grok/sessions 底下，不走 claude 的家目錄搬移
             csid = (str(entry.get("grok_session_id") or "").strip()
                     or agent_grok.cmd_session_uuid(cmd) or "")
             found = agent_grok.session_exists(csid)
@@ -3152,8 +2881,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     or agent_cursor.cmd_session_uuid(cmd) or "")
             found = bool(csid) and agent_cursor.session_exists(csid)
         else:
-            # manifest 沒記 uuid（舊分頁常見）就用啟動指令裡的 --resume uuid，
-            # 否則下面的家目錄判斷整段跳過，resume 落在錯的目錄、分頁一開就結束。
             csid = (str(entry.get("claude_session_id") or "").strip()
                     or _claude_session_hint([], cmd))
             found = self._claude_transcript_exists(csid)
@@ -3171,9 +2898,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         claude_home = ""
         if csid and found and not _worker_is_codex(cmd) and _session_provider(cmd) != "grok":
             if _session_provider(cmd) != "cursor":
-                # 「找得到 transcript」不等於「在這個分頁的帳號目錄裡找得到」。
-                # 找得到的是別的家目錄：沒 pin 就照原樣帶那個家目錄重開，有 pin
-                # 就把最新那份搬進 pin 的目錄——否則 resume 落空、分頁一開就結束。
                 home = _claude_home_of_transcript(_claude_newest_transcript(csid))
                 claude_home = self._claude_home_to_keep(account_refs, home)
                 if claude_home:
@@ -3181,7 +2905,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 elif home and not _same_dir(home, self._claude_config_dir_for(account_refs)):
                     _claude_ensure_transcript_in(
                         csid, self._claude_config_dir_for(account_refs))
-        cmd = self._bots_tab_launch_cmd(sid, cmd)        # a bot started again keeps its persona
+        cmd = self._bots_tab_launch_cmd(sid, cmd)
         session = Session(sid, cmd, cols, rows,
                           on_data=self._output_event.set,
                           tmux_name=tmux_name,
@@ -3189,13 +2913,9 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                           claude_home=claude_home)
         self.sessions[sid] = session
         session._bridge_enabled = bool(entry.get("bridge_enabled", sid not in bridge_disabled))
-        # soft restore 是**重新 spawn** 一個行程（機器重開、tmux 沒
-        # 了），信任對話框百分之百會出現，更不能關掉 watcher。
         session._slug_pending = False
         session._lifecycle_source = entry.get("lifecycle_source", "")
         self._restore_transcript_hint(session, entry)
-        # codex 沒有 hook 可以回報，manifest 的 uuid 就是它重開之後
-        # 唯一的精確錨點——蓋回 session，解析不必等 lsof 命中。
         if _worker_is_codex(cmd) and csid:
             session._codex_sid = csid
         self._start_startup_trust_watcher(sid, session)
@@ -3233,7 +2953,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         if not IS_WIN and _has_tmux():
             existing = _list_tmux_sessions()
             _dlog("lifecycle", f"  found tmux sessions: {[e['name'] for e in existing]}")
-            # 新分頁的 sid 要排在每個 sf_sN 之後，否則 new_session 會 attach 到別人的 agent
             self._counter = max(self._counter, tmux_sessions.highest_sid(e["name"] for e in existing))
             failed = []
             if existing:
@@ -3249,45 +2968,34 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 account_refs = dict(entry.get("account_refs") or {})
                 for provider in account_manager.PROVIDERS:
                     found = _tmux_get_env(tmux_name, f"SF_ACCOUNT_{provider.upper()}") or default_account_refs.get(provider)
-                    if provider in account_manager.FALLBACK_PROVIDERS:   # a blank Codex ref is the global account
+                    if provider in account_manager.FALLBACK_PROVIDERS:
                         account_refs[provider] = account_refs.get(provider) or found
-                    else:                                                 # Claude: a blank ref stays blank
+                    else:
                         account_refs.setdefault(provider, found)
                 if sid in self.sessions:
-                    continue  # already attached
+                    continue
                 self._counter = max(self._counter, int(sid[1:]) if sid[1:].isdigit() else 0)
                 try:
                     session = Session(sid, cmd, cols, rows,
                                       on_data=self._output_event.set,
                                       tmux_name=tmux_name,
                                       account_refs=account_refs)
-                except Exception as e:  # 一個分頁接不回不能拖垮後面全部（見 _retry_failed_attach）
+                except Exception as e:
                     _dlog("lifecycle", f"  attach {tmux_name} failed: {e!r}")
                     failed.append(tmux_name)
                     continue
                 self.sessions[sid] = session
-                # Restore bridge enabled/disabled state from config
                 session._bridge_enabled = bool(entry.get("bridge_enabled", sid not in bridge_disabled))
                 # 這裡**不要**關掉 _startup_trust_pending。開機／重開 app 時
-                # tmux 裡那些 `claude --resume` 是剛長出來的行程，一樣會停在
-                # 資料夾信任對話框上，而且游標預設在 No, exit——沒人來答就是
-                # 整排分頁全卡死（2026-09-04 實例：14 個分頁全中）。
-                # Session.__init__ 已經依「受信任 cwd + AI 指令」算好該不該
-                # 接手，照它的判斷走，並把 watcher 掛起來。
                 session._slug_pending = False
                 session._lifecycle_source = entry.get("lifecycle_source", "")
                 self._restore_transcript_hint(session, entry)
                 self._start_startup_trust_watcher(sid, session)
-                # Restore custom label
                 label = entry.get("label") or saved_labels.get(sid)
                 if label:
                     session._custom_label = label
                 restored.append({"sid": sid, "cmd": cmd})
             if existing:
-                # Some tabs came back and some did not (their tmux sessions died, e.g. the tmux
-                # server was killed while the app kept running). The missing ones stay: in the
-                # manifest and the tab list, marked disconnected, until reconnected or closed.
-                # Rewriting the manifest from the attached tabs alone dropped them for good.
                 for entry in manifest:
                     sid = str(entry.get("sid") or "")
                     if not sid or sid in self.sessions:
@@ -3299,13 +3007,10 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     _dlog("lifecycle", f"  disconnected (no tmux session): {sorted(self._disconnected_entries())}")
                 self._persist_session_manifest(saved_order, restoring=True)
                 self._retry_failed_attach(failed)
-                # Bridge 可能在這些分頁存在之前就啟動了（見 _sync_bridge_sessions）
                 self._sync_bridge_sessions()
-                tab_delivery.resume(self)     # what was queued before the restart
+                tab_delivery.resume(self)
                 return json.dumps(restored)
 
-        # Disk-backed fallback: recreate tabs fresh after a machine reboot
-        # (tmux server gone) or on Windows/no-tmux systems.
         soft_list = manifest
         _dlog("lifecycle", f"  soft restore from config: {[s.get('sid') for s in soft_list]}")
         soft_list = sorted(soft_list, key=lambda e: order_index.get(str(e.get("sid")), e.get("order", 9999)))
@@ -3327,7 +3032,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 self._disconnected.pop(sid, None)
         if restored:
             self._persist_session_manifest(saved_order, restoring=True)
-        # 同上：還原完無條件同步一次
         self._sync_bridge_sessions()
         tab_delivery.resume(self)
         return json.dumps(restored)
@@ -3349,9 +3053,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                                                    fault_file=sf_trail.fault_file)
         self._output_pump.start()
 
-    # ── Hook-driven agent status (exact, event-based) ────────────────────
-    _HOOK_TTL = 1800.0   # hook state stays authoritative this long after the last event
-    _HOOK_EVENTS = ("UserPromptSubmit", "PreToolUse", "Stop", "Notification", "StopFailure", "SessionStart")   # SessionStart: /resume and /clear switch the conversation with no other event
+    _HOOK_TTL = 1800.0
+    _HOOK_EVENTS = ("UserPromptSubmit", "PreToolUse", "Stop", "Notification", "StopFailure", "SessionStart")
     _CLAUDE_SETTINGS_PATH = Path.home() / ".claude" / "settings.json"
 
     def get_config(self) -> str:
@@ -3439,7 +3142,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         cmd = _normalize_dashes(cmd)
         with _CONFIG_LOCK:
             cfg = load_config()
-            # Update existing or add new
             for p in cfg["presets"]:
                 if p["name"] == name:
                     p["cmd"] = cmd
@@ -3456,9 +3158,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             old_hotkey = (cfg.get("settings", {}) or {}).get("global_hotkey_enabled", True)
             cfg["settings"] = json.loads(settings_json)
             save_config(cfg)
-        self._ops_sync()            # the ops TV's sampler starts or stops with its switch
-        self._even_sync()           # …and the Even Realities endpoint's child process
-        # Re-register the global hotkey if the toggle changed, so users
+        self._ops_sync()
+        self._even_sync()
         # don't need to restart for the setting to take effect.
         new_hotkey = cfg["settings"].get("global_hotkey_enabled", True)
         if old_hotkey != new_hotkey:
@@ -3511,7 +3212,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             order = json.loads(order_json) if order_json else []
             by_name = {p["name"]: p for p in cfg.get("presets", [])}
             reordered = [by_name[n] for n in order if n in by_name]
-            # Append any presets not in the order list (safety)
             seen = set(order)
             for p in cfg.get("presets", []):
                 if p["name"] not in seen:
@@ -3534,7 +3234,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                                "provider": _session_provider(s.cmd),
                                "label": getattr(s, '_custom_label', None),
                                **({"disconnected": True} if lost else {})})
-            elif s is None and sid in gone:     # restored without its tmux session: shown with Reconnect
+            elif s is None and sid in gone:
                 e = gone[sid]
                 result.append({"sid": sid, "cmd": e.get("cmd") or "", "alive": False, "disconnected": True,
                                "bridge_enabled": bool(e.get("bridge_enabled", True)),
@@ -3575,11 +3275,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         update_config(_remember_account_refs)
         self._start_startup_trust_watcher(sid, session)
         session._bridge_enabled = True
-        # Soft persistence (Windows / no-tmux fallback): record this session
-        # so the next startup can recreate it
         self._save_soft_session(sid, cmd)
         self._persist_session_manifest()
-        # Auto-register with bridge
         if self.bridge:
             label = cmd.split()[0] if cmd else sid
             self.bridge.register_session(
@@ -3600,7 +3297,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             )
 
         # Nudge the UI to reconcile immediately (don't wait for 1.5s bridge poll).
-        # Covers sessions created via TG /new, sfctl, or any non-UI path.
         self._plugin_dispatch_session_open(sid, cmd.split()[0] if cmd else sid)
         self._notify_ui_sessions_changed()
         return sid
@@ -3624,7 +3320,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
            This handles direct invocations (claude, codex) and wrapper forms
            (npx claude, bunx codex, /usr/local/bin/claude --model opus).
         """
-        # Check preset-level override first
         cfg = load_config()
         for preset in cfg.get("presets", []):
             if preset.get("cmd", "").strip() == cmd.strip():
@@ -3635,8 +3330,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         # Fall back to whitelist heuristic: scan all tokens in the command
         tokens = shlex.split(cmd) if cmd else []
         for token in tokens:
-            # Strip path and get base name (e.g. /usr/local/bin/claude -> claude)
-            base = Path(token).stem  # stem strips extension too (.exe, .py)
+            base = Path(token).stem
             if base in AI_CLI_TOOLS:
                 return True
         return False
@@ -3653,8 +3347,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         note to the main tab, retired with the delegation settings; callers still pass them."""
         _dlog("lifecycle", f"close_session sid={sid} reason={reason!r}")
         if self._bots_divert_close(sid, reason):
-            return                          # a bot writes its memory first, then closes itself
-        # Unregister from bridge
+            return
         if self.bridge:
             self.bridge.unregister_session(sid)
             self.bridge.refresh_commands()
@@ -3662,18 +3355,15 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             self.line_bridge.unregister_session(sid)
         s = self.sessions.pop(sid, None)
         gone = self._disconnected.pop(sid, None) if hasattr(self, "_disconnected") else None
-        # Tab ids are reused: what the status side remembers per id must go with the tab,
-        # or the next tab with this id shows the old conversation's lines (measured: s347).
         tracker = getattr(self, "_status_tracker", None)
         for table in (getattr(tracker, "_path_cache", {}), getattr(tracker, "_last", {}), getattr(tracker, "_detail", {}),
                       getattr(tracker, "_spoke", {}), getattr(tracker, "_worked", {}), getattr(tracker, "_pmark", {}), getattr(tracker, "_last_result", {}),
                       getattr(self, "_hook_events", {}), getattr(self, "_status_cache", {}),
-                      getattr(sys.modules.get("bridge_home"), "_red", {})):     # its last [[SF:RED]] question
+                      getattr(sys.modules.get("bridge_home"), "_red", {})):
             table.pop(sid, None)
         if s:
             self._plugin_dispatch_session_close(sid)
             s.kill()
-            # Clean up persisted label
             with _CONFIG_LOCK:
                 cfg = load_config()
                 labels = cfg.get("session_labels", {})
@@ -3681,7 +3371,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     del labels[sid]
                     cfg["session_labels"] = labels
                     save_config(cfg)
-            # Drop from soft-persistence list (Windows / no-tmux)
             self._drop_soft_session(sid)
             def _drop_account_ref(current):
                 accounts = current.get("accounts") or {}
@@ -3693,7 +3382,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             update_config(_drop_account_ref)
             self._persist_session_manifest()
         elif gone is not None:
-            # A disconnected tab the user closed: now it may leave the manifest.
             def _drop_label(current):
                 labels = current.get("session_labels") or {}
                 if sid in labels:
@@ -3737,27 +3425,16 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             _dlog("lifecycle", f"reconnect {sid} failed: {e!r}")
             return json.dumps({"success": False, "message": str(e)}, ensure_ascii=False)
 
-    # Patterns in CLI output that indicate the AI tool is ready for conversation
-    # (not in login/setup/auth flow). Checked after stripping ANSI escapes.
     import re as _re
     _ANSI_RE = _re.compile(r'\x1b\[[^A-Za-z]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][A-Z0-9]|\x1b.|\x07')
-    # `❯` (U+276F) is Claude Code's current prompt glyph. It was missing from the
     # bare-prompt alternative, so a freshly opened Claude tab never registered as
-    # ready: measured against a live tab whose pane showed `❯ ` and which this
-    # pattern still called busy.
-    #
-    # It is deliberately NOT added to the second alternative. `❯` also marks the
-    # highlighted row of a Claude Code menu (`❯ Switch to Sonnet 5 and continue`),
-    # and `^\s*❯\s+\S` would read that menu as an input prompt — which is the
-    # worst possible misread, since pasting into a menu picks an option.
-    # `startup_dialog_blocking` is what recognises menus.
     _AI_READY_RE = _re.compile(
-        r'[>›❯]\s*$'          # Claude Code / Codex input prompt (empty input line)
-        r'|^\s*[>›]\s+\S'     # Codex placeholder on the input line
-        r'|^\s*Tip:'           # Codex tip line (shown after ready)
-        r'|model:\s+\S'        # Codex model info box
-        r'|claude\.ai'         # Claude Code welcome
-        r'|What can I help'    # Common AI greeting
+        r'[>›❯]\s*$'
+        r'|^\s*[>›]\s+\S'
+        r'|^\s*Tip:'
+        r'|model:\s+\S'
+        r'|claude\.ai'
+        r'|What can I help'
         , _re.MULTILINE
     )
     _STARTUP_TRUST_RE = _re.compile(
@@ -3824,10 +3501,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         with s.lock:
             return bytes(s._recent).decode('utf-8', errors='replace')[-4000:]
 
-    # 信任對話框的兩個選項行。Claude Code 這版的游標**預設停在「No, exit」**
-    # （2026-08-28 截圖實證），所以「按 Enter 就對了」是致命假設：Enter 直接
-    # 讓 CLI 退出、分頁消失。選項順序與有無編號都隨版本變，所以一律先讀游標
-    # 在哪一行，再決定要按幾次方向鍵。
     _TRUST_OPT_YES_RE = _re.compile(r'Yes,\s*I\s*trust\s*this\s*folder', _re.I)
     _TRUST_OPT_NO_RE = _re.compile(r'No,?\s*exit', _re.I)
     _TRUST_CURSOR_RE = _re.compile(r'^\s*[❯>›»▶]\s*\S')
@@ -3842,7 +3515,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         就在 No, exit，Up 到頂不會 wrap，等於原地不動再按 Enter＝選 No, exit
         把分頁關掉。取最後兩個選項行才是當前畫面的真實狀態。
         """
-        rows = []          # [(is_yes, has_cursor)]
+        rows = []
         for line in clean.splitlines():
             is_yes = bool(self._TRUST_OPT_YES_RE.search(line))
             is_no = bool(self._TRUST_OPT_NO_RE.search(line))
@@ -3852,12 +3525,10 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         if len(rows) < 2:
             return None
         rows = rows[-2:]
-        # 一幀裡有且只有一個游標。0 個＝還沒畫完，2 個＝跨幀殘影，
-        # 兩種都代表這份文字不是乾淨的單幀畫面 → 不敢按。
         if sum(1 for _, cur in rows if cur) != 1:
             return None
         if len({is_yes for is_yes, _ in rows}) != 2:
-            return None          # 兩行是同一個選項的殘影，配對不出來
+            return None
         try:
             yes_i = next(i for i, (is_yes, _) in enumerate(rows) if is_yes)
             cur_i = next(i for i, (_, cur) in enumerate(rows) if cur)
@@ -3873,13 +3544,9 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         s = self.sessions.get(sid)
         if not s or not getattr(s, "alive", False):
             return False
-        # 冷卻：答完之後對話框文字還會留在畫面／ring buffer 幾秒，沒有這道
-        # 閘門會再按一次——那時已經是正常 composer，Up 會把上一則輸入叫回
-        # 輸入框、Enter 再送出去。5s 足夠讓畫面翻頁。
         now = time.monotonic()
         if now - getattr(s, "_trust_answered_at", 0.0) < 5.0:
             return False
-        # 定位一律用當前畫面（單一幀），不用會疊殘影的 tail。
         clean = self._ANSI_RE.sub('', self._startup_trust_screen(s) or "")
         if not self._STARTUP_TRUST_RE.search(clean):
             return False
@@ -3888,7 +3555,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             _dlog("trust", f"trust dialog options unparsable sid={sid} — 不敢按")
             return False
         key, steps = nav
-        if not trust:                      # 要選 No：往反方向同樣的步數
+        if not trust:
             key, steps = ("Up" if key == "Down" else "Down"), steps
             if steps == 0:
                 key, steps = "Down", 1
@@ -3908,9 +3575,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             _swallow("Api.answer_startup_trust")
             return False
         s._trust_answered_at = time.monotonic()
-        # 送完要回頭確認畫面**真的翻頁了**。舊版送完就回 True，呼叫端跟著把
-        # pending 關掉——只要那幾個按鍵送進還沒接手鍵盤的 TUI（開機頭一秒很
-        # 常見），按鍵石沉大海，對話框留在畫面上而且再也沒人來救，分頁卡死。
         for _ in range(3):
             time.sleep(0.25)
             after = self._ANSI_RE.sub('', self._startup_trust_screen(s) or "")
@@ -3934,11 +3598,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         clean = self._ANSI_STRIP_RE.sub('', clean) if clean else ""
         if not self._STARTUP_TRUST_RE.search(clean):
             return
-        # 舊版在這裡直接送 Enter —— 這版游標預設停在「No, exit」，等於
-        # 自動把新分頁關掉（2026-08-28 手機端開的分頁就是這樣沒的）。
         if not self.answer_startup_trust(sid, trust=True):
-            # 選項讀不出來就**維持 pending**，讓 TG 那邊把對話框帶回手機給
-            # 使用者自己選，絕不亂按。
             s._startup_trust_pending = True
             return
         s._startup_trust_pending = False
@@ -3969,9 +3629,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             _swallow("Api._prepare_pane_for_input:2945")
         return False
 
-    # A paste that names an image file: Claude Code turns the path into an [Image #N] attachment, reading the
-    # file before it takes the next key, so an Enter right behind it can be lost (11-20, an office message with a
-    # pasted picture stayed in the composer until the person pressed Enter).
     _SEND_IMAGE_RE = re.compile(r"\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)\b", re.I)
     _SEND_MENU_RE = re.compile(r"❯\s*\d+\.|Do you want to|\(y/n\)", re.I)
 
@@ -4049,7 +3706,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     if text:
                         wait = min(0.5, max(0.08, len(text) / 50000.0))
                         if self._SEND_IMAGE_RE.search(text):
-                            wait = max(wait, 0.9)       # Claude Code reads the image into an attachment first
+                            wait = max(wait, 0.9)
                         time.sleep(wait)
                     t_enter = time.time()
                     entered = subprocess.run(
@@ -4079,13 +3736,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             s.write(text)
         if submit:
             if IS_WIN and text:
-                # ConPTY 把 payload 逐字合成 key events，client 端（尤其 codex/
-                # crossterm 讀 win32 事件、拿不到 bracketed-paste 框架）drain 大
-                # payload 遠超過固定短延遲；CR 在貼上偵測（burst）窗內到達會被
-                # 當成換行插進 composer 而不是送出——訊息整段卡在輸入框。
-                # 等待按長度放大；送出後若畫面仍掛著 payload 尾段（或 codex 的
-                # paste chip）且無 turn 訊號，補一個裸 Enter——composer 已空時
-                # 是 no-op，不會重複送出。
                 time.sleep(max(0.3, min(2.0, len(text) / 2500.0)))
                 s.write("\r")
                 time.sleep(0.8)
@@ -4111,36 +3761,19 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             return
         if data:
             now = time.time()
-            # ── IME commit 雙送的保底去重 ──
-            # 前端（web/index.html 的 _makeImeDedup）擋的是 xterm.onData 那條路，
-            # 但 2026-09-02 實測重複仍然穿過來：10:05:51.665 / .758 兩筆一模一樣
-            # 的 8 字、中間 93ms，而前端**一筆 ime-dup 足跡都沒留**——那條路徑
-            # 根本沒經過它（write_input 在前端有 28 個呼叫點，onData 只是其中
-            # 一條）。這裡是所有輸入的唯一出口，保底擋在這。
-            #
-            # 只認 IME commit 的形狀：含非 ASCII、內容完全相同、在窗口內。人要
-            # 連打出一模一樣的詞組，光注音加選字就要三百毫秒以上，碰不到窗口。
-            # 單字以前完全不管（怕吃掉「哈哈」），結果前端雙送的單字全漏過去
-            # （2026-11-09「主主」「的的」；雙送間隔實測 0～111ms）。人用注音連打
-            # 同一個字要組字加選字，遠超過 250ms，所以單字用 150ms、多字 200ms。
-            # 同一個單字 400ms 內又來、沒落在窗口的記一筆，之後用數據調門檻。
             if not data.isascii() and data.strip():
                 prev = getattr(s, "_ime_last_chunk", "")
                 gap = now - getattr(s, "_ime_last_ts", 0.0)
                 if data == prev and gap < (0.2 if len(data) > 1 else 0.15):
                     _dlog("ime", f"sid={sid} 擋掉 IME 重複 gap={int(gap * 1000)}ms "
                                  f"len={len(data)} preview={data[:20]!r}")
-                    s._ime_last_ts = now      # 連三送也要一路擋掉
+                    s._ime_last_ts = now
                     return
                 if data == prev and len(data) == 1 and gap < 0.4:
                     _dlog("ime", f"sid={sid} 單字近似重複（未擋）gap={int(gap * 1000)}ms {data!r}")
                 s._ime_last_chunk = data
                 s._ime_last_ts = now
             else:
-                # 任何不是 IME-commit 形狀的輸入（按鍵、Enter、ASCII、單字）都
-                # 代表「上一次 commit 已經結束」——雙送的兩筆之間不會夾任何東西
-                # （實測 10:05:51.665 / .758 中間沒有別的 write）。清掉狀態，
-                # 免得使用者送出後立刻再打同一個詞被當成重複吃掉。
                 s._ime_last_chunk = ""
                 s._ime_last_ts = 0.0
             s._startup_trust_pending = False
@@ -4150,11 +3783,10 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 s._idle_reap_state = ""
                 s._idle_summary_requested_at = 0.0
                 s._idle_close_after = 0.0
-        if agent_link.answers(data):         # the person pressed Enter or an option's number here
-            agent_link.clear_chain(sid)      # what the tab sends next starts a fresh A2A chain
+        if agent_link.answers(data):
+            agent_link.clear_chain(sid)
         if '\r' in data:
             self._auto_name(sid, s, data.rstrip('\r\n'))
-        # IME dedup：前端 _makeImeDedup 擋 xterm.onData 那條，上面的保底擋其餘路徑。
         s.write(data)
         self._arm_awaiting_response(sid, data)
 
@@ -4216,7 +3848,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             _swallow(f"_agent_blocked_for_list:{sid}")
         return ""
 
-    _BLOCKED_TTL = 6.0          # seconds a menu verdict is trusted for
+    _BLOCKED_TTL = 6.0
 
     def _blocked_reason_cached(self, sid: str, out_ts: float, now: float) -> str:
         """Why this tab is waiting on a person, '' when it is not.
@@ -4239,7 +3871,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         cache[sid] = (now, reason, out_ts)
         return reason
 
-    # 多久沒有輸出算「停滯」，--all 沒給門檻時的預設（分鐘）。
     STATE_STALE_DEFAULT_MIN = 15
 
     def _session_state_row(self, sid: str, s, now: float = None,
@@ -4253,17 +3884,12 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         now = now or time.time()
         out_ts = float(getattr(s, "_last_output_activity_time", 0.0) or 0.0)
         state = self._agent_state_for_list(sid) or "idle"
-        # 錯誤要解 transcript，是這一列裡唯一有實際成本的欄位。逐頁掃過去的
-        # 呼叫端（status）可以關掉；問單一分頁的（state）一定要。
         last_error = ""
         if with_error:
             try:
                 last_error = agent_status.last_error(self._worker_ctx(sid, s))
             except Exception:
                 last_error = ""
-        # runs_on 要的是「現在跑哪個模型」。agent_model.describe 只讀得到啟動
-        # 指令裡有沒有 --model，沒指定的分頁就只會回 CLI 名稱；狀態監控本來就
-        # 從 transcript 解出了實際模型，先用它。
         runs_on = ""
         try:
             snap = self._agent_status_snapshot(sid)
@@ -4281,16 +3907,13 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             "sid": sid,
             "label": (getattr(s, "_custom_label", None)
                       or (s.cmd.split()[0] if s.cmd else sid)),
-            "position": order.index(sid) + 1 if sid in order else 0,   # 第 N 個分頁（tab bar 順序）
+            "position": order.index(sid) + 1 if sid in order else 0,
             "agent_state": state,
-            # 活動與阻塞同樣過一次遮蔽：活動行會帶正在跑的指令，而指令裡出現
-            # 憑證不是罕見的事，這個輸出是要交給外部調度者的。
             "agent_activity": agent_status.redact(
                 self._agent_activity_for_list(sid), 120),
             "agent_blocked": agent_status.redact(
                 self._agent_blocked_for_list(sid), 120),
             "last_error": last_error,
-            # 'suggestion' is Claude Code's dim hint, not the user's text (on-demand only)
             "composer": tab_delivery.composer_state(tab_delivery.capture(self, sid))[0] if with_error else "",
             "last_output_at": int(last_at) if last_at else 0,
             "idle_for_s": int(now - last_at) if last_at else -1,
@@ -4365,9 +3988,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             return None
         if not res:
             return None
-        # The tracker keeps the screen/transcript guess; a fresh hook event is the
-        # truth the UI already shows. Apply it here too, or `sfctl state`, `list`
-        # and `bots` call a tab done in the middle of its turn.
         hk = self._hook_events.get(sid)
         if hk and time.time() - hk.get("ts", 0) <= self._HOOK_TTL:
             res = self._apply_hook_state(res, hk, time.time())
@@ -4397,44 +4017,22 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 _swallow("Api.is_session_ready_for_bridge:3154")
         screen = tab_delivery.capture(self, sid)
         if tab_delivery.selector_open(screen):
-            # A picker (pi's /model, /resume, …) draws a `> ` search line that _AI_READY_RE reads as an
-            # input prompt; what is pasted then goes into its search field (measured: a brief in /model).
             return False
         clean = self._ANSI_RE.sub('', "\n".join(parts)) if parts else ""
         if self._AI_READY_RE.search(clean):
             return True
-        # Measured: a new Claude Code conversation greets with a dim placeholder in the
         # input box (`❯ Try "how does <filepath> work?"`), never an empty `❯` line, so a
-        # delegate to a role with no open tab waited 45 s and gave up. Read the box with
-        # its colours: empty or only a dim suggestion is ready to type into.
         return tab_delivery.composer_state(screen)[0] in ("empty", "suggestion")
 
     _STARTUP_EXIT_OPTION_RE = _re.compile(
         r'^\s*(?:[❯>›]\s*)?2[.)]\s*No,?\s*exit', _re.MULTILINE | _re.IGNORECASE)
 
-    # A Claude Code menu: a highlighted row `❯ <something>` with at least one
-    # more option under it. Named dialogs come and go with every release — the
-    # model/usage-credits chooser ("❯ Switch to Sonnet 5 and continue") did not
-    # exist when the trust dialog was written — so this matches the *shape* of a
-    # menu instead of its wording, and any new one is caught the day it ships.
     _MENU_RE = _re.compile(
         r'^[ \t]*❯[ \t]+(\S[^\n]*)\n(?:[ \t]*\n)*[ \t]{2,}(\S[^\n]*)$',
         _re.MULTILINE)
 
-    # An empty composer line. Its presence means the CLI is waiting for typing,
-    # not for a choice — a menu takes the composer's place rather than sitting
-    # above it. Used to veto _MENU_RE, which otherwise matches a `❯ some command`
-    # line sitting in scrollback.
     _COMPOSER_RE = _re.compile(r'^[ \t\u00a0]*❯[ \t\u00a0]*$', _re.MULTILINE)
 
-    # 輸入框（composer）的 `❯` 列不一定是空的：Claude Code 會在閒置的輸入列放
-    # 一段 dim 灰字的「建議下一句」，使用者也可能留著沒送出的草稿。只看文字，兩者
-    # 都是「❯ 某段字」——空輸入列配不到，退去比選單形狀，再被捲動區裡「❯ 上一則
-    # 訊息＋縮排的 ⎿ 附件列」或草稿的第二行配中，閒置分頁就被判成「等你選」：TG
-    # 第一則訊息被丟掉、還誤報成信任對話框（回報：TG 發的訊息都進不來；實測 22 個
-    # 分頁有 3 個這樣卡著）。輸入框的特徵是上下各一條 ─── 框線、`❯` 緊貼在上框線
-    # 下面；選單的 `❯` 上面是標題或說明，不會緊貼框線。
-    # 上框線可能帶標題（分頁取過名字時：`──── <分頁名稱> ─`），
     # 所以只要求行首是一長串 ─，不要求整行都是。
     _COMPOSER_BORDER_RE = _re.compile(r'^[ \t]*─{10,}')
     _PROMPT_GLYPH_RE = _re.compile(r'^[ \t\u00a0]*❯')
@@ -4468,7 +4066,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         s = self.sessions.get(sid)
         if not s or not getattr(s, "alive", False):
             return ""
-        # 先給既有的自動接受一次機會處理掉信任對話框
         try:
             self._auto_accept_startup_trust_prompt(sid, s)
         except Exception:
@@ -4476,7 +4073,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         parts = []
         tmux_name = getattr(s, "_tmux_name", None)
         if tmux_name:
-            try:   # what is on screen now: a trust question answered by hand stays in the
+            try:
                 # scrollback, and read from there the tab never counted as ready (measured)
                 r = subprocess.run(
                     ["tmux", "capture-pane", "-p", "-J", "-t", tmux_name],
@@ -4490,8 +4087,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         clean = self._ANSI_RE.sub('', self._blank_composer_line("\n".join(parts)))
         if self._STARTUP_TRUST_RE.search(clean):
             # 受信任的 cwd 就直接（游標感知地）答掉，不要讓使用者卡在這。
-            # 這條路徑沒有 _startup_trust_deadline 的時限，所以連「開機那幾秒
-            # 沒抓到、對話框一直掛著」的分頁也救得回來。
             if (_should_auto_accept_startup_trust(getattr(s, "cmd", ""),
                                                  getattr(s, "cwd", ""))
                     and self.answer_startup_trust(sid, trust=True)):
@@ -4502,17 +4097,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         if self._STARTUP_EXIT_OPTION_RE.search(clean):
             return sf_lang.pick("startup menu (with a No, exit option)",
                                 "啟動選單（有 No, exit 選項）")
-        # A menu *replaces* the composer, so a capture that still shows an empty
-        # composer line is a working tab, whatever else is on screen. Without
-        # this, a tab whose scrollback happens to hold `❯ ls` above an indented
-        # line reads as blocked — which would put a red light on an idle tab and,
-        # because this same check gates the Telegram bridge's first injection,
-        # refuse a perfectly deliverable message.
         m = None if self._COMPOSER_RE.search(clean) else self._MENU_RE.search(clean)
         if m:
-            # The wording is carried back, not just the fact of a menu: the
-            # point is that the user can read it on their phone and answer,
-            # rather than being told something unnamed is in the way.
             first = m.group(1).strip()[:70]
             second = m.group(2).strip()[:70]
             return sf_lang.pick(f"Waiting for your choice: {first} / {second}",
@@ -4528,11 +4114,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         s = self.sessions.get(sid)
         if s:
             s.resize(cols, rows)
-            # The TG bridge reads this session through its own pyte screen —
-            # leave that at the old height and every row below the new viewport
-            # keeps its last paint forever (ghost text). `_live_tail` would then
-            # sample ghosts instead of the live footer and the tab goes blind
-            # (no delivery confirm, no busy guard, no stall watch).
             if self.bridge is not None:
                 try:
                     self.bridge.resize_session(sid, cols, rows)
@@ -4563,7 +4144,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         durable backup."""
         try:
             self._active_sid = sid
-            # 立刻喚醒 pusher，讓切過去的 tab 把累積的背景 buffer 馬上刷出（不掉字）
             try:
                 self._output_event.set()
             except Exception:
@@ -4582,12 +4162,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         except Exception:
             return json.dumps({"sid": ""})
 
-    # ── Bridge API ──
 
-    # ── UI 麥克風語音輸入（介面內錄音 → STT → 注入當前分頁）──
-    # 錄音走原生 ffmpeg（mac=avfoundation / win=dshow / linux=alsa），不走
-    # WKWebView getUserMedia——TCC 歸屬清楚（掛在 ShellFrame.app 下）、
-    # 三平台同一條路，且轉出 16kHz mono WAV 正好是 whisper 要的格式。
     _MIC_MAX_SEC = 300
 
     def reorder_sessions(self, order_json: str) -> str:
@@ -4611,14 +4186,13 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
     def _hot_reload_bridge_locked(self) -> str:
         global bridge_telegram, TelegramBridge, TelegramBridgeConfig
         try:
-            # Save current bridge config + user routing state
             old_config = None
             was_active = False
             saved_offset = 0
             saved_user_active = {}
             saved_user_chat = {}
             saved_default_active = None
-            saved_slot_state = {}  # sid -> {sent_texts, sent_responses, pending_menu}
+            saved_slot_state = {}
             if self.bridge:
                 was_active = self.bridge.active
                 old_config = self.bridge.config
@@ -4626,10 +4200,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 saved_user_active = dict(getattr(self.bridge, '_user_active', {}) or {})
                 saved_user_chat = dict(getattr(self.bridge, '_user_chat', {}) or {})
                 saved_default_active = getattr(self.bridge, '_default_active_sid', None)
-                # Snapshot per-slot state the echo filter / prefix-strip path
-                # rely on. Without this, /reload wipes sent_texts + sent_responses
-                # and the first few AI replies after reload leak back to TG as
-                # echo because the filter has no recent-sent history to compare.
                 for sid, slot in (getattr(self.bridge, 'slots', {}) or {}).items():
                     try:
                         saved_slot_state[sid] = {
@@ -4642,14 +4212,11 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                         _swallow("Api.hot_reload_bridge:5491")
                 self.bridge.stop()
 
-            # Reload the module
             bridge_telegram = importlib.reload(bridge_telegram)
             TelegramBridge = bridge_telegram.TelegramBridge
             TelegramBridgeConfig = bridge_telegram.TelegramBridgeConfig
-            # Also reload filters
             bridge_telegram.reload_filters()
 
-            # Restart bridge with same config if it was running
             if was_active and old_config:
                 self.bridge = TelegramBridge(
                     bridge_id="tg",
@@ -4664,9 +4231,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     on_input_blocked=self.startup_dialog_blocking,
                     on_answer_dialog=self.answer_startup_trust,
                 )
-                self.bridge.home_api = self          # bridge_home
-                self.bridge.announce_start = False   # a reload is not news on the phone
-                # Preserve TG polling offset so it doesn't re-process the /reload command
+                self.bridge.home_api = self
+                self.bridge.announce_start = False
                 self.bridge._offset = saved_offset
                 for sid, s in self.sessions.items():
                     if not getattr(s, 'alive', False):
@@ -4682,7 +4248,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                         cmd=getattr(s, 'cmd', '') or '',
                         cols=getattr(s, 'cols', 0), rows=getattr(s, 'rows', 0),
                     )
-                # Restore user routing state — filter out sids that disappeared
                 self.bridge._user_active = {
                     uid: sid for uid, sid in saved_user_active.items()
                     if sid in self.bridge.slots
@@ -4690,9 +4255,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 self.bridge._user_chat = saved_user_chat
                 if saved_default_active and saved_default_active in self.bridge.slots:
                     self.bridge._default_active_sid = saved_default_active
-                # Restore per-slot echo-filter state so the first few replies
                 # after /reload don't leak preamble + user-message echo back
-                # to TG (filter has nothing to compare against otherwise).
                 for sid, snap in saved_slot_state.items():
                     slot = self.bridge.slots.get(sid)
                     if not slot:
@@ -4727,7 +4290,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             slug = _haiku_slug(text)
             if not slug:
                 return
-            if getattr(s, "_custom_label", None) != named:    # named by hand, or kept, while it waited (up to 30 s)
+            if getattr(s, "_custom_label", None) != named:
                 _dlog("slug", f"{sid} was named meanwhile; its name stays")
                 return
             old_name = getattr(s, "_tmux_name", None)
@@ -4754,14 +4317,10 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         s = self.sessions.get(sid)
         if not s:
             return json.dumps({"success": False})
-        renamed = self._bots_rename_via_tab(sid, name)    # a bot's tab: the bot gets the name
+        renamed = self._bots_rename_via_tab(sid, name)
         if renamed is not None:
             return renamed
         s._custom_label = name
-        # 使用者自己取的名字不該再被 auto-slug 蓋掉。auto-slug 是在第一次送出
-        # 訊息時用 haiku 依內容命名——新分頁一建立就跳命名 popup 之後，這個覆蓋
-        # 會讓剛取的名字在第一句話之後消失，功能等於白做。
-        # 但只認 manual：preset 帶進來的名稱也走這支，那不是使用者的決定。
         if manual and getattr(s, "_slug_pending", False):
             s._slug_pending = False
             _dlog("lifecycle", f"  {sid} 已手動命名，取消 auto-slug")
@@ -4770,9 +4329,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             self.bridge.refresh_commands()
         if self.line_bridge and sid in self.line_bridge.slots:
             self.line_bridge.slots[sid].label = name
-        # 即時推給 webview——sfctl/TG 改名原本只更新後端，UI 靠 1.5s 輪詢
-        # 撿；輪詢若失效（JS 例外、pywebview 斷橋）tab 名就永遠停在舊值，
-        # 造成「後端說改了、畫面沒變」各說各話。直接推一次，輪詢當備援。
         if getattr(self, "_window", None):
             try:
                 self._window.evaluate_js(
@@ -4780,7 +4336,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     f'__sfApplyLabel({json.dumps(sid)}, {json.dumps(name)})')
             except Exception:
                 _swallow("rename_session.push_label")
-        # Persist
         with _CONFIG_LOCK:
             cfg = load_config()
             labels = cfg.get("session_labels", {})
@@ -4790,16 +4345,12 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         self._persist_session_manifest()
         return json.dumps({"success": True})
 
-    # ── Remote control (sfctl) ──
 
     _CMD_FILE = str(TMP_DIR / "shellframe_cmd.json")
     _CMD_DIR = str(TMP_DIR / "shellframe_cmds")
     _RESULT_FILE = str(TMP_DIR / "shellframe_result.json")
 
     def cleanup_all(self):
-        # Tear down the global hotkey FIRST so a trailing ⌃⌥Space during
-        # shutdown can't kick `open -b com.h2ocloud.shellframe` and race
-        # the incoming second instance against our still-running TG
         # bridge (→ 409 Conflict on the bot token).
         try:
             _unregister_global_hotkey()
@@ -4820,14 +4371,12 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             except Exception:
                 _swallow("Api.cleanup_all:frame_link")
         for s in list(self.sessions.values()):
-            # Detach only — tmux sessions stay alive for reattach on restart
             s.kill(kill_tmux=False)
         self.sessions.clear()
 
     def cleanup_and_exit(self):
         """Clean up and force exit — pywebview on macOS can hang after window close."""
         self.cleanup_all()
-        # Give child processes a moment to die, then force exit
         threading.Timer(1.5, lambda: os._exit(0)).start()
 
 
@@ -4869,7 +4418,6 @@ def _pip_install_robust(venv_dir: Path, req_file: str):
             capture_output=True, text=True, timeout=180
         )
 
-    # Attempt 1: existing venv (or system python if no venv)
     py = _venv_python(venv_dir)
     try:
         r = _run_pip(py)
@@ -4879,7 +4427,6 @@ def _pip_install_robust(venv_dir: Path, req_file: str):
     except Exception as e:
         first_err = str(e)
 
-    # Attempt 2: recreate venv and retry
     try:
         if venv_dir.exists():
             shutil.rmtree(str(venv_dir), ignore_errors=True)
@@ -4905,9 +4452,6 @@ def _run_install_sh():
     if IS_WIN:
         return False, "install.sh fallback not supported on Windows — run install.ps1 manually"
     try:
-        # curl | bash: self-contained bootstrap. install.sh handles both the
-        # "dir exists but no .git" case (git init + fetch + reset) and the
-        # "fresh machine" case. Uses the same URL the user would curl by hand.
         cmd = (
             "curl -fsSL "
             "https://raw.githubusercontent.com/h2ocloud/shellbot/main/install.sh "
@@ -4920,7 +4464,6 @@ def _run_install_sh():
             env=dict(os.environ, SHELLFRAME_NONINTERACTIVE="1", SHELLFRAME_NO_LAUNCH="1"),
         )
         if r.returncode == 0:
-            # Last line of install.sh output usually has the version summary
             summary = r.stdout.strip().split('\n')[-1] if r.stdout.strip() else "ok"
             return True, summary[:200]
         return False, (r.stderr.strip()[-300:] or r.stdout.strip()[-300:] or f"exit {r.returncode}")
@@ -4971,8 +4514,6 @@ def _prevent_app_nap():
         return
     try:
         from Foundation import NSProcessInfo
-        # NSActivityUserInitiated = 0x00FFFFFF  (high-priority user work)
-        # NSActivityLatencyCritical = 0xFF00000000  (timing-sensitive; e.g. audio/IO)
         NSActivityUserInitiated = 0x00FFFFFF
         NSActivityLatencyCritical = 0xFF00000000
         _nap_activity = NSProcessInfo.processInfo().beginActivityWithOptions_reason_(
@@ -5036,7 +4577,7 @@ def _coords_on_attached_screen(x: int, y: int, w: int, h: int) -> bool:
         if not screens:
             return False
         primary_h = float(screens[0].frame().size.height)
-        cy_cocoa = primary_h - (y + h / 2.0)  # convert to Cocoa bottom-up Y
+        cy_cocoa = primary_h - (y + h / 2.0)
         for s in screens:
             f = s.frame()
             x_min = float(f.origin.x)
@@ -5197,7 +4738,7 @@ def _register_carbon_hotkey(on_press) -> tuple[bool, str]:
 
         callback = _CarbonEventHandler(_handler)
         event_types = (_CarbonEventTypeSpec * 1)(
-            _CarbonEventTypeSpec(_fourcc("keyb"), 5)  # kEventHotKeyPressed
+            _CarbonEventTypeSpec(_fourcc("keyb"), 5)
         )
         handler_ref = ctypes.c_void_p()
         status = carbon.InstallEventHandler(
@@ -5208,9 +4749,8 @@ def _register_carbon_hotkey(on_press) -> tuple[bool, str]:
 
         hotkey_ref = ctypes.c_void_p()
         hotkey_id = _CarbonEventHotKeyID(_fourcc("ShFr"), 1)
-        # Carbon modifier bits: optionKey=1<<11, controlKey=1<<12.
         status = carbon.RegisterEventHotKey(
-            49,  # kVK_Space
+            49,
             (1 << 11) | (1 << 12),
             hotkey_id,
             target,
@@ -5246,7 +4786,7 @@ def _start_pid_file_keepalive():
     """
     def _loop():
         while True:
-            time.sleep(21600)          # 6 小時
+            time.sleep(21600)
             try:
                 if _PID_FILE.exists():
                     os.utime(_PID_FILE, None)
@@ -5313,7 +4853,7 @@ def _move_windows_to_mouse_screen():
 
 
 _last_summon_ts = 0.0
-_SUMMON_MIN_INTERVAL = 2.0   # seconds — see _summon_self_main_thread
+_SUMMON_MIN_INTERVAL = 2.0
 
 
 def _summon_self_main_thread():
@@ -5347,9 +4887,6 @@ def _summon_self_main_thread():
         return
     def _do():
         # If we're already foreground + visible, do nothing. No need to
-        # repaint or warp the window; a background SIGUSR1 from a
-        # spurious launch-attempt should be a quiet no-op when the user
-        # already sees us.
         try:
             if NSApp is not None and NSApp.isActive() and not NSApp.isHidden():
                 return
@@ -5412,7 +4949,7 @@ def _claim_pid_file():
             _swallow("_claim_pid_file:6577")
 
 
-_WIN_MUTEX_HANDLE = None  # keep the mutex referenced for the process lifetime
+_WIN_MUTEX_HANDLE = None
 
 
 def _ensure_single_instance_windows():
@@ -5440,7 +4977,7 @@ def _ensure_single_instance():
     if sys.platform == "win32":
         _ensure_single_instance_windows()
         return
-    restart_from = restart_wait.restart_from()   # set by a restart's marker (sf_trail.start); not for the tabs
+    restart_from = restart_wait.restart_from()
     old_pid = 0
     if _PID_FILE.exists():
         try:
@@ -5450,22 +4987,17 @@ def _ensure_single_instance():
     if old_pid <= 0 or old_pid == os.getpid():
         _claim_pid_file()
         return
-    # Probe liveness — kill(pid, 0) doesn't kill, just reports whether
-    # the pid exists. ESRCH = no such process (stale file).
     alive = False
     try:
         os.kill(old_pid, 0)
         alive = True
     except OSError as e:
         if e.errno != errno.ESRCH:
-            # EPERM — process exists but we can't signal it; still alive
             alive = True
     if not alive:
         _claim_pid_file()
         return
     if restart_from == old_pid:
-        # Started by a restart: the old instance is still closing its tabs. Wait for it
-        # (stepping aside would leave nothing running once it exits), then take its place.
         gone, waited = restart_wait.wait_for_exit(old_pid)
         if gone:
             _dlog("instance", f"restart: old pid={old_pid} exited after {waited:.1f}s; taking over")
@@ -5482,13 +5014,6 @@ def _ensure_single_instance():
         os.kill(old_pid, signal.SIGUSR1)
     except OSError:
         _swallow("_ensure_single_instance:6665")
-    # NOTE: removed the `open -b com.h2ocloud.shellframe` belt-and-braces.
-    # macOS LaunchServices treats that as a relaunch-intent which can
-    # come back round to spawn another shellframe, which re-enters this
-    # function, which re-sends SIGUSR1, which re-activates… → window
-    # "keeps popping to the front without me pressing the hotkey".
-    # SIGUSR1 alone is the canonical wake path; if it doesn't reach,
-    # the duplicate-launch loses but no loop is triggered.
     sf_trail.exiting(f"another instance (pid={old_pid}) is running")
     os._exit(0)
 
@@ -5506,7 +5031,6 @@ def _register_global_hotkey():
     """
     if sys.platform != "darwin":
         return
-    # Tear down any prior registration (e.g. re-register after settings flip)
     _unregister_global_hotkey()
 
     settings = (load_config().get("settings", {}) or {})
@@ -5524,8 +5048,7 @@ def _register_global_hotkey():
         print(f"[shellframe] global hotkey skipped (AppKit): {e}", file=sys.stderr)
         return
 
-    NSEventMaskKeyDown = 1 << 10  # NSEventMaskKeyDown
-    # Modifier flag bits (from NSEvent.h)
+    NSEventMaskKeyDown = 1 << 10
     MOD_SHIFT = 1 << 17
     MOD_CONTROL = 1 << 18
     MOD_OPTION = 1 << 19
@@ -5534,7 +5057,7 @@ def _register_global_hotkey():
     NEED = MOD_CONTROL | MOD_OPTION
     FORBIDDEN = MOD_COMMAND | MOD_SHIFT
 
-    SPACE_KEYCODE = 49  # kVK_Space
+    SPACE_KEYCODE = 49
 
     def _is_on_current_space() -> bool:
         """True iff a shellframe window is visible in the user's CURRENT
@@ -5568,20 +5091,9 @@ def _register_global_hotkey():
             print(f"[shellframe] hotkey toggle: active={is_active} "
                   f"hidden={is_hidden} on_current_space={on_space}",
                   file=sys.stderr)
-            # Only treat as "hide" when shellframe is visible in THIS space
-            # AND focused. the user uses macOS Spaces heavily — if the window
-            # is on another space, activating should pull it to the current
-            # space (via NSWindowCollectionBehaviorMoveToActiveSpace set at
-            # load time), not yank the user across spaces.
             if on_space and is_active and not is_hidden:
                 NSApp.hide_(None)
                 return
-            # Summon path. NOT rate-limited — this branch only runs from a
-            # real user keypress (NSEvent local/global monitor), and the user
-            # legitimately toggles hide→summon faster than the 2s floor.
-            # The SIGUSR1 / LaunchServices feedback loop the throttle was
-            # meant to break lives in _summon_self_main_thread, which has
-            # its own _last_summon_ts gate.
             global _last_summon_ts
             _last_summon_ts = time.time()
             try:
@@ -5599,19 +5111,10 @@ def _register_global_hotkey():
                 )
             except Exception:
                 _swallow("_register_global_hotkey._toggle_visibility:6781")
-            # NOTE: removed `open -b com.h2ocloud.shellframe` belt-and-braces
-            # from this branch too. `unhide_` + `activateWithOptions_` is
-            # enough for the in-process hotkey path; the LaunchServices
-            # `open -b` form was the suspected feedback source for "window
-            # keeps popping". If the unhide+activate combo somehow fails,
-            # we'd rather drop one summon than risk looping.
         except Exception as e:
             print(f"[shellframe] hotkey toggle failed: {e}", file=sys.stderr)
 
     def _fire_hotkey(source: str):
-        # Carbon hotkeys should consume the key event, but keep a tiny
-        # duplicate guard in case the NSEvent local monitor also observes it
-        # while ShellFrame is foreground.
         nonlocal _last_hotkey_dispatch
         now = time.time()
         if now - _last_hotkey_dispatch < 0.12:
@@ -5637,14 +5140,10 @@ def _register_global_hotkey():
             return False
 
     def _global_handler(event):
-        # Other apps have focus; global monitor can only observe, can't
-        # swallow. We still react (toggle our app forward).
         if _matches(event):
             _fire_hotkey("nsevent-global")
 
     def _local_handler(event):
-        # Shellframe itself has focus; swallow the event so xterm doesn't
-        # see Ctrl+⌥+Space.
         if _matches(event):
             _fire_hotkey("nsevent-local")
             return None
@@ -5725,38 +5224,31 @@ def _win_app_identity() -> dict:
     except Exception:
         _swallow("win-app-identity")
     ico = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.ico")
-    try:                                    # an older pywebview has no `icon`: passing it would stop the window opening
+    try:
         takes_icon = "icon" in inspect.signature(webview.start).parameters
     except (TypeError, ValueError):
         takes_icon = False
     return {"icon": ico} if takes_icon and os.path.isfile(ico) else {}
 
 def main():
-    sf_trail.start(_dlog, TMP_DIR)   # how it started, and a trail for when it goes (sf_trail)
+    sf_trail.start(_dlog, TMP_DIR)
     _self_heal_venv()
     _ensure_mic_usage_plist()
-    # Guard before we allocate anything expensive — if another shellframe
-    # is already running, activate it and exit this process. Prevents
-    # double-instance TG bridge 409 conflicts when the user rapidly toggles
-    # via hotkey / Dock click while the previous instance is still winding
-    # down.
     _ensure_single_instance()
-    sf_trail.keep_faults()           # this is the instance that stays
-    app_bundle.at_start(log=lambda m: _dlog("app", m))   # ShellFrame.app -> ShellBot.app, once
+    sf_trail.keep_faults()
+    app_bundle.at_start(log=lambda m: _dlog("app", m))
     _prevent_app_nap()
     _apply_macos_app_identity()
     _patch_pywebview_cocoa_none_screen()
     api = Api()
-    tab_delivery.STATE_FILE = CONFIG_DIR / "delivery_queue.json"   # the queue survives a restart
+    tab_delivery.STATE_FILE = CONFIG_DIR / "delivery_queue.json"
     import a2a_host
-    a2a_host.start_followups(api)                                  # hand-offs nobody reported
+    a2a_host.start_followups(api)
     wake_watch.install(api._on_display_wake, api._on_display_sleep)
     html_path = Path(__file__).parent / "web" / "index.html"
 
-    # Safety net: clean up on exit no matter what
     atexit.register(api.cleanup_all)
     def _exit_on_signal(signum, _frame):
-        # 同上：訊號路徑也要留痕，才分得出「被 kill」跟「視窗被 quit」。
         try:
             _dlog("lifecycle", f"signal {signum} → exiting pid={os.getpid()}")
         except Exception:
@@ -5767,18 +5259,6 @@ def main():
     signal.signal(signal.SIGINT, _exit_on_signal)
     signal.signal(signal.SIGTERM, _exit_on_signal)
 
-    # Restore window geometry from last close. Pass ONLY width/height to
-    # create_window; x/y is applied AFTER the window exists (via
-    # window.move in the loaded handler), not as the initial position.
-    #
-    # Reason: pywebview's cocoa backend crashes during the initial move-to-
-    # saved-coords if the moving window is transiently off-screen. Its
-    # windowDidMove_ callback calls self.window.screen().frame(); when
-    # screen() is None, .frame() raises AttributeError BEFORE any Python
-    # try/except or monkey-patch can help (PyObjC method tables bind at
-    # class creation, so replacing BrowserView.windowDidMove_ in Python
-    # doesn't affect the ObjC dispatch). Letting the window spawn centered
-    # first, then moving it after shown, avoids that entire failure mode.
     win_cfg = load_config().get("window", {}) or {}
     create_kwargs = dict(
         title=APP_DISPLAY_NAME,
@@ -5800,7 +5280,6 @@ def main():
             pending_move = (int(saved_x), int(saved_y))
         else:
             # Saved screen is gone — scrub so we don't stash stale coords
-            # back on the first move event.
             try:
                 with _CONFIG_LOCK:
                     cfg_now = load_config()
@@ -5817,11 +5296,10 @@ def main():
     window = webview.create_window(**create_kwargs)
     sf_trail.watch_window(window)
     sf_trail.trail_js_api(window)
-    js_guard.install(window, _dlog)   # a call into the page from a background thread cannot hang it
+    js_guard.install(window, _dlog)
     api._window = window
 
     # Persist geometry on move/resize, debounced so rapid drag events don't
-    # hammer the config file. Also saves once on close as a safety net.
     _geom_state = {
         "x": pending_move[0] if pending_move else None,
         "y": pending_move[1] if pending_move else None,
@@ -5874,15 +5352,10 @@ def main():
         _swallow("main:6981")
 
     def _on_closed_save_and_cleanup():
-        # 關閉一定要留痕。2026-08-31 23:51 macOS 排程的自動更新發起重新開機、
-        # loginwindow 逐一 quit 掉所有 GUI app，ShellFrame 就這樣沒了——debug
-        # log 裡一個字都沒有，只能靠 unified log 逐秒比對才確定不是自己崩潰。
         try:
             _dlog("lifecycle", f"window closed → cleanup_and_exit pid={os.getpid()}")
         except Exception:
             pass
-        # Cancel pending debounce + flush synchronously so the close actually
-        # captures the last known geometry before the process exits.
         with _geom_lock:
             t = _geom_state.get("timer")
             if t:
@@ -5892,32 +5365,17 @@ def main():
 
     def _on_loaded():
         _apply_macos_app_identity()
-        # Apply the saved x/y AFTER the window has been shown centered.
-        # By this point cocoa has a valid screen() for the window, so
-        # windowDidMove_ callbacks triggered by .move() won't hit the
-        # None-screen crash path.
         if pending_move is not None:
             try:
                 window.move(pending_move[0], pending_move[1])
             except Exception as e:
                 print(f"[shellframe] post-show move to {pending_move} "
                       f"failed: {e}", file=sys.stderr)
-        # Spaces-aware activation: tag each NSWindow with
-        # MoveToActiveSpace so that when the global hotkey activates the
-        # app, the window moves to the user's CURRENT space instead of
-        # warping the user to whichever space the window happened to be
-        # on. the user uses Mission Control heavily — the default behaviour
-        # (space-switch to window) breaks flow; "window comes to me"
-        # matches his ask ("隨傳隨到").
         try:
             if sys.platform == "darwin":
                 from AppKit import NSApp
                 from Foundation import NSOperationQueue
-                MOVE_TO_ACTIVE_SPACE = 1 << 1  # NSWindowCollectionBehaviorMoveToActiveSpace
-                # macOS 26+ enforces main-thread-only NSWindow mutation and
-                # SIGTRAPs otherwise. _on_loaded fires on pywebview's event
-                # thread, so dispatch the setCollectionBehavior loop back
-                # onto the main queue.
+                MOVE_TO_ACTIVE_SPACE = 1 << 1
                 def _apply_collection_behavior():
                     for w in NSApp.windows():
                         try:
@@ -5938,9 +5396,6 @@ def main():
     window.events.loaded += _on_loaded
     window.events.closed += _on_closed_save_and_cleanup
 
-    # Global hotkey Ctrl+⌥+Space — register after window exists so NSApp
-    # has been spun up by pywebview. Settings-gated; flip off in Settings
-    # → General and call api.reload_global_hotkey() to take effect.
     _register_global_hotkey()
     api._start_command_watcher()
     api._start_api_server()
@@ -5949,15 +5404,12 @@ def main():
     api._bot_memory_start()
     api._ops_start()
     api._even_sync()
-    api._grok_sync()            # the Grok Bot reply endpoint: off unless the owner's switch on its card is on
+    api._grok_sync()
     # Telegram must not depend on the window rendering: a dialog or a stalled
-    # load would otherwise cut off remote access entirely. Started on a thread
-    # so a slow network cannot hold up the window either.
     threading.Thread(target=api._autostart_bridge, daemon=True,
                      name="sf-bridge-autostart").start()
     webview.start(debug=("--debug" in sys.argv), **_win_app_identity())
 
-    # If webview.start() returns but process is still alive, force exit
     sf_trail.exiting("webview.start() returned: the window's loop ended")
     api.cleanup_all()
     os._exit(0)
@@ -5977,7 +5429,6 @@ def _write_crash_log(exc: BaseException):
             f.write("\n\nRecover with:\n")
             f.write("  curl -fsSL https://raw.githubusercontent.com/h2ocloud/shellbot/main/install.sh | bash\n")
         print(f"[shellframe] crash log written to {crash_file}", file=sys.stderr)
-        # macOS: surface a dialog so the user's colleagues see the recovery command
         if sys.platform == "darwin":
             try:
                 subprocess.run([

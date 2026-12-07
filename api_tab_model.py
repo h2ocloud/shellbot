@@ -29,10 +29,10 @@ from sf_log import _dlog, _swallow
 
 _ = sf_lang.pick
 _LOCK = threading.Lock()
-_JOBS = {}        # sid -> the latest switch of that tab
-_SHOWN = {}       # sid -> {"name", "effort", "sig"} what a finished switch reported, until the monitor reads something else
-JOB_KEEP = 180.0  # seconds a finished switch stays visible to the page
-WAIT_MAX = 600.0  # seconds a switch waits for the tab to be free
+_JOBS = {}
+_SHOWN = {}
+JOB_KEEP = 180.0
+WAIT_MAX = 600.0
 _HOOKED = []
 
 
@@ -76,7 +76,6 @@ def _on_delivered(sid: str, what: str, at: float):
 
 
 class TabModelApiMixin:
-    # ── what the chip shows ──────────────────────────────────────────────
     def _tm_current(self, sid: str):
         """{"name", "effort", "from"} the tab runs on, or None (the page says "unknown")."""
         det = None
@@ -91,7 +90,7 @@ class TabModelApiMixin:
         with _LOCK:
             o = _SHOWN.get(sid)
             if o and o["sig"] != sig:
-                _SHOWN.pop(sid, None)             # the monitor read something new: that is the truth again
+                _SHOWN.pop(sid, None)
                 o = None
         if o:
             return {"name": o["name"], "effort": o["effort"], "from": "switch"}
@@ -101,9 +100,9 @@ class TabModelApiMixin:
     def _tm_key_of(models: list, name: str) -> str:
         """The key of the list's model that `name` (what the tab reports, e.g. "Opus 5.5") is: the longest label inside it."""
         n = tab_model.norm(name)
-        by_id = [c for c in models if c["key"] and c.get("id") and tab_model.norm(c["id"]) == n]   # pi: rows are (provider, id); the tab reports the id
+        by_id = [c for c in models if c["key"] and c.get("id") and tab_model.norm(c["id"]) == n]
         if by_id:
-            return by_id[0]["key"] if len(by_id) == 1 else ""             # the same id under two providers: which one is not said
+            return by_id[0]["key"] if len(by_id) == 1 else ""
         hit = [c for c in models if c["key"] and tab_model.norm(c["label"]) and tab_model.norm(c["label"]) in n]
         return max(hit, key=lambda c: len(tab_model.norm(c["label"])))["key"] if hit else ""
 
@@ -131,7 +130,7 @@ class TabModelApiMixin:
         cur = self._tm_current(sid)
         bot = None
         try:
-            cfg = main.load_config()               # once: this is asked every second for the shown tab
+            cfg = main.load_config()
             role = self._bots_role_of(sid, cfg)
             if role:
                 entry = (cfg.get("agent_roster") or {}).get(role) or {}
@@ -148,7 +147,6 @@ class TabModelApiMixin:
             "persists": sp["persists"], "unverified": not sp["verified"], "bot": bot, "job": self._tm_job_view(sid)},
             ensure_ascii=False)
 
-    # ── the switch ───────────────────────────────────────────────────────
     def tab_model_set(self, sid: str, req_json: str = "{}") -> str:
         """Switch the tab: {"model": key | null (keep), "effort": level | null, "custom": bool (a typed name),
         "draft": "wait" | "clear" (what to do with text in the tab's box), "unreadable_ok": bool}.
@@ -188,7 +186,7 @@ class TabModelApiMixin:
         self._tm_hook()
         r = tab_delivery.deliver(
             self, sid, p["opener"], submit=bool(p["opener"]), what=f"model:{jid}", label=sid, max_wait=WAIT_MAX,
-            clear_draft=(kind == "draft" and draft == "clear"), idle=True,   # /model then its menu: not mid-turn
+            clear_draft=(kind == "draft" and draft == "clear"), idle=True,
             on_timeout=lambda outcome, why: self._tm_end(sid, jid, False, outcome, _(
                 f"Not switched: {why}", f"沒有換：{why}")))
         if not r.get("success"):
@@ -235,7 +233,7 @@ class TabModelApiMixin:
         if res.get("unconfirmed"):
             extra["unconfirmed"] = True
         if res.get("ok") and res.get("name") and not res.get("unconfirmed"):
-            try:                                   # what the monitor reads now: the switch's answer stands until it reads something else
+            try:
                 snap = self._agent_status_snapshot(sid)
                 mi = ((snap[0] if isinstance(snap, tuple) else snap) or {}).get("model")
                 sig = f"{mi['name']}|{str(mi.get('effort') or '')}" if isinstance(mi, dict) and mi.get("name") else ""

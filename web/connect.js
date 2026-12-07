@@ -34,7 +34,6 @@
   const doc = root.document;
   if (!doc) return;
 
-  // ── words ────────────────────────────────────────────────────────────────
   const host = () => root.__sfHost || null;
   const api = () => (root.pywebview && root.pywebview.api) || null;
   const isZh = () => {
@@ -53,7 +52,6 @@
     catch (_) { return ''; }
   };
 
-  // The states of a connection (health.status), in words: [English, 中文, tone, button English, button 中文]
   const STATES = {
     not_started:     ['Not connected', '還沒連結', 'idle', 'Connect', '連結'],
     waiting_user:    ['Connecting', '連結中', 'busy', 'Continue', '繼續'],
@@ -68,7 +66,6 @@
     manual: ['Set up by hand', '要手動設定', 'warn'], unsupported: ['Not supported', '不支援', 'idle'], unknown: ['Not known', '不明', 'idle'],
     outdated: ['Needs an update', '要更新', 'warn'], failed: ['Did not connect', '沒連結成功', 'bad'],
   };
-  // The kinds of way (route) a service is reached by, in a few words: what a connected row says it goes through.
   const KIND = {
     claude_connector: ['Claude account connector', 'Claude 帳號連接器'], local_mcp: ['Local MCP', '本機 MCP'], remote_mcp: ['Remote MCP', '遠端 MCP'],
     api_key: ['API key', 'API 金鑰'], oauth: ['Sign-in', '登入授權'],
@@ -76,20 +73,18 @@
   const kindName = k => (KIND[k] ? t(KIND[k][0], KIND[k][1]) : '');
   const yours = () => t(' (your own setting)', '（你自己的設定）');
   const viaName = v => (v && v.kind ? kindName(v.kind) + (v.adopted ? yours() : '') : '');
-  // What was found for one way on this computer: [mark, English, 中文, tone]
   const FOUND = {
     checked: ['check-circle', 'Checked, it works', '測過能通', 'ok'], found: ['circle-dot', 'Found, not tested', '找到了，還沒測', 'warn'],
     broken: ['warn', 'Found, not working', '找到但連不上', 'bad'], none: ['circle', 'Not set up', '沒有設定', 'idle'],
   };
-  const mark = f => SFIcons.html(f[0], { cls: 'sfi-lead' });      // the icon of a FOUND row; its colour is the tone's
+  const mark = f => SFIcons.html(f[0], { cls: 'sfi-lead' });
   const WHY = {
     auth: ['it needs signing in or allowing', '要先登入或授權'], failed: ['its check failed', '檢查沒通過'],
     off: ['it is turned off', '被關掉了'], pending: ['waiting to be approved', '還沒被核准'],
     unfinished: ["ShellBot's setup is not finished", 'ShellBot 的設定還沒做完'], tested: ["ShellBot's test passed", 'ShellBot 測過了'],
   };
   const protos = st => (st && Array.isArray(st.protocols) ? st.protocols : []);
-  const detectedVia = st => !!(st && st.state === 'connected' && st.via && st.via.detected);   // works a way ShellBot did not set up
-  // A way found on this computer that does not count as connected (yet): one short line for the row.
+  const detectedVia = st => !!(st && st.state === 'connected' && st.via && st.via.detected);
   function foundHint(st) {
     const ps = protos(st).filter(p => p.state === 'found' || p.state === 'broken');
     const p = ps.find(x => x.state === 'found') || ps[0];
@@ -99,7 +94,6 @@
   }
   const NOAPI = () => ({ success: false, code: 'no_api', message: { text: t('This version cannot do that here.', '這個版本在這裡做不到。'), next: '' } });
 
-  // ── the Python side ──────────────────────────────────────────────────────
   async function call(name, ...args) {
     const a = api();
     if (!a || typeof a[name] !== 'function') return NOAPI();
@@ -114,14 +108,13 @@
   function openUrl(url) {
     if (!httpsOnly(url)) return;
     const a = api();
-    if (a && typeof a.open_url === 'function') { try { a.open_url(url); return; } catch (_) { /* fall through */ } }
-    try { root.open(url, '_blank', 'noopener'); } catch (_) { /* nowhere to open it */ }
+    if (a && typeof a.open_url === 'function') { try { a.open_url(url); return; } catch (_) { } }
+    try { root.open(url, '_blank', 'noopener'); } catch (_) { }
   }
 
-  // ── what the page knows about the services ───────────────────────────────
   const L = { order: [], by: {}, clis: [], catalog: {}, platform: '', loaded: false, detect: null };
-  const descs = {};                                   // service -> Promise of its descriptor (or null)
-  const descDone = {};                                // service -> descriptor, once it arrived
+  const descs = {};
+  const descDone = {};
   function describe(id) {
     if (!descs[id]) {
       descs[id] = call('connect_describe', id).then(r => {
@@ -159,7 +152,6 @@
   };
   const icon = key => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[key] || ICONS.plug}</svg>`;
 
-  // One line on where a connection stands (what a phone or sfctl is told, health.words, in short).
   function lineOf(st, d) {
     const route = routeOf(d, st.route);
     const rn = route ? pick(route.name) : '';
@@ -178,13 +170,10 @@
   }
   const routeOf = (d, id) => ((d && d.routes) || []).find(r => r.id === id) || null;
 
-  // ── the catalog: Settings → Connect ──────────────────────────────────────
-  // UI-only state: the search words, the bubble, which list (home / every service / the connected ones), the
-  // overflow bubbles shown, the row whose "why not" is open. Every fact about a service is L's.
   let panel = null, settingsTimer = 0;
   const C = { q: '', cat: 'all', view: 'home', more: false, why: '' };
-  const REC_MAX = 6;                                  // rows under "Recommended" before "See all"
-  const PILL_MAX = 4;                                 // category bubbles before "More ▾"
+  const REC_MAX = 6;
+  const PILL_MAX = 4;
   async function refreshList(args) {
     const r = await call('connect_list', json(args));
     if (r && r.success && Array.isArray(r.services)) {
@@ -200,15 +189,14 @@
     }
     return r;
   }
-  // A Python side from before the catalog sends no `catalog`: every service is then connectable and has no bubble.
   const entry = id => L.catalog[id] || { id, summary: null, category: null, recommended: false, local_app: false, available: true, why: null };
   const nameOf = id => pick((L.by[id] || {}).name) || id;
-  const linked = id => (L.by[id] || {}).state === 'connected';                 // "N connected": the ones that work
-  const needy = id => !!(L.by[id] || {}).attention;                            // "N to fix": failed, needs reconnecting
-  const elsewhere = id => entry(id).why === 'not_on_platform';             // made for another kind of computer
+  const linked = id => (L.by[id] || {}).state === 'connected';
+  const needy = id => !!(L.by[id] || {}).attention;
+  const elsewhere = id => entry(id).why === 'not_on_platform';
   const hereName = () => (L.platform === 'mac' ? t('This Mac', '這台 Mac') : L.platform === 'windows' ? t('This PC', '這台電腦') : t('This computer', '這台電腦'));
   const hereBubble = () => (L.platform === 'mac' ? 'Mac' : hereName());
-  function categories() {                              // one bubble per category id, the fullest first
+  function categories() {
     const seen = {};
     L.order.forEach(id => {
       const c = entry(id).category;
@@ -255,7 +243,7 @@
   }
   function rowHtml(id) {
     const st = L.by[id], e = entry(id), d = descDone[id];
-    const off = !e.available && st.state === 'not_started';           // listed, but it cannot be connected here
+    const off = !e.available && st.state === 'not_started';
     const s = stateOf(st), bad = !!st.attention;
     let line = lineOf(st, d), sub = '', button;
     if (off) {
@@ -302,7 +290,7 @@
   }
   function renderList() {
     if (!panel) return;
-    if (!panel.querySelector('.cg-body')) {          // the frame once: the search box keeps its focus and words across redraws
+    if (!panel.querySelector('.cg-body')) {
       panel.innerHTML = `<div class="cg-head"><h3>${esc(t('Connect apps', '連結應用程式'))}</h3><span class="cg-head-r"><button type="button" class="cg-fix" data-cg="attention" hidden></button>` +
         '<button type="button" class="cg-count" data-cg="connected"></button></span></div>' +
         '<p class="cn-intro"></p><p class="cg-detect" hidden><span></span> <button type="button" class="cn-link" data-cg="detect"></button></p>' +
@@ -360,7 +348,7 @@
     if (b) open(b.dataset.service, {});
   }
   const panelShown = () => !!(panel && panel.classList.contains('active') && $('modal-settings') && $('modal-settings').classList.contains('open'));
-  async function refreshStatuses() {                    // the health of what is connected: connect_status(refresh=true)
+  async function refreshStatuses() {
     const ids = L.order.filter(id => ['connected', 'needs_reconnect', 'failed'].includes((L.by[id] || {}).state));
     const rs = await Promise.all(ids.map(id => call('connect_status', id, json({ refresh: true }))));
     rs.forEach(r => { if (r && r.success && r.status) take(r.status); });
@@ -369,7 +357,7 @@
   }
   async function showList() {
     renderList();
-    await refreshList({ detect: true });                // also: look for what is already set up, when the last look is old
+    await refreshList({ detect: true });
     renderList();
     renderSide();
     watchDetect(true);
@@ -381,8 +369,6 @@
       refreshList({ detect: true }).then(() => { watchDetect(true); refreshStatuses(); });
     }, 60000);
   }
-  // While the Python side looks for connections already set up, ask again every 2.5 s (a minute at most), then
-  // redraw: the catalog, the sidebar, and the card when it shows a service.
   let detectTimer = 0, detectTries = 0;
   function watchDetect(fresh) {
     clearTimeout(detectTimer);
@@ -397,7 +383,7 @@
   }
   async function lookAgain() {
     await call('connect_detect', '{}');
-    await refreshList();                                // a quick look may be over already: take the list as it is now
+    await refreshList();
     renderList(); renderSide(); cardFound();
     watchDetect(true);
   }
@@ -409,7 +395,7 @@
     tab.className = 'settings-tab';
     tab.dataset.tab = 'connect';
     tab.setAttribute('data-guide', 'connect');
-    bar.insertBefore(tab, bar.querySelector('[data-tab="bridge"]'));               // right after the launch presets: the connections, then the two bridges
+    bar.insertBefore(tab, bar.querySelector('[data-tab="bridge"]'));
     panel = doc.createElement('div');
     panel.className = 'settings-tab-panel cn-panel';
     panel.id = 'settings-panel-connect';
@@ -423,19 +409,14 @@
     });
     panel.addEventListener('click', onCatalog);
     const gear = $('btn-settings');
-    if (gear) gear.addEventListener('click', renderList);                          // the label follows the page's language
+    if (gear) gear.addEventListener('click', renderList);
     renderList();
   }
 
-  // ── the wizard card ──────────────────────────────────────────────────────
-  // UI-only state lives here: which route is picked before connect_start, the stuck panel, the test's
-  // handle and timer. Where the person is (route, step, results) is the Python side's: `view`.
   let S = null, card = null, lastFocus = null, pollTimer = 0, waitTimer = 0;
   const fresh = (service, from) => ({ open: true, service, desc: null, status: null, view: null, mode: 'load', pick: '', stuck: false,
     prob: '', busy: '', err: null, test: null, from: from || '', checked: {}, opts: {}, optsFor: '', note: '', opened: {}, away: 0 });
   const routes = () => (S.desc && S.desc.routes) || [];
-  // Start without the choice of a way: there is one way, or the recommended one is the Claude account's connector
-  // (a browser and a click: the other ways stay one "Change way" away).
   const quick = () => routes().length === 1 || ((routes().find(r => r.id === S.pick) || {}).kind === 'claude_connector');
   const vstep = () => (S.view && S.view.step) || null;
   const vsteps = () => (S.view && S.view.steps) || [];
@@ -456,7 +437,6 @@
   }
   const tone = x => (['ok', 'good', 'pass'].includes(x) ? 'ok' : ['bad', 'error', 'fail'].includes(x) ? 'bad' : 'warn');
 
-  // pieces
   const btn = (act, label, cls, extra) =>
     `<button type="button" class="cn-btn ${cls || ''}" data-act="${act}"${S.busy ? ' disabled' : ''}${extra || ''}>${esc(label)}</button>`;
   const link = (act, label, extra) => `<button type="button" class="cn-link" data-act="${act}"${extra || ''}>${esc(label)}</button>`;
@@ -466,8 +446,6 @@
     return `<div class="cn-msg bad" role="alert"><span class="cn-dot bad"></span><span>${esc(pick(m.text))}` +
       (m.next ? `<small>${esc(pick(m.next))}</small>` : '') + '</span></div>';
   };
-  // The check as the description defines it (when it runs, its states) and what it came to. The Python side's
-  // `view` puts the check's result (code, tone, words filled in) in step.check; an older side put the definition there.
   const stepDef = id => ((curRoute() || {}).steps || []).find(x => x.id === id) || null;
   function resultBox(step) {
     const def = stepDef(step.id);
@@ -485,7 +463,6 @@
     return `<div class="cn-msg ${tone(r.tone || (st && st.tone))}" data-code="${esc(r.code || '')}"><span class="cn-dot ${tone(r.tone || (st && st.tone))}"></span>` +
       `<span>${esc(text)}${hint ? `<small>${esc(hint)}</small>` : ''}</span>${c ? btn('check', t('Check again', '再檢查一次'), 'ghost small') : ''}</div>`;
   }
-  // The step's check as a tone ('ok' | 'bad' | 'warn'), or '' while it has not run.
   function checkTone(step) {
     const got = step.check && step.check.code !== undefined && !step.check.on ? step.check : null;
     const r = step.result || got;
@@ -496,22 +473,20 @@
   }
   function actionsBox(step) {
     if (!(step.actions || []).length && !(step.options || []).length) return '';
-    const shown = o => {                                  // a tick box "cli_<id>" is for an AI program: not offered when it is not installed here
+    const shown = o => {
       const m = /^cli_(.+)$/.exec(o.id), c = m && (L.clis || []).find(x => x && x.cli === m[1]);
       return !c || c.installed !== false;
     };
     const opts = (step.options || []).filter(shown).map(o => `<button type="button" class="cn-opt${S.opts[o.id] ? ' on' : ''}" role="checkbox" aria-checked="${!!S.opts[o.id]}" ` +
       `data-act="opt" data-id="${esc(o.id)}"><i class="cn-box"></i><span>${esc(pick(o.label))}</span></button>`).join('');
     // An action with an `input` (a key or token to paste) gets a password field beside its button. The value lives only in
-    // that field: it is read when the button is pressed, sent once, and the field is cleared; nothing keeps it.
     const field = (step.actions || []).filter(a => a.input).map(a => `<label class="cn-field"><span>${esc(pick(a.input.label))}</span>` +
       `<input type="password" autocomplete="off" spellcheck="false" data-secret="${esc(a.id)}" placeholder="${esc(a.input.placeholder ? pick(a.input.placeholder) : '')}"` +
       `${S.busy ? ' disabled' : ''}></label>`).join('');
-    const lead = checkTone(step) === 'ok' ? 'ghost' : 'primary';    // done (the check is green): "I did it" leads instead
+    const lead = checkTone(step) === 'ok' ? 'ghost' : 'primary';
     const acts = (step.actions || []).map(a => btn('do', S.busy === 'act:' + a.id ? t('Working…', '處理中…') : pick(a.label), lead, ` data-id="${esc(a.id)}"`)).join('');
     return `<div class="cn-acts">${opts}${field}<div class="cn-acts-row">${acts}</div></div>`;
   }
-  // The AI programs ShellBot cannot set up itself (it only shows what to enter): the ones the person left ticked and has installed.
   function manualBox(step) {
     const list = (step.manual || []).filter(m => S.opts['cli_' + m.cli] !== false && ((L.clis || []).find(x => x && x.cli === m.cli) || {}).installed !== false);
     if (!list.length) return '';
@@ -520,14 +495,11 @@
     return `<div class="cn-manual"><div class="cn-manual-head">${esc(t('Add these by hand: ShellBot only shows what to enter', '這些要自己加：ShellBot 只列出要填的內容'))}</div>${rows}</div>`;
   }
   // Why an AI program ShellBot sets up itself could not be (too old, a settings file it must not rewrite): the words come from
-  // the backend (`step.cli_issues`, one {cli, code, tone, text} each), for the programs the person left ticked and has installed.
   function cliIssuesBox(step) {
     const list = (step.cli_issues || []).filter(m => S.opts['cli_' + m.cli] !== false && ((L.clis || []).find(x => x && x.cli === m.cli) || {}).installed !== false);
     if (!list.length) return '';
     return list.map(m => `<div class="cn-msg ${esc(m.tone || 'warn')}" data-cli="${esc(m.cli)}" data-code="${esc(m.code)}"><span class="cn-dot ${esc(m.tone || 'warn')}"></span><span>${esc(pick(m.text))}</span></div>`).join('');
   }
-  // A remote server added to each AI program (route kind remote_mcp): one line per AI and account folder, as the adapter reported it
-  // ("cli|folder|state|label"), and the AIs the service does not let connect, from the description (via "none"), with no button.
   const ROW = {
     added: ['Added', '已加入', 'ok'], present: ['Already there', '本來就有', 'ok'], signed_in: ['Signed in', '已登入', 'ok'],
     needs_login: ['Needs sign-in', '還沒登入', 'warn'], unverified: ['Added, sign-in not readable', '已加入，看不出有沒有登入', 'warn'],
@@ -566,7 +538,6 @@
       `${esc(t('No passwords, keys or codes.', '不會帶密碼、金鑰或任何代碼。'))}</p></div>`;
   }
 
-  // the test: where it is, and what it came to
   function testBlock(step) {
     const tt = S.test;
     const route = curRoute();
@@ -641,14 +612,12 @@
     if (tt.handle) await call('connect_test', S.service, json({ handle: tt.handle, cancel: true }));
   }
 
-  // What was found on this computer for one way, as a chip on its card in the choice of a way.
   function foundChip(id) {
     const p = protos(S.status).find(x => x.id === id);
     if (!p || p.state === 'none') return '';
     const f = FOUND[p.state] || FOUND.none;
     return `<span class="cn-route-found tone-${f[3]}" data-found="${esc(p.state)}">${mark(f)} ${esc(t(f[1], f[2]))}${p.adopted ? esc(yours()) : ''}</span>`;
   }
-  // Every way to connect the service, with what was found for it on this computer and where ShellBot's own steps are.
   function protocolsBox(st) {
     const ps = protos(st);
     if (!ps.length) return '';
@@ -671,7 +640,6 @@
     return `<div class="cn-sect cn-protos"><b>${esc(t('Ways to connect it', '連線方式'))}</b>${rows}</div>`;
   }
 
-  // route choice
   function routeBody() {
     const list = routes();
     const cards = list.map(r => {
@@ -723,7 +691,6 @@
       (scopes ? `<div class="cn-sect"><b>${esc(t('What it may do', '它能做的事'))}</b><div class="cn-chips">${scopes}</div></div>` : '') +
       protocolsBox(st);
   }
-  // Connected through a way found on this computer (ShellBot did not set it up): which one, whose setting, every way.
   function foundBody(st) {
     const v = st.via, where = cliName(v.cli);
     const note = v.adopted
@@ -755,7 +722,7 @@
     if (S.mode === 'route') {
       return `<div class="cn-foot-l"></div><div class="cn-foot-r">${btn('close', t('Cancel', '取消'), 'ghost')}${btn('route-go', t('Next', '下一步'), 'primary')}</div>`;
     }
-    if (S.mode === 'connected' && detectedVia(S.status)) {      // nothing of ShellBot's to test or remove on this way
+    if (S.mode === 'connected' && detectedVia(S.status)) {
       return `<div class="cn-foot-l">${S.status.route ? btn('disconnect', t("Clear ShellBot's setup", '清掉 ShellBot 的設定'), 'ghost') : ''}</div>` +
         `<div class="cn-foot-r">${btn('detect', S.busy === 'detect' ? t('Looking…', '找中…') : t('Look again', '重新找'), 'ghost')}${btn('finish', t('Done', '完成'), 'primary')}</div>`;
     }
@@ -769,7 +736,6 @@
     if (!step) return `<div class="cn-foot-l"></div><div class="cn-foot-r">${btn('close', t('Close', '關閉'), 'ghost')}</div>`;
     if (isTest(step)) return testFoot(step);
     // One blue button per step: while the step's own button (save the token, sign in) is still to be pressed, or its
-    // check says it is not right yet, "I did it" steps back; with a page to fix it on, that page's button leads.
     const ct = checkTone(step), own = (step.actions || []).length > 0, url = httpsOnly(step.url);
     const didLeads = own ? ct === 'ok' : ct !== 'bad' || !url;
     const open = url ? btn('open', (step.in_browser ? t('Open it again', '再打開一次') : t('Open page', '打開頁面')) + ' ↗', !own && !didLeads ? 'primary' : 'ghost', ` data-url="${esc(step.url)}"`) : '';
@@ -800,16 +766,15 @@
     }
   }
 
-  // doing
   function enter() {
     S.stuck = false; S.prob = '';
     const step = vstep();
-    if (step && S.optsFor !== step.id) {                 // a step's tick boxes start where its descriptor says
+    if (step && S.optsFor !== step.id) {
       S.opts = {}; (step.options || []).forEach(o => { S.opts[o.id] = !!o.default; });
       S.optsFor = step.id;
     }
     if (!isTest(step) && S.test && S.mode === 'step') { clearTimeout(pollTimer); S.test = null; }
-    if (step && step.in_browser && httpsOnly(step.url) && !S.opened[step.id]) {    // done in the browser: open it now
+    if (step && step.in_browser && httpsOnly(step.url) && !S.opened[step.id]) {
       S.opened[step.id] = true;
       S.away = Date.now();
       openUrl(step.url);
@@ -818,8 +783,6 @@
     follow();
     if (step && step.check && step.check.on === 'enter' && !step.result && !S.checked[step.id]) { S.checked[step.id] = true; return runCheck(); }
   }
-  // A result the description marks "poll": an action that started something the person finishes elsewhere (a sign-in in
-  // the browser). Ask again with the action it names, quietly, until the result stops asking; the step moves on by itself.
   function pollOf(step) {
     const r = step && step.result, def = r && stepDef(step.id);
     const a = def && (def.actions || []).find(x => x.id === r.action);
@@ -841,7 +804,6 @@
       follow();
     }, 2500);
   }
-  // Back from the browser: the step that was done there counts as done, and the test runs (didIt starts it).
   function cameBack() {
     const st = S && S.open && S.mode === 'step' ? vstep() : null;
     if (!st || !st.in_browser || !S.away || S.busy || S.stuck || Date.now() - S.away < 1500) return;
@@ -853,7 +815,7 @@
     S.busy = busy || op;
     render();
     const res = await call('connect_step', S.service, op, json(args));
-    if (S !== me) return Object.assign({}, res, { success: false, closed: true });       // closed meanwhile: nothing to draw
+    if (S !== me) return Object.assign({}, res, { success: false, closed: true });
     S.busy = '';
     absorb(res);
     return res;
@@ -862,7 +824,7 @@
     const me = S, sid = (vstep() || {}).id;
     await step('check', null, 'check');
     if (S !== me) return;
-    if (vstep() && vstep().id !== sid) { S.checked[sid] = true; return enter(); }   // it passed and the next step is up
+    if (vstep() && vstep().id !== sid) { S.checked[sid] = true; return enter(); }
     render();
   }
   async function runAction(id) {
@@ -871,7 +833,7 @@
     if (!a) return;
     const me = S;
     const args = { action: id, options: S.opts };
-    if (a.input) {                                        // the pasted value goes out once, and the field is emptied at once
+    if (a.input) {
       const f = card && card.querySelector(`input[data-secret="${id}"]`);
       args.value = f ? f.value.trim() : '';
       if (f) f.value = '';
@@ -879,7 +841,7 @@
     }
     const res = await step('act', args, 'act:' + id);
     if (S !== me) return;
-    if (res && res.success !== false && vstep() && vstep().id !== s.id) { S.checked[s.id] = true; return enter(); }     // the action finished its step (a built-in): the next one opens with its own tick boxes
+    if (res && res.success !== false && vstep() && vstep().id !== s.id) { S.checked[s.id] = true; return enter(); }
     if (res && res.success !== false && a.after === 'check' && s.check) { await runCheck(); return follow(); }
     render();
     follow();
@@ -892,13 +854,13 @@
     if (res.success !== false && (vstep() || {}).id !== before) {
       S.checked[before] = true;
       enter();
-      if (was.in_browser && isTest(vstep()) && !S.test) startTest();      // back from the browser: test it at once
+      if (was.in_browser && isTest(vstep()) && !S.test) startTest();
       return;
     }
     render();
   }
   async function goBack() {
-    if (stepIdx() <= 0) {                                 // before the first step is the choice of a way
+    if (stepIdx() <= 0) {
       if (routes().length > 1) { S.pick = (S.view && S.view.route && S.view.route.id) || S.pick; S.mode = 'route'; S.err = null; return render(); }
       return;
     }
@@ -906,9 +868,9 @@
     await step('back', null);
     if (S === me) enter();
   }
-  async function gotoStep(id) {                           // the Python side has `back`, so go back until the step is on screen
+  async function gotoStep(id) {
     const me = S, target = vsteps().findIndex(x => x.id === id);
-    const now = await call('connect_status', S.service, '{}');   // a failed test may already have moved it there: start from where it is
+    const now = await call('connect_status', S.service, '{}');
     if (S !== me) return;
     if (now && now.success && now.view) { S.status = now.status || S.status; S.view = now.view; }
     for (let guard = 0; target >= 0 && S === me && stepIdx() > target && guard < 20; guard++) {
@@ -921,7 +883,7 @@
   }
   async function pickRoute() {
     if (!S.pick) return;
-    if (S.pick === (S.status && S.status.route) && vstep()) { S.mode = 'step'; return enter(); }    // the way it is already on: nothing to restart
+    if (S.pick === (S.status && S.status.route) && vstep()) { S.mode = 'step'; return enter(); }
     const me = S;
     S.busy = 'route'; render();
     const has = S.status && S.status.route && S.view && S.view.step;
@@ -955,7 +917,7 @@
     const sid = res && (res.sid || (res.details && res.details.sid));
     if (res && res.success !== false && sid) {
       close();
-      try { const h = host(); if (h && h.switchTab) h.switchTab(sid); } catch (_) { /* the tab opens anyway */ }
+      try { const h = host(); if (h && h.switchTab) h.switchTab(sid); } catch (_) { }
       return;
     }
     S.err = (res && res.message) || { text: t('Could not reach a bot.', '找不到可以問的 bot。'), next: t('Open a tab and tell its AI where you are stuck.', '開一個分頁，把卡住的地方告訴它的 AI。') };
@@ -981,7 +943,6 @@
     close();
   }
 
-  // "Continue it": go on with ShellBot's own steps on a way that is not the one in use.
   async function resume(routeId) {
     const me = S;
     S.busy = 'resume'; render();
@@ -993,7 +954,6 @@
     S.mode = 'step'; S.test = null;
     enter();
   }
-  // "Look again" on the card: the Python side looks in the background; ask until it is done, then redraw this service.
   async function cardLookAgain() {
     const me = S;
     S.busy = 'detect'; render();
@@ -1012,7 +972,6 @@
     if (S.status && S.status.state !== 'connected') return open(S.service, {});
     render();
   }
-  // A look finished while the card shows a service: take its new status (the card is not moved off a step).
   async function cardFound() {
     if (!S || !S.open || !['connected', 'route'].includes(S.mode) || S.busy) return;
     const me = S, now = await call('connect_status', S.service, '{}');
@@ -1051,9 +1010,9 @@
   function onKey(e) {
     if (!S || !S.open) return;
     if (e.key === 'Escape') {
-      if (root.SFDialog && root.SFDialog.isOpen && root.SFDialog.isOpen()) return;      // its own Esc
+      if (root.SFDialog && root.SFDialog.isOpen && root.SFDialog.isOpen()) return;
       e.preventDefault(); e.stopPropagation(); close();
-    } else if (e.key === 'Tab' && card) {                // the keyboard stays inside the card
+    } else if (e.key === 'Tab' && card) {
       const f = Array.from(card.querySelectorAll('button:not([disabled])'));
       if (!f.length) return;
       const first = f[0], last = f[f.length - 1];
@@ -1072,11 +1031,11 @@
     doc.body.appendChild(el);
     card = el.querySelector('#cn-card');
     el.addEventListener('click', onClick);
-    el.addEventListener('keydown', e => {                // Enter in a paste box presses its button
+    el.addEventListener('keydown', e => {
       const f = e.target && e.target.closest && e.target.closest('input[data-secret]');
       if (f && e.key === 'Enter' && S && S.open && !S.busy) { e.preventDefault(); runAction(f.dataset.secret); }
     });
-    el.addEventListener('input', e => {                  // typing clears "paste it first" (the field itself is left alone)
+    el.addEventListener('input', e => {
       if (e.target && e.target.matches && e.target.matches('input[data-secret]') && S && S.err) {
         S.err = null;
         const m = card.querySelector('.cn-msg.bad[role="alert"]');
@@ -1089,8 +1048,6 @@
     return true;
   }
 
-  // Open the wizard for a service. o.tag: the [[SF:RED:connect:…]] tag (connect_signal); o.reconnect;
-  // o.from_sid: the tab a "stuck" message may go to first.
   async function open(service, o) {
     o = o || {};
     if (!service || !mount()) return false;
@@ -1108,7 +1065,7 @@
     absorb(first);
     if (first && first.service && first.service !== service) S.service = first.service;
     if (!d || !S.status) { S.mode = 'load'; if (!S.err) S.err = { text: t('This service is not available here.', '這個服務在這裡不能用。'), next: '' }; return render(), true; }
-    if (!routes().length) {                             // listed before it can be connected: say why, open no step
+    if (!routes().length) {
       S.mode = 'load';
       S.err = S.err || (d.unavailable ? { text: d.unavailable.text, next: d.unavailable.next || '' } : { text: t('This service cannot be connected yet.', '這個服務還不能連結。'), next: '' });
       return render(), true;
@@ -1116,7 +1073,7 @@
     const state = S.status.state;
     S.pick = ((routes().find(r => r.recommended) || routes()[0]) || {}).id || '';
     if (o.tag || o.reconnect) S.mode = 'step';
-    else if (state === 'not_started' && quick()) {        // nothing to choose: start the way at once
+    else if (state === 'not_started' && quick()) {
       const r = await call('connect_start', service, json({ route: S.pick }));
       if (S !== mine || !S.open) return true;
       absorb(r); S.mode = 'step';
@@ -1136,14 +1093,13 @@
     const tt = S.test, svc = S.service;
     S.open = false;
     card.parentNode.classList.remove('open');
-    if (tt && tt.handle && tt.state !== 'done') call('connect_test', svc, json({ handle: tt.handle, cancel: true }));   // a test nobody watches is stopped
-    try { if (lastFocus && lastFocus.focus) lastFocus.focus(); } catch (_) { /* gone */ }
+    if (tt && tt.handle && tt.state !== 'done') call('connect_test', svc, json({ handle: tt.handle, cancel: true }));
+    try { if (lastFocus && lastFocus.focus) lastFocus.focus(); } catch (_) { }
     S = null;
     refreshList().then(() => { renderList(); renderSide(); });
   }
 
-  // ── the sidebar card ─────────────────────────────────────────────────────
-  const dismissed = new Set();                           // "<service>:<state>" the person closed until it changes
+  const dismissed = new Set();
   let sideEl = null, sideTimer = 0;
   function renderSide() {
     const list = $('sidebar-sessions');
@@ -1160,7 +1116,7 @@
       });
     }
     const now = new Set(attention().map(s => s.service));
-    dismissed.forEach(k => { if (!now.has(k.split(':')[0])) dismissed.delete(k); });      // it recovered: the next trouble is news again
+    dismissed.forEach(k => { if (!now.has(k.split(':')[0])) dismissed.delete(k); });
     const items = attention().filter(s => !dismissed.has(s.service + ':' + s.state));
     const html = items.slice(0, 2).map(s => {
       const name = pick(s.name) || s.service;
@@ -1180,9 +1136,6 @@
     if (panelShown()) renderList();
   }
 
-  // ── the chat card ────────────────────────────────────────────────────────
-  // chat.js asks for the card of a [[SF:RED:connect:<service>]] question (decision.tag "connect:<service>").
-  // '' when this is not one, or the page does not know the service: the question stays a plain question.
   const tagOf = d => {
     const m = d && d.kind === 'red' && /^(?:connect:)?([A-Za-z0-9_-]{1,40})$/.exec(String(d.tag || ''));
     return m && String(d.tag).startsWith('connect:') ? m[1] : (m && L.by[m[1]] ? m[1] : '');
@@ -1195,7 +1148,7 @@
     if (!st) { if (!L.loaded) refreshList(); return ''; }
     const name = pick(st.name) || id;
     const opts = o.options || [];
-    const go = opts.find(x => Number(x.n) === 1) || opts[0] || null;     // option 1 connects, whatever order the bot printed them in
+    const go = opts.find(x => Number(x.n) === 1) || opts[0] || null;
     const off = o.answered ? ' disabled' : '';
     return `<div class="cm-ask-card">${o.face || ''}<div class="cm-ask-body">` +
       `<div class="cm-ask-title">${esc(t('Your call · ', '要你決定 · ') + t(`${name} needs connecting`, `需要連結 ${name}`))}</div>` +
@@ -1209,12 +1162,11 @@
   }
   const openFromChat = (service, o) => open(service, { tag: (o && o.tag) || 'connect:' + service, from_sid: o && o.from_sid });
 
-  // ── start ────────────────────────────────────────────────────────────────
   root.SFConnect = { open, close, openFromChat, chatCard, tagOf, refresh: refreshList, poll: sidePoll, state: () => S, list: () => L };
   let tries = 0;
   function boot() {
     const a = api();
-    if (!a || typeof a.connect_list !== 'function') {         // the Python side may not be ready yet, or be an older one
+    if (!a || typeof a.connect_list !== 'function') {
       if (++tries < 60) setTimeout(boot, 500);
       return;
     }

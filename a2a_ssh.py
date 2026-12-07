@@ -112,7 +112,6 @@ def argv(worker, task, mode) -> list:
     workspace = (worker or {}).get("workspace") or ""
     if shell == "powershell":
         body = _cmd_safe(body)
-        # Windows PowerShell 5.1 只在引數含空白時才加雙引號；結尾反斜線會吃掉收尾引號。
         if not re.search(r"\s", body) or body.endswith("\\"):
             body += " "
         workspace = _cmd_safe(workspace).rstrip("\\")

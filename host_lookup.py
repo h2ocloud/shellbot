@@ -7,8 +7,8 @@ import socket
 import threading
 import time
 
-LOOKUP_S = 2.0          # how long the hostname lookup may take before it is given up
-KEEP_S = 30.0           # an answer is reused this long (status() asks every few seconds)
+LOOKUP_S = 2.0
+KEEP_S = 30.0
 _STATE = {"thread": None, "found": [], "at": -1e9}
 _LOCK = threading.Lock()
 

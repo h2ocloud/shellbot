@@ -11,17 +11,10 @@
   if (!doc) return;
   const host = () => root.__sfHost;
 
-  // A text box that is not on screen does not have the keyboard: the chat view's, once the view is
-  // hidden, could keep the focus in WKWebView and swallow everything typed into the terminal.
   function editable(el) {
     return !!(el && el !== doc.body && el.matches && el.getClientRects().length > 0 &&
       el.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
   }
-  // What covers the terminal: a ShellBot window over it (Settings and the other dialogs, the guide's list and its
-  // spotlight, the office, a bot's popover or keep card, a menu, the scrolled history). Its keys are its own, Esc above
-  // all, which the CLI reads as "interrupt" (reported: Esc on the guide list interrupted the conversation underneath:
-  // the list was not in this list, so its Esc was handed to the terminal). Only what is on screen counts.
-  // index.html's xterm key handler asks the same (SFTermKeys.covered), for when the terminal itself kept the focus.
   const OVER = '.modal-overlay.open, .sfb-pop, #sfb-keep, .sf-menu, .scroll-history-overlay, .sfg-help-veil, .sfg-layer, #sfo-overlay, .cm-lightbox, [aria-modal="true"]';
   function covering() {
     for (const el of doc.querySelectorAll(OVER)) if (el.getClientRects().length) return el;
@@ -32,7 +25,6 @@
     const chatUp = layer && !layer.hidden && root.SFChat && root.SFChat.modeOf && root.SFChat.modeOf(sid) === 'chat';
     return !chatUp && !covering();
   }
-  // The focused terminal textarea is the active tab's own: typing there is xterm's business.
   function s_of(el) {
     const h = host(), sid = h && h.active && h.active(), s = sid && h.sessions && h.sessions()[sid];
     return !!(s && s.pane && s.pane.contains(el));
@@ -40,8 +32,6 @@
   const KEYS = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b',
     ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowRight: '\x1b[C', ArrowLeft: '\x1b[D' };
 
-  // A key that went somewhere else while the terminal was on screen: one line saying where (at most every
-  // 5 s), so a report of "typing does nothing" can be read from the log instead of guessed at.
   let missedAt = 0;
   function missed(sid, el, why) {
     const now = Date.now();
@@ -52,7 +42,7 @@
       root.pywebview.api.js_debug('keys-missed', JSON.stringify({ sid, why,
         at: el ? (el.id || String(el.className || el.tagName)).slice(0, 60) : null,
         over: over ? (over.id || String(over.className)).slice(0, 60) : null, focused: doc.hasFocus() }));
-    } catch (_) { /* no backend */ }
+    } catch (_) { }
   }
 
   root.SFTermKeys = { covered: () => !!covering() };
@@ -64,8 +54,6 @@
     const sid = h && h.active && h.active();
     const s = sid && h.sessions && h.sessions()[sid];
     if (el && el.classList && el.classList.contains('xterm-helper-textarea') && el.closest('.scroll-history-overlay') === null && s_of(el)) return;
-    // The little office in the terminal's corner (web/office_mini.js) is a button over the terminal: Enter and Space open it,
-    // and no key pressed on it reaches the CLI (an Esc there would interrupt the agent)
     if (el && el.id === 'omini') return;
     if (editable(el)) {
       if (s && s.pane && e.key.length === 1 && terminalShown(sid) && !el.closest('.modal, .sfb-pop, .sf-menu, #sidebar')) missed(sid, el, 'box');
@@ -78,16 +66,14 @@
     e.preventDefault();
     e.stopPropagation();
     const ta = s.pane.querySelector('textarea.xterm-helper-textarea');
-    try { if (ta) ta.focus({ preventScroll: true }); } catch (_) { /* hidden for a frame */ }
+    try { if (ta) ta.focus({ preventScroll: true }); } catch (_) { }
     try {
       root.pywebview.api.write_input(sid, data);
       root.pywebview.api.js_debug('keys-rescued', JSON.stringify({
         sid, from: el ? (el.id || String(el.className || el.tagName)).slice(0, 60) : null }));
-    } catch (_) { /* no backend: nothing to send to */ }
+    } catch (_) { }
   }, true);
 
-  // A click in the terminal gives it the keyboard. With a CLI that reports the mouse (full-screen Claude
-  // Code), xterm passes the click on to the CLI; the page must still be typing into that terminal after it.
   let unfocusedAt = 0;
   doc.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
@@ -95,18 +81,14 @@
     if (!s || !s.pane || !s.pane.contains(e.target) || !terminalShown(sid)) return;
     setTimeout(() => {
       const ta = s.pane.querySelector('textarea.xterm-helper-textarea');
-      if (ta && doc.activeElement !== ta) { try { ta.focus({ preventScroll: true }); } catch (_) { /* hidden for a frame */ } }
-      // Clicked, and still the page has no keyboard: another app's window holds it (seen: a full-screen overlay
-      // of a mouse driver's helper at the top layer). One line a minute, so the log can tell it from a page bug.
+      if (ta && doc.activeElement !== ta) { try { ta.focus({ preventScroll: true }); } catch (_) { } }
       if (!doc.hasFocus()) {
-        // The web view is not the window's first responder (or the window is not key): focus() cannot fix
-        // that from here, so the app logs who holds the keyboard and hands it to the web view (mac_keyboard)
-        try { root.pywebview.api.keyboard_check('click'); } catch (_) { /* no backend */ }
+        try { root.pywebview.api.keyboard_check('click'); } catch (_) { }
         if (Date.now() - unfocusedAt > 60000) {
           unfocusedAt = Date.now();
-          try { root.pywebview.api.js_debug('window-unfocused', JSON.stringify({ sid })); } catch (_) { /* no backend */ }
+          try { root.pywebview.api.js_debug('window-unfocused', JSON.stringify({ sid })); } catch (_) { }
         }
-        setTimeout(() => { try { if (ta && doc.activeElement !== ta) ta.focus({ preventScroll: true }); } catch (_) { /* gone */ } }, 120);
+        setTimeout(() => { try { if (ta && doc.activeElement !== ta) ta.focus({ preventScroll: true }); } catch (_) { } }, 120);
       }
     }, 0);
   }, true);

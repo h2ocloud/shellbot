@@ -46,13 +46,13 @@ import time
 import wake_watch
 
 TIMEOUT = 3.0
-GPU_EVERY_S = 10.0          # nvidia-smi at most this often (the detail screen reads full samples every 2 s)
+GPU_EVERY_S = 10.0
 GPU_TIMEOUT = 5.0
 GPU_MAX = 8
-TEMP_MIN_C, TEMP_MAX_C = 1.0, 150.0     # a sensor that says anything else is broken, not hot
-PRIME_GAP = 0.25            # the first sample reads CPU and network twice this far apart, so it has a speed
-WIN_PRESSURE_WARN_FREE_PCT = 10.0       # Windows has no direct pressure level; this is a free-memory estimate.
-WIN_PRESSURE_CRITICAL_FREE_PCT = 5.0    # Windows has no direct pressure level; this is a free-memory estimate.
+TEMP_MIN_C, TEMP_MAX_C = 1.0, 150.0
+PRIME_GAP = 0.25
+WIN_PRESSURE_WARN_FREE_PCT = 10.0
+WIN_PRESSURE_CRITICAL_FREE_PCT = 5.0
 
 SAMPLE_KEYS = ("t", "cpu", "cores", "cores_p", "cores_e", "mem_total", "mem_used", "mem_pct", "mem_app",
                "mem_wired", "mem_compressed", "mem_cached", "swap_total", "swap_used", "pressure",
@@ -94,7 +94,6 @@ def _num(text, default=None):
         return default
 
 
-# ── pure parsers (tested on fixed text) ───────────────────────────────────────
 def parse_vm_stat(text) -> dict:
     """`vm_stat` → {"page": bytes, "<field>": pages}. Missing fields are absent."""
     out = {}
@@ -348,9 +347,8 @@ def parse_proc_net_route(text):
     return (False, "") if seen or text else (None, "")
 
 
-# ── temperatures ──────────────────────────────────────────────────────────────
-CPU_HWMON = ("coretemp", "k10temp", "zenpower", "cpu_thermal", "soc_thermal")     # in this order of trust
-CPU_LABELS = ("package", "tdie", "tctl")    # Tdie before Tctl: on some Ryzen parts Tctl has an offset of 10-27 degrees added
+CPU_HWMON = ("coretemp", "k10temp", "zenpower", "cpu_thermal", "soc_thermal")
+CPU_LABELS = ("package", "tdie", "tctl")
 ZONE_CPU = ("cpu", "x86_pkg_temp", "soc")
 NOT_CPU = ("nvme", "wifi", "wlan", "iwl", "_phy", "phy0", "battery", "bat", "gpu", "ssd", "pch", "drive")
 GPU_QUERY = "name,temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw"
@@ -433,8 +431,7 @@ def cpu_usage(prev, cur) -> list:
     return out
 
 
-# ── macOS: host_processor_info ────────────────────────────────────────────────
-_PROCESSOR_CPU_LOAD_INFO = 2        # flavor: per cpu {user, system, idle, nice} ticks, 32-bit counters
+_PROCESSOR_CPU_LOAD_INFO = 2
 _mach = {}
 
 
@@ -471,7 +468,6 @@ def read_cpu_ticks_mac():
         return None
 
 
-# ── Windows: delayed ctypes APIs ─────────────────────────────────────────────
 _win_libs = {}
 _WIN_SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION = 8
 _WIN_MASK32 = 0xFFFFFFFF
@@ -663,20 +659,19 @@ class Sampler:
 
     def __init__(self, kind=None, clock=time.time, runner=None, read_ticks=None, sysfs="/sys"):
         self.kind = kind or platform_kind()
-        self.sysfs = sysfs                # a test points this at a fake tree
-        self.watch_gpu = False            # the collector sets it while a GPU rule is building up: light samples read the GPU too
-        self._gpu_t = None                # when nvidia-smi was last asked (an answer or not)
-        self._gpu_last = None             # (gpus, hottest, mean) of that answer
+        self.sysfs = sysfs
+        self.watch_gpu = False
+        self._gpu_t = None
+        self._gpu_last = None
         self._clock = clock
         self._run = runner or run
         self._read_ticks = read_ticks
-        self._prev_cpu = None          # (t, ticks)
-        self._prev_cpu_total = None    # Windows fallback: (t, total ticks)
-        self._prev_net = None          # (t, iface, in, out)
+        self._prev_cpu = None
+        self._prev_cpu_total = None
+        self._prev_net = None
         self._static = None            # memsize and core layout: do not change while the app runs
-        self._win_mem = None           # current sample's GlobalMemoryStatusEx values
+        self._win_mem = None
 
-    # ── helpers ──
     def _ticks(self):
         if self._read_ticks:
             return self._read_ticks()
@@ -721,7 +716,6 @@ class Sampler:
                 if self._run is run:
                     p, e = _mac_core_layout()
             elif self.kind == "win":
-                # GlobalMemoryStatusEx is read again per sample; this only fixes core layout semantics.
                 total = None
             self._static = (int(total) if total else None, p, e)
         return self._static
@@ -781,7 +775,7 @@ class Sampler:
                 out["pressure"] = None
         else:
             level = parse_psi_memory(self._read("/proc/pressure/memory"))
-            if level is None and out.get("mem_total"):        # a kernel without PSI: free memory decides
+            if level is None and out.get("mem_total"):
                 left = 100.0 - (out.get("mem_pct") or 0)
                 level = "critical" if left < 5 else "warn" if left < 10 else "normal"
             out["pressure"] = level
@@ -846,7 +840,6 @@ class Sampler:
             out["net_in"] = round((cur[0] - prev[2]) / dt, 1)
             out["net_out"] = round((cur[1] - prev[3]) / dt, 1)
 
-    # ── temperatures ──
     def _listdir(self, path):
         try:
             return sorted(os.listdir(path))
@@ -861,7 +854,7 @@ class Sampler:
             path = os.path.join(base, d)
             name = (self._read(os.path.join(path, "name")) or "").strip()
             temps = []
-            if name.lower() in CPU_HWMON + ("acpitz",):          # NVMe, Wi-Fi and the rest are not even opened
+            if name.lower() in CPU_HWMON + ("acpitz",):
                 for f in self._listdir(path):
                     m = re.fullmatch(r"temp(\d+)_input", f)
                     if m:
@@ -876,7 +869,7 @@ class Sampler:
                 path = os.path.join(base, d)
                 typ = (self._read(os.path.join(path, "type")) or "").strip()
                 low = typ.lower()
-                cpuish = not _not_cpu(low) and any(w in low for w in ZONE_CPU) or low == "acpitz"      # only these are opened
+                cpuish = not _not_cpu(low) and any(w in low for w in ZONE_CPU) or low == "acpitz"
                 zones.append({"type": typ, "temp": _milli(self._read(os.path.join(path, "temp"))) if cpuish else None})
         return hwmons, zones
 
@@ -899,11 +892,10 @@ class Sampler:
         if self._gpu_t is None or now - self._gpu_t >= GPU_EVERY_S or now < self._gpu_t:
             self._gpu_t = now
             gpus = parse_nvidia_smi(self._run(["nvidia-smi", f"--query-gpu={GPU_QUERY}", "--format=csv,noheader,nounits"], GPU_TIMEOUT))
-            self._gpu_last = (gpus,) + gpu_summary(gpus)          # asked and got nothing: gpus is [] (the cards that were there are gone)
+            self._gpu_last = (gpus,) + gpu_summary(gpus)
         if self._gpu_last:
             out["gpus"], out["gpu_temp"], out["gpu_util"] = self._gpu_last
 
-    # ── one sample ──
     def sample(self, full=True, prime=True) -> dict:
         """A sample dict (SAMPLE_KEYS). `full=False` skips memory parts and network speed."""
         out = dict.fromkeys(SAMPLE_KEYS)
@@ -912,7 +904,7 @@ class Sampler:
             return out
         if self.kind == "win":
             self._win_mem = None
-        if prime and self._prev_cpu is None:         # the very first sample: read once, wait a moment, read again
+        if prime and self._prev_cpu is None:
             self.sample(full, prime=False)
             time.sleep(PRIME_GAP)
         now = self._clock()

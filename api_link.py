@@ -14,7 +14,6 @@ from api_host import main
 
 
 class LinkApiMixin:
-    # ── Frame Link（跨機配對）────────────────────────────────────────────
     def _start_frame_link(self):
         """Create the FrameLink instance (always) and start its listener when
         config frame_link.enabled is true. Safe to call again after a settings

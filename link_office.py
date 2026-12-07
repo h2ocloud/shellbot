@@ -36,11 +36,9 @@ ASSETS = {"office.html": HTML, "icons.js": JS, "icons.css": CSS, "deliv_draw.js"
           "office_objects.css": CSS, "office_arrange.js": JS, "office_ops.js": JS, "office_ops.css": CSS,
           "office_core.js": JS, "chat_rules.js": JS, "bots_kit.js": JS, "office_app_host.js": JS,
           "office_holidays.js": JS, "office_holiday_draw.js": JS,
-          # the page's words (the bilingual table, the Japanese catalog and its lookup: office.html's tr() needs them,
-          # without them the phone's office stopped at its first word) and the board's table view
           "i18n.js": JS, "i18n_ja.js": JS, "ja_lookup.js": JS, "board_table.js": JS, "board_table.css": CSS}
 TIMEOUT_S = 8.0
-MAX_BODY = 1 << 20          # an answer bigger than this is refused (a page asking for the whole world)
+MAX_BODY = 1 << 20
 MAX_STR = 4096
 HTTP = {"no_method": 403, "readonly": 403, "bad_args": 400}
 WORDS = {"off": ("The office is off on this computer.", "這台沒有打開辦公室。"),
@@ -50,7 +48,6 @@ WORDS = {"off": ("The office is off on this computer.", "這台沒有打開辦�
          "timeout": ("The computer took too long to answer.", "這台電腦回答太久。"),
          "too_big": ("The answer is too big.", "答案太大。"),
          "error": ("The call failed.", "呼叫失敗。")}
-# The calls the office page makes that write (or act), named so a refusal says `readonly` and not "no such call".
 WRITE_METHODS = frozenset((
     "office_prefs_save", "office_object_action", "office_object_view", "office_object_live", "task_user_act", "task_tidy",
     "schedule_set_enabled", "link_chat", "chat_send", "chat_answer", "chat_view", "link_remote_maintenance",
@@ -66,11 +63,10 @@ def _words(code: str, lang) -> str:
 def fail(code: str, lang="en") -> dict:
     out = {"success": False, "code": code, "message": _words(code, lang)}
     if code in HTTP:
-        out["_http"] = HTTP[code]           # frame_link sends it as the status and takes it out of the body
+        out["_http"] = HTTP[code]
     return out
 
 
-# ── the page's assets ────────────────────────────────────────────────────────
 _assets_lock = threading.Lock()
 _assets_seen = {"sig": None, "hash": ""}
 
@@ -139,7 +135,7 @@ def serve_asset(handler, link, peer_id: str, peer: dict, nonce: str, q: dict) ->
     if st.get("experimental_office") is not True:
         return refuse(404, "off")
     name = (q.get("path") or [""])[0]
-    path = _files().get(name) if name in ASSETS else None           # the exact name in the table, nothing joined or resolved
+    path = _files().get(name) if name in ASSETS else None
     if path is None:
         return refuse(404, "no such asset")
     try:
@@ -155,7 +151,7 @@ def serve_asset(handler, link, peer_id: str, peer: dict, nonce: str, q: dict) ->
     handler.send_header("Cache-Control", "no-cache")
     handler.send_header("X-Content-Type-Options", "nosniff")
     handler.send_header("Content-Length", str(len(body)))
-    handler.send_header("X-SF-Body-Sha256", etag)               # the file's hash, on a 304 too: one check for both
+    handler.send_header("X-SF-Body-Sha256", etag)
     handler.send_header("X-SF-Sign", link._sign_response(peer, nonce, etag.encode()))
     handler.end_headers()
     try:
@@ -164,7 +160,6 @@ def serve_asset(handler, link, peer_id: str, peer: dict, nonce: str, q: dict) ->
         pass
 
 
-# ── office_tabs: this computer's tabs, for the page's pageTabs() ─────────────
 def _program(cmd: str) -> str:
     """The program a tab's command runs (past `cd … &&`, `env`, `VAR=…`): all the page needs of `cmd` (its cliName),
     so no argument, path or variable leaves this computer."""
@@ -208,7 +203,7 @@ def tabs(host, cfg: dict, now: float) -> dict:
     for sid in host._ordered_sids(cfg):
         s = host.sessions.get(sid)
         if sid not in live or s is None or getattr(s, "_lifecycle_source", "") == "connect":
-            continue                                          # a connection's test tab is not a person
+            continue
         role = host._bots_role_of(sid, cfg) if on else ""
         snap = host._agent_status_snapshot(sid)
         res = (snap[0] if isinstance(snap, tuple) else snap) or {}
@@ -233,7 +228,6 @@ def tabs(host, cfg: dict, now: float) -> dict:
     return {"success": True, "now": now, "bots_on": on, "tabs": rows, "helpers": helpers}
 
 
-# ── POST /link/office/api ────────────────────────────────────────────────────
 def _none(a):
     if a:
         raise ValueError("no arguments")
@@ -295,16 +289,15 @@ def _schedules(res: dict) -> dict:
 
 
 def _bots_state(res: dict) -> dict:
-    res.pop("memory_root", None)                       # a path on this computer
+    res.pop("memory_root", None)
     return res
 
 
-# name → (argument check, takes the page's language last, call, clean-up of the answer)
 METHODS = {
     "office_prefs": (_none, False, lambda h, v, l, p: h.office_prefs(), None),
     "bots_state": (_none, False, lambda h, v, l, p: h.bots_state(), _bots_state),
     "office_tabs": (_none, False, lambda h, v, l, p: h.office_tabs(), None),
-    "office_sky": (_none, False, lambda h, v, l, p: h.office_sky("", True), None),   # the desktop's own place: the phone cannot pass a zone
+    "office_sky": (_none, False, lambda h, v, l, p: h.office_sky("", True), None),
     "tasks_overview": (_none, False, lambda h, v, l, p: h.tasks_overview(), None),
     "task_detail": (_args(_task), False, lambda h, v, l, p: h.task_detail(*v), None),
     "schedules_list": (_none, False, lambda h, v, l, p: h.schedules_list(), _schedules),
@@ -333,7 +326,7 @@ def serve(host, on: bool, args: dict) -> dict:
     args = args if isinstance(args, dict) else {}
     lang = oo.lang_of(args.get("lang"))
     name = args.get("method")
-    if not isinstance(name, str) or name not in METHODS:            # first: a call off the table is refused whether or not the office is on
+    if not isinstance(name, str) or name not in METHODS:
         return fail("readonly" if isinstance(name, str) and name in WRITE_METHODS else "no_method", lang)
     if not on:
         return fail("off", lang)

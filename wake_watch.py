@@ -11,7 +11,6 @@ import threading
 
 from sf_log import _dlog, _swallow
 
-# NSNotificationCenter does not retain its observers; keep ours alive here.
 _observer = None
 _callbacks = {"wake": None, "sleep": None}
 

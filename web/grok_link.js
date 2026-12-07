@@ -28,7 +28,7 @@
   const POLL_MS = 5000, POLL_TEST_MS = 2000, POOL_MS = 60000;
 
   let sec = null, state = null, pool = null, poolAt = 0, visible = false, timer = 0, busy = false, toastEl = null, toastTimer = 0;
-  const form = { name: '', url: '', key: '', reply: null };   // reply: null follows the saved switch; true / false is the box as ticked
+  const form = { name: '', url: '', key: '', reply: null };
   let formTouched = false;
 
   const ERR = {
@@ -68,7 +68,6 @@
   const btn = (act, label, cls) => '<button type="button" class="btn ' + (cls || 'btn-ghost') + ' gl-btn" data-act="' + act + '">' + esc(label) + '</button>';
   const chip = (tone, label, id) => '<span class="gl-chip ' + tone + '"' + (id ? ' data-chip="' + id + '"' : '') + '>' + esc(label) + '</span>';
 
-  // ── the test's words: which leg failed ──
   const LEGS = ['webhook', 'endpoint', 'device', 'reply'];
   function legName(l) {
     return { webhook: t('Webhook', 'Webhook'), endpoint: t('Reply address', '回覆位址'), device: t('Grok device', 'Grok 裝置'), reply: t('Reply', '回覆') }[l];
@@ -112,7 +111,6 @@
     return fill(t('{} d ago', '{} 天前'), Math.round(secs / 86400));
   }
 
-  // ── the card ──
   function shell() {
     const head = (n, w) => '<div class="gl-st"><span class="gl-n" data-n="' + n + '">' + n + '</span><span data-w="' + w + '"></span></div>';
     sec.innerHTML =
@@ -267,7 +265,6 @@
       '<div class="gl-testmsg ' + (ts.state === 'ok' ? 'ok' : ts.state === 'failed' ? 'bad' : '') + '" role="status">' + esc(msg) + '</div>';
   }
 
-  // ── reading ──
   async function refresh(force) {
     if (busy && !force) return;
     const next = await call('grok_link_state', force === true, lang());
@@ -287,7 +284,6 @@
     if (v) { poolAt = 0; refresh(true).then(loop); } else { clearTimeout(timer); timer = 0; }
   }
 
-  // ── clicks ──
   async function act(name) {
     if (name === 'save') {
       const cur = state, saved = !!(cur && cur.role), was = !!(saved && cur.reply.on);
@@ -338,7 +334,6 @@
     try { await act(b.dataset.act); } finally { busy = false; }
   }
 
-  // ── mounting under Settings → Connect ──
   function mount() {
     const host = doc.getElementById('settings-panel-connect');
     if (!host) return false;

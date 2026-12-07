@@ -22,9 +22,9 @@ import time
 
 import sf_lang
 
-MAX_WAIT = 1800.0            # seconds, as tab_delivery.QUEUE_MAX_WAIT
-NOTIFY_AFTER = 8.0           # silence this long reads as "not received", so say it is queued
-POLL = 1.5                   # as tab_delivery: each look may read the tab's screen
+MAX_WAIT = 1800.0
+NOTIFY_AFTER = 8.0
+POLL = 1.5
 
 _lock = threading.Lock()
 _now = {}                    # token -> Event set by the ⚡ button
@@ -39,7 +39,7 @@ def _send(bridge, method, payload):
 def busy(bridge, slot) -> bool:
     import bridge_telegram
     import tab_delivery
-    if slot.sid in tab_delivery.HOLD:       # ShellBot is driving the tab's own menu (a model switch): a text typed now picks in it
+    if slot.sid in tab_delivery.HOLD:
         return True
     if bridge_telegram._TURN_BUSY_RE.search(bridge._live_tail(slot)):
         return True
@@ -52,7 +52,7 @@ def busy(bridge, slot) -> bool:
             return True
         import tab_delivery
         screen = tab_delivery.capture(api, slot.sid)
-        if not state and tab_delivery.status_line(screen):   # not looked at yet (just restarted): the screen says
+        if not state and tab_delivery.status_line(screen):
             return True
         return tab_delivery.composer_state(screen)[0] == "draft"
     except Exception:

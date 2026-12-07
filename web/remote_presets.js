@@ -1,11 +1,3 @@
-/* The「新增 session」dialog for a paired computer: which buttons it shows.
- *
- * The other computer says what it can open (GET /link/presets, link_presets.py): its own presets,
- * name and command, and optionally which one is its default (config "default_preset"). The dialog
- * draws those, the default as the primary button and first. An older ShellFrame over there (no such
- * route), an error or a timeout gives no list, and the dialog shows the buttons it always had.
- * The custom-command field stays either way.
- */
 (function (root) {
   'use strict';
 
@@ -15,7 +7,6 @@
     { label: 'bash', cmd: 'bash', primary: false },
   ];
 
-  // res: the parsed answer of link_remote_presets (or anything else: null, an error, junk).
   function buttons(res) {
     const list = (res && res.success && Array.isArray(res.presets)) ? res.presets : [];
     const out = [];

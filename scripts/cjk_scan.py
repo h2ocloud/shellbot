@@ -193,8 +193,6 @@ def python_records(root: Path) -> list[tuple[str, int, str]]:
             source = path.read_text(encoding="utf-8")
             source_lines = source.splitlines()
             translated = helper_lines(source_lines)
-            # Weekday names are the Traditional Chinese half of the bilingual
-            # _weekdays_text() table, just like the values inside L(en, zh).
             translated.update(i for i, line in enumerate(source_lines, 1)
                               if re.search(r"^\s*_WEEK_ZH\s*=", line))
             translated.update(i for i, line in enumerate(source_lines, 1)

@@ -21,7 +21,7 @@
   const host = () => root.__sfHost || null;
   const api = () => (root.pywebview && root.pywebview.api) || null;
   const t = (en, zh) => (root.SFJa ? root.SFJa.pair(en, zh) : en);
-  const NAP_MS = 10 * 60 * 1000;            // an idle tab that has printed nothing for this long dozes
+  const NAP_MS = 10 * 60 * 1000;
   const STATES = { working: ['Working', '在忙'], decision: ['Waiting on you', '等你決定'], stuck: ['Stuck', '卡住了'],
                    done: ['Done', '做完了'], idle: ['Idle', '閒著'], asleep: ['Dozing', '打盹中'] };
   const wordOf = st => { const w = STATES[st] || STATES.idle; return t(w[0], w[1]); };
@@ -39,7 +39,6 @@
     return st;
   };
 
-  // Who sits in the corner: the active tab's bot or intern, with the face the sidebar draws; null when it has no desk.
   function who() {
     const H = host(), B = root.SFBots;
     if (!H || !B || !B.enabled || !B.enabled() || !B.kindOf || !B.face) return null;
@@ -70,7 +69,6 @@
     onVisible();
     return true;
   }
-  // The window hidden: nothing moves (body.sf-still does it too; this one does not wait for its 2 s check)
   function onVisible() { if (el) el.classList.toggle('om-paused', !!doc.hidden); }
 
   function hide() {
@@ -105,7 +103,7 @@
       const c = svg.style.getPropertyValue('--c');
       if (c) el.style.setProperty('--omc', c);
     }
-    const [a, b, c = ''] = t('{}: {}. Open the office at its desk', '{}：{}。打開辦公室，看它的位子').split('{}');   // not replace(): a name may hold $& or {}
+    const [a, b, c = ''] = t('{}: {}. Open the office at its desk', '{}：{}。打開辦公室，看它的位子').split('{}');
     const label = a + w.name + (b == null ? '' : b) + wordOf(w.state) + c;
     el.setAttribute('aria-label', label);
     el.title = label;
@@ -113,19 +111,18 @@
   }
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  // Redraw from what the page holds. Cheap when nothing changed (one comparison of strings), so it may be called freely.
   function sync(force) {
     if (!cfgOn()) { hide(); return; }
     const w = who();
     if (!w || !mount()) { hide(); return; }
     if (force) sig = '';
-    if (!themeAsked && root.SFOffice && root.SFOffice.themeId) {      // once: the office's style from office.json (the same call Settings → Office makes)
+    if (!themeAsked && root.SFOffice && root.SFOffice.themeId) {
       themeAsked = true;
       root.SFOffice.themeId().then(id => { if (id && id !== theme) { theme = id; sig = ''; sync(); } }).catch(() => {});
     }
     render(w);
     if (napTimer) { clearTimeout(napTimer); napTimer = 0; }
-    if (w.state === 'idle' && w.s._lastOutputTs > 0) {                // dozes off when the quiet time is up: one timeout, not a poll
+    if (w.state === 'idle' && w.s._lastOutputTs > 0) {
       napTimer = setTimeout(() => { napTimer = 0; sync(); }, Math.max(1000, napMs - (Date.now() - w.s._lastOutputTs) + 300));
     }
   }
@@ -137,7 +134,6 @@
     O.open({ focus: w.key });
   }
 
-  // ── the switch (Settings → Office) ───────────────────────────────────────
   function injectSettings() {
     const box = doc.getElementById('sx-office');
     if (!box) return;
@@ -153,10 +149,10 @@
         const H = host(), c = H && H.cfg && H.cfg(), a = api();
         if (!c) return;
         c.settings = c.settings || {};
-        c.settings.office_mini = c.settings.office_mini === false;       // absent = on
+        c.settings.office_mini = c.settings.office_mini === false;
         injectSettings();
-        sync(true);                                                      // gone (or back) at once, no restart
-        try { if (a) await a.save_settings(JSON.stringify(c.settings)); } catch (_) { /* the page keeps it; the next save carries it */ }
+        sync(true);
+        try { if (a) await a.save_settings(JSON.stringify(c.settings)); } catch (_) { }
       });
     }
     const H = host(), c = H && H.cfg && H.cfg(), on = !(c && c.settings && c.settings.office_mini === false);

@@ -23,7 +23,7 @@ import time
 import sf_lang
 
 MAX_NAME = 40
-MAX_MEMBERS = 8          # a fan-out larger than this is a script, not a chat
+MAX_MEMBERS = 8
 MAX_GROUPS = 20
 
 

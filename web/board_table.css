@@ -3,7 +3,6 @@
    text to read and to answer in. Nothing here clips a question: texts wrap (pre-wrap keeps line breaks, anywhere breaks a
    long word), and the table never needs to scroll sideways. */
 .wmode{display:flex;gap:6px;flex:none;align-self:flex-end}
-/* the switch sits above the paired computers' switcher, not beside it: five long computer names must still wrap in two rows, so the switcher keeps the whole width */
 #wall[data-view=board] .vhead .vhx:has(.wmode){flex-direction:column;align-items:stretch;gap:6px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .bt{position:relative;min-height:100%;display:flex;flex-direction:column;font:15px/1.55 var(--font);color:#1f2433}
@@ -77,7 +76,6 @@
 @media (prefers-reduced-motion:reduce){.btr.hl>td{transition:none}}
 .btwhy{margin:4px 0 0;font-size:12px;line-height:1.45;color:var(--wsub)}
 .btwhy b{font-weight:600;margin-right:4px}
-/* the sheets: tabs across the top of the table (等你決定, then the sticky notes' four lanes) */
 .btsheets{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;gap:6px 6px;padding:6px 0 8px;margin:0 0 4px;background:var(--wbg,#fbfcfc);border-bottom:1.5px solid rgba(31,36,51,.2)}
 .btsheet{display:inline-flex;align-items:center;gap:7px;font:700 14.5px/1.3 var(--font);color:#1f2433;background:rgba(255,255,255,.8);border:1.5px solid rgba(31,36,51,.4);border-radius:10px;padding:5px 12px;cursor:pointer;max-width:100%}
 .btsheet:hover{border-color:#1f4aa8;color:#1f4aa8}
@@ -107,7 +105,6 @@
 .btelse{font-size:13.5px;color:#8a4310;font-weight:600;overflow-wrap:anywhere}
 .btelse:empty{display:none}
 
-/* a card the person opened (web/board_new.js): the tag, the budget, the row red when it went over, the whole detail under 背景 */
 .btmine{font:700 12.5px/1.3 var(--font);padding:0 8px;border-radius:99px;border:1.5px solid #1f4aa8;color:#1f4aa8;background:rgba(255,255,255,.7);white-space:nowrap}
 .btbud{font:700 13.5px var(--font);color:#1f2f66}
 .btbud.over{color:#b3202f}

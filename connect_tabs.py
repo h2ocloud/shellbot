@@ -96,7 +96,7 @@ class TabKit:
         if sid in self.api.sessions:
             self.api.close_session(sid, reason="connect-test")
 
-        def _mut(cfg):                              # set_session_bridge(sid, False) is kept in config.json; the tab is gone, so is that
+        def _mut(cfg):
             off = [x for x in (cfg.get("bridge_disabled_sessions") or []) if x != sid]
             if off != (cfg.get("bridge_disabled_sessions") or []):
                 cfg["bridge_disabled_sessions"] = off

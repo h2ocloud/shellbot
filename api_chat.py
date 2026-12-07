@@ -31,10 +31,6 @@ import sf_lang
 import tab_delivery
 import tab_login
 
-# The CLIs whose conversation the view draws: the ones sfctl `conversation` can read
-# (opencode from its SQLite, pi through agent_pi, grok and cursor from their session
-# files). Antigravity keeps its steps as protobuf; it and every other tab show their
-# terminal, with a line saying why.
 CHAT_PROVIDERS = ("claude", "codex", "opencode", "grok", "cursor", "pi")
 STYLES = ("chat", "cli")
 _ACTIVITIES = ("working", "idle", "done", "decision", "stuck")
@@ -83,10 +79,10 @@ class ChatApiMixin:
             else:
                 body["why"] = "no_transcript"
         body["decision"] = self._link_decision(sid, activity, res)
-        body["login"] = tab_login.view(self, sid, body["turns"])       # signing in again, step by step (chat.js)
-        q = body["queue"] = tab_delivery.queue_state(sid)     # its own sends: still waiting, or given up
+        body["login"] = tab_login.view(self, sid, body["turns"])
+        q = body["queue"] = tab_delivery.queue_state(sid)
         why = tab_delivery.busy_reason(self, sid) if q["queued"] else ""
-        if why:              # what holds them now, and since when its turn runs: the bubble says so (chat.js waitWords)
+        if why:
             q["busy"] = {"reason": why, "since": int(float(res.get("prompt_at") or 0))}
         stamp = hashlib.sha1(json.dumps(body, sort_keys=True, ensure_ascii=False,
                                         default=str).encode()).hexdigest()[:12]
@@ -113,23 +109,18 @@ class ChatApiMixin:
         draft = "" if clear_draft else tab_delivery.draft_preview(self, sid)
         if draft:
             return json.dumps({"success": False, "code": "draft", "draft": draft}, ensure_ascii=False)
-        agent_link.clear_chain(sid)          # the person wrote this: what the tab sends next starts a fresh A2A chain
+        agent_link.clear_chain(sid)
         res = self._execute_sfctl("send", {"sid": sid, "text": text, "submit": True, "what": "chat",
                                            "clear_draft": bool(clear_draft), "person": True}) or {}
         s = self.sessions.get(sid)
         if res.get("success") and s is not None:
-            self._auto_name(sid, s, text)      # the first message names a temporary bot, as Enter in the terminal does
+            self._auto_name(sid, s, text)
         details = res.get("details") or {}
         return json.dumps({"success": bool(res.get("success")), "queued": bool(details.get("queued")),
                            "position": details.get("position"), "id": details.get("id"),
                            "reason": details.get("reason"), "code": res.get("code"),
                            "message": res.get("message", "")}, ensure_ascii=False)
 
-    # ── a paired computer's chat view ─────────────────────────────────────
-    # Asked for: a tab on another computer shown the way this one shows its own (the chat view or the
-    # terminal), with a reminder that it is another computer's. The viewer's page calls link_chat; this
-    # computer runs the same chat_* call on its tab (POST /link/chat → _chat_remote). Only these, with
-    # their arguments by name: a file preview or "show in Finder" is a path on the other computer.
     _REMOTE_CHAT = {"view": ("limit", "rev"), "send": ("text", "clear_draft"), "send_now": ("qid",),
                     "answer": ("n", "qid"), "login": ("action", "code"), "image": ("ref", "n", "max_edge")}
     _REMOTE_CALL = {"image": "_chat_image_shared"}       # never chat_image: that one also serves a file by its path
@@ -143,7 +134,7 @@ class ChatApiMixin:
         given = args.get("args") if isinstance(args.get("args"), dict) else {}
         try:
             return json.loads(getattr(self, self._REMOTE_CALL.get(action, "chat_" + action))(sid, *[given.get(n) for n in names]))
-        except Exception as e:                      # one tab's trouble is an answer, not a dropped request
+        except Exception as e:
             return {"success": False, "code": "error", "message": str(e)[:200]}
 
     def link_chat(self, peer_id: str, sid: str, action: str, args_json: str = "{}") -> str:
@@ -172,7 +163,7 @@ class ChatApiMixin:
         """The sign-in card's buttons (tab_login.act): start, subscription, console, code, finish, cancel.
         {"success", "login": the step it is at now}."""
         if action == "start":
-            agent_link.clear_chain(sid)        # the person asked for it
+            agent_link.clear_chain(sid)
         return json.dumps(tab_login.act(self, sid, str(action or ""), str(code or "")), ensure_ascii=False)
 
     def chat_send_now(self, sid: str, qid: str) -> str:
@@ -184,13 +175,11 @@ class ChatApiMixin:
             return json.dumps({"success": False, "code": "gone", "message": sf_lang.ui(
                 "It has already gone in, or was given up.", "它已經送進去了，或已經放棄。")}, ensure_ascii=False)
         if item.get("clear_draft") and not item.get("cleared"):
-            tab_delivery.clear_draft_now(self, sid)          # the person chose to drop the draft before it waited
+            tab_delivery.clear_draft_now(self, sid)
         res = self._execute_sfctl("send", {"sid": sid, "text": item["text"], "submit": True, "what": "chat",
                                            "now": True}) or {}
         return json.dumps({"success": bool(res.get("success")), "message": res.get("message", "")}, ensure_ascii=False)
 
-    # A path in a message: a picture is shown (at most this size, read as one data: URL), anything else
-    # is shown in Finder or Explorer. Only the one file asked for is read.
     _PREVIEW_IMG = chat_images.PREVIEW_IMG
     _PREVIEW_MAX = chat_images.PREVIEW_MAX
 

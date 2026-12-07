@@ -8,7 +8,7 @@ class HomeRunner:
 
     def __init__(self, versions=None, pi_file=None):
         self.calls, self.entries, self.versions = [], {}, versions or {}
-        self.pi_file = pi_file             # a path: a `pi mcp add|remove` writes Pi's mcp.json there, as a real Pi 1.x does
+        self.pi_file = pi_file
 
     @staticmethod
     def home_of(cli, env):

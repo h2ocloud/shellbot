@@ -26,8 +26,8 @@ import threading
 LIMIT_S = 5.0
 MAX_STUCK = 4
 PASS_THROUGH = (
-    "_pushOutput(",                               # terminal output: lost if dropped, so it waits as before
-    "window.pywebview._returnValuesCallbacks[",   # the answer to a page call: dropped, the page waits for good
+    "_pushOutput(",
+    "window.pywebview._returnValuesCallbacks[",
 )
 
 

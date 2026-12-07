@@ -1,23 +1,3 @@
-/* The office's "Arrange positions": where the paired computers' rooms ("Next door: …") stand around this computer's building.
- *
- * Loaded by office.html (the iframe), like office_objects.js: the page's own drawing helpers come in through env, nothing here reaches
- * into its private state. Without a saved `arrange` pref the rooms stay in the old straight column and nothing in this file runs.
- *
- *   OfficeArrange.create(env) -> ctl
- *   ctl.active()  rooms are placed on the ring (a saved arrangement, or the arrange mode is open)     ctl.editing()  the mode is open
- *   ctl.place(PL, BX, BY) -> arr     PL: [{pe, w, h}] the paired computers' rooms; BX, BY: this computer's building (lobby + zones)
- *   ctl.bounds(arr, rooms, base) -> the camera's box     ctl.floor(x, far, stage)  the yard and the walkways (drawPlaza)
- *   ctl.drawWorld(x) / drawOverlay() / sync()   the dashed cells, the guides and the ghost; the cells' words; the handles' places
- *   ctl.esc() -> true when Esc was used here
- *
- * Saved as prefs.arrange = { v: 1, slots: { <paired computer id>: [col, row] } }. col / row count cells from the building's top-left
- * cell; negative = left of / above it. One cell = one room plus a walkway (CELLW x CELLH world units); the ring is the cells that
- * touch the building. Both views (3D and flat) read the same cell codes. The rules (also in the design note):
- *   - a computer with no saved cell takes the next empty one: above, left, the corner, above again … then further out
- *   - a saved cell that is taken (the building grew, two computers claim it) is not used this time, and is not overwritten
- *   - a room for nine or more bots (three rows) takes two cells
- *   - Done saves every computer's place and drops the ones that are no longer paired; Esc goes back to how it was before the mode
- */
 (function (root) {
   'use strict';
 
@@ -25,14 +5,13 @@
   const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
   const ok = (c, r) => Number.isInteger(c) && Number.isInteger(r) && Math.abs(c) <= MAXC && Math.abs(r) <= MAXC;
 
-  /* ── the rules: pure, no page needed ───────────────────────────────────────── */
-  function clean(v) {                       // what the page keeps: a plain {v: 1, slots} with whole-number cells, or nothing
+  function clean(v) {
     if (!v || typeof v !== 'object' || v.v !== 1 || !v.slots || typeof v.slots !== 'object' || Array.isArray(v.slots)) return null;
     const slots = {};
     for (const k of Object.keys(v.slots).slice(0, 64)) { const s = v.slots[k]; if (Array.isArray(s) && s.length === 2 && ok(s[0], s[1])) slots[k] = [s[0], s[1]]; }
     return { v: 1, slots };
   }
-  function ring1(bc, br) {                  // the ring's cells in the order an unplaced computer takes them: above, left, the corner, above, left …
+  function ring1(bc, br) {
     const N = [], W = [], E = [], S = [], out = [];
     for (let c = 0; c < bc; c++) N.push([c, -1]);
     for (let r = 0; r < br; r++) W.push([-1, r]);
@@ -42,28 +21,28 @@
     out.push([bc, -1], [-1, br], ...E, ...S, [bc, br]);
     return out;
   }
-  function* autoCells(bc, br) {             // ring 1, then ring 2 (the same order around a building two cells wider each way) …
+  function* autoCells(bc, br) {
     for (let k = 1; k < 60; k++) { const o = k - 1; for (const [c, r] of ring1(bc + 2 * o, br + 2 * o)) yield [c - o, r - o]; }
   }
-  const spanOf = (h, G) => Math.max(1, Math.ceil((h + G) / (CELLH + G)));       // a room taller than a cell (nine bots or more) takes two cells
+  const spanOf = (h, G) => Math.max(1, Math.ceil((h + G) / (CELLH + G)));
 
   function place(PL, BX, BY, slots, G) {
     const PITX = CELLW + G, PITY = CELLH + G;
     const bc = Math.max(1, Math.ceil((BX + G * .5) / PITX)), br = Math.max(1, Math.ceil((BY + G * .5) / PITY));
-    const taken = new Map(), at = new Map(), key = (c, r) => c + ',' + r;     // cell -> who stands on it
-    const dist = (c, r) => Math.max(c < 0 ? -c : c >= bc ? c - bc + 1 : 0, r < 0 ? -r : r >= br ? r - br + 1 : 0);   // 0 = inside the building, 1 = the ring that touches it
-    const cells = (c, r, sp) => { const o = []; for (let k = 0; k < sp; k++) o.push([c, r < 0 ? r - k : r + k]); return o; };   // an upper room grows upward, a lower one downward
+    const taken = new Map(), at = new Map(), key = (c, r) => c + ',' + r;
+    const dist = (c, r) => Math.max(c < 0 ? -c : c >= bc ? c - bc + 1 : 0, r < 0 ? -r : r >= br ? r - br + 1 : 0);
+    const cells = (c, r, sp) => { const o = []; for (let k = 0; k < sp; k++) o.push([c, r < 0 ? r - k : r + k]); return o; };
     const free = (c, r, sp, who) => cells(c, r, sp).every(([cc, rr]) => dist(cc, rr) > 0 && (!taken.has(key(cc, rr)) || taken.get(key(cc, rr)) === who));
-    const cx = c => c < 0 ? c * PITX : c >= bc ? Math.max(BX + G, bc * PITX) + (c - bc) * PITX : c * PITX;      // a cell outside the building is a walkway away from it
+    const cx = c => c < 0 ? c * PITX : c >= bc ? Math.max(BX + G, bc * PITX) + (c - bc) * PITX : c * PITX;
     const cy = r => r < 0 ? r * PITY : r >= br ? Math.max(BY + G, br * PITY) + (r - br) * PITY : r * PITY;
-    const rectFor = (c, r, w, h) => { const x0 = cx(c), y0 = cy(r); return { x: c < 0 ? x0 + CELLW - w : x0, y: r < 0 ? y0 + CELLH - h : y0 }; };   // against the building's side of the cell
+    const rectFor = (c, r, w, h) => { const x0 = cx(c), y0 = cy(r); return { x: c < 0 ? x0 + CELLW - w : x0, y: r < 0 ? y0 + CELLH - h : y0 }; };
     const cellRect = (c, r, sp = 1) => { const q = { x: cx(c), y: cy(r), w: CELLW, h: CELLH + (sp - 1) * PITY }; if (r < 0) q.y -= (sp - 1) * PITY; return q; };
     const put = (q, c, r, how) => { const sp = spanOf(q.h, G); for (const [cc, rr] of cells(c, r, sp)) taken.set(key(cc, rr), q.pe.id); const p = rectFor(c, r, q.w, q.h); at.set(q.pe.id, { c, r, how, sp, x: p.x, y: p.y, w: q.w, h: q.h }); };
     const rest = [];
     for (const q of PL) { const s = slots && slots[q.pe.id]; if (s && ok(s[0], s[1]) && free(s[0], s[1], spanOf(q.h, G), q.pe.id)) put(q, s[0], s[1], 'saved'); else rest.push(q); }
     for (const q of rest) { const sp = spanOf(q.h, G); for (const [c, r] of autoCells(bc, br)) if (free(c, r, sp, q.pe.id)) { put(q, c, r, 'auto'); break; } }
     return { bc, br, BX, BY, PITX, PITY, G, at, dist, free, cellRect, rectFor, spanOf: h => spanOf(h, G),
-      open: (c, r, sp, who) => dist(c, r) === 1 && free(c, r, sp, who) };    // what a room may be dropped on: the ring only
+      open: (c, r, sp, who) => dist(c, r) === 1 && free(c, r, sp, who) };
   }
 
   function create(env) {
@@ -77,24 +56,22 @@
     const nameOf = pid => { const pe = env.peers().get(pid); return pe ? pe.name : pid; };
     const cl = o => JSON.parse(JSON.stringify(o));
 
-    /* ── placement and the camera's box ────────────────────────────────────── */
     const active = () => ST.on || !!ST.saved;
     const editing = () => ST.on;
     const doPlace = (PL, BX, BY) => place(PL, BX, BY, slotsNow(), env.G);
-    function bounds(A, rooms, b) {          // the building's box, every peer room, and — while arranging — the whole ring, so the cells all fit
+    function bounds(A, rooms, b) {
       const o = Object.assign({}, b);
       for (const r of rooms.values()) if (r.kind === 'peer') { o.x0 = Math.min(o.x0, r.tx - .8); o.y0 = Math.min(o.y0, r.ty - .8); o.x1 = Math.max(o.x1, r.tx + r.tw + .4); o.y1 = Math.max(o.y1, r.ty + r.th + .4); }
       if (ST.on) { const a = A.cellRect(-1, -1), z = A.cellRect(A.bc, A.br); o.x0 = Math.min(o.x0, a.x - .8); o.y0 = Math.min(o.y0, a.y - 1.6); o.x1 = Math.max(o.x1, z.x + z.w + .4); o.y1 = Math.max(o.y1, z.y + z.h + .4); }
       return o;
     }
 
-    /* ── the floor: the yard around the building and a walkway to every room ── */
     function floor(x, far, stage) {
       const A = arr(); if (!A) return;
       const WALK = (env.sty && env.sty().bridge) || { l: '#171925', r: '#12131b', t: '#1c1f2e' }, pr = [...A.at.values()], west = pr.some(q => q.c < 0), north = pr.some(q => q.r < 0), east = pr.some(q => q.c >= A.bc), south = pr.some(q => q.r >= A.br), G = A.G;
       if (stage === 'yard') {
         const x0 = west ? -G : 0, y0 = north ? -G : 0, x1 = A.BX + (east ? G : 0), y1 = A.BY + (south ? G : 0);
-        env.box(x, x0, y0, x1 - x0, y1 - y0, -16, 12.8, (env.sty && env.sty().yard) || { l: '#161824', r: '#11121a', t: '#1a1d2c' });   // the office style's (office.html THEMES); night blue is these
+        env.box(x, x0, y0, x1 - x0, y1 - y0, -16, 12.8, (env.sty && env.sty().yard) || { l: '#161824', r: '#11121a', t: '#1a1d2c' });
         return;
       }
       for (const r of env.rooms().values()) {
@@ -110,8 +87,7 @@
       }
     }
 
-    /* ── drawing: dashed cells, guides, the room being carried ─────────────── */
-    const openList = (who) => {            // the cells a room may be dropped on, in world cells
+    const openList = (who) => {
       const A = arr(), q = A.at.get(who), sp = q ? q.sp : 1, out = [];
       for (let c = -1; c <= A.bc; c++) for (let r = -1; r <= A.br; r++) if (A.open(c, r, sp, who)) out.push([c, r]);
       return out;
@@ -119,7 +95,7 @@
     function drawWorld(x) {
       const A = arr(), D = ST.drag, COL = env.COL, al = env.alpha; if (!A) return;
       const quad = (q, z) => env.fquad(q.x, q.y, q.x + q.w, q.y + q.h, z);
-      if (D) {       // the building's four edges, carried outward: the line to line a room up with
+      if (D) {
         x.setLineDash([9, 6]); x.strokeStyle = al(COL.yellow, .95); x.lineWidth = 2.2; x.beginPath();
         const ex = 2.5 * A.PITX, ey = 2 * A.PITY;
         for (const [a, b] of [[[-ex, 0], [A.BX + ex, 0]], [[-ex, A.BY], [A.BX + ex, A.BY]], [[0, -ey], [0, A.BY + ey]], [[A.BX, -ey], [A.BX, A.BY + ey]]]) { const p0 = env.P(a[0], a[1], .8), p1 = env.P(b[0], b[1], .8); x.moveTo(p0.x, p0.y); x.lineTo(p1.x, p1.y); }
@@ -133,7 +109,7 @@
       }
       if (D) { const q0 = A.at.get(D.pid), cq = A.cellRect(q0.c, q0.r, q0.sp); x.setLineDash([8, 6]); env.poly(x, quad(cq, .5), al(COL.yellow, .04), al(COL.yellow, .5), 1.6); x.setLineDash([]); }
       for (const r of env.rooms().values()) { if (r.kind !== 'peer') continue; const lifted = D && ('peer:' + D.pid) === r.id; env.poly(x, env.fquad(r.x - .3, r.y - .3, r.x + r.w + .3, r.y + r.h + .3, .5), null, al(COL.yellow, lifted ? .25 : .8), 1.8); }
-      env.poly(x, env.fquad(-.5, -.5, A.BX + .5, A.BY + .5, .5), null, al(COL.purple, .75), 2.2);      // this computer: fixed
+      env.poly(x, env.fquad(-.5, -.5, A.BX + .5, A.BY + .5, .5), null, al(COL.purple, .75), 2.2);
       if (D && D.cell) { const q0 = A.at.get(D.pid), p = A.rectFor(D.cell[0], D.cell[1], q0.w, q0.h);
         env.poly(x, env.fquad(p.x + .3, p.y + .2, p.x + q0.w + .3, p.y + q0.h + .2, .2), 'rgba(0,0,0,.28)');
         env.box(x, p.x + .6, p.y - .5, q0.w, q0.h, 6, 22, { t: al(COL.blue, .5), l: al(COL.blue, .38), r: al(COL.blue, .3) }, al(COL.blue, .95)); }
@@ -154,7 +130,6 @@
       env.pill(bp.x, bp.y + 22 * bs, T('This computer · fixed in the center', '這台電腦 · 固定在中央'), { free: true, h: Math.round(26 * bs), font: `700 ${Math.round(12.5 * bs)}px ${env.FONT}`, color: '#efe6ff', bg: 'rgba(60,45,100,.95)', border: al(COL.purple, .8) });
     }
 
-    /* ── the handles: one real button per room (Tab, touch and the mouse all land on it) ── */
     const cellScreen = (c, r, sp) => { const A = arr(), q = A.cellRect(c, r, sp || 1), pts = [[q.x, q.y], [q.x + q.w, q.y], [q.x + q.w, q.y + q.h], [q.x, q.y + q.h]].map(p => env.t2s(p[0], p[1], 0));
       const xs = pts.map(p => p.x), ys = pts.map(p => p.y); return { x: env.t2s(q.x + q.w / 2, q.y + q.h / 2, 0).x, y: env.t2s(q.x + q.w / 2, q.y + q.h / 2, 0).y, hw: (Math.max(...xs) - Math.min(...xs)) / 2, hh: (Math.max(...ys) - Math.min(...ys)) / 2 }; };
     const handlePos = pid => { const r = env.rooms().get('peer:' + pid); return r ? env.t2s(r.x + r.w / 2, r.y, r.wallH + 20) : null; };
@@ -164,22 +139,22 @@
       for (const [k, b] of handles) if (!want.includes(k)) { b.remove(); handles.delete(k); }
       for (const pid of want) {
         let b = handles.get(pid);
-        if (!b) { b = doc.createElement('button'); b.type = 'button'; b.className = 'arr-h'; b.tabIndex = 0; b.dataset.pid = pid;       // an explicit tabindex: WebKit's Tab skips plain buttons unless the system asks for it
+        if (!b) { b = doc.createElement('button'); b.type = 'button'; b.className = 'arr-h'; b.tabIndex = 0; b.dataset.pid = pid;
         wire(b, pid); doc.body.appendChild(b); handles.set(pid, b); }
         b.innerHTML = `<i aria-hidden="true">${root.SFIcons ? root.SFIcons.html('grip') : ''}</i><span><em></em></span>`;
         b.lastChild.firstChild.textContent = T('Next door: ', '隔壁：'); b.lastChild.append(nameOf(pid));
         b.setAttribute('aria-label', T('Move ', '移動 ') + T('Next door: ', '隔壁：') + nameOf(pid));
         b.title = T('Drag onto a dashed cell, or press Enter and use the arrow keys', '拖到虛線格，或按 Enter 再用方向鍵移動');
       }
-      for (const pid of want) { const b = handles.get(pid); if (b) doc.body.appendChild(b); }     // keep Tab order the same as the rooms
+      for (const pid of want) { const b = handles.get(pid); if (b) doc.body.appendChild(b); }
     }
-    function placeBar() {                   // under the top bar, whatever height that has (it wraps when narrow)
+    function placeBar() {
       if (!bar) return;
       const top = doc.getElementById('top'), tb = top ? Math.ceil(top.getBoundingClientRect().bottom) : 64;
       if (tb !== ST.barTop) { ST.barTop = tb; const ui = Number(win.getComputedStyle(doc.documentElement).getPropertyValue('--ui')) || 1; bar.style.top = Math.round((tb + 8) / ui) + 'px'; }
     }
-    const inset = () => (ST.on && bar && !bar.hidden ? Math.ceil(bar.getBoundingClientRect().bottom) : 0);   // the camera keeps clear of the bar
-    function sync() {                      // every frame: nothing to do (and nothing measured) unless the mode is open
+    const inset = () => (ST.on && bar && !bar.hidden ? Math.ceil(bar.getBoundingClientRect().bottom) : 0);
+    function sync() {
       if (!ST.on) return;
       ensureHandles();
       placeBar();
@@ -196,18 +171,17 @@
       }
     }
 
-    /* ── lifting, aiming and dropping ───────────────────────────────────────── */
     const say = txt => { if (liveEl && ST.live !== txt) { ST.live = txt; liveEl.textContent = txt; } };
     function lift(pid, how) {
       const q = arr().at.get(pid); if (!q) return false;
       ST.drag = { pid, from: [q.c, q.r], cell: null, how, off: null }; kick(); return true;
     }
     function cancelDrag() { if (ST.drag) { ST.drag = null; ptr = null; kick(); } }
-    function aimAt(gx, gy) {                // the carried room's centre is at (gx, gy) on the screen: which open cell is it over?
+    function aimAt(gx, gy) {
       const D = ST.drag, A = arr(), q0 = A.at.get(D.pid); let best = null, bd = 1e9;
       for (const [c, r] of openList(D.pid)) {
         const s = cellScreen(c, r, q0.sp), nx = Math.abs(gx - s.x) / Math.max(1, s.hw), ny = Math.abs(gy - s.y) / Math.max(1, s.hh), v = env.view();
-        const d = (1 - v.m) * Math.max(nx, ny) + v.m * (nx + ny);      // a diamond in 3D, a box when flat
+        const d = (1 - v.m) * Math.max(nx, ny) + v.m * (nx + ny);
         if (d <= 1.12 && d < bd) { bd = d; best = [c, r]; }
       }
       D.cell = best; kick();
@@ -241,7 +215,7 @@
       });
       b.addEventListener('blur', () => { if (ST.drag && ST.drag.pid === pid && ST.drag.how === 'key') { cancelDrag(); say(''); } });
     }
-    function stepAim(dir) {                 // an arrow key: the nearest open cell (or back to the room's own) in that direction on the screen
+    function stepAim(dir) {
       const D = ST.drag, A = arr(), q0 = A.at.get(D.pid); if (!q0) return;
       const here = D.cell || D.from, cur = cellScreen(here[0], here[1], q0.sp);
       const cands = openList(D.pid).concat([D.from.slice()]).filter(([c, r]) => !(c === here[0] && r === here[1]));
@@ -267,7 +241,6 @@
     };
     win.addEventListener('pointerup', up); win.addEventListener('pointercancel', up);
 
-    /* ── the mode: enter, Done, Cancel (Esc), Reset ─────────────────────────── */
     function showBar(on) {
       if (bar) bar.hidden = !on;
       if (button) { button.setAttribute('aria-pressed', String(on)); }
@@ -289,9 +262,9 @@
     function done() {
       if (!ST.on) return;
       const A = arr(), out = {};
-      if (A) for (const [pid, q] of A.at) { const s = ST.slots[pid]; out[pid] = s && ok(s[0], s[1]) ? [s[0], s[1]] : [q.c, q.r]; }   // what you dragged stays; the rest keeps the cell it stands on now
+      if (A) for (const [pid, q] of A.at) { const s = ST.slots[pid]; out[pid] = s && ok(s[0], s[1]) ? [s[0], s[1]] : [q.c, q.r]; }
       else for (const pid of Object.keys(ST.slots)) if (env.peers().has(pid)) out[pid] = ST.slots[pid];
-      const keep = env.peers().size ? out : Object.assign({}, ST.saved ? ST.saved.slots : {}, ST.slots);   // no computer known yet (the first snapshot is late): drop nothing
+      const keep = env.peers().size ? out : Object.assign({}, ST.saved ? ST.saved.slots : {}, ST.slots);
       ST.saved = { v: 1, slots: keep }; store.set(KEY, ST.saved); leave();
       env.toast(T('Positions saved', '位置已存好'));
     }
@@ -310,7 +283,6 @@
       cancel(); return true;
     }
 
-    /* ── the toolbar button, the bar on top, the page's own style ──────────── */
     function mount() {
       if (env.hidden) return;
       const st = doc.createElement('style'); st.id = 'arrStyle';

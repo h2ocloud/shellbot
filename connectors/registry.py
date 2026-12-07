@@ -29,7 +29,7 @@ from .clis import CLI_IDS, OWN_PREFIX, REMOTE_MODES
 
 SERVICE_ID = re.compile(r"^[a-z][a-z0-9_-]{0,30}$")
 SERVER_NAME = re.compile(r"^shellbot-[a-z0-9][a-z0-9_-]{0,40}$")
-CONNECT_TAG = re.compile(r"^\s*connect\s*:\s*([a-z][a-z0-9_-]{0,30})\s*$", re.I)    # [[SF:RED:connect:<service>]]
+CONNECT_TAG = re.compile(r"^\s*connect\s*:\s*([a-z][a-z0-9_-]{0,30})\s*$", re.I)
 KINDS = ("claude_connector", "local_mcp", "remote_mcp", "api_key", "oauth")
 VIAS = ("connector", "mcp", "remote", "none")
 TONES = ("good", "warn", "bad", "info")
@@ -76,7 +76,6 @@ def parse_connect_tag(reason, known=None):
     return sid if (known is None or sid in known) else None
 
 
-# ── validation ─────────────────────────────────────────────────────────────
 def _check_text(errs, where, t, optional=False):
     if t is None and optional:
         return
@@ -91,8 +90,6 @@ def _check_text(errs, where, t, optional=False):
             errs.append(f"{where}.{lang}: looks like a secret")
 
 
-# A listing's id in a link's path (a UUID, 8-4-4-4-12 hex) names a page, it is not a key: a directory page that
-# opens one service directly has one. Only a whole path segment counts; a query string is checked as it is.
 _LISTING_ID = re.compile(r"/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=/|$)", re.I)
 
 
@@ -168,14 +165,14 @@ def _validate_step(errs, w, st, route, ids, is_last):
             errs.append(f"{aw}: secret_set needs the route's secrets")
         if a.get("after") not in (None, "check"):
             errs.append(f"{aw}.after: 'check' or nothing")
-        if a.get("input") is not None:                          # a field the person types or pastes into, next to the button
+        if a.get("input") is not None:
             if b != "secret_set" or not isinstance(a["input"], dict):
                 errs.append(f"{aw}.input: only on a secret_set action, an object")
             else:
                 _check_text(errs, f"{aw}.input.label", a["input"].get("label"))
                 _check_text(errs, f"{aw}.input.placeholder", a["input"].get("placeholder"), optional=True)
         _check_states(errs, f"{aw}.results", a.get("results") or {})
-        for code, rs in (a.get("results") or {}).items():          # a result may say "ask again with this action" (the page does, while a sign-in waits)
+        for code, rs in (a.get("results") or {}).items():
             if isinstance(rs, dict) and "poll" in rs and rs["poll"] not in {x.get("id") for x in st.get("actions") or [] if isinstance(x, dict)}:
                 errs.append(f"{aw}.results.{code}.poll: the id of an action of this step")
     oids = set()
@@ -407,7 +404,6 @@ def validate_adapter(desc: dict, adapter) -> list:
     return errs
 
 
-# ── the catalog ────────────────────────────────────────────────────────────
 def this_platform() -> str:
     """mac | windows | linux: the computer ShellBot runs on, in the words `platforms` uses."""
     return "mac" if sys.platform == "darwin" else "windows" if sys.platform == "win32" else "linux"
@@ -452,7 +448,6 @@ def category_conflicts(descs) -> list:
     return out
 
 
-# ── the registry ───────────────────────────────────────────────────────────
 def builtin_dir() -> Path:
     return Path(__file__).resolve().parent / "services"
 
@@ -464,7 +459,7 @@ class Registry:
         self._lock = threading.RLock()
         self._desc = {}
         self._adapters = {}
-        self.errors = {}               # id or file name -> what is wrong with it (the service is skipped)
+        self.errors = {}
         for d in (dirs if dirs is not None else [builtin_dir()]):
             self.load_dir(d)
 
@@ -510,7 +505,7 @@ class Registry:
     def route(self, service: str, route_id: str = None):
         """The route `route_id` of a service; without an id, the recommended one (else the first)."""
         d = self.get(service)
-        if not d or not d["routes"]:                     # a service listed before it can be connected has none
+        if not d or not d["routes"]:
             return None
         routes = d["routes"]
         if route_id:
@@ -531,7 +526,7 @@ class Registry:
         try:
             ad = getattr(importlib.import_module(modname), "ADAPTER", None)
         except ModuleNotFoundError as e:
-            if e.name and modname.startswith(e.name):      # the adapter module itself is not there
+            if e.name and modname.startswith(e.name):
                 ad = None
             else:
                 self.errors[f"{service}.py"] = ["the adapter could not be loaded"]

@@ -5,7 +5,7 @@
  * that slides over it. Sizes follow the interface size (--ui-scale) as chat.css does; #terminal-wrap is not zoomed.
  */
 :root { --pend-w: 300px; --pend-strip-w: 26px; --pend-top: 0px; }
-body.sf-chat-style:not(.sf-chat-shown) { --pend-top: var(--cm-head-h); }       /* terminal under the chat style's header */
+body.sf-chat-style:not(.sf-chat-shown) { --pend-top: var(--cm-head-h); }
 #pend-cap, #pend-panel, #pend-scrim {
   --p-bg: #1f2335; --p-raised: #24283b; --p-line: #3b4261; --p-text: #c0caf5; --p-soft: #a9b1d6; --p-dim: #6b7394;
   --p-blue: #7aa2f7; --p-amber: #e0af68; --p-red: #f7768e;
@@ -14,17 +14,14 @@ body.sf-chat-style:not(.sf-chat-shown) { --pend-top: var(--cm-head-h); }       /
 }
 #pend-cap[hidden], #pend-scrim[hidden], #pend-panel [hidden] { display: none !important; }
 
-/* the capsule (terminal view) */
 #pend-cap.capsule {
   position: absolute; z-index: 44; top: calc(var(--pend-top) + 8px); right: calc(18px * var(--ui-scale, 1));
   display: inline-flex; align-items: center; gap: .5em; padding: .2em .35em .2em .8em; border-radius: 999px; cursor: pointer;
   background: rgba(31, 35, 53, .9); border: 1px solid var(--p-line); box-shadow: 0 3px 12px rgba(0, 0, 0, .35); opacity: .72;
 }
-/* a narrow chat view has no room for a strip: the capsule floats under its header */
 body.sf-chat-shown #pend-cap.capsule { top: calc(var(--cm-head-h, 50px) + 8px); }
 #pend-cap.capsule.has, #pend-cap.capsule:hover, #pend-cap.capsule:focus-visible { opacity: 1; }
 #pend-cap.capsule.has { border-color: var(--p-red); }
-/* the thin strip (chat view, not docked): the chat layer's right edge is given up to it */
 #pend-cap.strip {
   position: absolute; z-index: 44; top: 0; right: 0; bottom: 0; width: var(--pend-strip-w); box-sizing: border-box; padding: .7em 0; cursor: pointer;
   display: flex; flex-direction: column; align-items: center; gap: .7em; background: #16161e; border: 0; border-left: 1px solid var(--p-line);
@@ -41,7 +38,6 @@ body.sf-chat-shown #pend-cap.capsule { top: calc(var(--cm-head-h, 50px) + 8px); 
 @keyframes pend-pulse { 0% { box-shadow: 0 0 0 0 rgba(247, 118, 142, .85); } 100% { box-shadow: 0 0 0 14px rgba(247, 118, 142, 0); } }
 @media (prefers-reduced-motion: reduce) { #pend-cap.pulse { animation: none; } #pend-panel { transition: none !important; } }
 
-/* the list: a docked column (chat view) or a drawer sliding over what is under it */
 #pend-scrim { position: absolute; inset: 0; z-index: 45; background: rgba(10, 11, 18, .28); }
 #pend-panel {
   position: absolute; z-index: 46; top: var(--pend-top); right: 0; bottom: 0; width: var(--pend-w); max-width: 100%; box-sizing: border-box;
@@ -63,7 +59,6 @@ body.sf-chat-shown #pend-cap.capsule { top: calc(var(--cm-head-h, 50px) + 8px); 
 .pend-none { display: none; margin: 2em .4em; text-align: center; color: var(--p-dim); }
 #pend-panel.empty .pend-none { display: block; }
 
-/* a tab waiting */
 .pend-tab { margin: 0 0 .6em; padding: .6em .7em; border: 1px solid var(--p-line); border-left: 3px solid var(--p-amber); border-radius: 8px; background: var(--p-raised); }
 .pend-h { display: flex; align-items: center; gap: .5em; min-width: 0; }
 .pend-h b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -84,7 +79,6 @@ body.sf-chat-shown #pend-cap.capsule { top: calc(var(--cm-head-h, 50px) + 8px); 
 .pend-note { min-height: 1.2em; font-size: .88em; color: var(--p-dim); }
 .pend-note.bad { color: var(--p-amber); }
 
-/* a decision card, folded and open */
 .pend-card { margin: 0 0 .5em; border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-raised); }
 .pend-card.open { border-color: var(--p-blue); }
 .pend-card-h { display: grid; grid-template-columns: auto 1fr; gap: .1em .6em; width: 100%; box-sizing: border-box; padding: .55em .7em; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -114,5 +108,4 @@ body.sf-pend-strip #chat-layer { right: var(--pend-strip-w); }
 body.sf-pend-docked #chat-notice { right: calc(var(--pend-w) + 14px); }
 body.sf-pend-strip #chat-notice { right: calc(var(--pend-strip-w) + 14px); }
 
-/* icons (web/icons.js) */
 .pend-x .sfi { width: 14px; height: 14px; vertical-align: -3px; }

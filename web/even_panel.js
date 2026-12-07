@@ -27,12 +27,11 @@
   const t = (en, zh) => SFJa.pair(en, zh);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const POLL_MS = 5000;
-  const IOS_URL = 'https://apps.apple.com/app/tailscale/id1470499037';      // only for the QR; the button opens it through Python by id
+  const IOS_URL = 'https://apps.apple.com/app/tailscale/id1470499037';
 
   let panel = null, state = null, visible = false, timer = 0, busy = false, editing = '', lastSig = {}, toastEl = null, toastTimer = 0, tsOpen = false;
   let form = { name: '', mode: 'live', bots: [] };
 
-  // ── words ──
   const ERR = {
     no_clipboard: () => t('No clipboard tool was found on this computer, so the token cannot be copied.', '這台電腦找不到剪貼簿工具，沒辦法複製 token。'),
     copy_failed: () => t('Could not copy to the clipboard.', '複製到剪貼簿失敗。'),
@@ -70,7 +69,6 @@
     try { return JSON.parse(await a[name](...args)); } catch (_) { return { ok: false, code: 'error', error: '' }; }
   }
 
-  // ── drawing ──
   const KIND = {
     ts_ip: () => t('Tailscale address', 'Tailscale 位址'),
     ts_name: () => t('Tailscale name', 'Tailscale 名稱'),
@@ -143,7 +141,6 @@
 
   function chipHtml(kind, label, tone) { return '<span class="ev-chip ' + tone + '" data-kind="' + kind + '">' + esc(label) + '</span>'; }
 
-  // ── the Tailscale guide ──
   function qrSvg(text) {
     try {
       if (typeof root.qrcode !== 'function') return '';
@@ -294,7 +291,6 @@
     if (lastSig.reserved !== JSON.stringify(state.reserved)) { lastSig.reserved = JSON.stringify(state.reserved); words(); }
   }
 
-  // ── reading ──
   async function refresh(force) {
     if (busy && !force) return;
     const next = await call('even_panel_state', force === true);
@@ -312,7 +308,6 @@
     if (v) { refresh(true).then(loop); } else { clearTimeout(timer); timer = 0; }
   }
 
-  // ── clicks ──
   async function copyUrl(id) {
     const r = await call('even_panel_copy_url', id);
     if (r.ok) { toast(t('URL copied', '網址已複製')); return; }
@@ -321,7 +316,7 @@
     toast(errText(r), true);
   }
   async function pageCopy(text) {
-    try { if (root.navigator && root.navigator.clipboard) { await root.navigator.clipboard.writeText(text); return true; } } catch (_) { /* below */ }
+    try { if (root.navigator && root.navigator.clipboard) { await root.navigator.clipboard.writeText(text); return true; } } catch (_) { }
     try {
       const ta = doc.createElement('textarea');
       ta.value = text; ta.style.cssText = 'position:fixed;opacity:0;left:-9999px';
@@ -397,7 +392,6 @@
     else if (el.name === 'ev-new') form.bots = [...panel.querySelectorAll('#ev-new-bots input:checked')].map(i => i.value);
   }
 
-  // ── the page's hooks ──
   function init() {
     panel = doc.getElementById('even-panel');
     if (!panel || panel.dataset.ready) return;

@@ -21,10 +21,10 @@ ID = "github"
 SERVER = "shellbot-gateway"
 MARK = "GITHUB-TEST"
 PREFIX = f"mcp__{SERVER}__github_"
-PREFIXES = (PREFIX, PREFIX.replace("-", "_"))                  # Codex may write the server's `-` as `_`
+PREFIXES = (PREFIX, PREFIX.replace("-", "_"))
 STATUS = tuple(p.replace("github_", "shellbot_status") for p in PREFIXES)
 TEST_CLIS = ("claude", "codex")
-FAILED_STEP = {"no_tools": "g2", "needs_auth": "g1", "failed": "g1"}      # the step a verdict sends the person back to
+FAILED_STEP = {"no_tools": "g2", "needs_auth": "g1", "failed": "g1"}
 
 
 def check_token(ctx, args: dict) -> dict:

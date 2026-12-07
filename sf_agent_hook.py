@@ -32,15 +32,13 @@ import tempfile
 import time
 
 
-# agent_link.handoff_path() with its default STATE_DIR (tests check they agree)
 HANDOFF_FILE = os.path.join(os.path.expanduser("~"), ".local", "state", "shellframe", "a2a_handoff.json")
 
 
-# mention_names.names_path() with its default state dir (tests check they agree)
 NAMES_FILE = os.path.join(os.path.expanduser("~"), ".local", "state", "shellframe", "mention_names.json")
-MENTION_MAX = 5            # mentions answered per prompt
-CONTEXT_MAX = 800          # characters of context, all lines together
-_MENTION_AFTER = re.compile(r"[A-Za-z0-9/&=?_.\-]")      # web/bots.js MENTION_AFTER: a '#' after one of these is no mention
+MENTION_MAX = 5
+CONTEXT_MAX = 800
+_MENTION_AFTER = re.compile(r"[A-Za-z0-9/&=?_.\-]")
 _ALNUM = re.compile(r"[a-z0-9]")
 
 
@@ -59,7 +57,7 @@ def find_mentions(text: str, entries: list) -> list:
             n = str(n)
             if n.strip():
                 names.append((n.lower(), e))
-    names.sort(key=lambda x: -len(x[0]))                      # stable: ties keep the file's order
+    names.sort(key=lambda x: -len(x[0]))
     out, seen = [], set()
     i = low.find("#")
     while i != -1 and len(out) < MENTION_MAX:
@@ -140,7 +138,6 @@ def mention_context():
     if not sid:
         return
     try:
-        # Claude Code writes UTF-8; Python on Windows would read stdin in the console's code page (cp950 for
         # Traditional Chinese), and a #name in it would never match. Bytes, decoded here.
         raw = sys.stdin.buffer.read() if hasattr(sys.stdin, "buffer") else sys.stdin.read()
         data = json.loads(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
@@ -148,10 +145,10 @@ def mention_context():
         return
     prompt = data.get("prompt") if isinstance(data, dict) else None
     if not isinstance(prompt, str) or ("#" not in prompt and "＃" not in prompt):
-        return                       # the common case: no file read
+        return
     with open(NAMES_FILE, encoding="utf-8") as f:
         doc = json.load(f)
-    entries = [e for e in (doc.get("entries") or []) if isinstance(e, dict) and e.get("sid") != sid]   # not itself
+    entries = [e for e in (doc.get("entries") or []) if isinstance(e, dict) and e.get("sid") != sid]
     lang = doc.get("lang") if doc.get("lang") in _WORDS else "en"
     lines, size = [], 0
     for typed, e in find_mentions(prompt, entries):
@@ -163,7 +160,7 @@ def mention_context():
         lines.append(line)
         size += len(line) + 1
     if lines:
-        sys.stdout.write(json.dumps({"hookSpecificOutput": {      # ASCII (\\u escapes): right in any code page
+        sys.stdout.write(json.dumps({"hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit", "additionalContext": "\n".join(lines)}}, ensure_ascii=True))
 
 
@@ -186,7 +183,7 @@ def stop_check():
     except Exception:
         data = {}
     if data.get("stop_hook_active") or not _open_handoff_for(sid):
-        return                       # already continuing because of a stop hook, or nothing open
+        return
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import sfctl
     res = sfctl._rpc("a2a_stop_check", {"sid": sid}, timeout=3) or {}

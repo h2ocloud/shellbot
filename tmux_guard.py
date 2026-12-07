@@ -27,12 +27,9 @@ import subprocess
 import sys
 import tempfile
 
-_DIR_ENV = "SHELLFRAME_TEST_TMUX_TMPDIR"        # this run's private TMUX_TMPDIR, for child processes
+_DIR_ENV = "SHELLFRAME_TEST_TMUX_TMPDIR"
 _PROTECTED_ENV = "SHELLFRAME_TEST_TMUX_PROTECTED"  # sockets / socket folders the run must not change
 
-# The only tmux commands (full names and aliases, exact: tmux also takes any unambiguous
-# abbreviation, so a deny list could be dodged with `kill-ser`) a test may send to a server it
-# did not start. Everything else, and a bare `tmux` (= new-session), is refused there.
 READ_ONLY = frozenset((
     "list-sessions", "ls", "list-windows", "lsw", "list-panes", "lsp", "list-clients", "lsc",
     "list-buffers", "lsb", "list-commands", "lscm", "list-keys", "lsk", "has-session", "has",
@@ -42,10 +39,10 @@ READ_ONLY = frozenset((
 ))
 _TMUX_NAMES = ("tmux", "tmux.exe")
 _ARG_FLAGS = ("-L", "-S", "-f", "-c", "-T")
-_SHELL_SEPARATORS = ("&&", "||", "|", "&")   # `;` is also tmux's own separator: kept (over-cautious)
+_SHELL_SEPARATORS = ("&&", "||", "|", "&")
 
 _installed = False
-_protected: set = set()          # socket paths and socket folders, realpath'd
+_protected: set = set()
 
 
 class TmuxGuardError(RuntimeError):
@@ -146,7 +143,7 @@ def _tmux_argvs(args, shell=False):
                       for t in args]
         except TypeError:
             tokens = [str(args)]
-    stops = _SHELL_SEPARATORS if isinstance(args, str) else ()   # a list goes to tmux whole
+    stops = _SHELL_SEPARATORS if isinstance(args, str) else ()
     found = []
     for idx, tok in enumerate(tokens):
         if os.path.basename(tok) in _TMUX_NAMES:
@@ -155,7 +152,7 @@ def _tmux_argvs(args, shell=False):
                 end += 1
             found.append(tokens[idx:end])
         elif idx and "tmux" in tok and any(c.isspace() for c in tok):
-            found.extend(_tmux_argvs(tok, shell=True))          # `sh -c "tmux ..."`
+            found.extend(_tmux_argvs(tok, shell=True))
     return found
 
 
@@ -170,7 +167,7 @@ def check_command(args, env=None, shell=False) -> None:
         if cmds and all(c in READ_ONLY for c in cmds):
             continue
         if not cmds and any(f in ("-V",) for f in _parse(argv)[2]):
-            continue                                    # tmux -V
+            continue
         socket = target_socket(argv, env)
         if _is_protected(socket):
             raise TmuxGuardError(
@@ -239,15 +236,14 @@ def install() -> bool:
     env = os.environ
     inherited = env.get(_DIR_ENV)
     if inherited and env.get("TMUX_TMPDIR") == inherited and os.path.isdir(inherited):
-        private = inherited                     # a child of a guarded test: share its servers
+        private = inherited
     else:
         if env.get("TMUX"):
             _protected.add(_real(env["TMUX"].split(",")[0]))
         _protected.add(_real(_socket_dir(env.get("TMUX_TMPDIR"))))
-        # /tmp, not $TMPDIR: a macOS $TMPDIR is ~50 characters and a socket path has 104.
         private = tempfile.mkdtemp(prefix="sf-test-tmux-", dir="/tmp" if os.path.isdir("/tmp") else None)
         atexit.register(_cleanup, private)
-    _protected.add(_real(_socket_dir("/tmp")))                       # tmux's own default
+    _protected.add(_real(_socket_dir("/tmp")))
     for p in (env.get(_PROTECTED_ENV) or "").split(os.pathsep):
         if p:
             _protected.add(p)

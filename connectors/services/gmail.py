@@ -32,19 +32,10 @@ from connectors.services._local_mcp import node_check
 
 ID = "gmail"
 
-# ── the local server (the same constants as the description's route.mcp; the test file keeps them equal) ──
-# @dguido/google-workspace-mcp keeps, per named profile, credentials.json (the OAuth client the person made)
 # and tokens.json (what Google gave back) in <config>/google-workspace-mcp/profiles/<profile>/, where
-# <config> is $XDG_CONFIG_HOME when that is an absolute path, else ~/.config, on every OS. A profile of our
-# own ("shellbot") keeps ShellBot's files apart from any other program's.
-#
-# Which permissions Google is asked for depends on the environment of the process that asks:
-# GOOGLE_WORKSPACE_SERVICES (which Google services) and GOOGLE_WORKSPACE_READ_ONLY. The sign-in command
-# therefore carries the same two the server's settings do; without them Google would be asked for Drive,
-# Docs, Calendar and the whole mailbox.
 SERVER = "shellbot-gmail"
 PROFILE = "shellbot"
-PACKAGE = "@dguido/google-workspace-mcp@3.4.4"        # pinned: the version read through (2026-11); gmail.json names the same
+PACKAGE = "@dguido/google-workspace-mcp@3.4.4"
 SERVICES = "gmail"
 NODE_MIN = 22
 
@@ -87,7 +78,6 @@ def shown_path(path: str, home: str = "") -> str:
     return norm(p)
 
 
-# ── checks and actions: fn(ctx, args) -> {"state": <code>, …} ────────────────
 def _readonly(args: dict) -> bool:
     """The person's "Read mail only" choice (default on). It arrives as args["options"] or flat in args."""
     opts = args.get("options") if isinstance(args.get("options"), dict) else args
@@ -141,21 +131,13 @@ def action_auth_tab(ctx, args: dict) -> dict:
     return {"state": "opened", "sid": sid}
 
 
-# ── the connection test ───────────────────────────────────────────────────────
-# A temporary Claude tab is asked to look up the newest e-mail's sender and subject. The adapter judges
-# from two things it can already see and nothing else: which tools the tab called (the names) and the last
-# line it wrote. The tab is `ctx.tabs` (the core's TabKit, one for the whole app): open / command / ask /
-# phase / read / close.
 TEST_MARK = "GMAIL-TEST"
-PREFIX = {"connector": "mcp__claude_ai_Gmail__", "local": f"mcp__{SERVER}__"}      # a tool's name starts with this
-# Codex names an MCP tool the same way (its call's namespace `mcp__<server>__` + the tool: agent_status._norm_codex);
-# it may write the server's `-` as `_`, so both spellings count.
+PREFIX = {"connector": "mcp__claude_ai_Gmail__", "local": f"mcp__{SERVER}__"}
 PREFIXES = {"connector": (PREFIX["connector"],), "local": (PREFIX["local"], PREFIX["local"].replace("-", "_"))}
-TEST_CLIS = ("claude", "codex")      # the CLIs a test tab can be opened in (their transcripts are read)
-AUTH_TOOL = "mcp__claude_ai_Gmail__authenticate"       # the connector is there but has not been authorized
-TEST_TIMEOUT_S = 180.0                                  # from the prompt going in, not counting a wait for the person's OK
-READY_TIMEOUT_S = 90.0                                  # the tab getting to its prompt (the kit waits this long)
-# Which step to send the person back to, per route and verdict (the description has the words).
+TEST_CLIS = ("claude", "codex")
+AUTH_TOOL = "mcp__claude_ai_Gmail__authenticate"
+TEST_TIMEOUT_S = 180.0
+READY_TIMEOUT_S = 90.0
 FAILED_STEP = {"connector": {"needs_auth": "a2", "no_tools": "a2", "not_ready": "a1"},
                "local": {"no_tools": "b6", "failed": "b7"}}
 _VERDICT = re.compile(r"^" + TEST_MARK + r":\s*(OK|FAIL)\b", re.I)
@@ -210,7 +192,7 @@ def judge(route: str, events: list, tab_state: str = "", elapsed: float = 0.0) -
     verdicts: pass | needs_auth (connector only) | no_tools | failed | said_ok | unclear | timeout."""
     prefixes = PREFIXES.get(route, ())
     start = max((i for i, e in enumerate(events or ()) if e.get("kind") == "user_msg" and TEST_MARK in (e.get("text") or "")), default=-1)
-    if start < 0:                                           # the prompt is not in the transcript yet
+    if start < 0:
         return {"state": "running", "phase": "asking", "calls": 0} if elapsed <= TEST_TIMEOUT_S else {"state": "done", "verdict": "timeout", "calls": 0}
     turn = list(events)[start + 1:]
     names = [str(e.get("tool") or "") for e in turn if e.get("kind") == "tool_call"]
@@ -237,7 +219,7 @@ def judge(route: str, events: list, tab_state: str = "", elapsed: float = 0.0) -
     return {"state": "done", "verdict": verdict, "calls": len(calls)}
 
 
-_RUNS = {}                       # handle -> one test (a temporary tab). One process, so a module-level table
+_RUNS = {}
 _LOCK = threading.Lock()
 
 
@@ -252,7 +234,7 @@ def _forget_tabs(ctx):
     for r in left:
         try:
             ctx.tabs.close(r["sid"])
-        except Exception:        # a tab that is already gone is what we wanted
+        except Exception:
             pass
 
 
@@ -281,9 +263,9 @@ class GmailAdapter(Adapter):
         kit = ctx.tabs
         try:
             cli = test_cli(ctx, route)
-            prog = "sf-codex" if cli == "codex" and ctx.find and ctx.find("sf-codex") else cli   # ShellBot's own Codex launcher when it is there
+            prog = "sf-codex" if cli == "codex" and ctx.find and ctx.find("sf-codex") else cli
             sid = kit.open(kit.command(prog), sf_lang.pick("Gmail test", "Gmail 測試"))
-            kit.ask(sid, test_prompt(cli), READY_TIMEOUT_S)    # waits for the prompt in a thread of the kit's, then types the one line
+            kit.ask(sid, test_prompt(cli), READY_TIMEOUT_S)
         except Exception:
             return _fail("start_failed", route)
         handle = uuid.uuid4().hex[:10]
@@ -298,7 +280,7 @@ class GmailAdapter(Adapter):
         if not rec or rec["closed"]:
             return _fail("closed", route)
         sid, kit = rec["sid"], ctx.tabs
-        if ctx.cancel:                                   # stopped on purpose: the core puts the service back as it was
+        if ctx.cancel:
             _forget_tabs(ctx)
             return _fail("test_cancelled", route, sid)
         phase = kit.phase(sid)
@@ -314,10 +296,10 @@ class GmailAdapter(Adapter):
             rec["closed"] = True
             return _fail("closed", route, sid)
         now = ctx.now()
-        if not rec["sent_at"]:                           # the question went in since the last poll: the clock starts now
+        if not rec["sent_at"]:
             rec["sent_at"] = rec["last_poll"] = now
         tab_state = str(snap.get("state") or "")
-        if tab_state == "decision":                      # waiting for the person's OK: that time does not count
+        if tab_state == "decision":
             rec["paused"] += now - rec["last_poll"]
         rec["last_poll"] = now
         elapsed = max(0.0, now - rec["sent_at"] - rec["paused"])

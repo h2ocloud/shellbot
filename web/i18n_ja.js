@@ -1,4 +1,3 @@
-// Static Japanese translations. Keys are exact English source strings.
 window.SF_JA = {
   "You marked it not urgent": "急ぎではないにしました",
   "Disconnected": "切断",

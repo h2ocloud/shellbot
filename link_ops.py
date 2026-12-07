@@ -34,7 +34,6 @@ def _w(code, lang):
     return zh if oo.lang_of(lang) == "zh" else en
 
 
-# ── this computer answering ──────────────────────────────────────────────────
 def summary(lang) -> dict:
     """The TV's summary without the object's badge and hint."""
     raw = oo.clean_summary(office_ops.collector().summary(oo.lang_of(lang)))
@@ -74,7 +73,6 @@ def serve(on: bool, cmd: str, args: dict) -> dict:
     return {"success": False, "code": "bad", "message": _w("bad", lang)}
 
 
-# ── asking a paired computer ─────────────────────────────────────────────────
 def ask(fl, peer_id: str, method: str, path_qs: str, body: bytes = b"", timeout: float = 6.0) -> dict:
     """One signed request to a paired computer: its answer, or `{success: false, code, message}`. A computer the poll
     loop finds unreachable is not asked."""
@@ -94,7 +92,7 @@ def peer_summary(fl, peer_id: str, lang) -> dict:
     res = ask(fl, peer_id, "GET", f"/link/ops?lang={quote(oo.lang_of(lang))}")
     if not res.get("success"):
         return res
-    if res.get("level") == "off":                       # `off` is not one of the TV's levels: kept apart before cleaning
+    if res.get("level") == "off":
         return dict({"success": True}, **_NO_FACE)
     raw = oo.clean_summary(res)
     return dict({"success": True}, **{k: raw.get(k) for k in FACE_KEYS})
@@ -104,10 +102,10 @@ def peer_view(fl, peer_id: str, lang, sort=None) -> dict:
     q = f"lang={quote(oo.lang_of(lang))}" + (f"&sort={quote(sort)}" if sort in office_ops.TOP_SORTS else "")
     res = ask(fl, peer_id, "GET", f"/link/ops/view?{q}")
     if not res.get("success"):
-        if res.get("code") == "off":                    # the peer switched it off after the summary
+        if res.get("code") == "off":
             return {"success": False, "code": "off", "message": _w("off", lang)}
         return res
-    return dict({"success": True}, **readonly(oo.clean_view(res)))     # forced here whatever the peer sent
+    return dict({"success": True}, **readonly(oo.clean_view(res)))
 
 
 def peer_live(fl, peer_id: str, on: bool) -> dict:

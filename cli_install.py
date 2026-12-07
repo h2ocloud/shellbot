@@ -29,10 +29,8 @@ WINDOWS = {
     "claude": "irm https://claude.ai/install.ps1 | iex",
     "agy": "irm https://antigravity.google/cli/install.ps1 | iex",
     "grok": "irm https://x.ai/cli/install.ps1 | iex",
-    # the registry resolves this one when it is imported; asked here for Windows explicitly
     "cursor": agent_cursor.install_command(True),
 }
-# Notes are (English, Chinese) pairs, put in the desktop's language when the dialog asks (for_platform).
 WINDOWS_NOTES = {
     "codex": ("On Windows, install Node.js first (the ShellBot installer does not), then install with npm.",
               "Windows 要先裝 Node.js（ShellBot 的安裝程式不會裝），再用 npm 安裝。"),
@@ -43,7 +41,7 @@ WINDOWS_NOTES = {
                  "Windows 沒有內建的安裝指令：官方文件寫明 Windows 的套件管理器不支援，"
                  "請照文件下載 Windows 版執行檔。"),
 }
-_MAC_NOTES = {"agy"}          # the registry's note describes the macOS / Linux installer
+_MAC_NOTES = {"agy"}
 AFTER_INSTALL = ("If it still cannot be found after installing, reopen ShellBot from its desktop shortcut: "
                  "Windows does not give the new PATH to a program that is already running.",
                  "裝完如果還是說找不到，請從桌面捷徑重開 ShellBot："

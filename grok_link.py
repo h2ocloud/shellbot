@@ -53,7 +53,6 @@ def _fail(error, code="error", **extra) -> dict:
     return dict({"ok": False, "code": code, "error": str(error)}, **extra)
 
 
-# ── the facts about Tailscale (read only; one `status --json` for the peers) ──
 def parse_peers(data) -> list:
     """[{host, online}] of the peers whose hostname starts with `grokbot`. Nothing else of any peer is read."""
     out = []
@@ -89,7 +88,6 @@ def device_state(facts: dict) -> dict:
     return {"state": "online" if online else "offline", "host": (online or peers)[0]["host"]}
 
 
-# ── the texts ──────────────────────────────────────────────────────────────
 def reply_url(ts_name, port) -> str:
     return f"http://{ts_name}:{int(port)}{a2a_reply.ROUTE_REPLY}"
 
@@ -172,7 +170,6 @@ class Test:
                 "elapsed": int(end - self.started), "timeout": self.timeout}
 
 
-# ── the card ───────────────────────────────────────────────────────────────
 class Card:
     """`cfg()` loads config, `update(mutator)` saves it, `save_bot(role, data)` / `delete_bot(role)` are the bot editor's
     save and delete (each answers a dict with `success`), `deliver(role, payload)` posts to the bot's webhook
@@ -188,7 +185,6 @@ class Card:
         self._state_path, self.now, self.timeout = state_path, now, timeout
         self._facts, self._facts_at, self._lock, self.test = None, 0.0, threading.Lock(), None
 
-    # ── config ──
     def section(self, cfg=None) -> dict:
         sec = (cfg if cfg is not None else self.cfg()).get("a2a_reply")
         return sec if isinstance(sec, dict) else {}
@@ -223,12 +219,11 @@ class Card:
     def listener_settings(self) -> dict:
         return {"on": bool(self.tokens()), "port": self.port()}
 
-    # ── facts ──
     def facts(self, force=False) -> dict:
         with self._lock:
             fresh = self._facts is not None and time.monotonic() - self._facts_at < FACTS_TTL_S
         if force or not fresh:
-            data = self.gather_fn()                # outside the lock: it runs `tailscale`
+            data = self.gather_fn()
             with self._lock:
                 self._facts, self._facts_at = data, time.monotonic()
         with self._lock:
@@ -247,11 +242,10 @@ class Card:
         try:
             p = Path(self._state_path) if self._state_path else sf_config.state_dir() / "grok_link.json"
             p.parent.mkdir(parents=True, exist_ok=True)
-            sf_config.write_private_atomic(p, json.dumps(data), fsync=False)       # 0600, a unique temp file
+            sf_config.write_private_atomic(p, json.dumps(data), fsync=False)
         except OSError:
             pass
 
-    # ── what the page draws ──
     def snapshot(self, force=False, lang=None) -> dict:
         cfg = self.cfg()
         role = self.role(cfg)
@@ -291,7 +285,6 @@ class Card:
             return {"ok": True, "pct": int(week[0]), "reset": str(week[1]), "stale": bool(data.get("_stale"))}
         return _fail(data.get("_error_message") or "", data.get("_error") or "no_data")
 
-    # ── actions ──
     def save(self, name, url, key) -> dict:
         """The webhook of the routine, as an external bot. The key goes to the key store; a blank key keeps the one there."""
         cfg = self.cfg()
@@ -429,7 +422,6 @@ class Card:
             ok = False
         return {"ok": True} if ok else _fail("could not open the page", "open_failed")
 
-    # ── the connection test ──
     def on_reply(self, role, msg_id, text) -> None:
         """a2a_reply tells us a reply was delivered: remember the time; wake the test that waits for this id."""
         self._save_state(last_reply_at=int(self.now()))
@@ -466,7 +458,6 @@ class Card:
 
     def _run_test(self, t, role):
         snap = self.snapshot(True)
-        # the free legs first: when one of these is wrong, no message is sent (it would cost a run of the shared pool)
         if not snap["webhook"]["set"] or not snap["webhook"]["key_set"]:
             return self._end(t, "failed", "webhook", "not_set")
         if not snap["a2a_on"]:
@@ -501,7 +492,6 @@ class Card:
         return self._end(t, "failed", "device" if dev == "absent" else "reply", "no_device" if dev == "absent" else ("device_offline" if dev == "offline" else "timeout"))
 
 
-# ── hooks api_bots calls (one line each there) ─────────────────────────────
 def deliver_prep(role, ext, body, cfg):
     """(body, send-config) for a webhook post: the key is read from the key store when the bot's key lives there, and a bot
     whose reply switch is on gets a `reply` that points at its routine instructions (the local sfctl command is no use to it)."""

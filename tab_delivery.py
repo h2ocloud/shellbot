@@ -51,23 +51,18 @@ import agent_link
 import sf_lang
 from sf_log import _dlog
 
-QUEUE_MAX_WAIT = 1800.0     # seconds an item may wait before the sender is told (--ttl changes it)
-MAX_TTL = 86400.0           # --ttl 0 (until the tab is free) and any --ttl stop at a day
-RESULT_WAIT = 86400.0       # a2a-result: the requester is waiting for it, late beats lost
-LATE_NOTE_S = 1800.0        # an item that waited longer goes in with a line saying how long
-POLL = 1.5                  # seconds between checks while waiting
-TAKEN_WAIT = 8.0            # after sending, how long to wait for the tab to take it
-DRAFT_ALERT_S = 600.0       # held by words in the input box this long: the sender is told, once
-PASTED_KEEP_S = 3600.0      # how long ShellBot remembers what it typed into a tab (see _ours)
-STATE_FILE = None           # set by the app at start-up; None (tests) keeps the queue in memory
-RESTORE_GRACE = 180.0       # after a restart, how long an item waits for its tab to come back
-RESUME_SETTLE = 20.0        # …and how long before a restored item may go in at all (see _wait_turn)
+QUEUE_MAX_WAIT = 1800.0
+MAX_TTL = 86400.0
+RESULT_WAIT = 86400.0
+LATE_NOTE_S = 1800.0
+POLL = 1.5
+TAKEN_WAIT = 8.0
+DRAFT_ALERT_S = 600.0
+PASTED_KEEP_S = 3600.0
+STATE_FILE = None
+RESTORE_GRACE = 180.0
+RESUME_SETTLE = 20.0
 GIVEN_UP_KEEP = 7200.0      # how long the chat view can still see a send that never went in
-# What a message is typed in through: a turn in flight, as text typed in the terminal (the person's
-# from v0.45.0, everyone's from v0.45.2). Measured in Claude Code 2.1.325: a message pasted with its Enter during a
-# 15 s tool call showed as queued ("Press up to edit queued messages") and was taken right after
-# that tool call, inside the same turn. Still held: a menu ("decision"), a model switch ("model"),
-# a draft, and a bridged message (_bridge_holds).
 TYPES_INTO = ("working",)
 
 
@@ -91,9 +86,8 @@ def _bridge_holds(api, sid: str) -> bool:
         return bool(api._bridge_session_busy(sid))
     except Exception:
         return False
-CLEAR_KEY = "\x03"         # Ctrl+C: measured in Claude Code 2.1, it empties a draft of any length
+CLEAR_KEY = "\x03"
                             # (Ctrl+U takes only the cursor's line); once, never twice: a second
-                            # one within a few seconds quits the CLI ("Press Ctrl-C again to exit")
 
 _CSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _TOKEN = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])|([^\x1b]+)|(\x1b)")
@@ -103,7 +97,6 @@ _TABLE_RULE = re.compile(r"─+(?:[ \t]+─+)+")
 _SPACE = " \t "
 
 
-# ── what is in the input box ───────────────────────────────────────────────
 def _chars_with_dim(line: str):
     """[(char, dim, inverse)] for one line with ANSI escapes, tracking SGR 2 (dim) and
     SGR 7 (inverse: how Claude Code draws its own cursor in a pane without focus)."""
@@ -130,9 +123,6 @@ def _chars_with_dim(line: str):
 
 def _rule_rows(plain):
     """Row numbers of the box edges in a screen (CSI removed): `────` runs that are unbroken."""
-    # A table's row rule is not a box edge: Codex draws a table's rows apart with one `───` run per column, gaps
-    # between them, and a row of the table between two of them was read as the person's draft (measured on a
-    # Codex tab: `sfctl send` waited behind "draft", the box under it empty). A box edge is one unbroken run.
     return [i for i, ln in enumerate(plain) if _RULE.match(ln) and not _TABLE_RULE.fullmatch(ln.strip(_SPACE))]
 
 
@@ -157,17 +147,12 @@ def composer_state(screen_ansi: str):
     rules = _rule_rows(plain)
     if len(rules) < 2:
         return "unknown", ""
-    # An input box starts right under its upper rule: Claude Code's prompt glyph (`!` in its bash mode), pi's
-    # text or its cursor (an inverse cell). A blank row there is no box: Codex draws a dim rule above and below
-    # each turn's last answer with a blank row inside, and that answer was read as the person's draft, so every
-    # message to a Codex tab waited behind it (reported: `sfctl send` to a Codex bot answered "draft" with its
-    # own last reply as the draft). Codex's own box (the `›` row under them) is not read, as before.
     if _blank_row(lines[rules[-2] + 1]):
         return "unknown", ""
     chars = []
     for i, raw in enumerate(lines[rules[-2] + 1:rules[-1]]):
         row = _chars_with_dim(raw)
-        if i == 0:   # drop the prompt glyph and the space after it
+        if i == 0:
             k = 0
             while k < len(row) and row[k][0] in _SPACE:
                 k += 1
@@ -184,9 +169,6 @@ def composer_state(screen_ansi: str):
     if not visible:
         return "empty", ""
     plain = [x for x in visible if not x[1]]
-    # A pane without focus gets Claude Code's own cursor: an inverse block over the first
-    # character of the dim suggestion (measured: `\x1b[7mT\x1b[0;2mry …`). That one is the
-    # suggestion's too; a typed draft has more than it.
     if plain and not (len(plain) == 1 and plain[0][2] and len(visible) > 1):
         return "draft", text
     return "suggestion", text
@@ -214,12 +196,8 @@ def selector_open(screen_ansi: str) -> bool:
     return any(_has_cursor(lines[i]) for i in range(top + 1, rules[-1]))
 
 
-# The line that says a turn is running, just above the input box: "esc to interrupt", or
 # (newer Claude Code) the spinner's running clock "· Undulating… (12m 53s · ↓ 1.7k tokens)".
-# The clock line starts at column 0 with one of Claude Code's spinner glyphs (2.1.319:
-# · ✢ ✳ ✶ ✻ ✽, and * on some platforms). Quoted in a conversation the same words are
 # indented, bulleted or behind ❯/⏺; an idle tab showing them must not read as running.
-# Same rule as agent_status._screen_signals["actively_working"].
 _RUNNING_CLOCK = re.compile(r"^[·✢✳✶✻✽*] +[A-Z][^\n…]{0,40}…\s*\((?:\d+h\s*)?(?:\d+m\s*)?\d+s\b")
 
 
@@ -283,7 +261,7 @@ def answer_choice(api, sid: str, n, kind: str = "menu", write=None) -> str:
     write = write or (s.write if s else None)
     if not write:
         return ""
-    agent_link.clear_chain(sid)            # the person answered: what the tab sends next starts a fresh A2A chain
+    agent_link.clear_chain(sid)
     if kind != "menu":
         write(f"{n}\r")
         return f"{n}\r"
@@ -297,7 +275,7 @@ def answer_choice(api, sid: str, n, kind: str = "menu", write=None) -> str:
     while time.time() < deadline:
         time.sleep(0.1)
         gone = gone + 1 if menu_now() != before else 0
-        if gone >= 2:                      # twice in a row, so a half-drawn screen does not count
+        if gone >= 2:
             return str(n)
     write("\r")
     return f"{n}+Enter"
@@ -317,7 +295,7 @@ def capture(api, sid: str) -> str:
         return ""
 
 
-HOLD = {}                    # sid -> reason: a tab that is being driven key by key (tab_model's menus) takes no text
+HOLD = {}
 
 
 def busy_reason(api, sid: str) -> str:
@@ -336,8 +314,6 @@ def busy_reason(api, sid: str) -> str:
     except Exception:
         pass
     screen = capture(api, sid)
-    # No state yet: the status monitor's first look after a restart takes seconds (measured 8-20 s,
-    # the tab reads "idle 0s" meanwhile). A message sent then went straight into a running turn.
     if not state and status_line(screen):
         return "working"
     kind, _ = composer_state(screen)
@@ -361,14 +337,13 @@ def _reason_text(reason: str, lang: str = None) -> str:
     }.get(reason, reason)
 
 
-# ── the queue ──────────────────────────────────────────────────────────────
 _lock = threading.Lock()
-_save_lock = threading.RLock()  # resume() holds it while it queues the old items (_save re-enters)
-_queues = {}                 # sid -> deque of items
+_save_lock = threading.RLock()
+_queues = {}
 _draining = set()
-_resumed_at = 0.0            # when resume() loaded the queue after a restart
-_saved = None                # what the previous run left in STATE_FILE (see _read_saved)
-ON_DELIVERED = []            # fn(sid, what, at) once an item is typed in (a2a_host: hand-offs)
+_resumed_at = 0.0
+_saved = None
+ON_DELIVERED = []
 _KEEP = ("sid", "text", "submit", "t0", "from_sid", "what", "label", "sending", "max_wait", "id", "clear_draft", "idle",
          "images")
 GIVEN_UP = {}                # sid -> deque of {"id", "why", "outcome", "at"}: chat sends that never went in
@@ -436,7 +411,7 @@ def take(sid: str, item_id: str):
         if hit is None:
             return None
         q.remove(hit)
-        hit["cancelled"] = True           # _wait_turn may be polling it right now
+        hit["cancelled"] = True
     _save()
     return hit
 
@@ -513,7 +488,7 @@ def _read_saved() -> list:
             rows = []
         _saved = [r for r in (rows if isinstance(rows, list) else [])
                   if isinstance(r, dict) and r.get("sid") and isinstance(r.get("text"), str)
-                  and not str(r.get("what") or "").startswith("model:")]    # a model switch is not carried over: nothing would drive its menu
+                  and not str(r.get("what") or "").startswith("model:")]
     return _saved
 
 
@@ -565,7 +540,7 @@ def resume(api) -> int:
         return 0
     with _save_lock:                  # no write in between: the file never lacks them or has them twice
         rows, _saved = list(_read_saved()), []
-        _resumed_at = time.time()     # from here _save() writes them from the queue
+        _resumed_at = time.time()
         items = sorted(({"submit": True, "from_sid": "", "what": "", "label": r["sid"], **r,
                          "t0": float(r.get("t0") or _resumed_at), "restored": True,
                          "grace_until": _resumed_at + RESTORE_GRACE} for r in rows),
@@ -605,7 +580,7 @@ def deliver(api, sid: str, text: str, *, submit: bool = True, now: bool = False,
     if now:
         reason = ""
     else:
-        reason = busy_reason(api, sid) if person or not waiting else "queued"   # the person: not behind agents
+        reason = busy_reason(api, sid) if person or not waiting else "queued"
         reason = _goes_in(api, sid, reason, queue=queue and not idle, clear_draft=clear_draft)
     if reason and not queue:
         return {"success": False, "code": "busy", "queued": False, "reason": reason,
@@ -648,10 +623,6 @@ def deliver(api, sid: str, text: str, *, submit: bool = True, now: bool = False,
                 f"已排隊等 {sid}（{why}）；結束後自動送出，最多等 {mins} 分鐘（--ttl 可改）。要立刻送請加 --now。")}
 
 
-# What ShellBot itself last typed into each tab with an Enter: sid -> (its words, squeezed; when).
-# Measured 2026-11-15 12:25: a message typed into a tab whose Enter did not take stayed in the input
-# box; the draft check read it as the person typing, and every message to that tab waited behind it
-# for 21 hours with nobody told. Words ShellBot put there are not the person's draft.
 _pasted = {}
 
 
@@ -659,7 +630,7 @@ def _squeeze(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
 
-IMAGE_SETTLE = 0.4          # after a picture's path is pasted, before the next: Claude Code turns it into [Image #N]
+IMAGE_SETTLE = 0.4
 
 
 def _type_in(api, s, text: str, images=None, submit: bool = True):
@@ -755,16 +726,13 @@ def _wait_turn(api, sid: str, item: dict) -> str:
     while True:
         if item.get("cancelled"):
             return "cancelled"
-        if item.get("sending"):          # the app went down while typing it in
+        if item.get("sending"):
             return "uncertain"
         if sid not in api.sessions:
-            if time.time() < item.get("grace_until", 0):   # just restarted: tab may be on its way
+            if time.time() < item.get("grace_until", 0):
                 time.sleep(POLL)
                 continue
             return "lost" if item.get("restored") else "closed"
-        # Measured: right after a restart no tab has a state yet (no hook event, no status
-        # snapshot), so every tab reads "not busy"; a restored item went into a tab 0.6 s
-        # after the resume, in the middle of its turn. Let the states settle first.
         if item.get("restored") and time.time() < _resumed_at + RESUME_SETTLE:
             time.sleep(POLL)
             continue
@@ -772,7 +740,7 @@ def _wait_turn(api, sid: str, item: dict) -> str:
         if reason == "draft":
             kind, draft = composer_state(capture(api, sid))
             if kind == "draft" and _ours(sid, draft) and time.time() - item.get("entered", 0) > 30:
-                item["entered"] = time.time()     # ShellBot's own words whose Enter did not take: not a draft
+                item["entered"] = time.time()
                 s = api.sessions.get(sid)
                 _dlog("deliver", f"{sid}: the input box holds words ShellBot typed in; pressing their Enter")
                 if s is not None:
@@ -782,7 +750,7 @@ def _wait_turn(api, sid: str, item: dict) -> str:
                         continue
             elif (time.time() - item["t0"] > DRAFT_ALERT_S and not item.get("draft_told")
                   and item.get("from_sid")):
-                item["draft_told"] = True         # waiting on the person's words: say so, once
+                item["draft_told"] = True
                 _dlog("deliver", f"{sid}: held by unsent words in its input box for {int(DRAFT_ALERT_S // 60)} min")
                 notify_sender(api, item["from_sid"], item.get("label") or sid, sf_lang.pick(
                     f"still waiting: their input box has unsent words (\"{_squeeze(draft)[:40]}\"); "
@@ -790,11 +758,11 @@ def _wait_turn(api, sid: str, item: dict) -> str:
                     f"還在等：對方的輸入框有一段沒送出的字（「{_squeeze(draft)[:40]}」），送出或清掉後才會送進去"),
                     outcome="waiting")
         if reason == "draft" and item.get("clear_draft") and not item.get("cleared"):
-            item["cleared"] = True            # one Ctrl+C at most: a second one quits the CLI
+            item["cleared"] = True
             if clear_draft_now(api, sid):
                 reason = busy_reason(api, sid)
         reason = _goes_in(api, sid, reason, queue=not item.get("idle"),
-                          clear_draft=bool(item.get("clear_draft")))   # a turn in flight holds nobody but an idle-only item
+                          clear_draft=bool(item.get("clear_draft")))
         if time.time() - item["t0"] > _limit(item):
             return reason or "expired"
         if not reason:
@@ -850,11 +818,11 @@ def _drain(api, sid: str):
             if outcome == "cancelled":
                 continue
             if outcome != "send":
-                _fail(api, item, outcome)     # first, so the note is saved before the item goes
+                _fail(api, item, outcome)
                 _drop(sid, item)
                 continue
             sent_at = time.time()
-            item["sending"] = sent_at         # on disk while typing: a restart now cannot tell
+            item["sending"] = sent_at
             _save()
             s._startup_trust_pending = False
             waited = sent_at - item["t0"]
@@ -864,7 +832,7 @@ def _drain(api, sid: str):
             _type_in(api, s, text, item.get("images"), item["submit"])
             _drop(sid, item)
             _delivered(sid, item.get("what", ""), sent_at)
-            if item["submit"]:          # the next one waits until this one is taken (or said to be stuck)
+            if item["submit"]:
                 confirm(api, sid, sent_at, item.get("from_sid", ""), item.get("label", ""))
     except Exception as e:
         _dlog("deliver", f"{sid} queue stopped: {e!r}")

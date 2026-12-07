@@ -16,7 +16,7 @@ import threading
 import sf_config
 
 LIMIT_S = 5.0
-SENT = []                    # what a test run was asked to send: [(title, text)]
+SENT = []
 
 
 def escape(text, n=240) -> str:
@@ -41,7 +41,6 @@ def command(title, text):
     if sys.platform == "darwin":
         return ["osascript", "-e", f'display notification "{text}" with title "{title}"']
     if sys.platform.startswith("linux") and shutil.which("notify-send"):
-        # notify-send takes plain arguments: no escaping, but nothing that looks like an option
         return ["notify-send", "--", title, text]
     return None
 

@@ -7,7 +7,6 @@ phone polls only reads the snapshot (docs/mobile-link.md).
 """
 import agent_link
 
-# Events of the agent's own doing: what it said or ran, as opposed to what it was asked or what came back.
 _SPOKE_KINDS = ("assistant_text", "tool_call", "decision_req")
 
 
@@ -32,7 +31,7 @@ def detail(evs, verbs):
             action = f"{verb} {e.get('target', '')}".strip()
         elif not narration and k == "assistant_text" and e.get("text"):
             narration = agent_link.preview_of(e["text"], 90, agent=True)
-            if quiet is None:                       # the latest reply only
+            if quiet is None:
                 quiet = "" if narration else agent_link.quiet_reply_line(e["text"])
         elif not task and k == "user_msg" and e.get("text"):
             task = agent_link.preview_of(e["text"], 90)
@@ -55,15 +54,13 @@ def last_spoke_at(evs):
     marker, and a round ShellBot started to have the bot save its memory (the request up to the next message):
     nobody said those, and they happen while the tab is otherwise idle. A time that is the file's mtime
     (agent_status._read_tail_events) is no time the conversation gives."""
-    # Read from the end and stop at the first round that counts: the status monitor runs this every 0.6 s on a tab at
-    # work, and a full pass over a 300-record tail was measured at 2-3x the rest of the status (long replies).
     best = 0.0
     for e in reversed(evs):
         k = e.get("kind")
         if k == "user_msg":
             if best and not agent_link.is_memory_ask(e.get("text")):
                 return best
-            best = 0.0                    # that round was ShellBot's memory request: look at the one before
+            best = 0.0
             continue
         if best or k not in _SPOKE_KINDS or not e.get("ts") or e.get("ts_guess"):
             continue

@@ -23,7 +23,6 @@
   const D = () => (root.SFBoard && root.SFBoard.deliv && root.SFBoard.deliv()) || null;
   const Bots = () => root.SFBots || null;
 
-  // ── who a sidebar row or a tab is, in the keys the backend counts by ──
   const botOn = () => { const B = Bots(); return !!(B && B.enabled && B.enabled()); };
   function keyOfSid(sid) {
     const B = Bots();
@@ -35,7 +34,6 @@
   const newOf = key => { const i = infoOf(key); return i ? Number(i.new) || 0 : 0; };
   const total = () => { const d = D(); return d ? Number(d.new) || 0 : 0; };
 
-  // ── the paperclip ──
   function clipHtml(i, small) {
     const n = Number(i.new) || 0;
     const tip = n ? t(`${n} new deliverable(s) on this desk`, `桌上有 ${n} 件新的交付物`) : t(`${i.count} deliverable(s) kept on this desk`, `桌上還放著 ${i.count} 件交付物`);
@@ -46,7 +44,7 @@
     const cur = host_.querySelector(':scope > .sfd-clip');
     if (!i || !(Number(i.count) > 0)) { if (cur) cur.remove(); return; }
     const sig = `${Number(i.new) || 0}|${i.count}|${small ? 1 : 0}`;
-    if (cur && cur.dataset.sig === sig && cur.title) return;                   // nothing changed: no DOM write (the observer below watches this tree)
+    if (cur && cur.dataset.sig === sig && cur.title) return;
     if (cur) cur.remove();
     host_.insertAdjacentHTML('beforeend', clipHtml(i, small));
   }
@@ -58,7 +56,7 @@
       put(dot, infoOf(keyOfSid(sid)), false);
     });
     doc.querySelectorAll('.sfb-sleeper[data-sfb-role] .sfb-avatar').forEach(av => put(av, infoOf('b:' + av.closest('.sfb-sleeper').dataset.sfbRole), false));
-    doc.querySelectorAll('#sfb-primary .sfb-card[data-role] .sfb-avatar').forEach(av => put(av, infoOf('b:' + av.closest('.sfb-card').dataset.role), false));   // both primary bots' cards
+    doc.querySelectorAll('#sfb-primary .sfb-card[data-role] .sfb-avatar').forEach(av => put(av, infoOf('b:' + av.closest('.sfb-card').dataset.role), false));
     doc.querySelectorAll('#tabs .tab[data-sid]').forEach(tab => {
       const sid = tab.dataset.sid, i = infoOf(keyOfSid(sid));
       const cur = tab.querySelector(':scope > .sfd-clip');
@@ -73,12 +71,11 @@
     });
   }
   let raf = 0;
-  const later = () => { if (raf) return; raf = root.requestAnimationFrame ? root.requestAnimationFrame(() => { raf = 0; try { apply(); } catch (_) { /* a sidebar without it is still a sidebar */ } }) : setTimeout(() => { raf = 0; apply(); }, 16); };
+  const later = () => { if (raf) return; raf = root.requestAnimationFrame ? root.requestAnimationFrame(() => { raf = 0; try { apply(); } catch (_) { } }) : setTimeout(() => { raf = 0; apply(); }, 16); };
 
-  // ── the 「交付物」 section of the right-hand list ──
   const ui = { open: true, openId: null, busy: false, msg: '', bad: false, confirm: null, candOpen: true, msgCand: false };
-  try { const p = JSON.parse(localStorage.getItem('sf.deliv.rail.v1') || 'null'); if (p && typeof p.open === 'boolean') ui.open = p.open; } catch (_) { /* no storage */ }
-  const keep = () => { try { localStorage.setItem('sf.deliv.rail.v1', JSON.stringify({ open: ui.open })); } catch (_) { /* no storage */ } };
+  try { const p = JSON.parse(localStorage.getItem('sf.deliv.rail.v1') || 'null'); if (p && typeof p.open === 'boolean') ui.open = p.open; } catch (_) { }
+  const keep = () => { try { localStorage.setItem('sf.deliv.rail.v1', JSON.stringify({ open: ui.open })); } catch (_) { } };
   const kb = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
   function when(ts) {
     const d = new Date(ts * 1000), now = new Date(), days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
@@ -148,15 +145,13 @@
     return html;
   }
 
-  // ── actions ──
   let onChange = () => {};
   const poll = () => { const b = root.SFBoard; if (b && b.poll) b.poll(); };
-  // the result line of 一鍵判讀, from the backend's counts (worded here, so it follows the page's language, Japanese too)
   function judgeWords(d) {
     const done = [];
     if (d.dup) done.push(t(`${d.dup} duplicate(s)`, `${d.dup} 件重複`));
     if (d.gone) done.push(t(`${d.gone} whose file is gone`, `${d.gone} 件檔案已不在`));
-    const list = done.join(t(', ', '、'));       // already in the page's language: the sentence around it is filled in, not looked up again
+    const list = done.join(t(', ', '、'));
     const head = !done.length ? t('Nothing to clean up.', '沒有要清的。')
       : /^ja/i.test(lang()) && root.SFJa.lookup ? root.SFJa.lookup('Ignored {}.', [list]) : t(`Ignored ${list}.`, `已忽略 ${list}。`);
     const to = d.to || t('the primary bot', '主要 bot'), n = d.count | 0;
@@ -191,7 +186,6 @@
     onChange(); poll();
     if (ui.msg) setTimeout(() => { ui.msg = ''; onChange(); }, action === 'judge' ? 9000 : 4000);
   }
-  // true when the click was this section's
   function click(ev) {
     const el = ev.target.closest && ev.target.closest('[data-dact]');
     if (!el) return false;
@@ -207,7 +201,6 @@
     return false;
   }
 
-  // ── boot ──
   function boot(tries) {
     const b = root.SFBoard;
     if (!(b && b.onData && root.SFDelivDraw)) { if (tries < 240) setTimeout(() => boot(tries + 1), 250); return; }

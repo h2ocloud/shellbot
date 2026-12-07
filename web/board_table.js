@@ -25,22 +25,17 @@
 (function (root) {
   'use strict';
 
-  // ── pure: options in a question's text ────────────────────────────────────────────────────────────────────────
   const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
   const BEFORE = '(^|[\\s，,；;：:。！？!?\\n])';
-  // A marker after a space or punctuation (1.  1、  1)  A.  A)  A:), or in brackets anywhere ((1) （1） (A): CJK text runs straight into it).
   const RE_NUM = new RegExp(BEFORE + '(\\d{1,2})(?:[、)）]|[.．](?!\\d))', 'g'), RE_NUM_P = /[(（](\d{1,2})[)）]/g;
   const RE_LET = new RegExp(BEFORE + '([A-H])(?:[、)）:：]|[.．](?=\\s|[\\u4e00-\\u9fff]))', 'g'), RE_LET_P = /[(（]([A-H])[)）]/g;
   const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 
-  function chain(cands) {                 // the candidates that count 1, 2, 3… (or A, B, C…) in the order of the text
+  function chain(cands) {
     const out = []; let want = 1;
     for (const c of cands) if (c.n === want) { out.push(c); want++; }
     return out;
   }
-  // The options a question lists: ①②③, 1. 2. / 1、2、 / (1)(2), A. B. / A) B) / (A)(B): in order, starting at the first, at least two.
-  // The stored text is one line (state_store collapses it), so the markers are found inline as well as at the start of a line.
-  // → [{label, text, insert}] ([] when the text lists none: "方案 A 或 B" has no markers, "版本 1.2" is no list).
   function parseOptions(text) {
     const s = String(text || ''), fams = { c: [], d: [], l: [] };
     for (let i = 0; i < s.length; i++) { const k = CIRCLED.indexOf(s[i]); if (k >= 0) fams.c.push({ n: k + 1, label: s[i], start: i, end: i + 1 }); }
@@ -63,9 +58,7 @@
     }).map(o => (o.text ? o : { label: o.label, text: '', insert: o.label }));
   }
 
-  // ── pure: groups and relations ────────────────────────────────────────────────────────────────────────────────
   const askedAt = (r, d) => Number((d && d.created_at) || r.updated_at) || 0;
-  // Rows of the same asker sit together; groups and the rows inside them oldest first. → [{key, raw, rows: [row]}]
   function groupRows(rows, data) {
     const by = new Map();
     for (const r of rows) {
@@ -79,8 +72,6 @@
     groups.sort((a, b) => at(a.rows[0]) - at(b.rows[0]) || a.rows[0].id - b.rows[0].id);
     return groups;
   }
-  // The links of every question row to other open tasks: from the store (parent_id, children, depends_on) both ways and from the
-  // notes the primary bot wrote (相關 #M：…), both ways. → Map(row id → [{id, rels: ['parent'|'child'|'needs'|'neededby'|'note'], why, title, isRow}])
   function relationsOf(rows, all, data) {
     const open = new Map((all || []).map(t => [t.id, t])), isRow = new Set(rows.map(r => r.id)), out = new Map();
     const d = id => (data && data.get(id)) || null;
@@ -111,7 +102,7 @@
     return tr(`waiting ${d} d`, `等了 ${d} 天`);
   }
 
-  function idleWords(sec, zh, tr = (en, cn) => zh ? cn : en) {   // how long since a task last moved (the other sheets' rows)
+  function idleWords(sec, zh, tr = (en, cn) => zh ? cn : en) {
     sec = Math.max(0, Math.round(Number(sec) || 0));
     const m = Math.floor(sec / 60), h = Math.floor(sec / 3600), d = Math.floor(sec / 86400);
     if (sec < 60) return tr('moved just now', '剛剛動過');
@@ -120,8 +111,6 @@
     return tr(`idle ${d} d`, `${d} 天沒動`);
   }
 
-  // What a card the person opened (web/board_new.js) adds to its row: the tag, the budget words (with what was used, and 'over'), what counts as done and the whole
-  // detail (the table's own read `d` has it; the board's row only knows there is one). All empty for a task a bot made.
   function cardBits(r, d, tr) {
     const own = !!(r && r.own), has = v => v !== '' && v != null;
     const budN = own && has(r.budget_pct) ? Number(r.budget_pct) : null, usedN = own && has(r.budget_used) ? Number(r.budget_used) : null;
@@ -139,17 +128,11 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = pure;
   if (typeof document === 'undefined') return;
 
-  // ── the table in the page ─────────────────────────────────────────────────────────────────────────────────────
   const DRAFT_MAX = 1000, DRAFT_KEEP = 60, REL_COOL_S = 1800, RETRY_MS = 8000, DATA_MAX = 200;
   const MODES = ['notes', 'table'];
-  const SHEETS = ['ask', 'p1', 'p2', 'p3', 'p4'];        // 等你決定, then the sticky notes' lanes 緊急 重要 進行中 不急
+  const SHEETS = ['ask', 'p1', 'p2', 'p3', 'p4'];
   const REL_KEYS = { parent: 'boardParent', child: 'boardChild', needs: 'boardNeeds', neededby: 'boardNeededBy' };
 
-  // env: { tr, esc, nowS, isZh, host(), store, rows() (the open questions, this computer's), all() (every open task), loaded(),
-  //        sheets() ([{p, label, items: [{t, why, due: {text, late} | null}]}]: the sticky-note lanes without the questions),
-  //        canDone(task), statusLabel(task), idleOf(task) (seconds), whoBtn(key, raw), primaryName(),
-  //        tellPlan(row, text, action), tellAsker(row, text, action) → Promise<{told, name}>, toast(msg), openCard(id), render() (the page redraws),
-  //        hhmm(ms), actorName(name) → how the page calls an actor of a note, refreshBoard() (ask the store again now), lang() }
   function create(env) {
     const { tr, esc } = env;
     const format = (key, ...values) => SFJa.fill(tr(...SFJa.source(key)), values);
@@ -170,7 +153,6 @@
       if (all.length > DRAFT_KEEP) for (const k of all.slice(0, all.length - DRAFT_KEEP)) delete d[k];
       env.store.set('boardDrafts', Object.keys(d).length ? d : null);
     }
-    // The rows set to 「我做好了」 {task id: 'done'} (a note is the default and is not stored): kept apart from the drafts, which drop an empty text
     function acts() {
       if (!st.acts) { const v = env.store.get('boardActs', {}); st.acts = v && typeof v === 'object' && !Array.isArray(v) ? Object.assign({}, v) : {}; }
       return st.acts;
@@ -178,7 +160,6 @@
     function saveActs() { const a = acts(); env.store.set('boardActs', Object.keys(a).length ? a : null); }
     const draftOf = id => String(drafts()[id] || '');
 
-    // ── the sheets ──
     const sheetLabel = key => (key === 'ask' ? tr('Waiting for you', '等你決定') : '');
     function sheets() {
       const lanes = env.sheets ? env.sheets() : [], by = new Map(lanes.map(l => [l.p, l]));
@@ -195,7 +176,6 @@
       if (!SHEETS.includes(key) || key === sheetKey()) return false;
       env.store.set('boardSheet', key === 'ask' ? null : key); st.result = null; bump(); return true;
     }
-    // What the person has put in a row: a note / a reply needs text; 「我做好了」 does not (done may be empty).
     const actOf = (r, key) => (key === 'ask' ? 'reply' : acts()[r.id] === 'done' && env.canDone(r) ? 'done' : 'note');
     const rowFilled = (r, key) => !!draftOf(r.id).trim() || actOf(r, key) === 'done';
     const liveOf = c => c.rows.filter(r => !st.sent.has(r.id));
@@ -203,15 +183,11 @@
     const elsewhere = (sh, c) => sh.filter(s => s !== c).reduce((n, s) => n + filledOf(s), 0);
     const dataOf = id => st.data.get(id) || null;
 
-    // What the page tells us it has (and what it lacks) → the tasks' data from the backend, when a row is new or changed:
-    // the questions (their chips) and the rows of the sheet that shows (not every sheet: the call takes at most DATA_MAX).
     function ensureData() {
       const h = host(); if (!h || typeof h.tableData !== 'function' || st.fetching) return;
       const c = cur(), seen = new Set(), rows = env.rows().concat(c && c.key !== 'ask' ? c.rows : []).filter(r => !seen.has(r.id) && seen.add(r.id)).slice(0, DATA_MAX);
       const need = rows.filter(r => { const d = st.data.get(r.id); return !d || d.upd !== r.updated_at; });
-      // While the related request cools down, ask again every 20 s whether it really went out: when its wake failed no task
-      // changes, so nothing else would bring the news, and the button would stay off for half an hour.
-      const relPoll = !!st.rel.last && env.nowS() - st.rel.last.at < REL_COOL_S && performance.now() - (st.relPollAt || 0) > (root.__sfRelPollMs || 20000);   // tests shorten it
+      const relPoll = !!st.rel.last && env.nowS() - st.rel.last.at < REL_COOL_S && performance.now() - (st.relPollAt || 0) > (root.__sfRelPollMs || 20000);
       if ((!need.length && !relPoll) || performance.now() - st.tryAt < RETRY_MS && st.tryAt) return;
       if (relPoll) st.relPollAt = performance.now();
       st.fetching = true; st.tryAt = performance.now();
@@ -239,7 +215,6 @@
       if (dirtyA) saveActs();
     }
 
-    // ── the header's switch ──
     const mode = () => { const v = env.store.get('boardView', 'notes'); return MODES.includes(v) ? v : 'notes'; };
     const on = () => supported() && mode() === 'table';
     function setMode(m) { if (!MODES.includes(m) || m === mode()) return false; env.store.set('boardView', m === 'notes' ? null : m); bump(); return true; }
@@ -249,7 +224,6 @@
       return `<div class="wmode" role="group" aria-label="${esc(tr('How the board is shown', '看板的看法'))}" data-guide="board-table">${b('notes', tr('Sticky notes', '便利貼'))}${b('table', tr('Table', '表格'))}</div>`;
     }
 
-    // ── the markup ──
     const ago = r => { const d = dataOf(r.id); return Math.max(0, env.nowS() - askedAt(r, d)); };
     function chipHtml(c) {
       const zh = env.isZh(), rels = c.rels.map(x => REL_KEYS[x] ? tr(...SFJa.source(REL_KEYS[x])) : '').filter(Boolean).join(zh ? '／' : ' / ');
@@ -259,7 +233,6 @@
     }
     const boxPlaceholder = (r, key) => (key === 'ask' ? tr('Your decision or answer', '你的決定或回答')
       : actOf(r, key) === 'done' ? tr('A word on the result (optional)', '補一句結果（可以不寫）') : tr('Leave a note (required)', '留言（要寫）'));
-    // 背景: the next step and the latest notes (a question's and every other row's alike), then the related chips
     function bgHtml(r, d, next, notes) {
       const cb = cardBits(r, d, tr);
       if (!next && !notes.length && !cb.any) return '';
@@ -350,15 +323,14 @@
       const th = ask ? [tr('Question', '問題'), tr('Your answer', '你的回答')] : [tr('Task', '任務'), tr('Your note', '你的留言')];
       return panel(`<table class="bttable"><caption class="sr">${esc(cap)}</caption><thead><tr><th scope="col">${esc(th[0])}</th><th scope="col">${esc(th[1])}</th></tr></thead>${body}</table>`, footHtml(sh, c));
     }
-    function sig() {                                      // what the markup depends on, without the typed text
+    function sig() {
       const sh = sheets(), c = cur(sh), rs = relState();
       const rows = c.key === 'ask' ? c.rows.map(r => r.id + ':' + r.updated_at + ':' + (r.requester_key || r.requester)) : c.rows.map(r => r.id + ':' + r.updated_at + ':' + actOf(r, c.key));
       return ['t', st.ver, c.key, sh.map(s => s.key + s.rows.length).join(','), rows.join(','), env.all().length, st.busy, st.sent.size, elsewhere(sh, c),
         rs.off, st.rel.msg, st.result ? st.result.text : '', env.lang ? env.lang() : ''].join('#');
     }
-    const hold = () => st.composing;                      // an IME composition is open in a box: a rebuild now would drop it
+    const hold = () => st.composing;
 
-    // ── after the markup went in / small updates in place ──
     const grow = ta => { ta.style.height = 'auto'; ta.style.height = Math.min(Math.max(ta.scrollHeight + 2, 56), 240) + 'px'; };
     function after(body, keep) {
       for (const ta of body.querySelectorAll('textarea.btbox')) { ta.value = draftOf(ta.dataset.id); grow(ta); }
@@ -369,7 +341,7 @@
       if (st.focusTab) { const b = body.querySelector(`.btsheet[data-sheet="${st.focusTab}"]`); st.focusTab = ''; if (b) { try { b.focus({ preventScroll: true }); } catch (e) {} } }
       syncFoot(body);
     }
-    function focusInfo(body) {                           // what has the focus in the table, to give it back after a rebuild: a box (with its selection), a tab, a row's radio
+    function focusInfo(body) {
       const a = document.activeElement; if (!a || !a.classList || !body.contains(a)) return null;
       if (a.classList.contains('btbox')) return { sel: `textarea.btbox[data-id="${a.dataset.id}"]`, a: a.selectionStart, b: a.selectionEnd };
       if (a.classList.contains('btsheet')) return { sel: `.btsheet[data-sheet="${a.dataset.sheet}"]` };
@@ -382,9 +354,9 @@
       if (s) { s.disabled = st.busy || !f; s.textContent = sendLabel(f, c.key); }
       if (e) e.textContent = elseText(elsewhere(sh, c));
     }
-    function step(body) {                                 // every frame: the waited times in place, what is missing asked for
+    function step(body) {
       ensureData(); prune();
-      if (st.rel.msg && env.nowS() > st.rel.until) { st.rel.msg = ''; bump(); }     // the answer to the request fades; the cooldown's own words stay
+      if (st.rel.msg && env.nowS() > st.rel.until) { st.rel.msg = ''; bump(); }
       if (!body) return;
       const c = cur();
       for (const el of body.querySelectorAll('.btwait[data-id], .btidle[data-id]')) {
@@ -393,13 +365,12 @@
       }
     }
 
-    // ── what the person does ──
     function pick(body, id, i) {
       const r = env.rows().find(x => x.id === id), d = dataOf(id); if (!r) return;
       const o = parseOptions(((d && d.title) || r.title || '') + '\n' + ((d && d.next_step) || r.next_step || ''))[i]; if (!o) return;
       const ta = body.querySelector(`textarea.btbox[data-id="${id}"]`); if (!ta || ta.readOnly) return;
       const cur0 = ta.value, all = parseOptions(((d && d.title) || r.title || '') + '\n' + ((d && d.next_step) || r.next_step || '')).map(x => x.insert);
-      ta.value = !cur0.trim() || all.includes(cur0.trim()) ? o.insert : cur0.replace(/\s+$/, '') + '\n' + o.insert;       // replace a pick, add to a typed note
+      ta.value = !cur0.trim() || all.includes(cur0.trim()) ? o.insert : cur0.replace(/\s+$/, '') + '\n' + o.insert;
       drafts()[id] = ta.value; saveDrafts(); grow(ta); syncFoot(body);
       try { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) {}
     }
@@ -410,7 +381,7 @@
       row.classList.add('hl'); clearTimeout(st.hl); st.hl = setTimeout(() => row.classList.remove('hl'), 1800);
       const ta = row.querySelector('textarea'); if (ta && !ta.readOnly) { try { ta.focus({ preventScroll: true }); } catch (e) {} }
     }
-    function chooseAct(body, id, v) {                      // a row's radio: 留言 (the default) or 我做好了
+    function chooseAct(body, id, v) {
       if (v === 'done') acts()[id] = 'done'; else delete acts()[id];
       saveActs(); st.msgs.delete(id);
       const c = cur(), r = c.rows.find(x => x.id === id), ta = body.querySelector(`textarea.btbox[data-id="${id}"]`);
@@ -429,7 +400,6 @@
       for (const ta of body.querySelectorAll('textarea.btbox')) ta.readOnly = true;
       syncFoot(body); const rs = body.querySelector('.btres'); if (rs) rs.textContent = tr('Sending…', '送出中…');
       const plans = new Map(items.map(it => [it.id, env.tellPlan ? env.tellPlan(it.row, it.text, it.action) : null]));
-      // a tab here is told by the backend in the same call (closing the board mid-round loses nobody); a paired computer's after it
       let r; try { r = await h.answerAll(items.map(x => { const p = plans.get(x.id), o = { id: x.id, text: x.text, action: x.action }; if (p && p.sid) o.tell = { sid: p.sid, line: p.line }; return o; })); } catch (e) { r = { success: false, message: String(e) }; }
       r = r || { success: false };
       const by = new Map((r.results || []).map(x => [Number(x.id), x]));
@@ -438,7 +408,7 @@
         const x = by.get(it.id);
         if (x && x.success) {
           got[it.action]++; delete drafts()[it.id]; delete acts()[it.id];
-          if (it.action === 'reply') st.sent.add(it.id);           // a question closes with its answer; a note leaves the task open (and the box usable)
+          if (it.action === 'reply') st.sent.add(it.id);
           else st.msgs.set(it.id, { text: OK_WORDS[it.action](), ok: true });
           const p = plans.get(it.id);
           let t = null;
@@ -473,12 +443,11 @@
       st.rel.msg = r.message || (r.success ? '' : tr('Could not send the request.', '沒辦法送出請求。')); st.rel.bad = !r.success; st.rel.until = env.nowS() + 40;
       bump(); env.toast(st.rel.msg); env.render(true);
     }
-    function showSheet(body, key, focus) {                 // a tab: remembered like the view mode; the drafts of every sheet stay
+    function showSheet(body, key, focus) {
       if (!setSheet(key)) { if (focus) { const b = body.querySelector(`.btsheet[data-sheet="${key}"]`); if (b) { try { b.focus({ preventScroll: true }); } catch (e) {} } } return; }
       st.focusTab = focus ? key : ''; env.render(true); body.scrollTop = 0;
     }
 
-    // The page's one listener set on #vBody (bind once).
     function bind(body) {
       if (body.__btBound) return; body.__btBound = true;
       body.addEventListener('click', ev => {
@@ -502,15 +471,15 @@
       body.addEventListener('focusout', ev => { if (ev.target.classList && ev.target.classList.contains('btbox')) st.composing = false; });
       body.addEventListener('keydown', ev => {
         const tab = ev.target.closest && ev.target.closest('.btsheet');
-        if (tab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) {      // the tabs: arrows move between them (roving focus), the way a tab list does
+        if (tab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) {
           const i = SHEETS.indexOf(tab.dataset.sheet), n = SHEETS.length, to = ev.key === 'Home' ? 0 : ev.key === 'End' ? n - 1 : (i + (ev.key === 'ArrowRight' ? 1 : n - 1)) % n;
           ev.preventDefault(); showSheet(body, SHEETS[to], true); return;
         }
         const ta = ev.target.closest && ev.target.closest('textarea.btbox'); if (!ta) return;
         const ime = ev.isComposing || ev.keyCode === 229 || st.composing || performance.now() - st.compEndAt < 40;
-        if (ime) return;                                  // the IME's own keys (its Enter confirms a word): left alone, nothing sent
+        if (ime) return;
         if (ev.key === 'Enter' && (ev.shiftKey || ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); if (!ev.repeat && !st.busy) sendAll(body); }
-        else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); try { ta.blur(); } catch (e) {} }       // first Esc leaves the box, the next closes the board
+        else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); try { ta.blur(); } catch (e) {} }
       });
     }
     return { on, mode, setMode, modeHtml, html, sig, hold, after, focusInfo, step, bind, supported, sheet: sheetKey, filled: () => filledOf(cur()),

@@ -14,7 +14,7 @@ from api_host import main
 
 
 class BridgesApiMixin:
-    _bridge_lock = threading.RLock()   # one start, reload or stop of the TG bridge at a time (start_bridge)
+    _bridge_lock = threading.RLock()
 
     def _sync_bridge_sessions(self):
         """把目前所有存活的分頁補進 bridge，缺哪個補哪個。
@@ -84,12 +84,10 @@ class BridgesApiMixin:
             res = self.start_bridge(token,
                                     json.dumps(saved.get("allowed_users") or []),
                                     saved.get("prefix_enabled") is not False,
-                                    "", announce=False,    # no initial prompt, no "connected" on restore
-                                    if_idle=True)          # the page's restore may have started it
+                                    "", announce=False,
+                                    if_idle=True)
             ok = json.loads(res).get("success") if isinstance(res, str) else False
             main._dlog("bridge", f"autostart {'ok' if ok else 'failed'} (UI-independent)")
-            # 兩條路的順序不保證：分頁若已經還原完才輪到這裡，start_bridge 已經
-            # 註冊過；反過來就由這一次補上。兩邊都同步才不必賭誰先。
             if ok:
                 self._sync_bridge_sessions()
         except Exception as e:
@@ -121,7 +119,6 @@ class BridgesApiMixin:
             self.bridge.stop()
 
         allowed = json.loads(allowed_users_json) if allowed_users_json else []
-        # Pull STT settings from config so they survive across restarts
         cfg_now = main.load_config()
         bridge_cfg = cfg_now.get("bridge", {})
         config = main.TelegramBridgeConfig(
@@ -144,10 +141,9 @@ class BridgesApiMixin:
             on_input_blocked=self.startup_dialog_blocking,
             on_answer_dialog=self.answer_startup_trust,
         )
-        bridge.home_api = self      # bridge_home: the primary bot, pairing, decisions
-        bridge.announce_start = announce   # the app's own restart says nothing on the phone
+        bridge.home_api = self
+        bridge.announce_start = announce
 
-        # Register existing sessions (skip bridge-disabled ones)
         for sid, s in self.sessions.items():
             if not getattr(s, 'alive', False):
                 continue
@@ -165,7 +161,6 @@ class BridgesApiMixin:
 
         bridge.start()
 
-        # Persist bridge config (preserve existing STT settings)
         with CONFIG_LOCK:
             cfg = main.load_config()
             prev_bridge = cfg.get("bridge", {})
@@ -176,7 +171,7 @@ class BridgesApiMixin:
                 "stt_backend": prev_bridge.get("stt_backend", "auto"),
                 "stt_providers": prev_bridge.get("stt_providers", []),
             }
-            if "initial_prompt" in prev_bridge:      # the retired System Prompt: unread, but not deleted
+            if "initial_prompt" in prev_bridge:
                 cfg["bridge"]["initial_prompt"] = prev_bridge["initial_prompt"]
             main.save_config(cfg)
         self._persist_session_manifest()
@@ -188,7 +183,6 @@ class BridgesApiMixin:
             if self.bridge:
                 self.bridge.stop()
                 self.bridge = None
-                # Remove from config
                 with CONFIG_LOCK:
                     cfg = main.load_config()
                     cfg.pop("bridge", None)
@@ -196,7 +190,6 @@ class BridgesApiMixin:
                 return json.dumps({"success": True})
             return json.dumps({"success": False, "message": "No bridge running"})
 
-    # ── LINE bridge plugin ──
     def start_line_bridge(self, channel_access_token: str, channel_secret: str,
                           allowed_users_json: str, prefix_enabled: bool,
                           webhook_port: int, webhook_path: str,
@@ -325,7 +318,6 @@ class BridgesApiMixin:
                 )
             else:
                 self.line_bridge.unregister_session(sid)
-        # Persist bridge-disabled sessions so they survive restart
         with CONFIG_LOCK:
             cfg = main.load_config()
             disabled = set(cfg.get("bridge_disabled_sessions", []))

@@ -37,8 +37,8 @@ def config_dir() -> Path:
     env = os.environ.get("SHELLFRAME_CONFIG_DIR")
     if env:
         return Path(env).expanduser()
-    if _running_tests():               # one per test process, so tests cannot see each other's
-        root = os.environ.get("SHELLFRAME_TEST_ROOT") or None   # run_tests.sh removes it afterwards
+    if _running_tests():
+        root = os.environ.get("SHELLFRAME_TEST_ROOT") or None
         os.environ["SHELLFRAME_CONFIG_DIR"] = tempfile.mkdtemp(prefix="shellframe-test-config-", dir=root)
         return Path(os.environ["SHELLFRAME_CONFIG_DIR"])
     return Path.home() / ".config" / "shellframe"
@@ -59,9 +59,6 @@ def state_dir() -> Path:
 
 # ── Files that hold secrets or private text: 0600 ────────────────────────────
 # config.json carries bot tokens, the API token and the Frame Link peer secrets; the debug,
-# bridge and js_api logs carry what the app saw. The default umask leaves them 0644, so any
-# other account on the computer could read them. A file is created 0600 here, and one that
-# already exists is tightened the first time this process opens it. Windows has no such mode
 # (chmod only toggles read-only there), so every call is a best-effort no-op that never raises.
 PRIVATE_MODE = 0o600
 _tightened = set()

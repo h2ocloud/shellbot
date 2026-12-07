@@ -45,19 +45,16 @@ from sf_log import _swallow
 
 NORMAL_S, WATCH_S, LIVE_S, TOP_S = 300.0, 30.0, 2.0, 10.0
 LIVE_TIMEOUT_S = 60.0
-FULL_EVERY_S = 298.0               # a full sample at least this often (the history point is one of them)
+FULL_EVERY_S = 298.0
 HISTORY_KEEP = 288
 HISTORY_STEP_S = 300
 HISTORY_FLUSH_S = 1800.0
 RECENT_KEEP_S = 1800.0
 PRESSURE_CODE = {"normal": 0, "warn": 1, "critical": 2}
-HOLD_S = 600.0                     # a reading still stands for the strip this long after it was taken
+HOLD_S = 600.0
 MUTE_MAX_MIN = 24 * 60
 TOP_SORTS = ("auto", "cpu", "mem")
 TOP_SORT_DEFAULT = "auto"
-# "auto" ranks the top five by memory, not CPU, when the computer is short of memory: the memory pressure is
-# not normal, or the memory used is at least this share of the total, or the swap in use is at least this
-# much. Otherwise by CPU. Any one of the three is enough; a reading that is missing counts as "not short".
 TOP_AUTO_MEM_PCT = 80.0
 TOP_AUTO_SWAP_BYTES = 4 * 1024 ** 3
 
@@ -116,7 +113,6 @@ def _num(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-# ── words ──────────────────────────────────────────────────────────────────────
 def _temp(v):
     """A saved temperature: a number in -40..150, else None (an old record has no such field)."""
     return v if _num(v) is not None and -40 <= v <= 150 else None
@@ -148,7 +144,7 @@ class Collector:
     """The samples, the rules over them, the two files, and the thread. A test builds one with a fake
     `sampler` and `clock` and calls `step()` itself; the app starts the thread with `start()`."""
 
-    START_DELAY_S = 2.0                          # the thread waits this long before its first reading (a test sets 0)
+    START_DELAY_S = 2.0
 
     def __init__(self, sampler=None, clock=time.time, notify=desktop_notify.send, on_level=None, load=True):
         self.sampler = sampler or ops_sampler.Sampler()
@@ -161,24 +157,23 @@ class Collector:
         self._stop = threading.Event()
         self._thread = None
         self.engine = ops_rules.Engine()
-        self.recent = deque(maxlen=1500)         # light copies of the newest readings (30 minutes)
-        self.history = []                        # [t, cpu, mem %, pressure code, swap, free disk %, in, out, online, cpu temp, gpu temp]
-        self.latest = {}                         # the newest value of every field (a light sample keeps the memory ones)
-        self.top = {}                            # {"cpu": [...], "mem": [...]}: the newest top five in each order
+        self.recent = deque(maxlen=1500)
+        self.history = []
+        self.latest = {}
+        self.top = {}
         self.top_sort = TOP_SORT_DEFAULT
         self.top_t = 0.0
         self.updated = None
-        self._live = {}                         # who is looking → until when: "" is this computer's own window, any other key a paired computer's
+        self._live = {}
         self._last_t = 0.0
         self._last_full_t = 0.0
         self._last_hist_t = 0.0
-        self._last_flush_t = clock()            # the first write is 30 minutes after the start, not at once
+        self._last_flush_t = clock()
         self._dirty = False
         self._pushed = None
         if load:
             self._load()
 
-    # ── files ──
     def _load(self):
         saved = _read_json(state_file())
         if isinstance(saved, dict):
@@ -216,7 +211,6 @@ class Collector:
         except Exception:
             _swallow("office_ops.flush")
 
-    # ── the schedule ──
     def interval(self, now) -> float:
         with self._lock:
             if now < max(self._live.values(), default=0.0):
@@ -230,7 +224,7 @@ class Collector:
         with self._lock:
             if on:
                 self._live[who] = now + LIVE_TIMEOUT_S
-                if len(self._live) > 16:                 # a peer that went away without saying so: only the newest few stay
+                if len(self._live) > 16:
                     for k in sorted(self._live, key=self._live.get)[:-16]:
                         del self._live[k]
             else:
@@ -244,8 +238,8 @@ class Collector:
     def start(self):
         if self.running:
             return
-        stop = self._stop = threading.Event()            # one event per thread: a thread still finishing a reading
-        self._thread = threading.Thread(target=self._loop, args=(stop,), daemon=True, name="ops-collector")  # after stop() cannot be revived by start()
+        stop = self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, args=(stop,), daemon=True, name="ops-collector")
         self._thread.start()
 
     def stop(self):
@@ -263,7 +257,7 @@ class Collector:
         return bool(self._thread and self._thread.is_alive() and not self._stop.is_set())
 
     def _loop(self, stop):
-        stop.wait(self.START_DELAY_S)             # let the app finish starting
+        stop.wait(self.START_DELAY_S)
         while not stop.is_set():
             now = self.clock()
             wait = self._last_t + self.interval(now) - now
@@ -277,7 +271,6 @@ class Collector:
                 _swallow("office_ops.step")
                 self._last_t = self.clock()       # a broken reading must not become a busy loop
 
-    # ── one reading ──
     def step(self, now=None) -> None:
         """Read the computer once, feed the rules, keep the history, tell the page and the person."""
         now = self.clock() if now is None else now
@@ -286,10 +279,10 @@ class Collector:
         with self._lock:
             watch_gpu = self.engine.building("gpu_temp_high")
         try:
-            self.sampler.watch_gpu = watch_gpu            # a hot GPU is looked at on every 30 s round, not only every 5 minutes
+            self.sampler.watch_gpu = watch_gpu
         except Exception:
             pass
-        sample = self.sampler.sample(full=full)           # subprocesses: no lock held
+        sample = self.sampler.sample(full=full)
         want_top = live and now - self.top_t >= TOP_S
         top = self.sampler.top_both(5) if want_top else None
         started = []
@@ -304,13 +297,13 @@ class Collector:
             for k, v in sample.items():
                 if v is not None or k in ("online",):
                     self.latest[k] = v
-            if sample.get("temp_supported") is True:         # a sensor that vanished is not shown at its last reading
+            if sample.get("temp_supported") is True:
                 self.latest["cpu_temp"], self.latest["cpu_temp_src"] = sample.get("cpu_temp"), sample.get("cpu_temp_src")
-            if sample.get("gpus") == []:                      # nvidia-smi was asked and gave nothing: the old cards are gone too
+            if sample.get("gpus") == []:
                 for k in ("gpus", "gpu_temp", "gpu_util"):
                     self.latest.pop(k, None)
             if any(sample.get(k) is not None for k in ("cpu", "pressure", "swap_used", "disk_free_pct")):
-                self.updated = now                      # nothing readable (or an unsupported system): no stamp
+                self.updated = now
             self.recent.append({k: sample.get(k) for k in ("t", "cpu", "mem_pct", "pressure", "net_in", "net_out",
                                                           "online", "swap_used", "cpu_temp", "gpu_temp")})
             while self.recent and self.recent[0]["t"] < now - RECENT_KEEP_S:
@@ -358,7 +351,6 @@ class Collector:
             except Exception:
                 _swallow("office_ops.on_level")
 
-    # ── what the rest of the app reads ──
     def state(self, now=None, lang=None) -> dict:
         """{"level", "reason", "since"}: cheap, memory only. level is none until there is a reading."""
         now = self.clock() if now is None else now
@@ -367,7 +359,7 @@ class Collector:
             if self.sampler.kind == "none" or self.updated is None:
                 return {"level": "none", "reason": "", "since": None, "muted_until": None, "under": "none"}
             st = self.engine.status(now, lang)
-        whole = (lambda v: None if v is None else int(v))              # epoch seconds, whole
+        whole = (lambda v: None if v is None else int(v))
         return {"level": st["level"], "reason": st["reason"], "since": whole(st["since"]),
                 "muted_until": whole(st["muted_until"]), "under": st["under"], "rule": st["rule"]}
 
@@ -400,9 +392,8 @@ class Collector:
                          "net_in": latest.get("net_in"), "net_out": latest.get("net_out"), "online": latest.get("online"),
                          "disk_free_pct": latest.get("disk_free_pct"), "spark": spark[-12:],
                          "cpu_temp": latest.get("cpu_temp"), "gpu_temp": latest.get("gpu_temp"), "gpu_util": latest.get("gpu_util"),
-                         "cpu_temp_line": lines["cpu_temp_high"], "gpu_temp_line": lines["gpu_temp_high"]}}       # the lines are the rules' numbers now
+                         "cpu_temp_line": lines["cpu_temp_high"], "gpu_temp_line": lines["gpu_temp_high"]}}
 
-    # ── actions ──
     def act(self, action_id, args, lang) -> dict:
         zh = lang == "zh"
         t = (lambda en, zhs: zhs if zh else en)
@@ -445,7 +436,6 @@ class Collector:
         self.push_level(now)
         return {"ok": True, "message": msg, "refresh": True}
 
-    # ── the detail screen ──
     def _cells_pressure(self, now, rows, start, step, count):
         """Cells of ok / warn / alert / none: each is the newest reading at or before it, if that one is
         not older than HOLD_S (a normal-mode reading every 5 minutes still colours the strip)."""
@@ -560,7 +550,6 @@ class Collector:
 
     def _sections(self, latest, recent, history, top, top_sort, cfg, rise, active, now, t):
         sections = []
-        # CPU
         cpu = latest.get("cpu")
         cores = latest.get("cores") or []
         widgets = []
@@ -569,7 +558,7 @@ class Collector:
                             "tone": _pct_tone(cpu)})
         if cores:
             p, e = latest.get("cores_p") or 0, latest.get("cores_e") or 0
-            if p and e and p + e == len(cores):      # Apple Silicon: the efficiency cores come first
+            if p and e and p + e == len(cores):
                 items = [{"label": f"P{i + 1}", "value": v, "group": "p"} for i, v in enumerate(cores[e:])]
                 items += [{"label": f"E{i + 1}", "value": v, "group": "e"} for i, v in enumerate(cores[:e])]
             else:
@@ -578,7 +567,6 @@ class Collector:
         widgets.append({"kind": "spark", "label": t("Last 60 seconds", "最近 60 秒"), "unit": "%", "max": 100,
                         "series": [{"label": "CPU", "values": self._series(recent, "cpu", now, 60, 2), "tone": "info"}]})
         sections.append({"id": "cpu", "title": "CPU", "widgets": widgets})
-        # memory
         widgets = []
         total = latest.get("mem_total")
         if total and latest.get("mem_pct") is not None:
@@ -594,7 +582,6 @@ class Collector:
                             "sub": t(f"30 min +{rise / 1024 ** 3:.1f} GB", f"30 分鐘 +{rise / 1024 ** 3:.1f} GB"),
                             "tone": "warn" if "swap_growth" in active else ""})
         sections.append({"id": "mem", "title": t("Memory", "記憶體"), "widgets": widgets})
-        # network and disk
         widgets = []
         if latest.get("net_in") is not None:
             ins, outs = self._series(recent, "net_in", now, 240, 4), self._series(recent, "net_out", now, 240, 4)
@@ -616,7 +603,6 @@ class Collector:
                             "tone": "bad" if free < line else "warn" if free < line * 1.5 else "ok"})
         sections.append({"id": "net", "title": t("Network and disk", "網路與磁碟"), "widgets": widgets})
         sections.append(self._temp_section(latest, recent, now, t, cfg))
-        # top five
         by, why = self.top_order(top_sort, latest)
         rows = [[(r["name"] + (f" ×{r['count']}" if r.get("count", 1) > 1 else "")), f"{r['cpu']:.0f}%", fmt_bytes(r["rss"])]
                 for r in (top.get(by) or [])[:5]]
@@ -626,7 +612,6 @@ class Collector:
             {"kind": "table", "columns": [t("Program", "程式"), "CPU", t("Memory", "記憶體")], "rows": rows,
              "switch": {"action": "top_sort", "value": top_sort, "options": [{"id": k, "label": names[k]} for k in TOP_SORTS],
                         "note": self._top_note(top_sort, by, why, latest, t)}}]})
-        # the last 24 hours
         end = int(now // HISTORY_STEP_S)
         start = (end - HISTORY_KEEP + 1) * HISTORY_STEP_S
         cells = ["none"] * HISTORY_KEEP
@@ -698,7 +683,6 @@ class Collector:
         return out
 
 
-# ── the built-in object ───────────────────────────────────────────────────────
 class Ops(oo.OfficeObject):
     declaration = DECLARATION
 
@@ -718,7 +702,7 @@ class Ops(oo.OfficeObject):
 _enabled = False
 _collector = None
 _cl = threading.Lock()
-_cfg_lock = threading.Lock()          # configure() only; collector() takes _cl
+_cfg_lock = threading.Lock()
 
 
 def collector() -> Collector:
@@ -761,7 +745,7 @@ def configure(on, on_level=None, tell=True) -> None:
             c.stop()
     if c is not None and was and tell and c.on_level:
         try:
-            c.on_level({"level": "none", "reason": "", "since": None})      # the sidebar's red dot goes with the switch
+            c.on_level({"level": "none", "reason": "", "since": None})
         except Exception:
             _swallow("office_ops.configure")
         with c._lock:

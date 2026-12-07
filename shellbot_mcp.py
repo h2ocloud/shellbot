@@ -39,8 +39,6 @@ SERVER_NAME = "shellbot"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 STATUS_TOOL = "shellbot_status"
 
-# An AI program starts the gateway and asks for its tools within its own start-up limit (Codex: 10 s by default), so
-# opening the session and listing the tools get a short budget; a stuck GitHub then shows as the status tool, not as a
 # server that never answered. A tool call may take longer.
 INIT_TIMEOUT_S = 3.0
 LIST_BUDGET_S = 5.0
@@ -52,7 +50,6 @@ _TOOLSET_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}(,[a-z][a-z0-9_]{0,40}){0,20}$")
 BULLETS = "••••"
 
 
-# ── small helpers ──────────────────────────────────────────────────────────
 def _version() -> str:
     try:
         return str(json.loads((Path(__file__).resolve().parent / "version.json").read_text(encoding="utf-8")).get("version") or "0")
@@ -114,7 +111,6 @@ def github_settings(cfg: dict = None) -> dict:
     return {"readonly": False if ro is False else True, "toolsets": ts if _TOOLSET_RE.match(ts) else GITHUB_TOOLSETS}
 
 
-# ── an MCP server reached over Streamable HTTP ─────────────────────────────
 class UpstreamError(Exception):
     """kind: auth | network | http | rpc | protocol; `status` the HTTP status when there was one."""
 
@@ -265,7 +261,6 @@ class HttpMcpClient:
             pass
 
 
-# ── upstreams ──────────────────────────────────────────────────────────────
 def _text_result(text: str, error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": bool(error)}
 
@@ -354,7 +349,6 @@ class GithubUpstream(Upstream):
             if self._code in ("no_token", "auth") and time.monotonic() - self._checked >= self._retry_s:
                 self._load_token()
 
-    # -- the Upstream interface ----------------------------------------------
     def available(self) -> str:
         self._refresh_if_due()
         return self._code
@@ -387,7 +381,7 @@ class GithubUpstream(Upstream):
             cursor = res.get("nextCursor")
             if not cursor:
                 break
-        if self.settings["readonly"]:                    # also here: only what is marked read-only (or says nothing the other way)
+        if self.settings["readonly"]:
             tools = [t for t in tools if (t.get("annotations") or {}).get("readOnlyHint") is not False]
         return tools
 
@@ -421,15 +415,14 @@ class GithubUpstream(Upstream):
             self._client.close()
 
 
-# ── the gateway: MCP server over the upstreams ─────────────────────────────
 class Gateway:
     def __init__(self, upstreams: list):
         self.upstreams = list(upstreams)
-        self._exposed = {}                  # prefixed name -> (upstream, raw name)
+        self._exposed = {}
         self._lock = threading.Lock()
         self._lister = threading.Lock()
-        self.reasons = {}                   # upstream name -> the code it last could not be used for ('' when fine)
-        self.notify = None                  # fn(dict): where a server notification goes (the stdio writer)
+        self.reasons = {}
+        self.notify = None
 
     def secret_values(self) -> list:
         """The secrets the upstreams hold (the exact values), to be taken out of anything that leaves this process."""
@@ -446,7 +439,6 @@ class Gateway:
             text = text.replace(json.dumps(v, ensure_ascii=False)[1:-1], BULLETS).replace(v, BULLETS)
         return json.loads(text)
 
-    # -- tools ---------------------------------------------------------------
     def _status_tool(self) -> dict:
         return {"name": STATUS_TOOL, "description": "ShellBot's connections: which services are connected, and why one is not working.",
                 "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -529,7 +521,6 @@ class Gateway:
             except Exception:
                 pass
 
-    # -- JSON-RPC ------------------------------------------------------------
     def handle(self, msg):
         """One JSON-RPC message in, the response dict out (None for a notification)."""
         if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
@@ -539,7 +530,7 @@ class Gateway:
         if not isinstance(method, str):
             return None if "id" not in msg else _rpc_error(ident, -32600, "invalid request")
         if "id" not in msg:
-            return None                                              # notifications/initialized, cancelled, …: nothing to answer
+            return None
         if method == "initialize":
             want = params.get("protocolVersion")
             return _rpc_result(ident, {"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[1],
@@ -575,7 +566,6 @@ def build_gateway(backend=None, github_url: str = GITHUB_URL, settings: dict = N
     return Gateway([GithubUpstream(backend=backend, url=github_url, settings=settings, opener=opener)])
 
 
-# ── for scripts: `sfctl call` ──────────────────────────────────────────────
 def cli_call(service: str, tool: str, args_json: str = "", list_only: bool = False, gateway: Gateway = None) -> tuple:
     """(exit code, JSON-able dict) for `sfctl call`: this process asks the upstream itself, nothing goes through the app.
     `--list`: {"tools": [{"service", "tool", "name", "description"}], "unavailable": {service: code}, "message"}.
@@ -618,7 +608,6 @@ def cli_call(service: str, tool: str, args_json: str = "", list_only: bool = Fal
         gw.close()
 
 
-# ── stdio ──────────────────────────────────────────────────────────────────
 def serve(gateway: Gateway, stdin, stdout, secret_values=None) -> None:
     """Read newline-delimited JSON-RPC from `stdin`, write responses to `stdout`, until stdin ends. A request is
     answered on a thread of its own (a slow GitHub call must not hold up a ping); the writer is one lock. Every
@@ -669,7 +658,7 @@ def serve(gateway: Gateway, stdin, stdout, secret_values=None) -> None:
                 threads[:] = [x for x in threads if x.is_alive()]
             else:
                 work(one)
-    for t in threads:                                                 # stdin closed: let the answers in flight go out
+    for t in threads:
         t.join(60)
 
 

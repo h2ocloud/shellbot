@@ -44,12 +44,10 @@ def _git(*args):
 
 def _versions():
     vs = []
-    # 本機
     try:
         vs.append(_vtuple(json.loads(VF.read_text())["version"]))
     except Exception:
         pass
-    # 遠端 main（先 fetch，best-effort）
     _git("fetch", "origin", "-q")
     show = _git("show", "origin/main:version.json")
     if show:
@@ -57,7 +55,6 @@ def _versions():
             vs.append(_vtuple(json.loads(show)["version"]))
         except Exception:
             pass
-    # tags（vX.Y.Z）
     for ln in _git("tag").splitlines():
         m = re.match(r"v?(\d+\.\d+\.\d+)", ln.strip())
         if m:

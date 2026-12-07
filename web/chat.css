@@ -21,14 +21,13 @@
   position: absolute; inset: 0 0 0 var(--hint-gutter, 17px); z-index: 30;
   display: flex; flex-direction: column; background: var(--cm-bg);
   -webkit-user-select: text; user-select: text;
-  container: chat / inline-size;      /* the narrow layout below follows this width */
+  container: chat / inline-size;
 }
 #chat-layer[hidden] { display: none; }
 #chat-layer code, #chat-layer pre, #chat-switch, .cm-call {
   font-family: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "Microsoft JhengHei UI", monospace;
 }
 
-/* ── the face: bots.js's faceSvg in a .busy-dot, so its expression follows the state ── */
 .cm-face { --sfb-size: 2em; }
 #chat-head .cm-face { --sfb-size: 2.1em; }
 .cm-ask-card .cm-face { --sfb-size: 2.2em; }
@@ -40,20 +39,13 @@
 .cm-face.busy-dot::after { display: none; }
 .cm-face-gap { width: 2em; flex: none; }
 
-/* ── header ── */
 #chat-head {
   display: flex; align-items: center; gap: .7em; padding: .55em 1.1em; flex: none;
   border-bottom: 1px solid var(--cm-line); background: #16161e;
 }
-/* The face opens the conversation's settings, so the small face in the terminal's gutter goes,
-   and with it the gutter the view used to leave for it. */
-body.sf-chat-shown #sfb-convo, body.sf-chat-style #sfb-convo { display: none; }   /* chat style: #term-head has it */
+body.sf-chat-shown #sfb-convo, body.sf-chat-style #sfb-convo { display: none; }
 body.sf-chat-shown #chat-layer { --hint-gutter: 0px; }
 
-/* Chat style: the tab bar goes (chat.js layout). The sidebar lists the tabs, with 「＋ 新對話」 on
-   top and the bar's usage, Telegram and loops controls in #sb-dock at its foot. A tab's terminal
-   sits under a header of the view's height, so nothing covers its text and a tab keeps one size
-   whether it shows the view or the terminal. */
 :root { --cm-head-h: calc(50px * var(--ui-scale, 1)); }
 body.sf-chat-style #tab-bar { display: none; }
 body.sf-chat-style .term-pane { top: var(--cm-head-h); }
@@ -78,9 +70,6 @@ body.sf-chat-style #sb-new-convo {
 body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
 #sb-dock { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px 8px; box-sizing: border-box; min-width: 0; max-width: 100%; }
 #sb-dock:empty { display: none; }
-/* The usage pill is one line in the tab bar; at the sidebar's foot it wraps inside the sidebar, a
-   window (5h, wk) with its pace together, and a window splits only when the sidebar is narrower
-   still. Before, its nowrap ran past the sidebar's edge and was cut off (fresh install, 220px). */
 #sb-dock > * { max-width: 100%; min-width: 0; box-sizing: border-box; }
 #sb-dock #usage-brief { flex-wrap: wrap; white-space: normal; row-gap: 2px; text-align: left; }
 #sb-dock #usage-brief .ub-win { flex-wrap: wrap; row-gap: 2px; }
@@ -90,7 +79,6 @@ body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
 .cm-face-btn .cm-face.busy-dot { cursor: pointer; }
 .cm-who { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
 .cm-who b { font-size: 1em; font-weight: 600; color: var(--cm-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A tab on another computer: the reminder next to its name (chat.js headLeft) */
 .cm-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .cm-name-row b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cm-remote { flex: none; font-size: .74em; font-weight: 600; line-height: 1.5; padding: 0 7px;
@@ -103,13 +91,7 @@ body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
 .cm-to-term:hover { color: var(--cm-text); border-color: var(--cm-blue); }
 .cm-to-term svg, #chat-switch svg { width: 1.15em; height: 1.15em; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
 
-/* ── the conversation ── */
 #chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-/* Scrollbars: thin and dark like the app's dialogs, on the list, the input box and the code
-   blocks alike; overflow stays auto, so a bar shows only where there is more to see. Only the
-   ::-webkit-scrollbar rules, which WebKit (the Mac app) and WebView2 both draw the same way:
-   the standard scrollbar-width would switch WebView2 to its own thin bar. Colours are written
-   out: WebKit leaves var() unresolved in a scrollbar's pseudo-elements, and the thumb vanished. */
 #chat-layer ::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
 #chat-layer ::-webkit-scrollbar-thumb { background: #3b4261; border-radius: 8px;
   border: 2px solid transparent; background-clip: padding-box; min-height: 28px; }
@@ -118,9 +100,6 @@ body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
 #chat-col { max-width: 880px; margin: 0 auto; padding: 1em 1.4em 1.2em; }
 .cm-row { display: flex; gap: .7em; margin: .75em 0; align-items: flex-start; }
 .cm-bubble { position: relative; min-width: 0; padding: .55em .9em; border-radius: 14px; overflow-wrap: anywhere; }
-/* Copying (chat.js): each message and code block has a button that shows on hover; ⌘C / Ctrl+C
-   copies a selection as plain text. The button comes first in its box, so what follows it keeps
-   the first child's margin. The list's bullets are not selectable: the highlight was in pieces. */
 .cm-copy {
   position: absolute; top: .35em; right: .35em; z-index: 2; padding: .1em .55em; border-radius: 6px;
   border: 1px solid var(--cm-line2); background: var(--cm-raised); color: var(--cm-soft);
@@ -128,7 +107,7 @@ body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
 }
 .cm-bubble:hover > .cm-copy, .cm-code:hover > .cm-copy, .cm-copy:focus-visible, .cm-copy.done { opacity: 1; }
 .cm-copy:hover { color: var(--cm-text); border-color: var(--cm-blue); }
-.cm-copy::after { content: attr(data-label); }        /* the word is not the bubble's text (innerText, a copy) */
+.cm-copy::after { content: attr(data-label); }
 .cm-copy.done { color: var(--cm-green); }
 .cm-bubble > .cm-copy + * { margin-top: 0; }
 .cm-code:hover > .cm-code-lang { visibility: hidden; }
@@ -142,20 +121,17 @@ body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
 .cm-user.is-failed .cm-bubble { opacity: 1; outline: 1px dashed rgba(247, 118, 142, .75); outline-offset: 2px; }
 .cm-meta.cm-failed { color: #f7768e; }
 .cm-meta { font-size: .75em; color: var(--cm-dim); padding: 0 .3em; }
-/* a queued send's "send now" (sfctl send --now), with what it does */
 .cm-now { display: flex; align-items: center; justify-content: flex-end; gap: .6em; font-size: .75em; color: var(--cm-dim); padding: .15em .3em 0; }
 .cm-now-btn { font: inherit; font-size: 1.05em; color: var(--cm-blue); background: transparent; border: 1px solid var(--cm-line2);
   border-radius: 6px; padding: .15em .7em; cursor: pointer; white-space: nowrap; }
 .cm-now-btn:hover { border-color: var(--cm-blue); background: var(--cm-raised); }
 .cm-bot .cm-bubble { flex: 0 1 auto; max-width: calc(100% - 2.7em); background: var(--cm-raised); border: 1px solid var(--cm-line);
                      border-radius: 4px 14px 14px 14px; }
-/* Another agent (A2A): left, its own face and name above, a bubble of its own colour. */
 .cm-peer-face { --sfb-size: 2em; width: 2em; height: 2em; flex: none; display: inline-block; }
 .cm-peer-col { display: flex; flex-direction: column; gap: .2em; min-width: 0; max-width: calc(100% - 2.7em); }
 .cm-peer-head { display: flex; align-items: center; flex-wrap: wrap; gap: .1em .55em; }
 .cm-peer-name { font-size: .78em; font-weight: 600; color: var(--cm-soft); padding: 0 .3em; }
 .cm-peer .cm-bubble { background: var(--cm-peer); border: 1px solid var(--cm-peer-line); border-radius: 4px 14px 14px 14px; }
-/* A message the chain limit stopped, which still came as data: a small tag, a dashed edge. */
 .cm-peer-tag { font-size: .7em; line-height: 1.55; padding: 0 .65em; border: 1px solid var(--cm-amber);
                border-radius: 999px; color: var(--cm-amber); white-space: nowrap; cursor: help; }
 .cm-peer.is-blocked .cm-bubble { border-style: dashed; }
@@ -172,7 +148,6 @@ body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
 .cm-more-text { display: block; margin-top: .3em; }
 .cm-user .cm-more-text { color: #dbe3ff; }
 
-/* tool calls: one plain line, the calls themselves one click away */
 .cm-tools { margin: .3em 0; }
 .cm-tools-box { min-width: 0; flex: 1; }
 .cm-tools-sum, .cm-compact-sum {
@@ -191,12 +166,10 @@ body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
 .cm-compact-text { margin-top: .5em; padding: .7em 1em; max-width: 100%; border-radius: 10px; background: var(--cm-panel);
                    color: var(--cm-soft); font-size: .86em; max-height: 22em; overflow-y: auto; }
 
-/* a memory round the bot wrote for itself: one quiet line */
 .cm-memory { justify-content: center; margin: .35em 0; }
 .cm-memory-line { display: inline-flex; align-items: center; gap: .4em; color: var(--cm-dim); font-size: .8em; padding: .1em .7em; }
 .cm-memory-line svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
-/* working: the face and one plain line */
 .cm-live { align-items: center; }
 .cm-live-text { display: flex; align-items: center; gap: .55em; min-width: 0; color: var(--cm-soft); }
 .cm-live-text code { color: var(--cm-dim); font-size: .82em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -207,11 +180,9 @@ body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
 @keyframes cm-dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { .cm-dots b { animation: none; opacity: .7; } }
 
-/* ── markdown inside a bubble ── */
 .cm-bubble p { margin: .45em 0; }
 .cm-bubble code { background: rgba(122, 162, 247, .13); border-radius: 4px; padding: .05em .35em; font-size: .9em; }
 .cm-user .cm-bubble code { background: rgba(255, 255, 255, .16); }
-/* something the person pasted among their words: a folded block in their bubble (chat.js pasteHtml) */
 .cm-paste { margin: .4em 0; border-radius: 8px; background: rgba(255, 255, 255, .12); min-width: 0; }
 .cm-paste:first-child { margin-top: 0; }
 .cm-paste:last-child { margin-bottom: 0; }
@@ -244,7 +215,6 @@ body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
 .cm-table th { background: var(--cm-panel); font-weight: 600; }
 .cm-bubble del { color: var(--cm-dim); }
 
-/* ── a question for you ── */
 #chat-ask { flex: none; padding: 0 1.4em; }
 #chat-ask[hidden] { display: none; }
 .cm-ask-card {
@@ -273,9 +243,7 @@ body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
 .cm-opt:disabled { opacity: .45; cursor: default; }
 .cm-ask-note { margin-top: .45em; font-size: .76em; color: var(--cm-dim); }
 
-/* ── the input box ── */
-#chat-compose { flex: none; padding: .8em 1.4em 1.5em; border-top: 1px solid var(--cm-line); background: #16161e; }   /* room under the box: it sat on the window's edge */
-/* # in the input box: the bots and tabs to name (chat.js), over the box's top edge */
+#chat-compose { flex: none; padding: .8em 1.4em 1.5em; border-top: 1px solid var(--cm-line); background: #16161e; }
 #chat-col-in { position: relative; }
 #chat-pick {
   position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 40; width: min(320px, 100%);
@@ -293,7 +261,7 @@ body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
 .cm-pick-hint { padding: .3em .5em .15em; font-size: .72em; color: var(--cm-dim); }
 #chat-col-in { max-width: 880px; margin: 0 auto; display: flex; gap: .6em; align-items: flex-end; }
 #chat-input {
-  flex: 1; min-width: 0; resize: none; max-height: 180px; overflow-x: hidden;   /* it wraps: no sideways bar (seen in a narrow WebView2) */
+  flex: 1; min-width: 0; resize: none; max-height: 180px; overflow-x: hidden;
   padding: .55em .8em; border-radius: 10px;
   border: 1px solid var(--cm-line2); background: var(--cm-panel); color: var(--cm-text); font: inherit; line-height: 1.5; outline: none;
 }
@@ -304,7 +272,6 @@ body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
   font: inherit; font-weight: 600; cursor: pointer;
 }
 #chat-send:hover { filter: brightness(1.08); }
-/* The microphone beside Send (chat.js); the floating one is for the terminal, so it hides here. */
 #chat-mic {
   flex: none; padding: .55em .75em; border-radius: 10px; border: 1px solid var(--cm-line2); background: var(--cm-panel);
   color: var(--cm-text); font: inherit; line-height: 1.5; cursor: pointer; white-space: nowrap;
@@ -318,7 +285,6 @@ body.sf-chat-shown #mic-fab { display: none !important; }
 #chat-note { max-width: 880px; margin: .3em auto 0; min-height: 1.2em; font-size: .76em; color: var(--cm-dim); }
 #chat-note.warn { color: var(--cm-amber); }
 
-/* ── chat style, a tab with no conversation: why it shows its terminal ── */
 #chat-notice {
   position: absolute; top: 8px; right: 14px; z-index: 31; max-width: min(60%, 520px);
   display: flex; align-items: center; gap: .6em; padding: .4em .5em .4em .8em; border-radius: 8px;
@@ -329,7 +295,6 @@ body.sf-chat-shown #mic-fab { display: none !important; }
 #chat-notice button { border: 0; background: none; color: #6b7394; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 .2em; }
 #chat-notice button:hover { color: #c0caf5; }
 
-/* ── the per-tab switch in the tab bar ── */
 #chat-switch {
   display: inline-flex; align-items: center; margin: 0 6px; padding: 2px; border-radius: 8px; background: #1f2335;
   border: 1px solid #292e42; -webkit-app-region: no-drag; flex: none;
@@ -344,7 +309,6 @@ body.sf-chat-shown #mic-fab { display: none !important; }
 #chat-switch button.active { background: #2f3549; color: #c0caf5; }
 #chat-switch button:disabled { opacity: .4; cursor: default; }
 
-/* ── Settings → 介面風格 ── */
 .cm-seg { display: inline-flex; gap: 4px; }
 .cm-seg button {
   padding: 4px 14px; font-size: 12px; background: #1a1b26; border: 1px solid #3b4261; border-radius: 4px; color: #565f89; cursor: pointer;
@@ -352,9 +316,8 @@ body.sf-chat-shown #mic-fab { display: none !important; }
 .cm-seg button:hover { color: #c0caf5; border-color: #7aa2f7; }
 .cm-seg button.active { color: #7aa2f7; border-color: #7aa2f7; background: rgba(122, 162, 247, .1); }
 
-/* ── what chat style hides elsewhere ── */
-body.sf-chat-shown #tab-hint, body.sf-chat-style #tab-hint { display: none; }   /* chat style: the headers name the tab */
-body.sf-chat-style { --hint-gutter: 0px; }              /* …so the gutter that label and the small face stood in goes too */
+body.sf-chat-shown #tab-hint, body.sf-chat-style #tab-hint { display: none; }
+body.sf-chat-style { --hint-gutter: 0px; }
 body.sf-chat-style #sidebar-sessions .sb-item[data-section="local"] .sb-model { display: none; }
 
 @media (max-width: 760px) {
@@ -364,13 +327,6 @@ body.sf-chat-style #sidebar-sessions .sb-item[data-section="local"] .sb-model { 
   #chat-switch button span { display: none; }
 }
 
-/* ── a narrow view: keyed to the view's own width, not the window's (the @media above).
- * Measured on Windows: an 800px window with the sidebar at its widest leaves the view ~210px,
- * and the title and the input box, the only parts that could shrink, took all of it: the
- * title down to one letter beside "Terminal", the box down to its padding beside Send and
- * the mic's room. In em, so it follows the interface size. Terminal keeps its icon (its
- * title names it); Send goes under the box with the mic's room beside it, so the box has the
- * whole width; a question drops its second face; file chips stay inside the view. */
 @container chat (max-width: 21em) {
   #chat-head { gap: .5em; padding-left: .9em; padding-right: .9em; }
   #chat-head .cm-to-term { padding: .3em .45em; }
@@ -388,7 +344,6 @@ body.sf-chat-style #sidebar-sessions .sb-item[data-section="local"] .sb-model { 
   #chat-layer.cm-has-mic #chat-note { padding-right: 54px; }
 }
 
-/* ── files on their way with the next message ── */
 #chat-attach { max-width: 880px; margin: 0 auto .45em; display: flex; flex-wrap: wrap; gap: .4em; }
 #chat-attach[hidden] { display: none; }
 .cm-file {
@@ -401,7 +356,6 @@ body.sf-chat-style #sidebar-sessions .sb-item[data-section="local"] .sb-model { 
 .cm-file button { border: 0; background: none; color: var(--cm-dim); cursor: pointer; font-size: 1.1em; line-height: 1; padding: 0 .2em; }
 .cm-file button:hover { color: var(--cm-text); }
 
-/* ── "＋" in chat style: a new conversation ── */
 #modal-new .modal.cm-newconvo:not(.cm-adv-open) #preset-list,
 #modal-new .modal.cm-newconvo:not(.cm-adv-open) .custom-cmd,
 #modal-new .modal.cm-newconvo:not(.cm-adv-open) #save-row,
@@ -429,12 +383,9 @@ body.sf-chat-style #sidebar-sessions .sb-item[data-section="local"] .sb-model { 
 .cm-sent-file .cm-file { opacity: .85; }
 .cm-new-note { margin: 6px 2px 2px; font-size: 11px; line-height: 1.45; color: var(--cm-dim); }
 
-/* A path in a message: a link; a picture's thumbnail under it, and the full size over the page */
 .cm-path { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .cm-path:hover { color: #7aa2f7; }
 .cm-thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-/* Pictures, the way a chat app draws them: the person's over their words on the right (one: up to 240px, its own
-   proportions; several: a grid of 120px squares), a bot's path pictures in the same style, the box's tiles. */
 .cm-thumb, .cm-pic { border-radius: 12px; }
 .cm-thumb { display: block; box-sizing: border-box; max-width: min(240px, 100%); max-height: 320px; border: 1px solid var(--cm-line); cursor: zoom-in; }
 .cm-pics { display: flex; justify-content: flex-end; max-width: min(78%, 640px); }
@@ -471,7 +422,6 @@ body.sf-chat-style #sidebar-sessions .sb-item[data-section="local"] .sb-model { 
 .cm-tile-x:hover { background: var(--cm-red); color: #1a1b26; }
 @media (hover: none) { .cm-tile-x { opacity: 1; } }
 
-/* The lightbox lies on the page (outside the chat layer), so it carries its own colours. */
 .cm-lightbox { position: fixed; inset: 0; z-index: 9999; background: rgba(8, 8, 14, .92); color: #c0caf5; font-size: 14px; cursor: zoom-out; }
 .cm-lb-stage { position: absolute; inset: 0; padding: 60px 84px 68px; display: flex; align-items: center; justify-content: center; }
 .cm-lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; box-shadow: 0 10px 40px rgba(0, 0, 0, .6); cursor: default; }
@@ -494,13 +444,11 @@ body.sf-chat-style #sidebar-sessions .sb-item[data-section="local"] .sb-model { 
 .cm-lb-reveal { display: inline-flex; align-items: center; gap: .45em; padding: .35em .9em; border-radius: 999px; }
 .cm-lb-reveal .sfi { width: 16px; height: 16px; }
 
-/* ✕ on a question card: put it away (handled in the terminal) */
 .cm-ask-body { position: relative; }
 .cm-ask-x { position: absolute; top: -.2em; right: -.1em; border: none; background: none; color: var(--cm-dim); cursor: pointer;
   font-size: .9em; padding: .1em .35em; border-radius: 5px; }
 .cm-ask-x:hover { color: var(--cm-text); background: var(--cm-raised); }
 
-/* icons (web/icons.js) */
 #chat-mic { display: inline-flex; align-items: center; gap: .4em; }
 #chat-mic .sfi { width: 1.5em; height: 1.5em; vertical-align: 0; }
 .cm-caret .sfi { width: .95em; height: .95em; vertical-align: -.12em; }
@@ -509,4 +457,4 @@ body.sf-chat-style #sidebar-sessions .sb-item[data-section="local"] .sb-model { 
 #sb-new-convo .sfi-lead { width: 1.2em; height: 1.2em; vertical-align: -.22em; }
 .cm-bubble .sfi-lead { width: 1.1em; height: 1.1em; vertical-align: -.2em; }
 .cm-pick-sub .sfi { width: 1em; height: 1em; vertical-align: -.15em; }
-.cm-file button .sfi { width: .9em; height: .9em; vertical-align: -.1em; stroke-width: 1.5px; }   /* beats `.cm-file svg` above */
+.cm-file button .sfi { width: .9em; height: .9em; vertical-align: -.1em; stroke-width: 1.5px; }

@@ -19,7 +19,7 @@ asked without a Claude tab, so `health()` answers `unknown` and the hourly check
 from connectors.adapter import claude_login
 from connectors.services._tab_test import READY_TIMEOUT_S, TEST_TIMEOUT_S, TabTestAdapter  # noqa: F401 (the tests read them here)
 
-FAILED_STEP = {"needs_auth": "a2", "no_tools": "a2", "not_ready": "a1"}     # the step a verdict sends the person back to
+FAILED_STEP = {"needs_auth": "a2", "no_tools": "a2", "not_ready": "a1"}
 
 
 def check_claude_account(ctx, args: dict) -> dict:

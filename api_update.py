@@ -23,8 +23,6 @@ import win_instance
 from sf_log import _dlog, TMP_DIR
 
 
-
-# remote commit → "every file it changes after this install's HEAD is documentation" (check_update; one fetch each)
 _DOCS_ONLY: dict = {}
 
 
@@ -33,7 +31,7 @@ def _doc_path(name: str) -> bool:
     n = name.strip()
     return n.startswith(("docs/", "qa-shots/", ".github/")) or n.lower().endswith(".md")
 
-_PID_FILE = TMP_DIR / "shellframe.pid"   # the same file main.py claims
+_PID_FILE = TMP_DIR / "shellframe.pid"
 
 
 class UpdateApiMixin:
@@ -59,9 +57,6 @@ class UpdateApiMixin:
         except:
             local = {"version": "0.0.0"}
 
-        # Remote version STRING — for display only (banner「vX 可更新」). Cache-
-        # bust: raw.githubusercontent is Fastly-cached (~5 min) and serves a
-        # STALE version.json right after a push.
         remote_ver = None
         try:
             bust = int(time.time())
@@ -74,11 +69,6 @@ class UpdateApiMixin:
         except Exception:
             pass
 
-        # AUTHORITATIVE update signal: git commit SHA, NOT the version.json
-        # semver (使用者 2026-08-03:「版號不能衝突，會讓其他機器檢測不到
-        # update」）。並行 session 撞版號時，舊機器看到 remote_v == local_v →
-        # 誤判沒更新、永遠不更新。改比對 remote main 的 commit SHA vs 本機
-        # HEAD：版號變純顯示，撞號再也不影響偵測。git 不可用時退回 semver。
         def _git(*args, timeout=8):
             try:
                 r = subprocess.run(["git", "-C", str(main.APP_DIR), *args],
@@ -92,9 +82,6 @@ class UpdateApiMixin:
         if local_sha and remote_sha:
             has_update = remote_sha != local_sha
             if has_update:
-                # 避免「本機領先遠端」誤報：remote_sha 是本機 HEAD 的祖先
-                # ＝本機在前面（remote 物件在本機才判得出；不在＝遠端有新東西
-                # → 維持 has_update）。免 fetch。
                 anc = subprocess.run(
                     ["git", "-C", str(main.APP_DIR), "merge-base",
                      "--is-ancestor", remote_sha, "HEAD"],
@@ -102,9 +89,6 @@ class UpdateApiMixin:
                 if anc.returncode == 0:
                     has_update = False
             if has_update and remote_ver and remote_ver == local.get("version"):
-                # Same version, other commit: a commit that only changed the docs (the product page, a CHANGELOG
-                # wording fix) is no update to install (reported: 「v0.59.1 可更新」 on a machine running v0.59.1).
-                # One fetch per remote commit, the answer kept; anything unknown (no fetch, no diff) stays an update.
                 docs = _DOCS_ONLY.get(remote_sha)
                 if docs is None:
                     _git("fetch", "-q", "origin", "main", timeout=20)
@@ -119,7 +103,6 @@ class UpdateApiMixin:
                 "remote_sha": remote_sha[:7],
             })
 
-        # FALLBACK：git 不可用 → 回到 version.json semver 比對（舊行為）。
         if remote_ver is None:
             return json.dumps({"local": local["version"], "remote": None,
                                "update_available": False,
@@ -157,9 +140,6 @@ class UpdateApiMixin:
                         "https://raw.githubusercontent.com/h2ocloud/shellbot/main/install.sh "
                         "| bash")
         try:
-            # Pre-check: APP_DIR must be a git repo for `git pull` to work.
-            # Users who installed via zip/download have no .git — auto-fallback
-            # to install.sh (which converts a non-git dir into a git clone).
             if not (main.APP_DIR / ".git").exists():
                 post_steps.append(".git missing — running install.sh to re-initialize")
                 ok, msg = main._run_install_sh()
@@ -192,7 +172,6 @@ class UpdateApiMixin:
                 capture_output=True, text=True, timeout=10
             ).stdout.strip()
 
-            # ── Step 1: auto-stash dirty tree ────────────────────────
             try:
                 status = subprocess.run(
                     ["git", "status", "--porcelain"],
@@ -213,7 +192,6 @@ class UpdateApiMixin:
             except Exception as e:
                 post_steps.append(f"stash check failed: {e}")
 
-            # ── Step 2: pull with fallback to force-sync ─────────────
             pull_out = ""
             pull = subprocess.run(
                 ["git", "pull", "--ff-only"],
@@ -256,7 +234,6 @@ class UpdateApiMixin:
             except Exception:
                 new_ver = "unknown"
 
-            # Determine what changed
             changed_files = []
             needs_restart = False
             if old_head:
@@ -271,7 +248,6 @@ class UpdateApiMixin:
                     for f in changed_files
                 )
 
-            # ── Step 3: pip install with venv-recreate fallback ─────
             req_changed = 'requirements.txt' in changed_files
             venv_dir = main.APP_DIR / ".venv"
             req_file = str(main.APP_DIR / "requirements.txt")
@@ -288,14 +264,12 @@ class UpdateApiMixin:
                         "recovery": RECOVERY_CMD,
                     })
 
-            # ── Step 4: refresh .app bundle (macOS only) ────────────
-            # The template is copied as ShellBot.app; an old-named copy goes (app_bundle).
             if not main.IS_WIN:
                 try:
                     post_steps += app_bundle.refresh(main.APP_DIR / app_bundle.TEMPLATE,
                                                      prepare=main._refresh_macos_app_launcher)
                 except Exception as e:
-                    post_steps.append(f".app refresh failed: {e}")   # non-fatal: the template still runs
+                    post_steps.append(f".app refresh failed: {e}")
 
             has_sessions = len(self.sessions) > 0
             return json.dumps({
@@ -331,7 +305,7 @@ class UpdateApiMixin:
             in_place_restart = False
 
             def _find_macos_app_path():
-                return app_bundle.find(template_dir=main.APP_DIR)   # ShellBot.app, or its old name
+                return app_bundle.find(template_dir=main.APP_DIR)
 
             def _schedule_macos_app_relaunch(app_path: Path):
                 """Launch via the .app bundle after this PID exits.
@@ -345,13 +319,8 @@ class UpdateApiMixin:
                 restart_wait.spawn_relaunch(os.getpid(), app_path, main.DEBUG_LOG, _PID_FILE)
 
             if main.IS_WIN:
-                # Windows has no tmux, so a restart recreates each tab from the
-                # persisted manifest (same command, same label, same position)
-                # rather than reattaching — scrollback is lost, the tabs are not.
                 # This used to refuse outright whenever any session existed,
-                # which on Windows is always: an update could be downloaded but
                 # never applied, and the dialog's only button said "blocked".
-                # The caller now asks first (confirm=True) instead.
                 if self.sessions and not confirm:
                     n = len(self.sessions)
                     return json.dumps({
@@ -366,8 +335,6 @@ class UpdateApiMixin:
                         ),
                         "preserves_sessions": False,
                     })
-                # The new process waits for this one to let go of the single-instance
-                # mutex instead of giving up after two seconds (win_instance), and it
                 # never runs on a console window: closing one ended the app without a word.
                 restart_env = dict(os.environ, **{win_instance.RESTART_ENV: str(os.getpid())})
                 argv, flags, what = win_instance.relaunch(main.APP_DIR, sys.executable)
@@ -397,8 +364,6 @@ class UpdateApiMixin:
                     else:
                         err_msgs.append("ShellBot.app not found")
                 else:
-                    # Linux/no-.app fallback: replace the current Python
-                    # process in-place after the RPC response has been written.
                     try:
                         def _exec_soon():
                             time.sleep(0.8)
@@ -419,17 +384,6 @@ class UpdateApiMixin:
                     except Exception as e:
                         err_msgs.append(f"in-place exec schedule failed: {e}")
 
-                # Strategy 1: `open -n <absolute .app path>` — no `-a`, so
-                # LaunchServices doesn't route by bundle ID. Passing the
-                # path directly gives the spawned process full .app bundle
-                # context (Info.plist / CFBundleName / icon), so Dock +
-                # Cmd-Tab show "ShellFrame" with the right icon. The old
-                # "exec launcher directly" strategy worked around a stale
-                # bundle-id registration but lost the bundle wrapping, so
-                # the new process showed up as a generic "Python" icon —
-                # the user saw two Dock entries during restart and couldn't
-                # tell which was shellframe. With `open -n <path>` the new
-                # instance inherits the clicked app's identity properly.
                 app_path = _find_macos_app_path()
                 if not spawned and app_path:
                     try:
@@ -438,12 +392,9 @@ class UpdateApiMixin:
                     except Exception as e:
                         err_msgs.append(f"open -n <path> failed: {e}")
 
-                # Strategy 2: `open -n -a` (resolves by bundle id via
-                # LaunchServices). Fallback if the direct-path form above
-                # isn't supported on this macOS build.
                 if not spawned and app_path and platform.system() == "Darwin":
                     try:
-                        restart_wait.write_marker(_PID_FILE, os.getpid())   # the new instance waits for this one
+                        restart_wait.write_marker(_PID_FILE, os.getpid())
                         subprocess.Popen(
                             ["/usr/bin/open", "-n", "-a", str(app_path)],
                             stdout=subprocess.DEVNULL,
@@ -453,10 +404,9 @@ class UpdateApiMixin:
                     except Exception as e:
                         err_msgs.append(f"open -n -a failed: {e}")
 
-                # Strategy 3: relaunch via current Python
                 if not spawned and platform.system() != "Darwin":
                     try:
-                        restart_wait.write_marker(_PID_FILE, os.getpid())   # the new instance waits for this one
+                        restart_wait.write_marker(_PID_FILE, os.getpid())
                         subprocess.Popen(
                             [sys.executable, str(main.APP_DIR / "main.py")],
                             cwd=str(main.APP_DIR),
@@ -472,12 +422,11 @@ class UpdateApiMixin:
                 return json.dumps({"success": False, "message": "; ".join(err_msgs) or "no spawn method worked"})
 
             if not in_place_restart:
-                # Schedule exit so the response can return cleanly first
                 def _exit_soon():
                     time.sleep(0.8)
                     t0, n = time.monotonic(), len(self.sessions)
                     try:
-                        self.cleanup_all()  # detaches from tmux without killing
+                        self.cleanup_all()
                     except Exception:
                         main._swallow("restart_app._exit_soon:5043")
                     _dlog("restart", f"closed {n} tab(s) in {time.monotonic() - t0:.1f}s; this instance exits")

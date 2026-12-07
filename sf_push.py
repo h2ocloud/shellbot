@@ -39,20 +39,20 @@ import time
 import sf_lang
 
 CONFIG_PATH = "~/.config/shellframe/push.json"
-PATH_ENV = "SHELLFRAME_PUSH_FILE"          # tests point this at a temporary file
+PATH_ENV = "SHELLFRAME_PUSH_FILE"
 HOSTS = {"sandbox": "https://api.sandbox.push.apple.com",
          "production": "https://api.push.apple.com"}
 KINDS = ("decision", "stuck", "done", "info")
 DEFAULT_PREFS = {"kinds": list(KINDS), "hide_content": False, "show_computer": False,
                  "telegram": "quiet", "done": "primary"}
-BODY_MAX = 180              # the whole body, options included
+BODY_MAX = 180
 OPTION_MAX = 60
-BUTTONS_MAX = 4             # SF_DECISION_2 … SF_DECISION_4 are what the app registers
+BUTTONS_MAX = 4
 SF_OPTIONS_MAX = 9
 PAYLOAD_MAX = 4096
-EXPIRY_S = 6 * 3600         # a phone that was off still gets it; later it means nothing
+EXPIRY_S = 6 * 3600
 JWT_REFRESH_S = 40 * 60     # Apple: not more often than every 20 min, never older than 60
-TAB_GAP_S = 60              # stuck/done: one sound per tab per minute, later ones replace it quietly
+TAB_GAP_S = 60
 DEVICE_HOUR_MAX = 30
 SENT_KEEP_S = 24 * 3600
 HEALTHY_S = 24 * 3600
@@ -71,7 +71,6 @@ _jwt = {"key": None, "token": "", "at": 0.0}
 _tools = {}
 
 
-# ── the file ────────────────────────────────────────────────────────────────
 def config_path() -> str:
     """SHELLFRAME_PUSH_FILE, else push.json in the folder sf_config decides: a test process
     gets a folder of its own, so no test pushes with this computer's key to its phones."""
@@ -130,7 +129,6 @@ def devices() -> dict:
     return load().get("devices") or {}
 
 
-# ── can this computer send ──────────────────────────────────────────────────
 def tools():
     """(openssl, curl): the system's own on macOS, else whatever is on PATH."""
     with _lock:
@@ -179,7 +177,7 @@ def setup(key_path: str, key_id: str, team_id: str, topic: str = "") -> dict:
         return {"success": False, "message": "topic must be the app's bundle id"}
     try:
         if os.name != "nt" and os.stat(path).st_mode & 0o077:
-            os.chmod(path, 0o600)          # a private key readable by others is the one thing to fix here
+            os.chmod(path, 0o600)
     except OSError:
         pass
 
@@ -192,7 +190,6 @@ def setup(key_path: str, key_id: str, team_id: str, topic: str = "") -> dict:
     return {"success": True, "message": "saved"}
 
 
-# ── what Apple's answers mean ───────────────────────────────────────────────
 # sfctl push-setup checks a key with a made-up device token. Apple looks at the device
 # token before the topic, so a key that may not push this app (a Topic Specific key bound
 # to another App ID) still gets BadDeviceToken there; only a real send shows TopicDisallowed.
@@ -223,7 +220,6 @@ def key_check(code: int, reason: str, env: str):
     return "unknown", f"Apple's answer could not be read ({env}: {seen})."
 
 
-# ── JWT (ES256, signed by openssl) ──────────────────────────────────────────
 def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
@@ -291,7 +287,6 @@ def drop_jwt():
         _jwt.update(key=None, token="", at=0.0)
 
 
-# ── registrations ───────────────────────────────────────────────────────────
 def clean_prefs(raw) -> dict:
     prefs = json.loads(json.dumps(DEFAULT_PREFS))
     raw = raw if isinstance(raw, dict) else {}
@@ -332,7 +327,7 @@ def register(peer_id: str, body: dict, now=None) -> dict:
 
     def fn(cfg):
         old = (cfg.get("devices") or {}).get(peer_id) or {}
-        if old.get("token") == rec["token"]:          # same phone, new settings: keep its history
+        if old.get("token") == rec["token"]:
             rec.update({k: old[k] for k in ("last_sent_at", "ok_at", "last_error") if k in old})
         cfg.setdefault("devices", {})[peer_id] = rec
     update(fn)
@@ -365,7 +360,6 @@ def telegram_quiet(now=None) -> bool:
                for d in (cfg.get("devices") or {}).values())
 
 
-# ── what goes to Apple ──────────────────────────────────────────────────────
 def _one_line(text, limit) -> str:
     return " ".join(str(text or "").split())[:limit]
 
@@ -427,7 +421,6 @@ def build_withdraw(*, frame_id, ids, topic=""):
     return headers, payload
 
 
-# ── HTTP/2 through curl ─────────────────────────────────────────────────────
 def _quote(text: str) -> str:
     return str(text).replace("\\", "\\\\").replace('"', '\\"')
 
@@ -479,7 +472,6 @@ def curl_transport(url: str, headers: dict, body: bytes, timeout: int = 15):
     return code, reason
 
 
-# ── sending ─────────────────────────────────────────────────────────────────
 def _spawn(fn):
     threading.Thread(target=fn, daemon=True, name="sf-push").start()
 
@@ -495,9 +487,9 @@ class Pusher:
         self._spawn = spawn or _spawn
         self._clock = clock
         self._slots = threading.BoundedSemaphore(MAX_INFLIGHT)
-        self._last_sound = {}      # (sid, kind) -> when a sound last went out for it
-        self._hour = {}            # peer -> send times in the last hour
-        self._backoff = {}         # peer -> (until, seconds)
+        self._last_sound = {}
+        self._hour = {}
+        self._backoff = {}
 
     def _log(self, msg):
         try:
@@ -655,7 +647,7 @@ class Pusher:
         if code == 410 or (code == 400 and reason in ("BadDeviceToken", "DeviceTokenNotForTopic")):
             def fn(cfg):
                 cur = (cfg.get("devices") or {}).get(peer_id) or {}
-                if cur.get("token") == dev.get("token"):     # not a newer registration
+                if cur.get("token") == dev.get("token"):
                     cfg["devices"].pop(peer_id, None)
             update(fn)
             self._log(f"failed {tag}: {why}; registration removed, the app registers again when opened")

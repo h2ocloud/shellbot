@@ -51,8 +51,8 @@ from pathlib import Path
 from sf_log import _swallow
 
 CONFIG_NAME = "schedules.json"
-SLOTS_MAX = 200                                     # calendar entries sent per row
-OWNERS_MAX = 200                                    # owners read from schedules.json
+SLOTS_MAX = 200
+OWNERS_MAX = 200
 OWNER_LEN = 60
 
 _WEEK_EN = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -65,8 +65,6 @@ def L(en: str, zh: str) -> dict:
     """A user-facing text in both languages; the page picks one."""
     return {"en": en, "zh": zh}
 
-
-# ── what the user configured ───────────────────────────────────────────────
 
 def valid_prefix(p) -> bool:
     """A label prefix the panel may list and toggle. One that is empty or as short
@@ -122,8 +120,6 @@ def read_config(path) -> tuple:
     except ValueError as e:
         return parse_config({}), f"{p.name}: not valid JSON ({e})"
 
-
-# ── reading a plist ────────────────────────────────────────────────────────
 
 def program_args(plist: dict) -> list:
     prog = plist.get("ProgramArguments") or ([plist["Program"]] if plist.get("Program") else [])
@@ -185,8 +181,6 @@ def _dates(dates) -> tuple:
     return ", ".join(dates), "、".join(dates)
 
 
-# ── the same facts as numbers, for a calendar ──────────────────────────────
-
 _SLOT_KEYS = (("month", "Month"), ("day", "Day"), ("weekday", "Weekday"), ("hour", "Hour"), ("minute", "Minute"))
 
 
@@ -198,8 +192,6 @@ def _slots(secs, entries) -> dict:
         out["calendar"], out["partial"] = [], True
     return out
 
-
-# ── frequency text ─────────────────────────────────────────────────────────
 
 def _interval_text(secs: int) -> dict:
     if secs > 0 and secs % 3600 == 0:
@@ -213,7 +205,7 @@ def _interval_text(secs: int) -> dict:
 
 def _weekdays_text(days) -> tuple:
     """{1..5} -> ('Mon–Fri', '週一～五'); days that are not adjacent are listed."""
-    pos = sorted((d - 1) % 7 for d in days)       # Monday first, so Sunday (0) comes last
+    pos = sorted((d - 1) % 7 for d in days)
     runs, cur = [], [pos[0]]
     for p in pos[1:]:
         if p == cur[-1] + 1:
@@ -254,7 +246,7 @@ def _calendar_parts(entries: list) -> tuple:
     daily = list(by.get("daily", []))
     weekly = []
     for days, ts in (_merged(by["weekly"], "weekday") if by.get("weekly") else []):
-        if len(days) == 7:                          # every day of the week is just daily
+        if len(days) == 7:
             daily += [{"hour": int(t[:2]), "minute": int(t[3:])} for t in ts]
         else:
             weekly.append((days, ts))
@@ -282,8 +274,6 @@ def _calendar_parts(entries: list) -> tuple:
         parts.append(_generic_text(e))
     return (kinds[0] if len(set(kinds)) == 1 else "calendar"), parts
 
-
-# ── one-offs: a calendar entry pinned to a month and a day ─────────────────
 
 def _md(month: int, day: int) -> str:
     return f"{month}/{day}"
@@ -361,8 +351,6 @@ def _once_row(rec: dict, entries, loaded, now: datetime) -> None:
     rec["notes"].append(_repeat_note(md))
 
 
-# ── one row per plist ──────────────────────────────────────────────────────
-
 def describe(label: str, plist: dict, *, loaded=None, now: datetime = None, cfg: dict = None):
     """One panel row for a LaunchAgent, or None when it is neither a timer nor a
     KeepAlive daemon. `loaded` is (pid or None, last exit) when launchd has the job
@@ -433,8 +421,6 @@ def _daemon_row(rec: dict, loaded) -> dict:
         rec["state"] = "stopped"
     return rec
 
-
-# ── groups of one-offs ─────────────────────────────────────────────────────
 
 def _stem(script: str) -> str:
     return re.sub(r"\.[^.]+$", "", script.rsplit("/", 1)[-1])
@@ -510,7 +496,7 @@ def _group_once(rows: list, cfg: dict, now: datetime) -> list:
     """One-offs named together in a `groups` entry of the config, or else one-offs
     that run the same script on the same month and day, become one row."""
     once = {r["id"]: r for r in rows if r["kind"] == "once" and not r["group"]}
-    plan = {}                                       # label -> (group id, [member labels])
+    plan = {}
     for gid, labels in (cfg.get("groups") or {}).items():
         members = [x for x in labels if x in once and x not in plan]
         if len(members) >= 2:

@@ -35,7 +35,6 @@
 (function (root) {
   'use strict';
 
-  // [month, day] of each festival's day, by year.
   const LUNAR = {
     2026: { lny: [2, 17], dragon: [6, 19], mid: [9, 25] },
     2027: { lny: [2, 6], dragon: [6, 9], mid: [9, 15] },
@@ -49,12 +48,11 @@
     2035: { lny: [2, 8], dragon: [6, 10], mid: [9, 16] },
   };
 
-  const dn = (y, m, d) => Math.round(Date.UTC(y, m - 1, d) / 864e5);        // a calendar day as a number of days
+  const dn = (y, m, d) => Math.round(Date.UTC(y, m - 1, d) / 864e5);
   const fromDn = n => { const t = new Date(n * 864e5); return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() }; };
 
-  // The 4th Thursday of November.
   function thanksgiving(y) {
-    const first = new Date(Date.UTC(y, 10, 1)).getUTCDay();                  // 0 = Sunday
+    const first = new Date(Date.UTC(y, 10, 1)).getUTCDay();
     return { y, m: 11, d: 1 + ((4 - first + 7) % 7) + 21 };
   }
 
@@ -62,7 +60,6 @@
   const span = (from, to) => from && to ? { from: dn(from.y, from.m, from.d), to: dn(to.y, to.m, to.d) } : null;
   const around = (day, before, after) => day ? span(fromDn(dn(day.y, day.m, day.d) - before), fromDn(dn(day.y, day.m, day.d) + after)) : null;
 
-  // In priority order. `window(y)` → {from, to} in day numbers for the window that starts in calendar year y (null: not known).
   const FESTIVALS = [
     { id: 'newyear', region: 'shared', name: { zh: '新年', en: 'New Year' }, ready: true,
       windows: y => [span({ y: y - 1, m: 12, d: 31 }, { y, m: 1, d: 1 }), span({ y, m: 12, d: 31 }, { y: y + 1, m: 1, d: 1 })] },
@@ -85,7 +82,6 @@
   ];
   const BY_ID = Object.fromEntries(FESTIVALS.map(f => [f.id, f]));
 
-  // A Date (its local year, month, day) or {y, m, d}.
   function ymd(date) {
     if (date == null) return null;
     if (typeof date === 'object' && !(date instanceof Date) && 'y' in date) return { y: +date.y, m: +date.m, d: +date.d };
@@ -93,13 +89,11 @@
     return isNaN(t) ? null : { y: t.getFullYear(), m: t.getMonth() + 1, d: t.getDate() };
   }
 
-  // The year the New Year banner says: the coming one from Dec 31, the new one on Jan 1; a preview (any other day) says next year.
   function bannerYear(date) {
     const t = ymd(date); if (!t) return null;
     return t.m === 1 ? t.y : t.y + 1;
   }
 
-  // Which festival's window holds this day (the first in priority order), or null.
   function holidayOn(date) {
     const t = ymd(date); if (!t) return null;
     const n = dn(t.y, t.m, t.d);
@@ -113,10 +107,8 @@
   }
 
   const byId = id => BY_ID[id] || null;
-  // The festivals the office has drawings for, in priority order (the settings' preview list).
   const readyList = () => FESTIVALS.filter(f => f.ready).map(f => ({ id: f.id, name: f.name, region: f.region }));
   const list = () => FESTIVALS.map(f => ({ id: f.id, name: f.name, region: f.region, ready: f.ready }));
-  // The window(s) of a festival in the year a window starts in, as {from, to} {y, m, d} pairs (tests and docs).
   const windowOf = (id, y) => { const f = BY_ID[id]; return f ? f.windows(y).filter(Boolean).map(w => ({ from: fromDn(w.from), to: fromDn(w.to) })) : []; };
 
   const api = { LUNAR, FESTIVALS, holidayOn, bannerYear, thanksgiving, byId, readyList, list, windowOf, ymd };

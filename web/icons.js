@@ -1,9 +1,3 @@
-/* ShellBot icons: one set of hand-drawn vector icons on a 24-unit grid (thin line: 1.5 px stroke, round caps and joins, no fill).
- * SFIcons.html(name, opts) returns the <svg> as a string (opts.cls adds a class); static markup says data-sfi="name" and
- * SFIcons.hydrate() swaps it for the drawing at load. Everything is currentColor, so an icon takes its button's colour, hover and
- * dimmed states. The drawings are decorative (aria-hidden): the button around an icon-only one carries the title / aria-label.
- * Sizes live in the CSS of the part that uses an icon (icons.css has the base rule); width / height 16 on the <svg> are only what it
- * falls back to without the stylesheet. No fonts, no network. */
 (function (root) {
   'use strict';
   const ICONS = {
@@ -62,11 +56,10 @@
 
   function html(name, opts) {
     const d = ICONS[name];
-    if (d == null) { try { console.warn('SFIcons: no icon named ' + name); } catch (e) { /* no console */ } return ''; }
+    if (d == null) { try { console.warn('SFIcons: no icon named ' + name); } catch (e) { } return ''; }
     const cls = opts && opts.cls ? ' ' + String(opts.cls).replace(/[^\w -]/g, '') : '';
     return '<svg class="sfi' + cls + '" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">' + d + '</svg>';
   }
-  // Static markup marks its icon with data-sfi="name" (an optional data-sfi-cls adds a class); the element's own text is replaced.
   function hydrate(scope) {
     (scope || document).querySelectorAll('[data-sfi]:not([data-sfi-done])').forEach(el => {
       el.innerHTML = html(el.getAttribute('data-sfi'), { cls: el.getAttribute('data-sfi-cls') });
@@ -76,6 +69,6 @@
   try {
     hydrate();
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => hydrate());
-  } catch (e) { /* no document (a node test) */ }
+  } catch (e) { }
   root.SFIcons = { html, hydrate, names: Object.keys(ICONS) };
 })(typeof window !== 'undefined' ? window : globalThis);

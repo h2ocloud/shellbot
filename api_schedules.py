@@ -22,15 +22,11 @@ import sf_config
 import sf_lang
 from sf_log import _dlog, _swallow  # noqa: F401
 
-_ = sf_lang.pick      # _(english, chinese): the prompt an agent reads follows the OS language
+_ = sf_lang.pick
 
 
 class SchedulesApiMixin:
-    # ── Scheduled jobs (LaunchAgents) for the Loops panel ──────────────
-    # Surfaces the user's own recurring jobs so the Loops panel can show each
-    # one's frequency and flip it on/off. Only labels under the user's own
     # prefixes (schedules.json) are listed or togglable — never arbitrary
-    # system agents, and with no prefix configured nothing is.
 
     @staticmethod
     def _launch_agents_dir() -> Path:
@@ -141,8 +137,6 @@ class SchedulesApiMixin:
                                capture_output=True, text=True, timeout=10)
                 subprocess.run(["launchctl", "disable", f"{dom}/{label}"],
                                capture_output=True, text=True, timeout=10)
-            # Report what launchd actually did, not what we asked for — a
-            # failed bootstrap (bad plist, path gone) must show as still-off.
             actual = label in (self._sched_loaded_map(prefixes) or {})
             return json.dumps({"success": actual == bool(enabled),
                                "enabled": actual})

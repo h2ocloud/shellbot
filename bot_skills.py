@@ -23,7 +23,7 @@ from pathlib import Path
 import bots
 import sf_lang
 
-COPY_MAX_FILES = 400                # a shared skill is a folder: refuse one that is really a project
+COPY_MAX_FILES = 400
 COPY_MAX_BYTES = 8 * 1024 * 1024
 SKILL_FILE = "SKILL.md"
 
@@ -65,7 +65,7 @@ def folder_name(name) -> str:
     if not raw or "/" in raw or "\\" in raw or raw.startswith(".") or re.search(r"[\x00-\x1f]", str(name)):
         return ""
     s = bots.slug(raw)
-    if s == "bot" and raw != "bot":          # slug's answer for a name with nothing left in it
+    if s == "bot" and raw != "bot":
         return ""
     return s
 
@@ -169,7 +169,7 @@ def copy_shared(role, shared_name) -> dict:
         shutil.copytree(src, dst, symlinks=True,
                         ignore=lambda d, names: [n for n in names if (Path(d) / n).is_symlink()])
     except (OSError, shutil.Error) as e:
-        shutil.rmtree(dst, ignore_errors=True)          # no half a skill left behind
+        shutil.rmtree(dst, ignore_errors=True)
         return _result(False, f"Could not copy it: {e}", f"複製不成：{e}", "failed")
     return _result(True, f'Copied "{shared_name}" into its own skills', f"已把「{shared_name}」複製成它自己的 skill",
                    folder=folder, path=str(dst / SKILL_FILE))

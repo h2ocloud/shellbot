@@ -1,9 +1,6 @@
-// Look up a whole English UI string and interpolate its translated template.
 (function (root) {
   const table = root.SF_JA || {};
   const cache = new Map();
-  // The most specific pattern first (the most fixed text): "waiting {} min" before "{} min", whatever the order of
-  // the table, or "waiting 5 min" would read as "{}"="waiting 5".
   const patterns = Object.keys(table).filter(key => key.includes('{}') && !key.includes('||')).map(key => {
     const parts = key.split('{}').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     return { key, fixed: key.replace(/\{\}/g, '').length, pattern: new RegExp('^' + parts.join('(.+?)') + '$') };
@@ -64,7 +61,6 @@
     return lang.startsWith('zh') ? value.zh || value.en || '' : value.en || value.zh || '';
   }
 
-  // Pass a named desktop catalog entry to the page's usual bilingual selector.
   const source = key => [root.SF_I18N.en[key], root.SF_I18N['zh-TW'][key]];
   root.SFJa = { lookup, pair, pairPick, source, fill, table };
 })(window);

@@ -38,21 +38,21 @@ from connectors.services._tab_test import TabTestAdapter
 
 ID = "plaud"
 SERVER = "shellbot-plaud"
-PACKAGE = "@plaud-ai/mcp@0.3.14"                  # pinned: the version read through (2026-11); plaud.json names the same
+PACKAGE = "@plaud-ai/mcp@0.3.14"
 NODE_MIN = 20
 ENV = {"PLAUD_TELEMETRY_DISABLED": "1", "DO_NOT_TRACK": "1"}
-TOKENS = (".plaud", "tokens-mcp.json")            # under the home folder: the server's own file
+TOKENS = (".plaud", "tokens-mcp.json")
 
-LOGIN_CAP_S = 150.0                               # the sign-in's hard cap (the tool itself waits two minutes); a test makes it short
-SPAWN = None                                      # a test puts a stand-in for the server's starter here
+LOGIN_CAP_S = 150.0
+SPAWN = None
 FAILURES = ("timeout", "denied", "port_busy", "failed", "no_node")
 
 MARK = "PLAUD-TEST"
 PREFIX = f"mcp__{SERVER}__"
-PREFIXES = (PREFIX, PREFIX.replace("-", "_"))     # Codex may write the server's `-` as `_`
+PREFIXES = (PREFIX, PREFIX.replace("-", "_"))
 TEST_CLIS = ("claude", "codex")
 AUTH_TOOLS = tuple(pre + name for pre in PREFIXES for name in ("login", "logout"))    # the sign-in tools: not a read, and never wanted in a test
-FAILED_STEP = {"no_tools": "p1", "failed": "p2", "needs_auth": "p2"}      # the step a verdict sends the person back to
+FAILED_STEP = {"no_tools": "p1", "failed": "p2", "needs_auth": "p2"}
 
 
 def _home(env) -> str:
@@ -96,8 +96,8 @@ class _Login:
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.state = "idle"            # idle | running | done
-        self.code = ""                 # how the last one ended (a code), "" before any
+        self.state = "idle"
+        self.code = ""
         self.cancel = threading.Event()
         self.thread = None
 
@@ -137,7 +137,6 @@ class _Login:
 LOGIN = _Login()
 
 
-# ── checks and actions: fn(ctx, args) -> {"state": <code>} ────────────────────
 def check_node(ctx, args: dict) -> dict:
     return _local_mcp.node_check(ctx, NODE_MIN)
 
@@ -167,7 +166,7 @@ def action_login(ctx, args: dict) -> dict:
     env.update(ENV)
     here = os.path.dirname(str(node))
     if here:
-        env["PATH"] = here + os.pathsep + env.get("PATH", "")        # npx is a script that finds node on the PATH
+        env["PATH"] = here + os.pathsep + env.get("PATH", "")
     argv = server_command(bool(ctx.win))
     if not ctx.win:
         argv[0] = (ctx.find("npx") if ctx.find else None) or "npx"
@@ -180,7 +179,6 @@ def action_login_wait(ctx, args: dict) -> dict:
     return {"state": _status(ctx)}
 
 
-# ── the connection test ───────────────────────────────────────────────────────
 class PlaudAdapter(TabTestAdapter):
     """The test asks a temporary tab of the primary bot's CLI to list one recording, and never for what is in it."""
 

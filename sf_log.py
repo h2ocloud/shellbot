@@ -23,8 +23,6 @@ import sf_config
 
 IS_WIN = sys.platform == "win32"
 
-# Cross-platform temp dir — keep /tmp on Unix for continuity with existing
-# installs, fall back to %TEMP% on Windows
 TMP_DIR = Path("/tmp") if not IS_WIN else Path(_tempfile.gettempdir())
 
 
@@ -41,9 +39,9 @@ def _debug_log_path() -> str:
 
 DEBUG_LOG = _debug_log_path()
 
-_LOG_MAX_BYTES = 1 * 1024 * 1024  # 1MB — rotate to .1 past this, so the log cannot grow without bound
+_LOG_MAX_BYTES = 1 * 1024 * 1024
 _LOG_BACKUPS = 1
-_ROLL_RETRY_S = 60.0              # after a rename that failed (a file held open on Windows)
+_ROLL_RETRY_S = 60.0
 
 
 class PrivateRotatingHandler(logging.handlers.RotatingFileHandler):
@@ -61,7 +59,7 @@ class PrivateRotatingHandler(logging.handlers.RotatingFileHandler):
 
     def _stale(self) -> bool:
         """True when the file at baseFilename is not the one this handler holds open."""
-        if self.stream is None or IS_WIN:      # Windows cannot rename or delete a file that is open
+        if self.stream is None or IS_WIN:
             return False
         try:
             on_disk = os.stat(self.baseFilename)
@@ -85,10 +83,6 @@ class PrivateRotatingHandler(logging.handlers.RotatingFileHandler):
         except Exception:
             pass
 
-    # A rollover that cannot rename the file (Windows: another process, such as the MCP server
-    # writing this same log, holds it open) used to drop the line, and every later one too, since
-    # the file stays past the limit. Now the line is appended anyway and the rename is tried again
-    # after _ROLL_RETRY_S.
     _roll_retry_at = 0.0
 
     def shouldRollover(self, record):
@@ -102,7 +96,7 @@ class PrivateRotatingHandler(logging.handlers.RotatingFileHandler):
         except OSError:
             self._roll_retry_at = time.monotonic() + _ROLL_RETRY_S
 
-    def handleError(self, record):    # logging's default prints the traceback to stderr
+    def handleError(self, record):
         pass
 
 

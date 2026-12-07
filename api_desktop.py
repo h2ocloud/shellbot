@@ -34,11 +34,8 @@ class DesktopApiMixin:
         try:
             if not path:
                 return json.dumps({"success": False, "message": "empty path"})
-            # Resolve relative paths against the active session's CWD if known
             p = Path(path).expanduser()
             if not p.is_absolute():
-                # Try resolving relative to user's home — not perfect but
-                # avoids accidentally opening files in shellframe's cwd
                 p = Path.home() / p
             if not p.exists():
                 return json.dumps({"success": False, "message": f"not found: {p}"})
@@ -88,12 +85,10 @@ class DesktopApiMixin:
         via, err = ("win32" if main.IS_WIN else "cli"), ""
         try:
             if not n:
-                # An empty write would clear whatever the user has on the clipboard.
                 err = "empty text"
             elif main.IS_WIN:
                 main._win_set_clipboard_text(text)
             else:
-                # macOS: pbcopy. Linux fallback: try xclip then wl-copy.
                 tool = 'pbcopy' if shutil.which('pbcopy') else (
                     'xclip' if shutil.which('xclip') else (
                         'wl-copy' if shutil.which('wl-copy') else None))
@@ -117,12 +112,10 @@ class DesktopApiMixin:
         """Read text from system clipboard."""
         try:
             if main.IS_WIN:
-                # PowerShell Get-Clipboard handles Unicode properly
                 result = subprocess.run(
                     ['powershell', '-NoProfile', '-Command', 'Get-Clipboard -Raw'],
                     capture_output=True, text=True, timeout=3
                 )
-                # PowerShell adds a trailing newline; strip just one
                 out = result.stdout
                 return out.rstrip('\r\n') if out else ''
             else:
@@ -142,7 +135,6 @@ class DesktopApiMixin:
         Returns JSON array of file paths, or empty array if no files."""
         try:
             if main.IS_WIN:
-                # Windows: use PowerShell to read clipboard file list
                 result = subprocess.run(
                     ["powershell", "-Command", "Get-Clipboard -Format FileDropList | ForEach-Object { $_.FullName }"],
                     capture_output=True, text=True, timeout=3
@@ -150,7 +142,6 @@ class DesktopApiMixin:
                 paths = [p.strip() for p in result.stdout.strip().split('\n') if p.strip()]
                 return json.dumps(paths)
             else:
-                # macOS: use osascript to read Finder clipboard
                 result = subprocess.run(
                     ["osascript", "-e",
                      'try\n'
@@ -171,7 +162,6 @@ class DesktopApiMixin:
                     capture_output=True, text=True, timeout=3
                 )
                 paths = [p.strip() for p in result.stdout.strip().split('\n') if p.strip()]
-                # Validate paths exist
                 paths = [p for p in paths if os.path.exists(p)]
                 return json.dumps(paths)
         except Exception:
@@ -272,7 +262,6 @@ class DesktopApiMixin:
             try:
                 from AppKit import NSEvent
                 t0 = time.time()
-                # 先確認現在真的按著左鍵，否則這次量測沒有意義
                 pressed = False
                 while time.time() - t0 < 1.0:
                     if int(NSEvent.pressedMouseButtons()) & 1:
@@ -280,7 +269,7 @@ class DesktopApiMixin:
                         break
                     time.sleep(0.02)
                 if not pressed:
-                    self._drag_mouse_up_ts = -1.0     # unknown
+                    self._drag_mouse_up_ts = -1.0
                     return
                 while time.time() - t0 < 60.0:
                     if not (int(NSEvent.pressedMouseButtons()) & 1):
@@ -301,7 +290,7 @@ class DesktopApiMixin:
         足跡（2026-08-05 drop 掉檔名查了半天），給前端一條 log 通道。"""
         extra = ""
         if tag == "wake":
-            self._wake_ack_at = time.time()  # _on_display_wake waits for this
+            self._wake_ack_at = time.time()
         if tag == "drop":
             up = getattr(self, "_drag_mouse_up_ts", 0.0)
             if up and up > 0:
@@ -318,13 +307,7 @@ class DesktopApiMixin:
         try:
             _, encoded = data_url.split(",", 1)
             file_data = base64.b64decode(encoded)
-            # Microsecond precision (`%f` = 6 digits) so multi-file pastes
-            # within the same second get distinct paths; without this, every
-            # blob written in the same second overwrote the previous one and
-            # the JS attachFile dedup (matching on path equality) collapsed
-            # the chips down to one — user thought only one file attached.
             ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            # Preserve original extension
             ext = Path(filename).suffix or '.bin'
             safe_name = Path(filename).stem[:50]
             path = main.CLAUDE_TMP / f"clipboard_{ts}_{safe_name}{ext}"
@@ -337,8 +320,6 @@ class DesktopApiMixin:
         try:
             _, encoded = data_url.split(",", 1)
             img_data = base64.b64decode(encoded)
-            # See save_file_from_clipboard for the multi-paste collision
-            # rationale — same fix here.
             ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             path = main.CLAUDE_TMP / f"clipboard_{ts}.png"
             path.write_bytes(img_data)
@@ -424,7 +405,6 @@ try {
                 rep = NSBitmapImageRep.imageRepWithData_(tiff)
                 if rep is None:
                     return ''
-                # NSBitmapImageFileTypePNG = 4
                 data = rep.representationUsingType_properties_(4, None)
                 if data is None:
                     return ''

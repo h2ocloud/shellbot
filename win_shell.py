@@ -20,7 +20,7 @@ def git_bash_candidates(which=shutil.which, env=None, path=None):
             out.append(ntpath.join(env[var], "Git", "bin", "bash.exe"))
     if env.get("LOCALAPPDATA"):
         out.append(ntpath.join(env["LOCALAPPDATA"], "Programs", "Git", "bin", "bash.exe"))
-    git = which("git", path=path)                      # …\\Git\\cmd\\git.exe, or …\\Git\\mingw64\\bin\\git.exe
+    git = which("git", path=path)
     if git:
         base = ntpath.dirname(ntpath.dirname(git))
         out += [ntpath.join(base, "bin", "bash.exe"), ntpath.join(ntpath.dirname(base), "bin", "bash.exe")]

@@ -34,15 +34,15 @@ import restart_wait
 import sf_config
 import win_instance
 
-FAULT_MAX = 8 * 1024 * 1024     # faulthandler is switched off past this (see _fault_guard)
-TRAIL_MAX = 2 * 1024 * 1024     # the js_api trail rotates to .1 past this
+FAULT_MAX = 8 * 1024 * 1024
+TRAIL_MAX = 2 * 1024 * 1024
 CONSOLE_EVENTS = {0: "Ctrl+C", 1: "Ctrl+Break", 2: "its console window was closed",
                   5: "the user is logging off", 6: "Windows is shutting down"}
 
 _log = None
 _dir = None
 _fault_file = None
-_console_ref = None             # the ctypes callback must outlive the call that registers it
+_console_ref = None
 _trail_lock = threading.Lock()
 _trail_n = 0
 
@@ -60,12 +60,11 @@ def _stamp():
     return time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(t * 1000) % 1000:03d}"
 
 
-# ── start ─────────────────────────────────────────────────────────────────
 def start(log, log_dir):
     """Once, first thing in main(): the start line, uncaught exceptions, console events."""
     global _log, _dir
     _log, _dir = log, str(log_dir)
-    restart_wait.adopt(os.path.join(_dir, "shellframe.pid"))   # a restart's marker -> restarted_from in the line below
+    restart_wait.adopt(os.path.join(_dir, "shellframe.pid"))
     _say(start_line())
     atexit.register(lambda: _say("the interpreter is exiting normally (atexit)"))
     _hook_exceptions()
@@ -97,7 +96,7 @@ def _faulthandler():
     try:
         path = os.path.join(_dir, "shellframe_fault.log")
         rotate_kept(path, keep=2)
-        _fault_file = sf_config.open_private(path, "w")     # 0600: stack dumps
+        _fault_file = sf_config.open_private(path, "w")
         _fault_file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} pid={os.getpid()}\n")
         _fault_file.flush()
         faulthandler.enable(file=_fault_file, all_threads=True)
@@ -190,7 +189,6 @@ def exiting(reason):
     _say(f"exiting: {reason} pid={os.getpid()}")
 
 
-# ── the window ────────────────────────────────────────────────────────────
 def watch_window(window):
     """Log the window's closing / closed / shown / loaded events (each handler returns
     None: a False from a closing handler would cancel the close). On Windows, the page's
@@ -219,7 +217,7 @@ def _watch_webview2(window) -> bool:
     be accessed from the UI thread" (measured on Windows). Nothing raised here may reach
     .NET."""
     try:
-        from System import Action           # pythonnet, under pywebview's WinForms backend
+        from System import Action
         form = window.native
 
         def failed(_sender, args):
@@ -244,7 +242,6 @@ def _watch_webview2(window) -> bool:
         return False
 
 
-# ── calls from the page ───────────────────────────────────────────────────
 def trail_js_api(window, util=None, modules=None, path=None):
     """Every call the page makes into Python (pywebview's js_bridge_call), in and out,
     to shellframe_jsapi.log: the one in flight when the app vanished is the last line
@@ -321,7 +318,7 @@ def _trail(path, line):
                     os.replace(path, path + ".1")
             except OSError:
                 pass
-            with sf_config.open_private(path, "a") as f:        # 0600, an older file tightened once
+            with sf_config.open_private(path, "a") as f:
                 f.write(f"{_stamp()} {line}\n")
     except Exception:
         pass

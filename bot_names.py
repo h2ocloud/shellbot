@@ -78,7 +78,7 @@ def role_of_tab(sid: str, roster: dict, tabs: list, bindings: dict, only=None) -
                 continue
             names = (role, label_of(role, entry))
             if any((title == n) if exact else (_fold(title) == _fold(n)) for n in names):
-                live = {t["sid"] for t in tabs}             # a binding to a closed tab holds nothing
+                live = {t["sid"] for t in tabs}
                 taken = any((r or {}).get("bot") == role for s, r in bindings.items() if s != sid and s in live)
                 if not taken:
                     return role
@@ -118,7 +118,7 @@ def resolve(name: str, roster: dict, tabs: list, bindings: dict, aliases: dict =
     if titled:
         by_role = {role_of_tab(s, roster, tabs, bindings) for s in titled}
         if len(titled) > 1 and len(by_role) == 1 and "" not in by_role:
-            return of_role(by_role.pop(), "title")           # one bot, its tab and a stale twin
+            return of_role(by_role.pop(), "title")
         hit = pick(titled, of_tab, "title")
         if hit and not hit["ok"]:
             hit["candidates"] = [f"{_title(tabs, s)} ({s})" for s in titled]

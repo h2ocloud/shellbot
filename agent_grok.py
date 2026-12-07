@@ -38,13 +38,11 @@ def _lang(en, zh):
 
 GROK_SESSIONS = os.path.expanduser("~/.grok/sessions")
 
-# `grok <子指令>` 是管理動作（login、sessions…），不是開一段對話，不能 pin session。
 SUBCOMMANDS = frozenset((
     "agent clone completions cursor-worker dashboard doctor du disk-usage export "
     "help inspect leader login logout mcp memory models plugin sessions setup "
     "trace update usage version v worktree wrap").split())
 
-# 有這些旗標就是「接續／分叉／無互動」，不另外指定 session id。
 _NO_PIN_FLAGS = frozenset((
     "--session-id", "-s", "--resume", "-r", "--continue", "-c", "--fork-session",
     "-p", "--single", "--prompt-file", "--prompt-json"))
@@ -54,19 +52,13 @@ _CMD_UUID_RE = re.compile(
     r"(?:^|\s)(?:--session-id|-s|--resume|-r)(?:=|\s+)(" + _UUID + r")(?=\s|$)", re.I)
 
 _TAIL_BYTES = 64 * 1024
-DONE_WINDOW_S = 15          # 一輪結束後仍亮 done 的窗口（同 agent_status 其他 provider）
-STALL_S = 60                # 最後一筆事件超過這麼久、畫面又沒有忙碌 footer → 視為已中斷
-# 忙碌時的 footer 是 `Ctrl+c:cancel`；閒置時是 `Ctrl+x:shortcuts`，不會命中。
-# `[stop]` 是 spinner 那一行的結尾。
+DONE_WINDOW_S = 15
+STALL_S = 60
 TURN_BUSY_RE = re.compile(r"Ctrl\+c:cancel|\[stop\]")
-# lsof 很慢，狀態每 0.5 秒問一次。找到的目錄快取 30 秒：/new 之後最多慢 30 秒才跟到新的，
-# 與 codex 的 _resolve_cached 同一個理由；沒找到只快取 5 秒，免得新分頁等太久。
 _DIR_TTL_HIT = 30.0
 _DIR_TTL_MISS = 5.0
-_DIR_CACHE = {}             # tmux_name → (查詢時間, session 目錄或 None)
+_DIR_CACHE = {}
 _QUERY_RE = re.compile(r"<user_query>\s*(.*?)\s*</user_query>", re.S)
-# Claude 紀錄一定帶這些鍵；grok 的 type 名稱（user／assistant／system）跟 Claude 撞名，
-# 所以判別靠「沒有這些鍵」。
 _CLAUDE_KEYS = ("sessionId", "uuid", "timestamp", "message")
 _RECORD_TYPES = frozenset(("system", "user", "assistant", "reasoning", "tool_result"))
 
@@ -141,8 +133,6 @@ def cmd_with_resume(cmd: str, sid: str) -> str:
             i += 1
     return shlex.join(out)
 
-
-# ── tab → session 目錄 ──────────────────────────────────────────────────────
 
 def _dir_for_id(sid):
     """uuid → 它在 GROK_SESSIONS 底下的目錄（要有 summary 或 events 才算）。"""
@@ -244,8 +234,6 @@ def transcript_path(worker):
     return p if p and os.path.exists(p) else None
 
 
-# ── chat_history.jsonl → agent_status 事件 ─────────────────────────────────
-
 def is_grok_record(o) -> bool:
     """chat_history.jsonl 的一筆（見檔頭的判別說明）。"""
     return (isinstance(o, dict) and o.get("type") in _RECORD_TYPES
@@ -289,8 +277,6 @@ def norm(o):
         return {"kind": "tool_result", "ts": None}
     return None
 
-
-# ── 模型 ──────────────────────────────────────────────────────────────────
 
 def _load_json(path):
     try:
@@ -341,8 +327,6 @@ def model_info(worker):
         return None
 
 
-# ── 狀態 ──────────────────────────────────────────────────────────────────
-
 def _tail_events(path):
     """events.jsonl 檔尾的事件（舊→新），略過 mcp_* 的伺服器雜訊。"""
     try:
@@ -353,7 +337,7 @@ def _tail_events(path):
     except OSError:
         return []
     if size > _TAIL_BYTES:
-        lines = lines[1:]          # 第一行可能被切半
+        lines = lines[1:]
     out = []
     for line in lines:
         try:
@@ -397,9 +381,6 @@ def _status(worker, now, screen):
             return "done", f"grok turn {last.get('outcome') or 'ended'}"
         return "idle", "grok settled"
     if _awaiting_permission(evs):
-        # 實測（grok 1.0.50，預設權限模式，沒有人按任何鍵）：permission_requested 之後
-        # 畫面沒有對話框，只有 spinner 與忙碌 footer，22.4 秒後自動 allow（另一次 3.6 秒）。
-        # 所以待決的請求只有在畫面**沒有**忙碌訊號時才算等人；忙碌時是 grok 自己在審。
         # 不要因為看到 permission_requested 就改回 decision。
         if busy:
             return "working", "grok permission auto-review"
@@ -417,8 +398,6 @@ def status(worker, now=None, screen_tail=""):
     except Exception as e:
         return "unknown", f"grok exc:{e}"
 
-
-# ── 用量 ──────────────────────────────────────────────────────────────────
 
 def usage(worker):
     """這個 session 的累計用量（usage.json）與目前 context（signals.json）。沒有 usage.json 回 None。"""
@@ -457,9 +436,6 @@ def usage_text(worker):
         return ""
 
 
-# 帳號週配額。grok 的 /usage 視窗打的就是這支，不是 session 檔推得出來的。
-# 實測（grok 1.0.50）：GET 回 {"config": {creditUsagePercent, currentPeriod, productUsage}}。
-# creditUsagePercent 是「已用」百分比；currentPeriod 實測為一週，沒有 5 小時窗口。
 BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
 AUTH_FILE = os.path.expanduser("~/.grok/auth.json")
 _QUOTA_OK_TTL = 60
@@ -658,7 +634,6 @@ def quota():
             cached["ts"] = now
             cached["error"] = None
             return dict(cached["data"])
-        # 5hr-only 也是一次成功讀數（目前實測沒有，留著以免窗口改成短週期時被當成失敗）。
         if data and data.get("5hr") and not data.get("_error"):
             cached["data"] = {k: v for k, v in data.items() if k != "_stale"}
             cached["ts"] = now

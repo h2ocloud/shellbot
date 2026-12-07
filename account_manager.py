@@ -26,9 +26,6 @@ def _empty_accounts():
             "sessions": {}}
 
 
-# Providers whose blank ref means "the global account": a Codex tab started with no ref used the global
-# profile's CODEX_HOME. Not Claude: its home is told from where the conversation lives
-# (main._actual_claude_home), and a guessed CLAUDE_CONFIG_DIR would make --resume miss the conversation.
 FALLBACK_PROVIDERS = ("codex",)
 
 
@@ -219,8 +216,6 @@ class AccountManager:
         account = config.get("oauthAccount") or {}
         credential = self.keychain_getter() or {}
         oauth = credential.get("claudeAiOauth") or {}
-        # Linux/Windows profiles use this file; accepting it also makes the
-        # manager testable without macOS Keychain.
         if not oauth:
             credential = self._read_json(self.home / ".claude" / ".credentials.json")
             oauth = credential.get("claudeAiOauth") or {}
@@ -231,10 +226,8 @@ class AccountManager:
         if not (email or org or access):
             return None
         identity = email or org or access[:24]
-        # 憑證↔帳號資料一致性：email/org 來自 ~/.claude.json（oauthAccount），
         # token 來自 keychain。切帳號殘留會讓兩邊對不上（帳號顯示 team、token
         # 其實是個人）——結果就是「兩個帳號都顯示同一個人的用量」。keychain token
-        # 的 rateLimitTier 若不在 .claude.json 記錄的 org/user tier 裡，代表這個
         # token 跟這份帳號資料不是同一個帳號。缺欄位時不判定（fail-open，寧可放行
         # 也不要擋掉正常登入）。
         token_tier = oauth.get("rateLimitTier") or ""
@@ -289,9 +282,6 @@ class AccountManager:
             target = directory / "auth.json"
         else:
             target = directory / ".credentials.json"
-            # 這個 profile 已經在自己的 Keychain 項目登入過（Claude Code 會自己
-            # 續期）→ 別再拿全域 Keychain 的快照蓋掉。全域那份只在預設
-            # ~/.claude 跑時才會更新，往往早就過期，蓋過去只會害新分頁要重新登入。
             if self.profile_keychain_reader(directory):
                 return directory
         incoming_live = _has_tokens(provider, credential)
@@ -340,7 +330,6 @@ class AccountManager:
                 changed = True
             discovered = self.discover(provider)
             if discovered:
-                # 憑證與帳號資料對不上（切帳號殘留）→ 別把壞 profile 記進去，
                 # 免得之後那個 ref 一直用錯 token 顯示別人的用量。
                 if discovered.get("mismatch"):
                     continue
@@ -451,10 +440,6 @@ class AccountManager:
         return result
 
     def env_for(self, provider: str, ref: str) -> dict:
-        # A missing/blank ref means "no profile pinned" (e.g. a tab reattached
-        # from before profiles existed). Return no overrides so the caller falls
-        # back to the provider's canonical credentials — joining a blank ref
-        # into a path would either raise or point at the provider root.
         if not ref or not isinstance(ref, str):
             return {}
         directory = self._profile_dir(provider, ref)
@@ -462,10 +447,7 @@ class AccountManager:
             return {}
         if provider == "codex":
             return {"CODEX_HOME": str(directory)}
-        # Only the config dir. CLAUDE_CONFIG_DIR alone already isolates the
-        # account: Claude Code keys its Keychain entry by the config dir, so
         # tabs on different profiles never touch each other's credentials.
         # Injecting CLAUDE_CODE_OAUTH_TOKEN froze a snapshot access token into
         # the process — it overrides the Keychain, never refreshes, and once
-        # expired forced a /login in every new tab.
         return {"CLAUDE_CONFIG_DIR": str(directory)}

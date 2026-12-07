@@ -39,15 +39,15 @@ import tmux_sessions
 from api_host import main
 from sf_log import _dlog, _swallow
 
-BUSY_WAIT_SEC = 600      # a bot still mid-turn gets this long to finish before it is asked to write
-SUMMARY_WAIT_SEC = 180   # then this long to write its summary before the fallback capture
-SELF_REASONS = ("bot-memory", "bot-skip", "bot-dead")   # close_session reasons this module uses itself
+BUSY_WAIT_SEC = 600
+SUMMARY_WAIT_SEC = 180
+SELF_REASONS = ("bot-memory", "bot-skip", "bot-dead")
 
-_CLOSING = {}            # sid -> {"role", "phase", "since"}; one Api per process
-_ = sf_lang.pick         # _(english, chinese): messages follow the OS language like the prompts
+_CLOSING = {}
+_ = sf_lang.pick
 _CLOSING_LOCK = threading.Lock()
-OPEN_WAIT_SEC = 20       # a second wake of a bot that is being opened waits this long for the first one
-_OPENING = {}            # role -> Event, set when that role's open is over: one open per bot at a time
+OPEN_WAIT_SEC = 20
+_OPENING = {}
 _OPENING_LOCK = threading.Lock()   # guards _OPENING only, never held while a tab is opened
 
 
@@ -59,7 +59,7 @@ def _update(mutator):
     return main.update_config(mutator)
 
 
-DIALOG_WORDS_MAX = 2000  # a decision's `detail`; past this it is cut and ends in "…"
+DIALOG_WORDS_MAX = 2000
 
 
 def dialog_words(lines: list, at: int) -> str:
@@ -76,7 +76,7 @@ def dialog_words(lines: list, at: int) -> str:
     body = [ln.rstrip() for ln in lines[rule + 1:at] if not re.fullmatch(r"\s*[─╌]+\s*", ln)]
     while body and not body[-1].strip():
         body.pop()
-    body = body[:-1]                                    # the question
+    body = body[:-1]
     pad = min((len(ln) - len(ln.lstrip()) for ln in body if ln.strip()), default=0)
     out = []
     for ln in body:
@@ -128,7 +128,6 @@ def option_words(text, limit: int = OPTION_MAX) -> str:
     return t if len(t) <= limit else t[:limit - 1] + "…"
 
 class BotsApiMixin:
-    # ── reading ─────────────────────────────────────────────────────────
     def _bots_enabled(self) -> bool:
         try:
             return (_cfg().get("settings", {}) or {}).get("experimental_bots", False) is True
@@ -200,7 +199,7 @@ class BotsApiMixin:
                 sessions[sid] = row
         roster = bots.public_roster(raw)
         names = {c["key"]: c["label"] for c in _cli_choices()}
-        for role, row in roster.items():       # what the role runs on, and whether ShellBot knows it (the editor flags the rest)
+        for role, row in roster.items():
             cmd = str((raw.get(role) or {}).get("cmd") or "")
             row["pin"] = agent_model.pinned(cmd, row.get("model"))
             kind = agent_status.worker_kind(cmd)
@@ -209,7 +208,7 @@ class BotsApiMixin:
             "enabled": (cfg.get("settings", {}) or {}).get("experimental_bots", False) is True,
             "roster": roster,
             "sessions": sessions,
-            "kinds": {sid: ("temp" if self._tab_cli(s) else "terminal")      # plan A: what a tab is when no bot's
+            "kinds": {sid: ("temp" if self._tab_cli(s) else "terminal")
                       for sid, s in list(self.sessions.items())},
             "primary": bots.primary_role(raw),
             "primaries": bots.primary_roles(raw),
@@ -263,8 +262,7 @@ class BotsApiMixin:
         except Exception:
             return "", ""
 
-    # ── the phone's bot view (Frame Link GET /link/bots, POST /link/bots/wake) ────
-    LINK_V = 1                  # stays 1: an app sees v > 1 and turns its bot view off; plan A's fields are told by `kind`
+    LINK_V = 1
 
     def _bots_link(self, args: dict) -> dict:
         """What a paired phone shows (docs/mobile-link.md): every bot with its face, where
@@ -283,7 +281,7 @@ class BotsApiMixin:
         order = self._ordered_sids(cfg) if on else []
         for sid, s in ([(x, self.sessions[x]) for x in self._live_sids()] if on else []):
             if getattr(s, "_lifecycle_source", "") == "connect":
-                continue          # a connection's test tab: its words may name a mail or a file, not for the phone's list
+                continue
             role = self._bots_role_of(sid, cfg)
             t = self._link_tab(sid, s, role, bound.get(sid) or {}, raw, now)
             cli = self._tab_cli(s)
@@ -296,7 +294,7 @@ class BotsApiMixin:
         primaries = bots.primary_roles(raw)
         name_tabs = self._name_tabs()
         rows = []
-        for role, e in raw.items():                      # plan A: every role is a bot; memory says which remember
+        for role, e in raw.items():
             if not isinstance(e, dict):
                 continue
             ext = bots.is_external(e)
@@ -307,7 +305,7 @@ class BotsApiMixin:
                          "responsibility": str(e.get("responsibility") or ""), "model": str(e.get("model") or ""),
                          "runs_on": "" if ext else self._link_runs_on(sid, e),
                          "avatar": bots.resolved_avatar((e.get("bot") or {}).get("avatar"), role),
-                         "primary": role == (primaries[0] if primaries else ""), "external": ext,   # the first only: older apps
+                         "primary": role == (primaries[0] if primaries else ""), "external": ext,
                          "state": "external" if ext else ("awake" if sid else "asleep"),
                          "sid": sid, "position": order.index(sid) + 1 if sid in order else 0,
                          **{k: t.get(k, d) for k, d in (("activity", ""), ("doing", ""), ("latest", ""), ("last_at", 0),
@@ -317,10 +315,10 @@ class BotsApiMixin:
         body = {"enabled": on, "primary": primaries[0] if primaries else "", "primaries": primaries, "bots": rows,
                 "tabs": tabs, "connections": self._connect_compact(),
                 "choices": {"shapes": list(bots.SHAPES), "colors": [{"key": c, "hex": bots.PALETTE[c]} for c in bots.COLORS],
-                            "custom_color": True,     # what /link/bots/avatar accepts; also any #RRGGBB
-                            "clis": _cli_choices(),   # what /link/bots/settings takes as cli
+                            "custom_color": True,
+                            "clis": _cli_choices(),
                             "models": {c["key"]: agent_model.choices(c["key"], _("en", "zh") == "zh") for c in _cli_choices()}}}
-        calm = lambda r: dict(r, last_at=0) if r.get("activity") == "working" else r   # a working tab's last_at is the clock
+        calm = lambda r: dict(r, last_at=0) if r.get("activity") == "working" else r
         rev = int(hashlib.sha1(json.dumps(dict(body, bots=[calm(b) for b in rows], tabs={k: calm(v) for k, v in tabs.items()}),
                                           sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:8], 16)
         if str(args.get("rev") or "") == str(rev):
@@ -332,7 +330,7 @@ class BotsApiMixin:
         res = (snap[0] if isinstance(snap, tuple) else snap) or {}
         state = str(res.get("state") or "")
         activity = state if state in ("working", "idle", "done", "decision", "stuck") else ""
-        if activity == "working":                      # bots.js previewOf
+        if activity == "working":
             pick = res.get("action") or res.get("narration") or res.get("summary")
         else:
             pick = res.get("narration") or res.get("task") or (res.get("summary") if state not in ("", "unknown", "idle") else "")
@@ -350,7 +348,7 @@ class BotsApiMixin:
                 "blocked": agent_status.redact(self._agent_blocked_for_list(sid), 140),
                 "decision": self._link_decision(sid, activity, res),
                 "model_effort": str((res.get("model") or {}).get("effort") or ""),
-                "switch": tab_model.link_fields(str(getattr(s, "cmd", "") or ""))}   # docs/tab-model.md: can it change inside the tab
+                "switch": tab_model.link_fields(str(getattr(s, "cmd", "") or ""))}
 
     @staticmethod
     def _tab_cli(s) -> str:
@@ -399,27 +397,25 @@ class BotsApiMixin:
         if activity == "decision":
             try:
                 import bridge_telegram
-                # The visible screen only, and its last menu (menu_block): an older menu in the
-                # scrollback was offered, and answered, in place of the one being asked.
-                lines = [re.sub(r"^\s*│\s?|\s*│\s*$", "", ln.rstrip())          # a boxed dialog's side borders
+                lines = [re.sub(r"^\s*│\s?|\s*│\s*$", "", ln.rstrip())
                          for ln in tab_delivery.visible_text(self, sid).splitlines()]
                 opts, at, end = bridge_telegram.menu_block(lines)
                 if not opts:
                     raise ValueError("no menu")
-                top = next((i for i in range(at - 1, max(-1, at - 16), -1)       # the rule the dialog opens with
+                top = next((i for i in range(at - 1, max(-1, at - 16), -1)
                             if re.fullmatch(r"\s*─{10,}\s*", lines[i])), max(0, at - 6))
                 reason = next((ln.strip(" ─╌") for ln in reversed(lines[:at]) if ln.strip(" ─╌")), "")
                 return {"id": qid("menu", *(ln.strip() for ln in lines[top:end + 1])), "kind": "menu",
                         "reason": agent_status.redact(reason, 300), "detail": dialog_words(lines, at),
                         "options": [{"n": int(o["num"]), "text": option_words(o["text"])} for o in opts[:9]]}
             except Exception:
-                pass                                   # no menu read off the screen: maybe a RED question
+                pass
         red = bridge_home.red_pending(sid)
-        if red and red["at"] >= float(res.get("prompt_at") or 0):       # not answered since
+        if red and red["at"] >= float(res.get("prompt_at") or 0):
             out = {"id": qid("red", red["reason"], repr(red["options"]), repr(red["at"])), "kind": "red",
                    "reason": agent_status.redact(red["reason"], 300),
                    "options": [{"n": int(n), "text": option_words(t)} for n, t in red["options"]]}
-            ask = self._connect_decision(red.get("tag") or "")        # [[SF:RED:connect:<service>]]: which service (a new field)
+            ask = self._connect_decision(red.get("tag") or "")
             if ask:
                 out["connect"] = ask
             return out
@@ -507,7 +503,7 @@ class BotsApiMixin:
         refused = self._link_editable(role)[1]
         if refused:
             return refused
-        if args.get("cli") is not None or args.get("apply"):                  # plan A: another CLI or model (bots_switch)
+        if args.get("cli") is not None or args.get("apply"):
             if args.get("responsibility") is not None:
                 self._bots_save_for_sfctl({"role": role, "data": json.dumps(
                     {"responsibility": str(args["responsibility"]).strip()}, ensure_ascii=False)})
@@ -533,7 +529,6 @@ class BotsApiMixin:
         except Exception as e:
             return json.dumps({"skills": [], "message": str(e)})
 
-    # ── writing config ──────────────────────────────────────────────────
     def _bots_notify_ui(self):
         try:
             if getattr(self, "_window", None):
@@ -576,11 +571,11 @@ class BotsApiMixin:
             row = table.setdefault(sid, {})
             if role:
                 row["bot"] = role
-                row.pop("avatar", None)        # the bot's own face wins
+                row.pop("avatar", None)
                 row.pop("plain", None)
             else:
                 row.pop("bot", None)
-                row["plain"] = True            # keep it plain even if its label matches a bot
+                row["plain"] = True
             for k in [k for k, v in table.items() if k not in live or not v]:
                 table.pop(k, None)
         _update(_mut)
@@ -648,10 +643,10 @@ class BotsApiMixin:
                 entry["cmd"] = cmd
             if "model" in data:
                 entry["model"] = str(data.get("model") or "").strip()
-                if not entry["model"]:       # "CLI default" is the default: no pin left on the command either
+                if not entry["model"]:
                     entry["cmd"] = agent_model.apply(str(entry.get("cmd") or cmd), "")
             elif data.get("cmd") and agent_model.provider_of(cmd) != agent_model.provider_of(old_cmd):
-                entry["model"] = ""          # the last CLI's model would not fit this one
+                entry["model"] = ""
             roster[name] = entry
             if bots_primary.after_save(roster, name, bool(entry["bot"].get("primary")), primaries_before):
                 raise ValueError(api_bots_primary.full_message())
@@ -669,7 +664,6 @@ class BotsApiMixin:
         except OSError:
             _swallow("bots_save:ensure_dirs")
         if tab and state.get("label") and getattr(tab, "_custom_label", None) != state["label"]:
-            # The tab carries the bot's name from now on: A2A and delegate find a
             # role's tab by its label, so the two must not drift apart.
             self.rename_session(bind_sid, state["label"], manual=True)
         self._bots_notify_ui()
@@ -678,7 +672,6 @@ class BotsApiMixin:
                            + _(f' "{state.get("label") or name}"', f"「{state.get('label') or name}」"),
                            "details": {"role": name, "label": state.get("label")}}, ensure_ascii=False)
 
-    # ── plan A: a temporary bot kept ─────────────────────────────────────
     def bots_keep(self, sid: str, name: str = "") -> str:
         """Keep a temporary bot: the AI tab becomes a bot named `name` (its title when not
         given) with the face it has, a memory folder and its binding, and from then on it
@@ -711,7 +704,7 @@ class BotsApiMixin:
             return fail("name_taken", f'"{name}" is taken by another bot', f"「{name}」已經有別的 bot 在用",
                         suggestion=self._free_bot_name(name, cfg))
         data = {"cmd": launch_cmd.without_session(getattr(s, "cmd", "")) or "claude",
-                "avatar": bots.resolved_avatar(row.get("avatar"), sid)}     # the face it has, not one made from the name
+                "avatar": bots.resolved_avatar(row.get("avatar"), sid)}
         res = json.loads(self.bots_save(name, json.dumps(data, ensure_ascii=False), sid))
         if not res.get("success"):
             return {"success": False, "code": "bad_name", "message": res.get("message", "")}
@@ -737,7 +730,6 @@ class BotsApiMixin:
                 return cand
         return ""
 
-    # ── plan A: a bot renamed ────────────────────────────────────────────
     def bots_rename(self, role: str, name: str) -> str:
         """A bot gets another name: from its editor, from its tab (rename_session), from
         sfctl or a phone, one path for all. Its face, job, memory, CLI and tab stay, and the
@@ -767,7 +759,7 @@ class BotsApiMixin:
         if self._bot_name_taken(name, cfg, but=role):
             return fail("name_taken", f'"{name}" is taken by another bot', f"「{name}」已經有別的 bot 在用",
                         suggestion=self._free_bot_name(name, cfg))
-        live = bot_names.bot_tab(role, roster, self._name_tabs(), bound)      # its tab, bound or by its title
+        live = bot_names.bot_tab(role, roster, self._name_tabs(), bound)
         sids = sorted({s for s, row in bound.items() if (row or {}).get("bot") == role and s in self.sessions}
                       | ({live} if live else set()))
         with _CLOSING_LOCK:
@@ -781,7 +773,7 @@ class BotsApiMixin:
 
         def _mut(c):
             table = c.setdefault("bots_sessions", {})
-            for s in sids:                     # a tab that was its by title keeps being its, by binding
+            for s in sids:
                 table.setdefault(s, {})["bot"] = role
             state["formers"] = bots.rename_in_config(c, role, name)
         try:
@@ -790,7 +782,7 @@ class BotsApiMixin:
             bots.move_dir(name, role)
             return fail("failed", f"Not renamed: {e}", f"沒有改名：{e}")
         for s in sids:
-            self.rename_session(s, name, manual=True)      # the tab, Telegram, LINE and the page
+            self.rename_session(s, name, manual=True)
         self._bots_notify_ui()
         _dlog("bots", f"renamed {role!r} -> {name!r}; still reached as {state.get('formers')}")
         return {"success": True, "role": name, "former": role,
@@ -814,7 +806,6 @@ class BotsApiMixin:
             return None
         return json.dumps(self._bots_rename(role, name), ensure_ascii=False)
 
-    # ── a bot's model: the picker's list, and what may be saved ───────────
     def bots_model_info(self, cmds_json: str = "[]") -> str:
         """For the bot editor's model picker: what each launch command it offers can pin.
         {"choices": {provider: [{"key", "label"}…]}, "by_cmd": {cmd: {"provider", "pinnable",
@@ -879,7 +870,6 @@ class BotsApiMixin:
         return {"success": False, "code": res["code"], "message": self._model_words(cmd, model, res),
                 "suggestion": res["suggestion"]}
 
-    # ── plan A: another CLI or model for a bot ───────────────────────────
     def bots_switch(self, role: str, cli: str = "", model=None, apply: str = "next_wake") -> str:
         """A bot on another CLI and/or model. Its name, face, job and memory stay; the
         conversation does not move to the new CLI. apply="next_wake" keeps it for the next
@@ -913,7 +903,7 @@ class BotsApiMixin:
             return fail("external", "A bot outside ShellBot runs where it lives", "外部的 bot 用什麼 CLI 不歸這台管")
         current = agent_status.worker_kind(str(entry.get("cmd") or ""))
         cli = str(cli or "").strip()
-        unpin = model is not None and not str(model).strip()     # the caller asked for the CLI's default: no pin left
+        unpin = model is not None and not str(model).strip()
         data = {}
         if cli and cli != current:
             spec = next((c for c in _cli_choices() if c["key"] == cli), None)
@@ -921,7 +911,7 @@ class BotsApiMixin:
                 return fail("bad_cli", f"{cli} is not installed here", f"這台沒有裝 {cli}")
             data["cmd"] = self._cmd_for_cli(cli)
             if model is None:
-                model = ""                     # the last CLI's model would not fit this one
+                model = ""
         target = cli or current
         if model is not None:
             model = str(model).strip()
@@ -947,7 +937,7 @@ class BotsApiMixin:
             def _mut(c):
                 e = (c.get("agent_roster") or {}).get(role)
                 if isinstance(e, dict):
-                    e.update(data)             # the command and the model only: no bot block is added or changed
+                    e.update(data)
                     if unpin:
                         e["cmd"] = agent_model.apply(str(e.get("cmd") or ""), "")
             _update(_mut)
@@ -977,7 +967,6 @@ class BotsApiMixin:
         except Exception as e:
             _dlog("bots", f"{role}: switching now failed: {e}")
 
-    # ── plan A: the one-time tidy ────────────────────────────────────────
     def bots_migrate(self, apply: bool = False) -> str:
         return json.dumps(self._bots_migrate(apply), ensure_ascii=False)
 
@@ -1064,7 +1053,6 @@ class BotsApiMixin:
                                                   "Bots 是實驗功能，請先在設定裡打開（experimental_bots）")}
         return json.loads(self.bots_delete(str(args.get("role") or "").strip()))
 
-    # ── the primary bot on Telegram (bridge_home does the Telegram side) ─────
     def _tg_bind_user(self, user_id: int):
         """Add a paired person to the allowlist. Binding into an empty list (which
         let anyone in) leaves only that person on it."""
@@ -1149,7 +1137,7 @@ class BotsApiMixin:
     def bots_delete(self, role: str) -> str:
         with _CLOSING_LOCK:
             writing = any(v.get("role") == role for v in _CLOSING.values())
-        if writing:     # its tab is writing the memory this moment, into the folder the roster entry is for
+        if writing:
             return json.dumps({"success": False, "code": "busy", "message": _(
                 "It is writing its memory; delete it when that is done", "正在寫記憶，寫完再刪")}, ensure_ascii=False)
         out = {}
@@ -1161,9 +1149,9 @@ class BotsApiMixin:
                 out["missing"] = True
                 return
             if e["bot"].get("created_by_bots"):
-                roster.pop(role, None)          # we made the whole role; take it all back
+                roster.pop(role, None)
             else:
-                e.pop("bot", None)              # a role that existed before keeps working as a worker
+                e.pop("bot", None)
                 out["kept_role"] = True
             table = cfg.get("bots_sessions") or {}
             for sid in [k for k, v in table.items() if (v or {}).get("bot") == role]:
@@ -1188,7 +1176,6 @@ class BotsApiMixin:
             return json.dumps({"success": False, "message": str(e)})
         return json.dumps({"success": True, "message": str(d)})
 
-    # ── waking ──────────────────────────────────────────────────────────
     def _bots_brief(self, role: str, entry: dict, raw_roster: dict, with_ack: bool = True) -> str:
         mem, last, last_name = bots.read_memory(role)
         own, skills = bots.brief_skills(role, (entry.get("bot") or {}).get("skills") or [])
@@ -1210,8 +1197,6 @@ class BotsApiMixin:
                 f'"{role}" lives outside ShellBot: reach it with A2A or its webhook',
                 f"「{role}」住在 ShellBot 外面，用 A2A 或 webhook 找它")})
         label = bots.label_of(role, entry)
-        # Check -> open -> bind is one step per bot: a double click, or the phone and the page together, used to pass the
-        # check before either had bound (two tabs, 238 ms apart). Only the claim is under a lock, not the tab opening.
         deadline = time.monotonic() + OPEN_WAIT_SEC
         while True:
             with _OPENING_LOCK:
@@ -1223,7 +1208,7 @@ class BotsApiMixin:
                 return json.dumps({"success": False, "message": _(
                     f'"{label}" is still being woken; try again in a moment', f"「{label}」還在叫醒中，等一下再試")})
         try:
-            return self._bots_open_claimed(role, _cfg(), entry, label)   # read again: a caller that waited needs the binding just written
+            return self._bots_open_claimed(role, _cfg(), entry, label)
         finally:
             with _OPENING_LOCK:
                 if _OPENING.get(role) is mine:
@@ -1239,11 +1224,9 @@ class BotsApiMixin:
                 return json.dumps({"success": True, "message": _(f'"{label}" is already awake', f"「{label}」已經醒著"),
                                    "details": {"sid": sid, "existed": True}})
             _dlog("bots", f"open role={role!r}: its tab {sid} is gone (process or tmux session); closing it and opening a new one")
-            self.close_session(sid, reason="bot-dead")          # bound to the role but nothing runs: not "awake"
+            self.close_session(sid, reason="bot-dead")
         roster = self._agent_roster_config(cfg)
         cmd = (roster.get(role) or {}).get("cmd") or entry.get("cmd") or "claude"
-        # A model ShellBot does not know may be ignored by the CLI, or stop it from starting: say so
-        # before the tab is opened (its screen is not read for the CLI's own complaint; wordings differ per CLI and version).
         pin = agent_model.pinned(str(entry.get("cmd") or ""), entry.get("model"))
         warn = "" if pin["ok"] else self._model_words(str(entry.get("cmd") or ""), pin["model"], pin)
         if warn:
@@ -1254,7 +1237,7 @@ class BotsApiMixin:
         self.rename_session(sid, label, manual=True)
         self._bots_bind(sid, role)
         bots.ensure_dirs(role)
-        if bots.is_memory_bot(entry) or launch == cmd:      # its memory; or who it is, when the CLI took no persona
+        if bots.is_memory_bot(entry) or launch == cmd:
             threading.Thread(target=self._bots_wake, args=(sid, role), daemon=True,
                              name=f"bot-wake-{sid}").start()
         _dlog("bots", f"open role={role!r} sid={sid}")
@@ -1284,7 +1267,7 @@ class BotsApiMixin:
             entry = raw.get(role)
             if not bots.is_memory_bot(entry):
                 if bots.is_bot(entry) and not bots.persona_flag(str(entry.get("cmd") or "claude")):
-                    return bots.persona_text(role, entry) + "\n\n---\n\n" + prompt   # who it is, the CLI took no persona
+                    return bots.persona_text(role, entry) + "\n\n---\n\n" + prompt
                 return prompt
             self._bots_bind(sid, role)
             bots.ensure_dirs(role)
@@ -1293,7 +1276,6 @@ class BotsApiMixin:
             _swallow("bots:first_prompt")
             return prompt
 
-    # ── closing ─────────────────────────────────────────────────────────
     def bots_close(self, sid: str, mode: str = "save") -> str:
         if sid not in self.sessions:
             return json.dumps({"success": False, "message": _(f"No tab {sid}", f"沒有 {sid} 這個分頁")})
@@ -1357,7 +1339,7 @@ class BotsApiMixin:
             if not s:
                 return
             entry = (_cfg().get("agent_roster") or {}).get(role) or {}
-            if not bots.is_memory_bot(entry):        # deleted while it waited: a memory would make its folder again (#46)
+            if not bots.is_memory_bot(entry):
                 return
             path = bots.new_session_file(role, sid)
             with _CLOSING_LOCK:
@@ -1366,16 +1348,16 @@ class BotsApiMixin:
             self._bots_notify_ui()
             if self._wait_until_ready(sid, timeout=30):
                 s._startup_trust_pending = False
-                if self._bots_memory_wanted(role):   # asked again after the wait; the folder is made only now
+                if self._bots_memory_wanted(role):
                     bots.ensure_dirs(role)
-                    compact, review = bots.compact_due(role, _cfg()), bots.review_take(role, _cfg())   # nearly full: also tidy; first save today: also its 執掌
+                    compact, review = bots.compact_due(role, _cfg()), bots.review_take(role, _cfg())
                     self._send_text_to_session(s, bots.summary_prompt(role, entry, path, bots.memory_file(role), compact=compact, review=review), submit=True)
                     deadline = time.monotonic() + SUMMARY_WAIT_SEC
                     while time.monotonic() < deadline and sid in self.sessions:
                         if path.exists() and path.stat().st_size > 0:
                             written = True
-                            time.sleep(3)       # MEMORY.md is usually written right after
-                            until = time.monotonic() + (bots.COMPACT_WAIT_SEC if compact or review else 0)   # a tidy-up or a 執掌 look takes longer: let the turn end
+                            time.sleep(3)
+                            until = time.monotonic() + (bots.COMPACT_WAIT_SEC if compact or review else 0)
                             while self._bots_busy(sid) and time.monotonic() < until and sid in self.sessions:
                                 time.sleep(1.5)
                             break
@@ -1417,7 +1399,6 @@ class BotsApiMixin:
             _swallow("bots:redact")
         return text[-20000:]
 
-    # ── bots that live outside ShellFrame ───────────────────────────────
     def _bots_external_target(self, role: str):
         e = (_cfg().get("agent_roster") or {}).get(role)
         return e["bot"]["external"] if bots.is_external(e) else None
@@ -1441,9 +1422,9 @@ class BotsApiMixin:
             kind=payload.get("kind") or "send", msg_id=payload.get("id") or "",
             text=payload.get("text") or "", from_label=payload.get("from_label") or "",
             from_sid=payload.get("from_sid") or "", to_role=role, machine=socket.gethostname())
-        body, cfg = grok_link.deliver_prep(role, ext, body, _cfg())      # the key from the key store; a tailnet bot's `reply`
+        body, cfg = grok_link.deliver_prep(role, ext, body, _cfg())
         ok, info = sf_notify.send(body, cfg, timeout=8.0)
-        grok_link.sent(role, body, {"success": ok})                      # an id the reply endpoint may now answer once
+        grok_link.sent(role, body, {"success": ok})
         if ok:
             return {"success": True, "message": _(f"Sent to {label}'s webhook", f"已送到「{label}」的 webhook")}
         why = sf_notify.scrub(info, cfg)

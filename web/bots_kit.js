@@ -1,13 +1,6 @@
-/* ShellBot bots: the faces' parts (shapes, colours) and the face a bot gets when nobody picked one.
- *
- * Split out of web/bots.js so a page without the sidebar (the phone app's office, web/office_app_host.js) draws the
- * same faces from the same table: bots.js and office.js both take them from SFBotsKit. Pure: no DOM, no network;
- * bots.py SHAPES / COLORS / default_avatar are the same table and the same hash (tests_bots.py, tests_link_bots.py). */
 (function (root) {
   'use strict';
 
-  // ── atoms ──────────────────────────────────────────────────────────────
-  // viewBox 0 0 100 100. `eyes` is the centre of the eye pair.
   const SHAPES = {
     round:    { name: ['Round', '圓'], eyes: [54, 48], body: '<circle class="body" cx="50" cy="51" r="42"/>' },
     pill:     { name: ['Pill', '膠囊'], eyes: [55, 51], body: '<rect class="body" x="6" y="26" width="88" height="50" rx="25"/>' },

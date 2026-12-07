@@ -51,7 +51,6 @@ class EvenApiMixin:
         except Exception:
             _swallow("even:shutdown")
 
-    # ── the settings panel (js_api; see the module docstring) ──
     def even_panel_state(self, force=False) -> str:
         def _go():
             snap = even_panel.snapshot(cfg=main.load_config(), facts=even_panel.net_facts(force is True))

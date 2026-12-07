@@ -31,11 +31,11 @@ import time
 RESTART_ENV = "SHELLFRAME_RESTART_FROM_PID"
 MUTEX_NAME = "Local\\shellframe-single-instance"
 ERROR_ALREADY_EXISTS = 183
-QUICK_ATTEMPTS = 10          # a second launch: about 1.8 s, as before
+QUICK_ATTEMPTS = 10
 QUICK_DELAY = 0.2
-RESTART_WAIT_S = 90.0        # a restart: until the old process has closed its tabs
+RESTART_WAIT_S = 90.0
 RESTART_POLL_S = 0.25
-WINDOW_TITLES = ("ShellBot", "ShellFrame")   # the window's title, and its title before v0.41.0
+WINDOW_TITLES = ("ShellBot", "ShellFrame")
 
 
 def is_restart(path_at_start: str, app_dir, environ=None, sep: str = os.pathsep) -> bool:
@@ -144,15 +144,10 @@ class Kernel32:
         self._k = k
 
     def create_mutex(self, name):
-        # With use_last_error, ctypes puts its saved value (183 after a collision) back
-        # before each call, and CreateMutexW is not documented to clear it when it
-        # creates the mutex. Start from 0, or a fresh mutex could read as "exists".
         self._ctypes.set_last_error(0)
         return self._k.CreateMutexW(None, False, name)
 
     def last_error(self):
-        # use_last_error + get_last_error: windll.GetLastError() is documented as
-        # unreliable (ctypes' own calls can overwrite it).
         return self._ctypes.get_last_error()
 
     def close(self, h):
@@ -170,7 +165,7 @@ def bring_forward(titles=WINDOW_TITLES) -> str:
         for title in titles:
             hwnd = user32.FindWindowW(None, title)
             if hwnd:
-                user32.ShowWindow(hwnd, 9)          # SW_RESTORE
+                user32.ShowWindow(hwnd, 9)
                 user32.SetForegroundWindow(hwnd)
                 return title
     except Exception:
@@ -184,7 +179,7 @@ def ensure_single_instance(*, app_dir, path_at_start: str, log, k32=None,
     """Hold the mutex for the life of this process (keep the returned handle), or
     exit. If the Windows calls themselves fail, start unguarded rather than not at all."""
     restart = is_restart(path_at_start, app_dir)
-    os.environ.pop(RESTART_ENV, None)          # not for the tabs this process opens
+    os.environ.pop(RESTART_ENV, None)
     how = "restart" if restart else "launch"
     try:
         k32 = k32 or Kernel32()
@@ -193,7 +188,7 @@ def ensure_single_instance(*, app_dir, path_at_start: str, log, k32=None,
         log("instance", f"no single-instance guard ({e}); starting unguarded")
         return None
     if h:
-        if tries > 1 or restart:      # a restart always leaves its line, even when the old one was gone already
+        if tries > 1 or restart:
             log("instance", f"got the single-instance mutex after {waited:.1f}s and {tries} tries ({how})")
         return h
     shown = bring()

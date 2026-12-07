@@ -1,21 +1,15 @@
-/* Loops panel — the LaunchAgent schedule rows (web/schedules.js draws them from
- * the rows sched_view.py builds). The rest of the Loops panel is in index.html. */
-
 .sched-row {
   display: flex; align-items: flex-start; gap: 8px; padding: 7px 4px 7px 8px;
   border-bottom: 1px solid #1a1b26; border-left: 2px solid #9ece6a;
 }
 .sched-row.off { border-left-color: #3b4261; }
-/* a warning on the row (a one-off that will repeat next year, a job missing from a group) */
 .sched-row.warn { border-left-color: #e0af68; }
-/* a resident job that is not running and keeps failing */
 .sched-row.bad { border-left-color: #f7768e; }
 .sched-num {
   flex-shrink: 0; width: 15px; text-align: right; font-size: 10px; margin-top: 4px;
   color: #565f89; font-variant-numeric: tabular-nums;
 }
 .sched-info { flex: 1; min-width: 0; }
-/* the name and the buttons on one line; everything else gets the full width below */
 .sched-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .sched-title {
   flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -29,11 +23,10 @@
 }
 .sched-edit:hover { border-color: #7aa2f7; background: rgba(122,162,247,.1); }
 .sched-toggle { flex-shrink: 0; }
-.sched-noswitch { flex-shrink: 0; width: 36px; height: 20px; }   /* where a one-off has no switch */
+.sched-noswitch { flex-shrink: 0; width: 36px; height: 20px; }
 .sched-line { margin-top: 0; font-size: 9px; line-height: 1.5; }
 .sched-freq { font-size: 9px; color: #e0af68; font-weight: 400; }
 .sched-row.off .sched-freq { color: #565f89; }
-/* a one-off says where it stands: armed = green, ran = muted, not armed = dim */
 .sched-row.st-armed .sched-freq { color: #9ece6a; }
 .sched-row.st-ran .sched-freq { color: #787c99; }
 .sched-row.st-unarmed .sched-freq { color: #565f89; }
@@ -50,7 +43,6 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* a group of one-offs: the members, one line each, in the order they fire */
 .sched-members { margin-top: 3px; }
 .sched-member {
   display: flex; align-items: baseline; gap: 6px; font-size: 10px; line-height: 1.5;
@@ -61,10 +53,8 @@
 .sched-mn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sched-ms { flex-shrink: 0; font-size: 9px; color: #565f89; }
 .sched-member.st-armed .sched-ms { color: #9ece6a; }
-/* "not loaded" is only a warning where its neighbours are loaded; in a group nothing is armed it is just the rest state */
 .sched-row.st-partial .sched-member.st-unarmed .sched-ms { color: #e0af68; }
 
-/* what the section says instead of rows */
 .sched-msg {
   color: #787c99; font-size: 10px; line-height: 1.5; padding: 10px 8px; text-align: left;
   word-break: break-word;
@@ -73,5 +63,4 @@
 .sched-msg.bad { color: #f7768e; }
 .sched-msg code { color: #9ece6a; font-size: 10px; }
 
-/* icons (web/icons.js) */
 .sched-note .sfi-lead { width: 1.15em; height: 1.15em; vertical-align: -.22em; }

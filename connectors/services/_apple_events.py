@@ -23,8 +23,8 @@ from connectors.services._tab_test import TabTestAdapter
 SERVER = "shellbot-apple-events"
 PACKAGE = "mcp-server-apple-events"
 VERSION = "1.6.2"
-NODE_MIN = 20                                        # the package's own engines field: node >= 20
-FAILED_STEP = {"no_tools": "b2", "not_ready": ""}    # no tools: the server is not in Claude's settings (the add step)
+NODE_MIN = 20
+FAILED_STEP = {"no_tools": "b2", "not_ready": ""}
 
 
 def check_node(ctx, args: dict) -> dict:

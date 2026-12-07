@@ -15,7 +15,6 @@ import shlex
 import os
 import re
 
-# One prefix piece at a time, from the start of the command.
 _CD = re.compile(r"""\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)\s*""")
 _ASSIGN = re.compile(r"""\s*[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]*)(?=\s)""")
 _EXEC = re.compile(r"""\s*exec(?=\s)""")
@@ -79,11 +78,10 @@ def launches_claude(cmd: str, _depth: int = 0) -> bool:
     if exe in _SHELLS:
         for i, t in enumerate(tokens[1:], 1):
             if t.startswith("-") and not t.startswith("--") and "c" in t[1:] and i + 1 < len(tokens):
-                return launches_claude(tokens[i + 1], _depth + 1)       # sh -c '<script>': the script's program
+                return launches_claude(tokens[i + 1], _depth + 1)
     return False
 
 
-# `<shell> [-opts] -c|-lc|-ic '<inner>'`, the inner script quoted with ' or " and nothing after it.
 _WRAP = re.compile(
     r"""^(?P<head>\s*(?:\S*[/\\])?(?:sh|bash|zsh|dash|ksh)(?:\.exe)?(?:\s+-\S+)*?\s+-[A-Za-z]*c[A-Za-z]*\s+)"""
     r"""(?:'(?P<single>[^']*)'|"(?P<double>(?:[^"\\]|\\.)*)")\s*$""", re.S)
@@ -175,8 +173,7 @@ def launch_cwd(cmd: str, cwd: str = "~") -> str:
     return d if os.path.isdir(d) else ""
 
 
-# Claude Code's options (claude --help), by what follows them.
-_CLAUDE_ONE = {   # one value: `<x>`, and the optional `[x]` ones, which take a value when one follows
+_CLAUDE_ONE = {
     "--agent", "--agents", "--append-system-prompt", "--append-system-prompt-file", "--autocompact",
     "--debug-file", "--effort", "--environment", "--fallback-model", "--input-format", "--json-schema",
     "--max-budget-usd", "--model", "-n", "--name", "--output-format", "--permission-mode",
@@ -187,8 +184,8 @@ _CLAUDE_ONE = {   # one value: `<x>`, and the optional `[x]` ones, which take a 
 }
 _CLAUDE_MANY = {"--add-dir", "--allowedTools", "--allowed-tools", "--betas", "--disallowedTools",
                 "--disallowed-tools", "--file", "--mcp-config", "--tools"}
-_CLAUDE_SESSION = {"--resume", "-r", "--session-id"}      # replaced by the current session
-_CLAUDE_CONTINUE = {"--continue", "-c"}                    # would fight --resume
+_CLAUDE_SESSION = {"--resume", "-r", "--session-id"}
+_CLAUDE_CONTINUE = {"--continue", "-c"}
 _CLAUDE_COMMANDS = {"config", "mcp", "doctor", "update", "install", "migrate-installer",
                     "setup-token", "plugin", "plugins", "auth"}
 
@@ -212,18 +209,18 @@ def claude_resume(tokens: list, csid: str):
     opening prompt: started again inside the same conversation it would be sent
     a second time."""
     if any(t in ("&&", "||", ";", "|", "&") or t[:1] in "<>" for t in tokens[1:]):
-        return None                                 # more shell after it: not ours to rewrite
+        return None
     out = [tokens[0], "--resume", csid]
     i, n = 1, len(tokens)
     while i < n:
         t = tokens[i]
         name = t.split("=", 1)[0]
         if t == "--":
-            break                                   # only the prompt follows
+            break
         if name in _CLAUDE_SESSION or name in _CLAUDE_CONTINUE:
             i += 1
             if name in _CLAUDE_SESSION and "=" not in t and i < n and not tokens[i].startswith("-"):
-                i += 1                              # its value
+                i += 1
             continue
         if t.startswith("-"):
             out.append(t)
@@ -239,12 +236,12 @@ def claude_resume(tokens: list, csid: str):
                 i += 1
             continue
         if t in _CLAUDE_COMMANDS and len(out) == 3:
-            return None                             # `claude mcp …`: not a conversation
-        i += 1                                      # a positional: the opening prompt
+            return None
+        i += 1
     return out
 
 
-_PI_SESSION_FLAGS = {"--session", "--fork", "--session-dir"}    # take a value
+_PI_SESSION_FLAGS = {"--session", "--fork", "--session-dir"}
 _PI_PICK_FLAGS = {"--continue", "-c", "--resume", "-r", "--no-session"}
 
 

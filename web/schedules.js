@@ -1,16 +1,3 @@
-/* Loops panel — the LaunchAgent schedule section.
- *
- * Python decides what a schedule IS (sched_view.py: its kind, the text for its
- * cadence or state in English and Traditional Chinese, its warnings, one-offs
- * grouped); this file only draws the rows it is handed. It holds no state and
- * calls nothing: index.html fetches `schedules_list`, keeps the payload, and asks
- * `SFSched.section(payload, loaded)` for the HTML of the "Schedules" block (and the
- * "Resident" block under it, for KeepAlive jobs), plus how many schedules are on (for
- * the header and the overview line).
- *
- * Words follow the page's language (index.html's `lang`): t(english, chinese).
- * A text that came from Python is {en, zh}; pick() takes the page's language.
- */
 (function () {
   'use strict';
 
@@ -19,7 +6,6 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  // What a member of a group of one-offs says about itself.
   const MEMBER = { ran: ['ran', '已執行'], armed: ['armed', '已排'], unarmed: ['not loaded', '未載入'] };
 
   function notesHtml(s) {
@@ -41,7 +27,6 @@
     const bad = s.state === 'failing';
     const cls = 'sched-row k-' + esc(s.kind) + (s.active ? '' : ' off') + (warn ? ' warn' : '') + (bad ? ' bad' : '') +
       (s.state ? ' st-' + esc(s.state) : '');
-    // A daemon that keeps failing already says so in its note; the chip is for the rest.
     const fail = (s.enabled && s.last_exit && !bad)
       ? `<span class="sched-fail" title="${esc(t('The last run exited with status ' + s.last_exit,
           '上次執行失敗（exit ' + s.last_exit + '）'))}">${esc(t('last run failed', '上次失敗'))}</span>` : '';
@@ -49,8 +34,6 @@
     const members = s.group && s.members
       ? `<div class="sched-members">${s.members.map(m => memberHtml(m, (s.dates || []).length > 1)).join('')}</div>`
       : (s.cmd ? `<div class="sched-cmd" title="${esc(s.cmd)}">${esc(s.cmd)}</div>` : '');
-    // A one-off is armed by asking the agent, not by a switch: the switch would
-    // load it for whatever date its plist still holds. The gap keeps Edit in line.
     const toggle = s.toggle === false ? '<span class="sched-noswitch"></span>' :
       `<button class="toggle-switch sched-toggle${s.enabled ? ' on' : ''}" data-id="${esc(s.id)}" ` +
       `title="${esc(s.enabled ? t('Click to turn off', '點擊停用') : t('Click to turn on', '點擊啟用'))}"></button>`;
@@ -79,9 +62,6 @@
   const header = (en, zh, count) => `<div class="loop-group">${esc(t(en, zh))}` +
     (count ? `<span class="loop-group-n">${esc(count)}</span>` : '') + `</div>`;
 
-  // The "Schedules" block, and under it the "Resident" block (KeepAlive jobs). `data`
-  // is the parsed `schedules_list` payload; `loaded` is false until the first answer.
-  // `on` and `total` count the timed schedules only: a resident job is not on a schedule.
   function section(data, loaded) {
     data = data || {};
     const list = Array.isArray(data.schedules) ? data.schedules : [];
@@ -120,7 +100,6 @@
           daemons.map(rowHtml).join('');
       }
     }
-    // Only resident jobs and nothing to say about timers: no empty "Schedules" header.
     const quiet = loaded && !body && daemons.length && !timers.length;
     const head = quiet ? '' : header('Schedules', '排程',
       loaded && timers.length ? `${on}/${timers.length} ${t('on', '開')}` : '');

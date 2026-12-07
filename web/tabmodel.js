@@ -32,13 +32,12 @@
     model: ['it is switching', '它正在換'], queued: ['messages ahead of it are waiting', '前面還有訊息在排'],
   };
 
-  const info = {};        // sid -> tab_model_info
-  const sigs = {};        // sid -> what the page last drew from it
-  const ui = {};          // sid -> { open, model, custom, effort, card, watch, asked, note }
+  const info = {};
+  const sigs = {};
+  const ui = {};
   let pop = null;
   const U = sid => ui[sid] || (ui[sid] = { open: false, model: undefined, custom: '', effort: '', card: null, watch: '', asked: {}, note: '' });
 
-  // ── the chip ───────────────────────────────────────────────────────────
   function chipState(sid) {
     const i = info[sid];
     if (!i || !i.ai) return null;
@@ -61,7 +60,6 @@
     return `<button class="tm-chip${st.cls ? ' tm-' + st.cls : ''}" data-act="model" title="${esc(title)}"><span>${st.icon ? SFIcons.html(st.icon) + ' ' : ''}${esc(st.text)}</span><i>${SFIcons.html('chev-down')}</i></button>`;
   }
 
-  // ── the pop-up ─────────────────────────────────────────────────────────
   function jobHtml(sid) {
     const i = info[sid], j = i.job, u = U(sid);
     if (!j) return '';
@@ -227,7 +225,6 @@
     }
   }
 
-  // ── what the page knows ────────────────────────────────────────────────
   async function refresh(sid, force) {
     const r = await call('tab_model_info', sid);
     if (!r || !r.success) { if (info[sid]) { delete info[sid]; changed(sid); } return; }
@@ -235,7 +232,6 @@
     info[sid] = r;
     const sig = JSON.stringify([r.ai, r.current, r.job && [r.job.id, r.job.state, r.job.reason], r.in_session, r.bot && r.bot.role, r.models.length]);
     const u = U(sid);
-    // a switch this page started has ended: show how it went where the person will see it
     const j = r.job, was = prev && prev.job;
     if (u.watch && Date.now() - u.watch < 120000 && j && ['ok', 'failed', 'unconfirmed'].includes(j.state) && (!was || was.id !== j.id || was.state !== j.state) && j.code !== 'cancelled') {
       const ask = j.state === 'ok' && r.bot && r.bot.can_save && j.model != null;
@@ -266,11 +262,8 @@
   }
   function tick() {
     if (doc.hidden) return;
-    if (root.SFQuiet && root.SFQuiet.still()) return;     // nobody looking (web/quiet.js): asked again on wake
+    if (root.SFQuiet && root.SFQuiet.still()) return;
     const sid = activeSid();
-    // Painted on every tick, not only when the shown tab's answer changes: switching to a tab whose
-    // answer has not changed left the last tab's chip in the bar (reported: "Opus 5.5 · max" on a tab
-    // running xhigh). paintBar compares the HTML first, so an unchanged chip touches nothing.
     paintBar();
     if (sid) refresh(sid, false);
   }

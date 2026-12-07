@@ -37,7 +37,7 @@ from . import SCHEMA, clis as clis_mod, detect as detect_mod, health, problems, 
 from .adapter import Ctx
 
 HANDLE_OK = re.compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
-PLACE = re.compile(r"\{([a-z_]{1,20})\}")                 # {plan}, {version}: a value a check or an action came back with
+PLACE = re.compile(r"\{([a-z_]{1,20})\}")
 CLI_STATE = {"added": "connected", "replaced": "connected", "failed": "failed", "missing": "missing",
              "manual": "manual", "unsupported": "unsupported", "outdated": "outdated"}
 
@@ -180,8 +180,8 @@ class Engine:
     def __init__(self, registry=None, path=None, clis=None, backend=None, ctx_factory=None, clock=time.time, platform=None,
                  config_set=None):
         self.registry = registry or reg_mod.default()
-        self.config_set = config_set                 # fn("a.b.c", value | None) -> None: a ShellBot setting a route's `config` names (None removes it)
-        self.platform = platform                     # mac | windows | linux; None: this computer (a test names one)
+        self.config_set = config_set
+        self.platform = platform
         self.store = Store(path)
         self.clis = clis or clis_mod.Clis()
         self.backend = backend
@@ -189,10 +189,9 @@ class Engine:
         self.clock = clock
         self._ops = {}
         self._ops_lock = threading.Lock()
-        self.detected = None                         # the last look for what already works (detect.scan), kept in memory only
+        self.detected = None
         self._settle()
 
-    # ── plumbing ───────────────────────────────────────────────────────────
     def _settle(self) -> None:
         """After a restart nothing is running: 'verifying' goes back to 'waiting for you', and a test that
         was in flight is forgotten (its handle means nothing now)."""
@@ -257,7 +256,6 @@ class Engine:
             _dlog("connect", f"adapter error in {service}")
             return {"state": "__error__"}
 
-    # ── reading ────────────────────────────────────────────────────────────
     def snapshot(self, service: str) -> dict:
         """{"success", "status", "view"} for a service as it is now (a failure with a code for an unknown one)."""
         return self._reply(service) if self.registry.get(service) else self._fail(service, "unknown_service")
@@ -270,7 +268,6 @@ class Engine:
         saved = self.store.all()
         return [self._build(self.registry.get(s), saved.get(s) or {}) for s in self.registry.ids()]
 
-    # ── what already works ─────────────────────────────────────────────────
     def detect(self) -> dict:
         """Look, once, for the routes already set up in the AI programs (detect.scan: their own `mcp list`, with the
         account folders the tabs use) and keep the answer for every status after it. Synchronous and slow (seconds):
@@ -351,12 +348,11 @@ class Engine:
         action = next((a for a in step.get("actions", []) if a["id"] == sr["action"]), None)
         return {"action": sr["action"], "code": sr["code"], **self._step_words((action or {}).get("results"), sr["code"], fields=sr.get("fields"))}
 
-    # ── start ──────────────────────────────────────────────────────────────
     def start(self, service: str, route: str = None, reconnect: bool = False) -> dict:
         desc = self.registry.get(service)
         if not desc:
             return self._fail(service, "unknown_service")
-        why = reg_mod.available(desc, self.platform)         # listed but not connectable here: say so, start nothing
+        why = reg_mod.available(desc, self.platform)
         if why:
             return self._fail(service, why)
         lock = self._op(service)
@@ -365,24 +361,24 @@ class Engine:
         try:
             rec = self.store.get(service)
             r = self.registry.route(service, route or rec.get("route"))
-            if not r and not route:                          # the way it was left on is gone (the description changed): the default
+            if not r and not route:
                 r = self.registry.route(service)
             if not r:
                 return self._fail(service, "unknown_route")
             switching = bool(rec.get("route")) and rec["route"] != r["id"]
             if not switching and rec.get("route") and rec.get("step") not in [s["id"] for s in r["steps"]]:
-                switching = True                              # the steps changed under a saved record: begin again on this route
+                switching = True
             if rec.get("state") == "connected" and not reconnect and not switching:
                 return self._reply(service)
             if switching and rec.get("route"):
-                self._forget_entries(service, desc, rec)       # a new way: what the old way added goes first
+                self._forget_entries(service, desc, rec)
             if rec.get("state") in ("needs_reconnect",) or (reconnect and rec.get("state") == "connected"):
                 if not switching:
                     return self._reconnect(service, desc, r, rec)
             if switching or rec.get("state") in (None, "", "not_started") or not rec.get("steps"):
                 self._fresh(service, r)
-            else:                                           # waiting_user / failed: go on where it was left
-                def resume(x):                  # the problem, if any, stays on its step until that step is done
+            else:
+                def resume(x):
                     if x.get("state") in ("failed", "verifying", "needs_reconnect"):
                         x["state"] = "waiting_user"
                 self.store.update(service, resume)
@@ -452,7 +448,6 @@ class Engine:
             self._mark(service, step["id"], check={"code": code, "passed": passed, **({"fields": fields} if fields else {}), **(_rows(res) if fn else {})})
         return passed, code
 
-    # ── reconnect: keep what is still true ─────────────────────────────────
     def _reconnect(self, service, desc, route, rec):
         """After 'needs reconnect': a step stays done only if it is not marked redo_on_reconnect and its
         check (if it has one) still passes; the test always runs again. Then on to the first step left."""
@@ -478,7 +473,6 @@ class Engine:
         self._enter(service, desc, route)
         return self._reply(service)
 
-    # ── steps ──────────────────────────────────────────────────────────────
     def step(self, service: str, op: str, args: dict = None) -> dict:
         args = args if isinstance(args, dict) else {}
         desc = self.registry.get(service)
@@ -579,7 +573,6 @@ class Engine:
             self._enter(service, desc, route)
         return self._reply(service, detail=extra)
 
-    # built-in actions: what the core can do for any service ------------------
     def _all(self, route) -> bool:
         """A route marked `"targets": "all"` goes to every AI program that is installed (the person may untick some
         in the step's options), and into every account folder of each (clis.Clis.homes). Any other route: one CLI,
@@ -610,7 +603,7 @@ class Engine:
             recorded = list((self.store.get(service) or {}).get("clis") or {}) if service else []
             if op == "check" and recorded:                  # where it was put, not where it never went
                 want = recorded
-            elif op in ("remove", "forget"):                # anywhere it may be, so nothing of ours is left behind
+            elif op in ("remove", "forget"):
                 want = list(dict.fromkeys(want + recorded + (["claude"] if "claude" in pool else [])))
         return [c for c in want if c in pool]
 
@@ -697,7 +690,7 @@ class Engine:
         results = {c: self.clis.remove(c, route["mcp"]["server"], all_homes=self._all(route)) for c in self._targets(route, args, service, "remove")}
         def fn(x):
             for cli, r in results.items():
-                if r["state"] in ("removed", "absent", "outdated"):          # too old: nothing of ours can be there
+                if r["state"] in ("removed", "absent", "outdated"):
                     (x.get("clis") or {}).pop(cli, None)
                     (x.get("cli_notes") or {}).pop(cli, None)
         self.store.update(service, fn)
@@ -726,7 +719,6 @@ class Engine:
         self.store.update(service, lambda x: x.setdefault("secrets", {}).update({name: True}))
         return {"state": "saved", "name": name}
 
-    # ── the test ───────────────────────────────────────────────────────────
     def test(self, service: str, handle: str = None, cancel: bool = False) -> dict:
         desc = self.registry.get(service)
         if not desc:
@@ -781,9 +773,9 @@ class Engine:
             out["handle"] = h if HANDLE_OK.match(h) else ""
             out["phase" if res["state"] == "running" else "code"] = reg_mod.clean_line(res.get("phase") or res.get("code") or "", 40)
         if isinstance(res.get("calls"), int) and not isinstance(res.get("calls"), bool):
-            out["calls"] = res["calls"]                    # how many times the service's tool was used: a count, no content
+            out["calls"] = res["calls"]
         if re.fullmatch(r"s\d+", str(res.get("sid") or "")):
-            out["sid"] = res["sid"]                        # the test tab, for "look at the test"
+            out["sid"] = res["sid"]
         return out
 
     def _apply_test(self, service, desc, route, res, was) -> dict:
@@ -796,7 +788,7 @@ class Engine:
             self.store.update(service, lambda x: x.update(state="waiting_user", test_handle=res["handle"],
                                                           problem={"code": "needs_user", "step": test_id}))
         elif not res["ok"] and res["code"] == "test_cancelled":
-            def undo(x):                        # stopped on purpose: back to what it was, not a failure
+            def undo(x):
                 x.pop("test_handle", None)
                 x.pop("prev_state", None)
                 x["state"], x["problem"] = was, None
@@ -825,7 +817,6 @@ class Engine:
         out = self._reply(service, result=res)
         return out
 
-    # ── health ─────────────────────────────────────────────────────────────
     def refresh(self, service: str, force: bool = False) -> dict:
         """Is a connected service still connected: its entries in the AI programs, its keys, the adapter's
         own health check. Within `ttl_s` of the last look (default 300) it only answers with the status."""
@@ -876,7 +867,7 @@ class Engine:
                         return "cli_entry_missing"
                 elif ((saved.get(cli) == "manual" or (cli not in saved and ticked.get(f"cli_{cli}") is True))
                       and clis_mod.mode_for(cli, route["kind"]) == "auto" and self.clis.installed(cli)):
-                    self._finish_manual(service, route, cli)     # no record but ticked: an old Pi was skipped without one
+                    self._finish_manual(service, route, cli)
         for sid in (rec.get("secrets") or {}):
             try:
                 if not self._secrets(service).has(sid):
@@ -920,7 +911,6 @@ class Engine:
                     out["attention"].append(health.compact(st))
         return out
 
-    # ── disconnect ─────────────────────────────────────────────────────────
     def _sharing(self, service, server) -> list:
         """The other services that use the same server entry and have added it to an AI program: an entry two
         services share (one local server for both) stays until the last of them that added it lets it go. One
@@ -940,9 +930,9 @@ class Engine:
         removed = {"clis": {}, "secrets": []}
         kept = self._sharing(service, route["mcp"]["server"]) if route and route.get("mcp") else []
         if kept:
-            removed["kept_for"] = kept                       # another service still uses this entry
+            removed["kept_for"] = kept
         elif route and route.get("mcp"):
-            for cli in self._targets(route, {}, service, "forget"):     # only ours (shellbot-…), wherever it was put
+            for cli in self._targets(route, {}, service, "forget"):
                 removed["clis"][cli] = self.clis.remove(cli, route["mcp"]["server"], all_homes=self._all(route))["state"]
         if route:
             self._apply_config(route, service, reset=True)

@@ -41,9 +41,6 @@ DEFAULT_LINE_PROMPT = (
     "make each reply self-contained."
 )
 
-# 只放通用路由。客戶／專案專屬的關鍵字不屬於 public repo，而且那正是每台安裝
-# 都不一樣的部分——放在使用者 config 的 "line_gateway_routes" 裡（見
-# _gateway_routes），會排在內建路由前面。
 LINE_GATEWAY_ROUTES = (
     ("LINE-Reminder", (
         "提醒", "打卡", "remind", "reminder", "鬧鐘", "排程", "停止", "關掉", "關閉",
@@ -258,9 +255,6 @@ class LineBridge(BridgeBase):
         )
     def register_session(self, sid: str, label: str, write_fn, peek_fn=None,
                          prepare_fn=None, cmd: str = "", cols: int = 0, rows: int = 0):
-        # The host registers tabs with the same keywords for TG and LINE; LINE
-        # does not use prepare_fn/cmd/geometry yet but must accept them, or the
-        # TypeError (swallowed by the caller) drops every late-restored tab.
         with self._slots_lock:
             if sid in self.slots:
                 self.slots[sid].label = label
@@ -826,9 +820,7 @@ class LineBridge(BridgeBase):
         slot.reply_start_marker = start_marker
         slot.reply_end_marker = end_marker
         slot.pending_target_id = target_id
-        agent_link.clear_chain(sid)   # the person wrote this: the tab's A2A chain starts over, as on Telegram
-        # Some full-screen TUIs treat a large paste ending with CR as text entry
-        # only. Send Enter as a separate keystroke so LINE messages submit.
+        agent_link.clear_chain(sid)
         slot.write_fn(payload)
         time.sleep(0.05)
         slot.write_fn("\r")

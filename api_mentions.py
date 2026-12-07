@@ -13,7 +13,7 @@ import usage_probe
 from api_host import main
 from sf_log import _swallow
 
-MENTION_NAMES_EVERY = 5.0       # seconds between looks; a look reads the config and the tab list, nothing else
+MENTION_NAMES_EVERY = 5.0
 
 
 class MentionsApiMixin:
@@ -35,12 +35,12 @@ class MentionsApiMixin:
         on = (cfg.get("settings", {}) or {}).get("experimental_bots", False) is True
         raw = (cfg.get("agent_roster") or {}) if on else {}
         tabs = []
-        for sid in self._live_sids():                       # the tabs whose process runs, as the sidebar lists them
+        for sid in self._live_sids():
             s = self.sessions.get(sid)
             label = str(getattr(s, "_custom_label", None) or "").strip()
             if not label:
                 continue
-            cli = self._tab_cli(s)                          # the provider key, "" for a terminal
+            cli = self._tab_cli(s)
             tabs.append({"sid": sid, "label": label, "cli": str(usage_probe.PROVIDER_SPECS.get(cli, {}).get("label") or cli),
                          "role": self._bots_role_of(sid, cfg) if on else ""})
         awake = {t["role"] for t in tabs if t["role"]}

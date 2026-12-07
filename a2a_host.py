@@ -9,7 +9,6 @@ import agent_route
 import tab_delivery
 import sf_lang
 
-# A queued hand-off is in front of the agent once it is typed in, not when sent.
 tab_delivery.ON_DELIVERED.append(agent_link.note_tab_delivered)
 
 
@@ -79,10 +78,10 @@ class _Ctx:
     def deliver_external(self, role: str, payload: dict) -> dict:
         return self.api._bots_external_deliver(self._key(role), payload)
 
-    sender = ""         # agent_link sets the sending sid before each send
-    now = False         # --now: go in even mid-turn
-    what = ""           # "handoff:<id>" for a hand-off, so its delivery time is known
-    max_wait = None     # --ttl, in seconds (tab_delivery.wait_limit)
+    sender = ""
+    now = False
+    what = ""
+    max_wait = None
 
     def send(self, sid: str, text: str) -> dict:
         """Through the per-tab queue: never into a running turn, a decision menu or
@@ -94,7 +93,6 @@ class _Ctx:
         return tab_delivery.deliver(api, sid, text, now=self.now, from_sid=sender, label=label,
                                     what=self.what, max_wait=self.max_wait)
 
-    # ── for agent_link.followups ──
     def tab_alive(self, sid: str) -> bool:
         return sid in self.api.sessions
 
@@ -151,9 +149,6 @@ def _readings() -> dict:
 def _from(api, args: dict):
     as_role = (args.get("as") or "").strip()
     if as_role:
-        # An external bot (e.g. a cloud bot running sfctl through its local-command
-        # feature) speaks as itself. Only outside a tab, and only as a roster role
-        # marked external — a tab may not put on another bot's name.
         if (args.get("from_sid") or "").strip():
             return None, sf_lang.pick("--as only works outside a ShellBot tab (an agent in a tab always speaks as itself)",
                                       "--as 只能在 ShellFrame 分頁外面用（分頁裡的 agent 一律以自己的名字說話）")
@@ -183,8 +178,6 @@ def handle(api, cmd: str, args: dict) -> dict:
         if cmd == "a2a_log":
             return agent_link.log_text(int(args.get("limit") or 50))
         if cmd == "a2a_stop_check":
-            # Claude Code's Stop hook (sf_agent_hook.py --stop-check): block this stop
-            # once when the tab sits on a hand-off it has not answered.
             sid = str(args.get("sid") or "").strip()
             hk = (getattr(api, "_hook_events", None) or {}).get(sid) or {}
             hid, reason = ("", "") if not _enabled(api) else agent_link.stop_check(
@@ -192,13 +185,12 @@ def handle(api, cmd: str, args: dict) -> dict:
             return {"success": True, "message": "", "details": {"block": bool(reason), "reason": reason, "id": hid}}
         ctx = _Ctx(api)
         ctx.now = bool(args.get("now"))
-        # A result is what the requester is waiting for: late beats lost (24 h unless --ttl).
         ctx.max_wait = tab_delivery.wait_limit(
             args.get("ttl"), tab_delivery.RESULT_WAIT
             if cmd == "a2a_result" or (cmd == "a2a_deliver" and args.get("kind") == "result") else None)
         if cmd == "a2a_deliver":
             res = agent_link.accept_remote(ctx, args)
-            if args.get("kind") == "result" and hasattr(api, "_tasks_link_result"):   # a result from another computer
+            if args.get("kind") == "result" and hasattr(api, "_tasks_link_result"):
                 api._tasks_link_result(args.get("id") or "", "", args.get("from_label") or "", args.get("text") or "", res)
             return res
         sid, label = _from(api, args)
@@ -210,7 +202,7 @@ def handle(api, cmd: str, args: dict) -> dict:
                 from_sid=sid, from_label=label, diff=bool(args.get("diff")))
             if (res or {}).get("success") and hasattr(api, "_push_a2a_result"):
                 api._push_a2a_result(sid, label, args.get("text") or "")
-            if hasattr(api, "_tasks_link_result"):      # the hand-off's task hears the result (api_tasks)
+            if hasattr(api, "_tasks_link_result"):
                 api._tasks_link_result(args.get("id") or "", sid, label, args.get("text") or "", res)
             return res
         if cmd == "a2a_next":

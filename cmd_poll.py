@@ -22,10 +22,6 @@ import time
 TICK_S = 0.5
 SAFETY_S = 2.0
 
-# Pure queries: they change nothing, so a successful run is not worth a log line. Checked against
-# api_remote's `_execute_sfctl`: none of them writes state, sends to a tab or starts anything.
-# Left out on purpose: usage / usage_accounts (they can refresh from the network), anything that
-# sends, writes or starts something.
 READ_ONLY = frozenset({
     "list", "state", "status", "peek", "conversation", "roster", "version", "snapshot",
     "raw_screen", "history", "delay_list", "link_status", "orphans", "a2a_history",

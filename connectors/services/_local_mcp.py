@@ -57,7 +57,7 @@ def kill_tree(proc) -> None:
             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=15)
         else:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)            # a group of its own (start_new_session): npx and the node it started
+                os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
         proc.kill()
@@ -129,7 +129,7 @@ def call_tool(argv, env, tool: str, cap_s: float, cancel: "threading.Event" = No
             try:
                 msg = json.loads(raw.decode("utf-8", "replace"))
             except ValueError:
-                continue                                       # not JSON-RPC (a banner, a log line)
+                continue
             if isinstance(msg, dict) and msg.get("id") == want_id and ("result" in msg or "error" in msg):
                 return {"code": "answered", "msg": msg}
 

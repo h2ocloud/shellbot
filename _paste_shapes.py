@@ -40,7 +40,6 @@ NOTES = "# 會議重點\n" + lines(14, "貼上的筆記")
 OWN_WHOLE = lines(6, "我自己打的一段長訊息")
 FROM_PHONE = lines(5, "從手機傳的")
 
-# (name, the text as the CLI got it, the `from` the server gives, what the view's timeline item holds)
 SHAPES = [
     ("an A2A message, wrapped whole, 3 lines", a2a("9dd0", "研究", SHORT),
      {"kind": "a2a", "name": "研究", "handoff": False}, {"type": "peer", "who": "研究", "text": SHORT}),

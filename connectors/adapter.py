@@ -37,16 +37,16 @@ class Ctx:
     """What the core gives an adapter for one call."""
     service: str
     route: str = ""
-    cfg: dict = field(default_factory=dict)          # a copy of ShellBot's config; an adapter changes nothing in it
+    cfg: dict = field(default_factory=dict)
     env: dict = field(default_factory=dict)          # the environment for a child program: no key, no login token
     win: bool = False
     lang: str = "en"
-    run: Optional[Callable[..., Any]] = None         # run(argv, timeout=40, env=None) -> Result(rc, out): replaceable, tests use a stand-in
-    find: Optional[Callable[[str], Any]] = None      # find(binary) -> path | None, as a tab would find it
-    open_tab: Optional[Callable[[str, str], str]] = None     # open_tab(cmd, title) -> sid: a tab of ShellBot's own, not a bot
-    tabs: Any = None                                 # a temporary AI tab for a connection test: open / ask / phase / read / close (connect_tabs.TabKit)
-    open_path: Optional[Callable[[str], None]] = None        # show a folder in Finder / Explorer
-    secrets: Any = None                              # bound to this service: get / set / delete / has (name)
+    run: Optional[Callable[..., Any]] = None
+    find: Optional[Callable[[str], Any]] = None
+    open_tab: Optional[Callable[[str, str], str]] = None
+    tabs: Any = None
+    open_path: Optional[Callable[[str], None]] = None
+    secrets: Any = None
     cancel: bool = False
     now: Callable[[], float] = time.time
 

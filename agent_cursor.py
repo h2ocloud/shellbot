@@ -56,7 +56,6 @@ DONE_WINDOW_S = 15
 _DIR_TTL_HIT = 30.0
 _DIR_TTL_MISS = 5.0
 _DIR_CACHE = {}
-# 測試把這對設成 (config_home, data_home)，正式跑時維持 None，改讀環境變數。
 _ROOT_OVERRIDE = None
 
 _META_KEYS = ("agentId", "lastUsedModel", "createdAt", "mode", "name")

@@ -18,8 +18,8 @@ import time
 import urllib.error
 import urllib.request
 
-PULL_WAIT = 25          # seconds the relay may hold our long-poll
-LOCAL_TIMEOUT = 130     # a relayed /link/voice can wait on STT
+PULL_WAIT = 25
+LOCAL_TIMEOUT = 130
 
 
 def _b64(data: bytes) -> str:
@@ -93,7 +93,6 @@ class RelayClient:
         return {"configured": bool(url), "connected": self.connected,
                 "last_ok": self.last_ok, "last_err": self.last_err, "served": self.served}
 
-    # ── loop ────────────────────────────────────────────────────────────
     def _loop(self):
         backoff = 1.0
         while not self._stop.is_set():

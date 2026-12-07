@@ -1,6 +1,3 @@
-/* The office's ops board (web/office_ops.js), in office.html's iframe: the toolbar button's red dot and the detail window.
-   The window's shell is office_objects.css's (.oo-veil, .oo-box, .oo-head, .oo-x, .oo-foot, .oo-btn); colours are office.html's :root variables.
-   What is inside follows Settings -> Interface size (--ui) through .op-inner. */
 .tb[data-alert]::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--red);box-shadow:0 0 0 2px rgba(247,118,142,.25)}
 .op-live{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:12px;border:1px solid rgba(158,206,106,.5);background:rgba(158,206,106,.1);color:var(--green);font-size:12px;font-weight:600;flex:none;zoom:var(--ui)}
 .op-live i{width:7px;height:7px;border-radius:50%;background:var(--green)}
@@ -9,7 +6,6 @@
 .op-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 .op-inner{zoom:var(--ui);padding:14px 18px 22px}
 .op-hint{color:var(--dim);font-size:13px;padding:30px 0;display:flex;flex-direction:column;gap:10px;align-items:flex-start}
-/* the banner */
 .op-banner{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:#24283b;margin-bottom:14px;flex-wrap:wrap}
 .op-bi{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;flex:none}
 .op-bi .sfi{width:20px;height:20px}
@@ -25,7 +21,6 @@
 .op-banner.b-ok{background:rgba(158,206,106,.08);border-color:rgba(158,206,106,.4)}
 .op-banner.b-ok .op-bi{color:var(--green)}
 .op-banner.b-muted .op-bi,.op-banner.b-none .op-bi{color:var(--dim)}
-/* the sections */
 .op-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px;align-items:start}
 .op-sec{min-width:0;background:rgba(26,27,38,.55);border:1px solid rgba(59,66,97,.8);border-radius:14px;padding:12px 14px 14px}
 .op-s2{grid-column:span 2}.op-s3{grid-column:span 3}.op-s6{grid-column:span 6}
@@ -35,7 +30,6 @@
 .op-cap{display:block;font-size:11.5px;color:var(--dim);margin-bottom:4px}
 .op-t-ok{--tc:var(--green)}.op-t-warn{--tc:var(--yellow)}.op-t-bad{--tc:var(--red)}.op-t-info{--tc:var(--blue)}.op-t-dim{--tc:#8d94b8}.op-t-{--tc:var(--ink)}
 .op-c-ok{background:var(--green)}.op-c-warn{background:var(--yellow)}.op-c-bad{background:var(--red)}.op-c-info{background:var(--blue)}.op-c-dim{background:#bb9af7}.op-c-x{background:#7dcfff}
-/* gauge */
 .op-gauge{display:flex;align-items:center;gap:12px}
 .op-gauge svg{width:88px;height:88px;flex:none}
 .op-gauge .trk,.op-gauge .val{fill:none;stroke-width:9;stroke-linecap:round}
@@ -43,7 +37,6 @@
 .op-gauge .val{stroke:var(--tc,var(--blue))}
 .op-gauge text{fill:var(--ink);font:800 22px var(--font)}
 .op-gauge .op-cap{margin:0;font-size:12px}
-/* bars */
 .op-bars{display:flex;gap:4px;align-items:flex-end}
 .op-bar{flex:1 1 0;min-width:5px;display:flex;flex-direction:column;align-items:center;gap:3px}
 .op-bar u{display:block;width:100%;height:58px;border-radius:4px;background:rgba(192,202,245,.08);position:relative;overflow:hidden;text-decoration:none}
@@ -51,7 +44,6 @@
 .op-bar.g-e i{background:#7dcfff}.op-bar.g-x i{background:#9aa5ce}
 .op-bar span{font-size:9.5px;color:var(--mute);line-height:1}
 .op-bars.nolab .op-bar span{display:none}
-/* stack */
 .op-stack{display:flex;height:14px;border-radius:7px;overflow:hidden;background:rgba(192,202,245,.08);gap:1px}
 .op-stack i{display:block;min-width:0}
 .op-stack i.rest{background:rgba(192,202,245,.06)}
@@ -59,16 +51,13 @@
 .op-legend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .op-legend i{width:8px;height:8px;border-radius:3px;display:inline-block}
 .op-legend b{color:var(--ink);font-weight:700}
-/* spark */
 .op-spark{display:block;width:100%;height:64px;overflow:visible}
 .op-spark .gl{stroke:rgba(192,202,245,.12);stroke-width:1;fill:none;vector-effect:non-scaling-stroke}
 .op-spark .ln{fill:none;stroke:var(--tc,var(--blue));stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
-/* strip */
 .op-strip{display:grid;gap:1px;height:16px;border-radius:4px;overflow:hidden}
 .op-strip i{display:block;background:rgba(192,202,245,.1)}
 .op-strip .c-ok{background:#3d5a39}.op-strip .c-warn{background:var(--yellow)}.op-strip .c-alert{background:var(--red)}.op-strip .c-none{background:rgba(192,202,245,.12)}
 .op-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--mute);margin-top:4px}
-/* table */
 .op-switch{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 .op-seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .op-segb{height:24px;padding:0 10px;background:transparent;border:0;border-right:1px solid var(--line);color:var(--dim);font:600 11.5px var(--font);cursor:pointer}
@@ -83,12 +72,10 @@
 .op-table td:not(:first-child){white-space:nowrap}
 .op-pc{display:inline-block;vertical-align:middle;width:48px;height:5px;border-radius:3px;background:rgba(192,202,245,.1);margin-right:8px;overflow:hidden}
 .op-pc i{display:block;height:100%;background:var(--blue);border-radius:3px}
-/* stat */
 .op-stat{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .op-stat .op-cap{margin:0;flex:1 0 100%}
 .op-stat b{font-size:18px;font-weight:800;color:var(--tc,var(--ink))}
 .op-stat em{font-style:normal;font-size:12px;color:var(--dim)}
-/* rules */
 .op-rules{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:6px 22px}
 .op-rule{display:flex;align-items:center;gap:10px;min-width:0;padding:4px 0}
 .op-rl{flex:1 1 auto;min-width:0;font-size:12.5px;overflow-wrap:anywhere}
@@ -105,7 +92,6 @@
 .op-lv{font-size:10.5px;font-weight:600;padding:0 7px;border-radius:8px;border:1px solid var(--line);line-height:17px;color:var(--tc,var(--dim));border-color:var(--tc,var(--line));flex:none}
 .op-sec.flash{animation:opflash 1.4s ease-out 1}
 @keyframes opflash{0%{box-shadow:0 0 0 2px var(--blue),0 0 14px 2px rgba(122,162,247,.5)}100%{box-shadow:0 0 0 2px rgba(122,162,247,0)}}
-/* two columns at 900 px, one on a phone-width window */
 @media (max-width:900px){
   .op-inner{padding:12px 12px 18px}
   .op-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -115,6 +101,5 @@
 @media (max-width:560px){.op-grid{grid-template-columns:minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){.op-sec.flash{animation:none}.op-sw,.op-sw::after{transition:none}}
 .op-reset{margin-top:10px;height:30px;font-size:12.5px}
-/* a paired computer's window: the rules are shown, not changed from here */
 .op-ro{font-size:12px;color:var(--yellow);margin:0 0 8px}
 .op-rules.ro .op-sw,.op-rules.ro .op-num{opacity:.55;cursor:not-allowed}

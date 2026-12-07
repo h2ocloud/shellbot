@@ -1,20 +1,3 @@
-/* ShellBot bots (settings.experimental_bots) — see docs/bots.md.
- *
- * Atomic layout, so the look can be tuned later without touching behaviour:
- *   atoms      SHAPES (body + where the eyes sit), PALETTE, the eye/mark parts
- *   molecule   faceSvg(): one avatar; its expression follows the .busy-dot state
- *              classes index.html's 400 ms loop already sets (see bots.css)
- *   organisms  sidebar rows (name + latest line), sleeping bots, the primary-bot
- *              card, a conversation's own settings (face, name, bot), the bot
- *              editor, close-with-memory dialog, the external-bot panel
- *
- * Words follow the page's language (index.html's `lang`): English, or Traditional
- * Chinese when the page is in Chinese. t(english, chinese) picks one.
- *
- * index.html exposes one facade, window.__sfHost, and calls four hooks:
- * SFBots.face(sid), afterSidebar(container), afterTabs(container) and
- * interceptClose(sid). With the flag off every hook returns '' / false / nothing.
- */
 (function () {
   'use strict';
 
@@ -26,8 +9,6 @@
   };
   const t = (en, zh) => SFJa.pair(en, zh);
 
-  // ── atoms ──────────────────────────────────────────────────────────────
-  // SHAPES, PALETTE, DEFAULT_COLORS, hash and defaultAvatar live in web/bots_kit.js (loaded first).
   const { SHAPES, PALETTE, DEFAULT_COLORS, hash, defaultAvatar } = window.SFBotsKit;
   const STATES = [['', ['Idle', '發呆']], ['sig-working', ['Working', '運作']], ['sig-decision', ['Question', '問號']],
                   ['sig-stuck', ['Stuck', '卡住']], ['sig-done', ['Done', '完成']]];
@@ -50,18 +31,13 @@
              color: (av && (PALETTE[av.color] || /^#[0-9a-f]{6}$/i.test(av.color || ''))) ? av.color : d.color };
   }
 
-  // ── molecule: one face ─────────────────────────────────────────────────
-  // opts: seed (desynchronises blinking), primary, asleep, writing
   function faceSvg(av, opts) {
     opts = opts || {};
     const a = cleanAvatar(av, opts.seed);
     const S = SHAPES[a.shape];
     const cx = S.eyes[0], cy = S.eyes[1], L = cx - 8, R = cx + 8;
-    // Wall-clock phase: a row rebuilt a second later continues the same loop
-    // instead of restarting it (the sidebar re-renders every few seconds).
     const ph = -((Date.now() + (hash(opts.seed || a.shape) % 9973)) % 600000);
     const eye = x => `<rect class="eye" x="${x - 4}" y="${cy - 7.5}" width="8" height="15" rx="4"/>`;
-    // Narrow arcs so two eyes read as ^ ^ (or closed ‿ ‿), not as one wavy line.
     const arc = (x, y1, y2) => `M${x - 4.5} ${cy + y1}Q${x} ${cy + y2} ${x + 4.5} ${cy + y1}`;
     const cls = ['sfb', a.color === 'ink' ? 'ink' : '', opts.primary ? 'is-primary' : '',
                  opts.asleep ? 'is-asleep' : '', opts.writing ? 'is-writing' : ''].join(' ').trim();
@@ -72,7 +48,6 @@
       `<path class="shut" d="${arc(L, -1, 6)} ${arc(R, -1, 6)}"/></g>${MARKS}</svg>`;
   }
 
-  // ── state ──────────────────────────────────────────────────────────────
   let enabled = false;
   let st = { roster: {}, sessions: {}, primary: '', memory_root: '' };
   const api = () => (window.pywebview && window.pywebview.api) || null;
@@ -85,28 +60,25 @@
   const isExternal = role => !!(isBot(role) && rosterEntry(role).bot.external);
   const memOn = role => isBot(role) && rosterEntry(role).bot.memory !== false && !isExternal(role);
   const botName = role => (rosterEntry(role) && rosterEntry(role).label) || role;
-  // The primary bots, first then second (at most two). `st.primary` is the first, kept for what only the first is.
   const primaries = () => (Array.isArray(st.primaries) ? st.primaries : (st.primary ? [st.primary] : [])).filter(isBot).slice(0, 2);
   const isPrimary = role => !!role && primaries().includes(role);
   const FULL_WORDS = () => t('There are already two primary bots; take one off its card first', '已經有兩個主要 Bot 了，要先拿掉其中一個');
 
-  // What a bot runs on, as a person reads it: its CLI, then the model by name ("CLI default" when none is pinned).
   function runsLine(role) {
     const e = rosterEntry(role) || {};
     const pin = e.pin || {};
     return [(e.cli && e.cli.label) || '', pin.model ? (pin.label || pin.model) : t('CLI default', 'CLI 預設')].filter(Boolean).join(' · ');
   }
-  // A model ShellBot does not know for the CLI the bot runs on (typed before, or left by a CLI change): it may not take effect.
   const modelBad = role => !!(rosterEntry(role) && rosterEntry(role).pin && rosterEntry(role).pin.ok === false);
   const modelBadWords = role => t('This model may not take effect', '這個模型可能沒生效') + ` (${((rosterEntry(role) || {}).pin || {}).model || ''})`;
 
   function botOf(sid) {
     const row = st.sessions[sid] || {};
-    if (row.plain) return '';              // the user said this tab is not a bot
+    if (row.plain) return '';
     if (row.bot && isBot(row.bot)) return row.bot;
     const s = sessionsMap()[sid];
     if (!s || s.isRemote) return '';
-    const S = sessionsMap();                // a bot bound to another open tab is that tab's (bot_names.role_of_tab)
+    const S = sessionsMap();
     const elsewhere = role => Object.keys(st.sessions || {}).some(x => x !== sid && S[x] && (st.sessions[x] || {}).bot === role);
     for (const role of Object.keys(st.roster || {})) {
       if (isBot(role) && !isExternal(role) && botName(role) === s.label && !elsewhere(role)) return role;
@@ -119,18 +91,15 @@
     return '';
   }
 
-  // ── renaming a bot: its tab's name is the bot's name (one name per bot) ────
   const askRename = (role, name) => SFDialog.confirm(t(
     `Rename the bot ${q(botName(role))} to ${q(name)}? Its face, memory and job stay, and the old name still reaches it.`,
     `把 bot${q(botName(role))}改名成${q(name)}？臉、記憶、執掌都會留著，用舊名字也還找得到它。`));
-  // The tab's rename dialog hands over here: true when the tab is bound to a bot (the
-  // server renames that bot: api_bots._bots_rename_via_tab), false for any other tab.
   function renameBotTab(sid, name) {
     const role = enabled && (st.sessions[sid] || {}).bot;
     if (!role || (st.sessions[sid] || {}).plain || !isBot(role) || isExternal(role)) return false;
     if (name === role || name === botName(role)) return false;
     (async () => {
-      if (!(await askRename(role, name))) return;      // the question is the page's own: this has already said it is handled
+      if (!(await askRename(role, name))) return;
       let res = {};
       try { res = JSON.parse(await api().rename_session(sid, name, true)); } catch (_) {}
       if (res.success) toast(res.message || t('Renamed', '已改名'));
@@ -141,7 +110,7 @@
   }
   function avatarFor(sid) {
     const s = sessionsMap()[sid];
-    if (s && s.isRemote) {                  // another machine's tab: the face that machine gives it
+    if (s && s.isRemote) {
       const tb = peerTab(s.peerId, s.rsid);
       return tb && tb.avatar && tb.avatar.shape ? cleanAvatar(tb.avatar, sid) : defaultAvatar(`${s.peerName || ''}/${s.label || sid}`);
     }
@@ -153,9 +122,6 @@
   }
   const isClosing = sid => !!(st.sessions[sid] || {}).closing;
 
-  // Plan A: what a tab is. A bot (its binding or its name); else the server says whether it
-  // runs an AI CLI (a temporary bot, which can be kept) or is a terminal (bots_state kinds,
-  // the same rule /link/bots uses); a tab newer than the last state is told by its command.
   const SHELL_RE = /^(bash|zsh|sh|fish|powershell|pwsh|cmd|nu)$/;
   function kindOf(sid) {
     if (botOf(sid)) return 'bot';
@@ -171,16 +137,13 @@
     const s0 = sessionsMap()[sid];
     if (s0 && s0.isRemote) return remoteFace(s0.peerName, s0.rsid, s0.label, s0.peerId);
     if (s0 && kindOf(sid) === 'terminal' && !(st.sessions[sid] || {}).avatar) {
-      return `<span class="sfb-term" title="${esc(t('Terminal', '終端機'))}">&gt;_</span>`;   // a shell is no bot
+      return `<span class="sfb-term" title="${esc(t('Terminal', '終端機'))}">&gt;_</span>`;
     }
     const role = botOf(sid);
     return faceSvg(avatarFor(sid), { seed: sid, primary: isPrimary(role),
                                      writing: isClosing(sid) });
   }
 
-  // The face of whoever goes by `name`: a bot (its name, label or a name it had), else an
-  // open tab with that title, else one made from the name. The chat view draws a message
-  // from another agent with it, so the sender looks as it does in the sidebar.
   function faceForName(name) {
     const want = String(name || '').trim().toLowerCase();
     if (!want) return '';
@@ -196,10 +159,6 @@
     return faceSvg(null, { seed: String(name) });
   }
 
-  // Who a message can name with #, for the chat view's picker: the open tabs in their order (a
-  // bot's tab under the bot's name), then the bots asleep, then the external ones, then the bots on
-  // the paired machines (peerMentionables); each once, with its face, its state and the other names
-  // it answers to. `except` is the tab writing.
   function mentionables(except) {
     const out = [], held = new Set();
     const S = sessionsMap();
@@ -226,16 +185,11 @@
     return out.concat(sleepers, outside, peerMentionables());
   }
 
-  // What the row's second line says: the agent's latest line, like a chat list.
   function previewOf(sid) {
     if (isClosing(sid)) return t('Writing this conversation into memory…', '正在把這次對話寫進記憶…');
     const s = sessionsMap()[sid] || {};
     const v = s._serverStatus || {};
-    const plain = window.SFChat && SFChat.sidebarLine ? SFChat.sidebarLine(sid, v) : '';   // chat style: plain words
-    // One plain line whatever the text came from: the server's are already one, and this keeps an A2A header, a
-    // paste wrapper or a Telegram marker off a card if one ever gets here (the chat view's rule, SFChat.rules.preview).
-    // Before the markdown strip below, which would eat the underscores of a marker. `task` is the person's
-    // message; the rest is the agent's own words.
+    const plain = window.SFChat && SFChat.sidebarLine ? SFChat.sidebarLine(sid, v) : '';
     const rules = window.SFChat && SFChat.rules && SFChat.rules.preview ? SFChat.rules : null;
     const one = (x, agent) => (rules ? rules.preview(x, 140, { agent, lang: isZh() ? 'zh' : 'en' }) : String(x || ''));
     const pick = plain || (v.state === 'working' ? one(v.action || v.narration || v.summary, true)
@@ -246,13 +200,11 @@
     return role ? (rosterEntry(role).responsibility || '') : '';
   }
 
-  // The row's second line after the "temp" mark (tick() keeps it current).
   function subText(sid, temp) {
     const pv = previewOf(sid);
     return temp ? (pv ? ' · ' + pv : '') : (pv || '\u00a0');
   }
 
-  // ── organisms: sidebar ────────────────────────────────────────────────
   function afterSidebar(container) {
     if (!enabled || !container) return;
     const S = sessionsMap();
@@ -271,7 +223,7 @@
       const keep = temp ? `<button class="sfb-keep" data-keep="${esc(sid)}">${esc(t('Keep', '記住'))}</button>` : '';   // outside the name: never cut off
       const edit = role ? editButton(role) : '';
       lab.classList.add('sfb-two');
-      const shown = window.SFChat && SFChat.label ? SFChat.label(sid, s.label) : s.label;   // chat style: display only
+      const shown = window.SFChat && SFChat.label ? SFChat.label(sid, s.label) : s.label;
       lab.innerHTML = `<span class="sfb-top"><span class="sfb-name">${esc(shown)}${tag}</span>${keep}` +
         `<span class="sfb-ago">${esc(agoText(sid))}</span></span>` +
         `<span class="sfb-sub">${tempMark}<span class="sfb-pv">${esc(subText(sid, temp))}</span></span>${edit}`;
@@ -290,8 +242,6 @@
     afterTabs(document.getElementById('tabs'));
   }
 
-  // ── Edit: on every bot's row (awake or asleep), on the primary card, and in Settings → Bots ──
-  // One button, one editor (openEditor): name, face, job, CLI, model, skills. It sits outside the name so a
   // long name never hides it, and its click is not a click on the row (that switches tabs) or the sleeper (that wakes it).
   const editButton = role => `<button class="sfb-edit" data-sfb-edit="${esc(role)}" title="${esc(t(
     'Edit this bot: name, face, job, CLI, model, skills', '編輯這個 Bot：名字、頭像、執掌、CLI、模型、skill'))}" ` +
@@ -304,11 +254,10 @@
     openEditor(b.dataset.sfbEdit);
   }, true);
 
-  // ── plan A: keep a temporary bot ─────────────────────────────────────
   document.addEventListener('click', e => {
     const b = e.target.closest && e.target.closest('.sfb-keep[data-keep]');
     if (!b) return;
-    e.preventDefault(); e.stopPropagation();          // not a click on the row (that switches tabs)
+    e.preventDefault(); e.stopPropagation();
     openKeep(b.dataset.keep);
   }, true);
   function closeKeep() { const old = document.getElementById('sfb-keep'); if (old) old.remove(); }
@@ -361,12 +310,9 @@
     });
   }
 
-  // ── sidebar tools: find a tab, see who is free, newest first ──────────────
   // A view over the list, never a change to it: your own order (which is also
-  // Telegram's /1 /2) stays as it is. Remembered per viewer in localStorage.
   const VIEW_KEY = 'sfb-sidebar-view';
   const LONG_IDLE_S = 30 * 60;
-  // kind: '' everything, 'bots' only bots (awake or asleep), 'tabs' only the other tabs (temporary ones and terminals).
   const view = { q: '', idle: false, long: false, recent: false, before: null, kind: '' };
   try {
     const saved = JSON.parse(localStorage.getItem(VIEW_KEY) || '{}');
@@ -384,14 +330,8 @@
     const s = sessionsMap()[sid] || {};
     const state = (s._serverStatus || {}).state;
     if (state && state !== 'unknown') return state === 'working';
-    return !!s._busy;                         // a plain shell: its output says so
+    return !!s._busy;
   }
-  // When the tab last answered, in seconds; 0 = unknown. The time of the agent's last words or tool call
-  // (the status's spoke_at: from its conversation, else the last time it was seen working; it survives a
-  // restart and does not move when a session is opened or the screen redraws, nor for ShellBot's own memory
-  // round). An older status without it: the transcript's last write. A plain terminal has no agent: its last
-  // output, but not the redraw a tab sends when it is (re)attached: measured after a restart, every
-  // reattached tab read "now" while it had been quiet for hours.
   const REATTACH_MS = 20000;
   const firstSeen = {};
   function lastAt(sid, now) {
@@ -423,7 +363,7 @@
   }
   const hits = (text, words) => words.every(w => text.includes(w));
   const filtering = () => !!view.q.trim() || view.idle || view.long;
-  const AIM_MS = 1500;          // the pointer moved over the list this recently: you are aiming
+  const AIM_MS = 1500;
   let aimedAt = 0;
   document.addEventListener('mousemove', e => {
     if (e.target.closest && e.target.closest('#sidebar-sessions')) aimedAt = Date.now();
@@ -479,32 +419,26 @@
 
   function toggleView(k) {
     if (k === 'bots' || k === 'tabs') {
-      view.kind = view.kind === k ? '' : k;       // one or the other, or neither
+      view.kind = view.kind === k ? '' : k;
     } else if (k === 'recent') {
       view.recent = !view.recent;
-      view.before = null;                     // your own choice sticks
+      view.before = null;
     } else {
       const was = view.idle || view.long;
       view[k] = !view[k];
-      if (k === 'long' && view.long) view.idle = true;     // over 30 minutes is idle too
+      if (k === 'long' && view.long) view.idle = true;
       if (k === 'idle' && !view.idle) view.long = false;
       const idleNow = view.idle || view.long;
-      if (idleNow && !was && !view.recent) { view.recent = true; view.before = false; }  // idle: newest first
-      if (!idleNow && was && view.before === false) view.recent = false;               // …and back after
+      if (idleNow && !was && !view.recent) { view.recent = true; view.before = false; }
+      if (!idleNow && was && view.before === false) view.recent = false;
       if (!idleNow) view.before = null;
     }
     saveView();
     renderTools();
     if (view.recent) applyView();
-    else { try { host().renderSidebar(); } catch (_) {} }   // rebuilt in your own order
+    else { try { host().renderSidebar(); } catch (_) {} }
   }
 
-  // ── `#tab name` in any conversation: ⌘/Ctrl-click opens that tab ─────────
-  // Agents write a tab as #name (the primary bot is told to): a sid would be exact
-  // but means nothing to a person, who sees names. The longest name wins, so
-  // "#主控台" is not read as "#主控" + "台"; a name ending in a letter or digit must
-  // not run on into one ("#sf devtools" is not "#sf dev"), while Chinese, which
-  // has no spaces, may ("#主控收到"). A '#' inside a URL or a word is not a mention.
   const MENTION_AFTER = /[A-Za-z0-9\/&=?_.\-]/;
   function tabMentions(text) {
     const S = sessionsMap();
@@ -516,7 +450,7 @@
     for (let i = low.indexOf('#'); i !== -1; i = low.indexOf('#', i + 1)) {
       if (i > 0 && MENTION_AFTER.test(low[i - 1])) continue;
       const rest = low.slice(i + 1);
-      const hit = names.find(n => rest.startsWith(n.low) && rest.charAt(n.low.length) !== '/' &&   // #<machine>/<bot> is not this tab
+      const hit = names.find(n => rest.startsWith(n.low) && rest.charAt(n.low.length) !== '/' &&
         !(/[a-z0-9]/.test(rest.charAt(n.low.length)) && /[a-z0-9]$/.test(n.low)));
       if (!hit) continue;
       out.push({ index: i, length: 1 + hit.name.length, sid: hit.sid });
@@ -539,7 +473,7 @@
           const text = line ? line.translateToString(true) : '';
           const hits = text.includes('#') ? tabMentions(text) : [];
           if (!hits.length) { callback(undefined); return; }
-          const col = [];                     // character index → cell column (CJK takes two)
+          const col = [];
           let c = 0;
           for (let i = 0; i < text.length; i++) {
             col.push(c);
@@ -551,7 +485,7 @@
             range: { start: { x: col[h.index] + 1, y }, end: { x: col[h.index + h.length], y } },
             text: text.substr(h.index, h.length),
             activate(ev) {
-              if (ev && !(ev.metaKey || ev.ctrlKey)) return;   // a plain click still selects text
+              if (ev && !(ev.metaKey || ev.ctrlKey)) return;
               if (sessionsMap()[h.sid]) host().switchTab(h.sid);
             },
           })));
@@ -566,7 +500,6 @@
     const words = view.q.toLowerCase().split(/\s+/).filter(Boolean);
     const now = Date.now() / 1000;
     const rows = [...list.querySelectorAll('.sb-item[data-section="local"][data-sid]')];
-    // The primary bot is on its card above the list: its row would say the same thing twice.
     const prim = new Set(primaries());
     let shown = 0;
     rows.forEach(row => {
@@ -590,8 +523,6 @@
     });
     list.querySelectorAll('.sb-item[data-rsid]').forEach(row =>
       row.classList.toggle('sfb-hide', !hits(row.textContent.toLowerCase(), words)));
-    // Rows only move when the order really changed, and a status tick leaves them
-    // alone while the pointer is moving over the list (see tick).
     if (sortedView() && rows.length && (!opts || opts.sort !== false)) {
       const order = (host() && host().order && host().order()) || [];
       const want = rows.map(row => ({ row, at: lastAt(row.dataset.sid, now), i: order.indexOf(row.dataset.sid) }))
@@ -613,10 +544,6 @@
     const count = document.querySelector('#sfb-tools .sfb-count');
     if (count) count.textContent = filtering() ? `${shown}/${rows.length}` : '';
   }
-  // ── another machine's bots (Frame Link) ─────────────────────────────────
-  // link_bots.py keeps what each paired machine this one may control says on GET /link/bots:
-  // its primary bot, its bots, every tab's face. `peers[pid]`: {name, addr, primary, bots, tabs}.
-  // A machine that gives nothing (offline, one-way pairing, an older version) is not in it.
   let peers = {}, peersSig = '', peersAgain = null;
   const peerTab = (pid, rsid) => ((peers[pid] || {}).tabs || {})[rsid] || null;
   async function refreshPeers() {
@@ -630,15 +557,11 @@
       peersSig = sig;
       peers = next;
       const h = host();
-      try { h && h.renderTabs(); } catch (_) {}        // renderTabs redraws the sidebar too
+      try { h && h.renderTabs(); } catch (_) {}
     }
-    // A machine being asked for the first time answers in a moment: look again soon, once.
     clearTimeout(peersAgain);
     if (res.pending) peersAgain = setTimeout(refreshPeers, 1500);
   }
-  // Rows of another machine's tabs (Frame Link zone): the face that machine gives the tab, its
-  // primary bot marked as here; a terminal is >_ as it is over there. A machine that says nothing
-  // gets one made from machine + tab name, stable across refreshes.
   function remoteFace(peer, rsid, label, pid) {
     if (!enabled) return '';
     const p = peers[pid] || {}, tb = peerTab(pid, rsid);
@@ -648,10 +571,8 @@
     const av = tb && tb.avatar && tb.avatar.shape ? tb.avatar : defaultAvatar(`${peer || ''}/${label || rsid}`);
     return faceSvg(av, { seed: `${peer}/${rsid}`, primary: !!(tb && tb.bot && peerPrimaries(pid).includes(tb.bot)) });
   }
-  // A machine names its primary bots in `primaries` (both); an older one only has `primary` (its one).
   const peerPrimaries = pid => { const p = peers[pid] || {}; return Array.isArray(p.primaries) && p.primaries.length ? p.primaries : (p.primary ? [p.primary] : []); };
   const peerPrimary = (pid, rsid) => { const tb = peerTab(pid, rsid); return !!(tb && tb.bot && peerPrimaries(pid).includes(tb.bot)); };
-  // The Frame Link zone's rows: a ★ tag on the other machine's primary bot, as the primary card says it here.
   function markPeerRows(container) {
     container.querySelectorAll('.sb-item.sb-remote[data-rsid]').forEach(row => {
       if (!peerPrimary(row.dataset.pid, row.dataset.rsid) || row.querySelector('.sfb-peer-primary')) return;
@@ -664,10 +585,6 @@
       row.classList.add('sfb-peer-is-primary');
     });
   }
-  // Who # can name on the other machines, after this one's: each machine's bots, awake and asleep
-  // (primary first), labelled with the machine. What goes in is `#<machine>/<bot>`, the target
-  // `sfctl a2a-send` / `a2a-handoff` take; `addr` is the machine's name, or its id when the name
-  // is shared or has a space (link_bots.addresses).
   function peerMentionables() {
     const out = [];
     for (const pid of Object.keys(peers)) {
@@ -723,9 +640,7 @@
     container.insertBefore(frag, divider || null);
   }
 
-  // One card per primary bot (at most two), side by side in the card row: the first on the left. Each is the
   // same card: a fixed width that shrinks equally when the sidebar is narrow, never a second row. With one,
-  // the free space beside it is the second slot's drop target while a bot is dragged (.sfb-slot2).
   function primaryCard(role, slot, n) {
     const e = rosterEntry(role);
     const sid = sidOfBot(role);
@@ -743,8 +658,6 @@
     const tg = ext ? '' : `<button class="sfb-card-tg" data-sfb="tg" title="${esc(t('Telegram for the primary bot', '主要 Bot 的 Telegram'))}">${SFIcons.html('phone')}</button>`;
     const editBtn = `<button class="sfb-card-edit" data-sfb="edit" title="${esc(t(
       'Edit this bot: name, face, job, CLI, model, skills', '編輯這個 Bot：名字、頭像、執掌、CLI、模型、skill'))}" aria-label="${esc(t('Edit bot', '編輯 Bot'))}">${SFIcons.html('edit')}</button>`;
-    // Close (the tab's ✕, here because the row's is hidden and the tab's is often scrolled away): only for a bot awake on
-    // this machine and not already writing its memory. The card stays primary and goes back to asleep.
     const closable = sid && !ext && !(s && s.isRemote) && !isClosing(sid);
     const closeLabel = t('Close: it writes its memory, then its tab closes. It stays the primary bot', '關閉：先寫記憶再關分頁，仍是主要 Bot');
     const closeBtn = closable ? `<button class="sfb-card-close" data-sfb="close" title="${esc(closeLabel)}" aria-label="${esc(closeLabel)}">${SFIcons.html('close')}</button>` : '';
@@ -789,7 +702,7 @@
     const role = (card.closest('.sfb-card') || {}).dataset ? card.closest('.sfb-card').dataset.role : '';
     if (card.dataset.sfb === 'tg') { e.stopPropagation(); openTelegram(); return; }
     if (card.dataset.sfb === 'edit') { e.stopPropagation(); if (role) openEditor(role); return; }
-    if (card.dataset.sfb === 'close') {            // the tab's own ✕ path: interceptClose writes the memory first
+    if (card.dataset.sfb === 'close') {
       e.stopPropagation();
       const sid = role && !isExternal(role) ? sidOfBot(role) : '';
       if (sid && !isClosing(sid) && host() && host().closeTab) host().closeTab(sid);
@@ -801,7 +714,7 @@
     if (sid) host().switchTab(sid); else wake(role);
   }
 
-  const waking = new Set();            // roles whose bots_open is in flight: a double click wakes once
+  const waking = new Set();
   async function wake(role) {
     const a = api();
     if (!a || waking.has(role)) return;
@@ -813,7 +726,7 @@
       const sid = (res.details || {}).sid;
       await refresh();
       if (sid) waitAndSwitch(sid);
-      if ((res.details || {}).model_warning) {          // the bot's model is one ShellBot does not know: said once, where to fix it
+      if ((res.details || {}).model_warning) {
         toast(t(`${q(botName(role))} woke, but its model may not take effect: ShellBot does not know it. Press Edit on its row to pick one.`,
                 `${q(botName(role))}醒了，但它的模型可能沒生效：ShellBot 不認得它。按那一列的「編輯」重選。`), true, 7000);
       }
@@ -825,7 +738,6 @@
     if (tries < 40) setTimeout(() => waitAndSwitch(sid, tries + 1), 250);
   }
 
-  // ── a conversation's own settings: its face, top of the conversation's gutter ─
   function renderConvo() {
     const wrap = document.getElementById('terminal-wrap');
     if (!wrap) return;
@@ -852,7 +764,6 @@
     }
   }
 
-  // Live bits that change without a re-render: second lines, card, writing faces.
   function tick() {
     if (!enabled) return;
     document.querySelectorAll('#sidebar-sessions .sb-item[data-sid] .sfb-two').forEach(two => {
@@ -864,7 +775,6 @@
       const when = agoText(sid);
       if (ago && ago.textContent !== when) ago.textContent = when;
     });
-    // Who is idle, and who answered last, changes as turns start and end.
     if (sortedView() && Date.now() - aimedAt > AIM_MS) applyView();
     else if (filtering()) applyView({ sort: false });
     document.querySelectorAll('#sfb-primary .sfb-card[data-role]').forEach(card => {
@@ -885,7 +795,6 @@
     renderConvo();
   }
 
-  // ── settings popover (right-click a face, or click a conversation's face) ─
   let pop = null;
   function closePop() { if (pop) { pop.remove(); pop = null; } }
   function openSettings(sid, anchor) {
@@ -978,7 +887,7 @@
     });
   }
   function anchorFor(sid) {
-    if (host() && host().active() === sid) {       // the chat view's face, or the gutter's: whichever is on screen
+    if (host() && host().active() === sid) {
       for (const el of document.querySelectorAll('#chat-head [data-sfb-settings], #sfb-convo'))
         if (!el.hidden && el.getClientRects().length) return el;
     }
@@ -993,7 +902,6 @@
     await refresh(true);
   }
 
-  // ── bot editor ────────────────────────────────────────────────────────
   let catalog = null;
   async function skillCatalog() {
     if (catalog) return catalog;
@@ -1001,16 +909,10 @@
     return catalog;
   }
 
-  // Where a bot's settings are changed afterwards: said at the end of every way to make one (the editor,
-  // Keep, a toast), so nobody has to hunt for it. All of it, name to skills, in any of these. (A click on a
-  // face in the sidebar changes its light and a click on the card wakes the bot, so the words say right-click.)
   const whereWords = () => t(
     'You can change all of this later: Edit on its row in the sidebar (the pencil on the card for the primary bot), right-click its face, or open Settings → Bots.',
     '之後都可以再改：側欄那一列的「編輯」（主要 Bot 在卡片上的鉛筆）、右鍵它的頭像，或到 設定 → Bots。');
 
-  // ── the model: picked from the CLI's own list ─────────────────────────────
-  // The lists (and what each launch command can pin) come from Python (bots_model_info, built from
-  // agent_model.py's table): the page keeps no list of its own. A key typed under "Other (custom)" is
   // checked there too (bots_model_check), on the spot; a key ShellBot does not know is never saved.
   const CUSTOM = '__custom__';
   async function modelInfo(cmds) {
@@ -1018,7 +920,6 @@
     try { data = JSON.parse(await api().bots_model_info(JSON.stringify(cmds))) || {}; } catch (_) { data = {}; }
     return { choices: data.choices || {}, by_cmd: data.by_cmd || {} };
   }
-  // What a refused key says, in the page's language (Python sends the code). `kept`: the bot's own old key.
   function modelWords(res, v, kept) {
     if (res.code === 'unknown_model' && kept) return t(`ShellBot does not know ${q(v)} for this CLI.`, `ShellBot 不認得${q(v)}。`);
     if (res.code === 'unknown_model') return t(`Unknown model ${q(v)}: it would not take effect.`, `不認得這個模型${q(v)}：存了也不會生效。`);
@@ -1101,14 +1002,12 @@
     document.body.appendChild(ov);
     const $ = id => ov.querySelector('#' + id);
     ownSkillsSection(ov, existing && !isExternal(role) ? role : '', skills);
-    // The model field: a list for the CLI the command runs (Python's table), "Other (custom)" last, greyed
-    // for a CLI that picks its model inside it. What is stored is what the bot runs on now: its model, else
     // the one already in its command. A stored key ShellBot does not know is shown and flagged, never hidden.
     const pick = $('sfb-ed-model'), custom = $('sfb-ed-model-custom'), note = $('sfb-ed-model-note');
     const noInfo = { provider: '', pinnable: false, pinned: '', flag: '', reason: 'unknown' };
     const infoOf = cmd => mi.by_cmd[cmd] || noInfo;
     const pin = (existing && existing.pin) || null;
-    const storedBad = pin && !pin.ok && pin.model ? pin : null;       // what bots_state flagged about the stored key
+    const storedBad = pin && !pin.ok && pin.model ? pin : null;
     let provider = '', modelOk = true, seq = 0;
     const modelValue = () => (pick.disabled ? '' : (pick.value === CUSTOM ? custom.value.trim() : pick.value));
     const setNote = (kind, html) => { note.className = 'sfb-model-note' + (kind ? ' ' + kind : ''); note.innerHTML = html; };
@@ -1127,15 +1026,15 @@
         const v = custom.value.trim();
         if (!v) { modelOk = false; setNote('bad', esc(t('Type the model key, or pick one from the list.', '請輸入模型的 key，或從清單選一個。'))); return; }
         let res = { ok: true };
-        try { res = JSON.parse(await api().bots_model_check(cmd, v)); } catch (_) { /* the server checks again on save */ }
-        if (mine !== seq) return;                                 // a newer keystroke took over
-        if (res.ok && res.hidden) {     // Codex's own menu keeps it off (models_cache.json): the account may refuse it
+        try { res = JSON.parse(await api().bots_model_check(cmd, v)); } catch (_) { }
+        if (mine !== seq) return;
+        if (res.ok && res.hidden) {
           setNote('warn', `${SFIcons.html('warn', { cls: 'sfi-note' })} ${esc(t(`Codex no longer lists ${q(v)} in its own model menu: your account may refuse it. Pick one from the list.`,
             `Codex 自己的模型選單已經不列${q(v)}，你的帳號可能不能用。請從清單選一個。`))} · <code>${esc(i.flag)} ${esc(v)}</code>`);
           return;
         }
         if (res.ok) { setNote('ok', `${SFIcons.html('check', { cls: 'sfi-note' })} ${esc(t('ShellBot recognises this model', 'ShellBot 認得這個模型'))} · <code>${esc(i.flag)} ${esc(v)}</code>`); return; }
-        if (storedBad && v === storedBad.model && i.provider === storedBad.provider) {     // the bot's own old key: flagged, saving is not blocked
+        if (storedBad && v === storedBad.model && i.provider === storedBad.provider) {
           setNote('warn', `${SFIcons.html('warn', { cls: 'sfi-note' })} ${esc(t('This model may not take effect', '這個模型可能沒生效'))}: ${esc(modelWords(res, v, true))}${didYouMean(res.suggestion)}`);
           return;
         }
@@ -1158,14 +1057,14 @@
       if (i.pinnable && want && !listed) custom.value = want;
       showModel();
     }
-    $('sfb-ed-cmd').addEventListener('change', () => {          // another preset of the same CLI keeps the choice; another CLI starts over
+    $('sfb-ed-cmd').addEventListener('change', () => {
       const cmd = $('sfb-ed-cmd').value, i = infoOf(cmd);
       fillModel(cmd, i.pinnable && i.provider === provider ? modelValue() : i.pinned);
     });
     pick.addEventListener('change', () => { if (pick.value === CUSTOM) custom.focus(); showModel(); });
     let typing = 0;
     custom.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(showModel, 220); });
-    note.addEventListener('click', e => {                       // "Did you mean sonnet?" takes the key
+    note.addEventListener('click', e => {
       const a = e.target.closest('a[data-use-model]');
       if (!a) return;
       e.preventDefault();
@@ -1187,7 +1086,7 @@
       if (b.dataset.color) { av.color = b.dataset.color; repaint(); return; }
       if (b.classList.contains('toggle-switch')) {
         if (b.id === 'sfb-ed-primary' && !b.classList.contains('on') && primaries().length >= 2 && !(existing && isPrimary(role))) {
-          const m = $('sfb-ed-msg');           // two cards are taken: say so instead of switching on
+          const m = $('sfb-ed-msg');
           m.style.color = '#e0af68';
           m.textContent = FULL_WORDS();
           return;
@@ -1223,7 +1122,7 @@
         external: extOn ? { kind: 'webhook', url: keep($('sfb-ed-url').value), auth: keep($('sfb-ed-auth').value) } : null,
       };
       const msg = $('sfb-ed-msg');
-      if (!modelOk) {            // a typed model ShellBot does not know: nothing is saved until it is fixed
+      if (!modelOk) {
         msg.style.color = '#f7768e';
         msg.textContent = t('Fix the model first: pick one from the list, or correct the key.', '請先處理模型：從清單選一個，或改成正確的 key。');
         custom.focus();
@@ -1235,7 +1134,7 @@
       msg.textContent = t('Saving…', '儲存中…');
       try {
         let saveAs = name;
-        if (renaming) {                  // the same rename as the tab's (api_bots._bots_rename), then the rest
+        if (renaming) {
           const rn = JSON.parse(await api().bots_rename(role, name));
           if (!rn.success) {
             msg.style.color = '#f7768e';
@@ -1251,7 +1150,7 @@
         if (res.success && act === 'save-now') {
           const sw = JSON.parse(await api().bots_switch(saveAs, '', null, 'now'));
           toast(!sw.success ? (sw.message || '') : sw.pending ? t('It writes its memory, then wakes on the new CLI', '它會先寫記憶，再用新的 CLI 叫醒')
-            : t('Woken on the CLI and model above', '已用上面的 CLI 和模型叫醒'), !sw.success);   // asleep: woken at once ({sid})
+            : t('Woken on the CLI and model above', '已用上面的 CLI 和模型叫醒'), !sw.success);
         }
         if (res.success) {
           ov.remove();
@@ -1262,10 +1161,6 @@
     });
   }
 
-  // ── the bot's own skills (the editor's Skills section) ───────────────────
-  // Skills only this bot gets: bots/<bot>/skills/<skill>/SKILL.md, kept by Python (bot_skills.py). The list,
-  // a blank one, a copy of a shared one, the folder, delete; each call answers {success, message}.
-  // `role` '' = a bot that does not exist yet (or lives outside ShellBot): nothing to keep them in.
   function ownSkillsSection(ov, role, shared) {
     const box = ov.querySelector('#sfb-ed-own');
     const say = (text, bad) => { const m = ov.querySelector('#sfb-ed-msg'); if (m) { m.style.color = bad ? '#f7768e' : '#9ece6a'; m.textContent = text || ''; } };
@@ -1324,7 +1219,6 @@
   }
   const isExternalNow = ov => !!(ov.querySelector('#sfb-ed-ext') && ov.querySelector('#sfb-ed-ext').classList.contains('on'));
 
-  // ── close with memory ─────────────────────────────────────────────────
   function interceptClose(sid) {
     if (!enabled) return false;
     const role = botOf(sid);
@@ -1370,7 +1264,6 @@
     return true;
   }
 
-  // ── external bot (e.g. Grok Bot) ──────────────────────────────────────
   async function openExternal(role) {
     let info = {};
     try { info = JSON.parse(await api().bots_external_info(role)); } catch (_) { info = {}; }
@@ -1428,7 +1321,6 @@
     });
   }
 
-  // ── the primary bot on Telegram: connect, bind a phone, the switches ─────
   async function openTelegram() {
     const a = api();
     if (!a || !a.tg_home_status) return;
@@ -1524,7 +1416,7 @@
           if (!tok) return;
           say(t('Connecting…', '連線中…'), true);
           const r = JSON.parse(await a.start_bridge(tok, JSON.stringify(s.users || []), s.prefix_enabled !== false, ''));
-          say(r.success ? '' : (r.message || t('Could not connect: check the token', '連不上，請確認 token')), r.success);   // the state line says it
+          say(r.success ? '' : (r.message || t('Could not connect: check the token', '連不上，請確認 token')), r.success);
         } else if (act === 'pair') {
           const r = JSON.parse(await a.tg_pair_start());
           if (!r.success) say(r.message);
@@ -1541,9 +1433,6 @@
     const timer = setInterval(() => { if (!document.body.contains(ov)) clearInterval(timer); else load(); }, 2000);
   }
 
-  // ── Settings → Bots: its own category (the switches, and every bot with Edit on it) ─
-  // The third way in to a bot's settings, beside the face and the Edit on its row in the sidebar. index.html has the
-  // tab and the panel (with the groups row in it); one that is missing is made here, the way the plugins' tabs are.
   function settingsPanel() {
     let panel = document.getElementById('settings-panel-bots');
     const bar = document.getElementById('settings-tabs-bar');
@@ -1564,7 +1453,7 @@
       panel.id = 'settings-panel-bots';
       modal.insertBefore(panel, modal.querySelector('.modal-footer'));
     }
-    if (!tab.dataset.sfbBound) {                       // the page's own handler switches the panels; this one refreshes the list
+    if (!tab.dataset.sfbBound) {
       tab.dataset.sfbBound = '1';
       tab.addEventListener('click', () => {
         document.querySelectorAll('#modal-settings .settings-tab, #modal-settings .settings-tab-panel')
@@ -1577,7 +1466,6 @@
     return panel;
   }
 
-  // Every bot with the CLI and model it runs on, a warning where the model may not take effect, and Edit.
   function renderSettingsList() {
     const box = document.getElementById('sfb-settings-list');
     if (!box) return;
@@ -1603,7 +1491,6 @@
         '還沒有 bot。把一個對話「記住」（它那一列的按鈕）就會變成 bot，也可以在這裡建立。'))}</div>`);
   }
 
-  // ── Settings → Bots: the switches, then the groups row (index.html), then Create and the list ─
   function injectSettings() {
     if (document.getElementById('setting-experimental-bots')) return;
     const panel = settingsPanel();
@@ -1649,7 +1536,7 @@
         <span id="sfb-settings-root"></span>
       </div>
       <div id="sfb-settings-list"></div>`;
-    panel.insertBefore(wrap.firstElementChild, panel.firstChild);       // the switches first; the groups row (static) follows
+    panel.insertBefore(wrap.firstElementChild, panel.firstChild);
     while (more.firstElementChild) panel.appendChild(more.firstElementChild);
     const btn = panel.querySelector('#setting-experimental-bots');
     btn.addEventListener('click', async () => {
@@ -1662,7 +1549,6 @@
       setEnabled(on);
     });
     panel.querySelector('#sfb-settings-new').addEventListener('click', () => openEditor(null));
-    // Saving memory while a bot stays open (bot_memory.py): both settings live in settings, like the toggles above.
     const memOn = panel.querySelector('#setting-bot-memory-autosave'), memMin = panel.querySelector('#setting-bot-memory-idle');
     const saveSettings = async patch => {
       const cfg = host() && host().cfg();
@@ -1675,7 +1561,7 @@
     memMin.addEventListener('change', () => {
       const raw = memMin.value.trim(), n = Math.round(Number(raw));
       const mins = raw === '' || !Number.isFinite(n) ? 45 : Math.max(5, Math.min(1440, n));
-      memMin.value = mins;                                  // the box shows what was kept (it has the focus: syncSettings leaves it alone)
+      memMin.value = mins;
       saveSettings({ bot_memory_idle_min: mins });
     });
     const memCompact = panel.querySelector('#setting-bot-memory-compact');
@@ -1705,7 +1591,7 @@
     if (memBox) {
       memBox.style.display = enabled ? '' : 'none';
       const set = (cfg && cfg.settings) || {};
-      const on = set.bot_memory_autosave !== false;                  // on unless turned off (bot_memory.settings)
+      const on = set.bot_memory_autosave !== false;
       document.getElementById('setting-bot-memory-autosave').classList.toggle('on', on);
       const inp = document.getElementById('setting-bot-memory-idle');
       const mins = Number(set.bot_memory_idle_min);
@@ -1716,20 +1602,19 @@
     if (cBox) {
       cBox.style.display = enabled ? '' : 'none';
       const set = (cfg && cfg.settings) || {};
-      document.getElementById('setting-bot-memory-compact').classList.toggle('on', set.bot_memory_compact !== false);   // on unless turned off (bots.compact_enabled)
+      document.getElementById('setting-bot-memory-compact').classList.toggle('on', set.bot_memory_compact !== false);
     }
     const rBox = document.getElementById('sfb-rolereview');
     if (rBox) {
       rBox.style.display = enabled ? '' : 'none';
       const set = (cfg && cfg.settings) || {};
-      document.getElementById('setting-bot-role-review').classList.toggle('on', set.bot_role_review !== false);   // on unless turned off (bots.review_enabled)
+      document.getElementById('setting-bot-role-review').classList.toggle('on', set.bot_role_review !== false);
     }
     const root = document.getElementById('sfb-settings-root');
     if (root) root.textContent = st.memory_root ? t('Memory folder: ', '記憶資料夾：') + st.memory_root : '';
     renderSettingsList();
   }
 
-  // ── plumbing ──────────────────────────────────────────────────────────
   let toastEl = null, toastTimer = 0;
   function toast(text, bad, ms) {
     if (!toastEl) {
@@ -1755,8 +1640,6 @@
       const sig = JSON.stringify(next);
       st = Object.assign({ roster: {}, sessions: {}, primary: '' }, next);
       if (next.enabled !== undefined && !!next.enabled !== enabled) {
-        // The flag changed outside this page: keep index.html's settings copy in step,
-        // or its next unrelated settings save would write the old value back.
         const c = host() && host().cfg();
         if (c) { c.settings = c.settings || {}; c.settings.experimental_bots = !!next.enabled; }
         setEnabled(!!next.enabled);
@@ -1785,9 +1668,6 @@
     if (enabled) { refresh(true); refreshPeers(); }
   }
 
-  // ── drag a bot onto the primary card, or the card back into the list ──
-  // Session rows already drag to reorder (index.html). That handler ignores a drop
-  // outside the list, so the card can be a second drop target without touching it.
   let drag = null, ghost = null, swallowClickUntil = 0;
   async function setPrimary(role, slot) {
     try {
@@ -1800,8 +1680,6 @@
     if (d.role && rosterEntry(d.role)) return faceSvg(rosterEntry(d.role).bot.avatar, { seed: d.role });
     return d.sid ? faceSvg(avatarFor(d.sid), { seed: d.sid }) : '';
   }
-  // Where a drop would land: {kind: 'promote' | 'swap', slot, el} on a card or the free space beside the only
-  // card, {kind: 'demote', slot} on the list (a card dragged into it), else null.
   function dropTarget(x, y) {
     const over = document.elementFromPoint(x, y);
     if (!over || !over.closest) return null;
@@ -1824,7 +1702,6 @@
   }
   document.addEventListener('mousedown', e => {
     if (!enabled || e.button !== 0 || !e.target.closest) return;
-    // chips, ×, the card's ×, "+ Bot" keep their clicks; a row's face keeps click-to-cycle (the card's face is a handle)
     if (e.target.closest('[data-action], .sfb-add, .sfb-card.empty, .sfb-card-close, #sidebar-sessions .busy-dot')) return;
     const card = e.target.closest('#sfb-primary .sfb-card[data-role]');
     const sleeper = e.target.closest('.sfb-sleeper');
@@ -1846,7 +1723,7 @@
       ghost.innerHTML = `<span class="sfb-avatar">${dragFace(drag)}</span><span>${esc(name)}</span>`;
       document.body.appendChild(ghost);
       document.body.classList.add('sfb-dragging');
-      const bar = document.getElementById('sfb-primary');      // one primary: the free space beside it takes the second
+      const bar = document.getElementById('sfb-primary');
       if (bar) bar.classList.toggle('sfb-adding', drag.kind !== 'card' && primaries().length === 1);
       try { window.getSelection().removeAllRanges(); } catch (_) {}
     }
@@ -1868,17 +1745,14 @@
     swallowClickUntil = Date.now() + 400;
     if (where.kind === 'demote') { setPrimary('', where.slot); return; }
     if (d.role) setPrimary(d.role, where.slot);
-    else {                                                        // a plain tab: make it a bot first
+    else {
       if (primaries().length >= 2) toast(FULL_WORDS(), true);
       openEditor(null, { fromSid: d.sid, primary: true });
     }
   }, true);
 
-  // Right-click a face anywhere (tab bar or sidebar) → that conversation's settings.
   document.addEventListener('contextmenu', e => {
     if (!enabled) return;
-    // The primary card has no tab behind it while its bot sleeps, and a sleeping bot's row has none either:
-    // their right-click opens the bot's editor; with the tab open the card shows the conversation's settings.
     const card = e.target.closest && e.target.closest('#sfb-primary .sfb-card[data-sfb="primary"]');
     const cardRole = card ? card.dataset.role : '';
     const sleeper = !card && e.target.closest && e.target.closest('.sfb-sleeper[data-sfb-role]');
@@ -1923,7 +1797,6 @@
     injectSettings();
     const s = (h.cfg().settings || {});
     setEnabled(s.experimental_bots === true);
-    // Second lines follow the status pushes as they arrive, not on the next tick.
     const pushed = window.__sfAgentStatus;
     if (typeof pushed === 'function' && !pushed.__sfb) {
       const wrapped = function (payload) { pushed(payload); try { tick(); } catch (_) {} };
@@ -1933,18 +1806,14 @@
     document.getElementById('btn-settings') &&
       document.getElementById('btn-settings').addEventListener('click', () => setTimeout(() => { injectSettings(); syncSettings(); }, 0));
     setInterval(tick, 1500);
-    // bots_state and the paired machines' bots: every 20 s instead while nobody is looking (web/quiet.js)
     const slow = (window.SFQuiet && window.SFQuiet.slow) || (fn => fn);
     setInterval(slow(() => { if (enabled) { refresh(); refreshPeers(); } }, 20000), 5000);
-    // One line in the debug log, so "I see no faces" can be answered from the log.
     setTimeout(() => {
       try {
         api().js_debug('bots', `enabled=${enabled} faces=${document.querySelectorAll('svg.sfb').length} ` +
                                `primary=${primaries().join('+') || '-'} bots=${Object.keys(st.roster || {}).filter(isBot).length}`);
       } catch (_) {}
     }, 4000);
-    // …and once the status pushes have landed: are the sidebar tools there, and do
-    // the rows know when they last answered.
     setTimeout(() => {
       try {
         const rows = document.querySelectorAll('#sidebar-sessions .sb-item[data-section="local"][data-sid]');
@@ -1959,12 +1828,11 @@
   window.SFBots = {
     face, remoteFace, afterSidebar, afterTabs, interceptClose, refresh, setPrimary, openSettings, sortedView,
     tabMentions, openTelegram, renameBotTab, faceForName, mentionables, refreshPeers, peerBots: () => peers,
-    state: () => st, botOf, kindOf, previewOf,      // web/office.js builds its snapshot from these
-    // for tests and for other modules that want the same faces
+    state: () => st, botOf, kindOf, previewOf,
     faceSvg, defaultAvatar, SHAPES, PALETTE, STATES,
     enabled: () => enabled, setEnabled,
-    newBot: () => openEditor(null, { primary: true }),     // web/entry.js: the first bot, when there is none
-    editBot: role => openEditor(role),                     // web/office.js: the office's personnel cabinet opens the bot's editor
+    newBot: () => openEditor(null, { primary: true }),
+    editBot: role => openEditor(role),
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => boot(0));
   else boot(0);

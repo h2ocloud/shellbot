@@ -24,13 +24,10 @@
   const ymd = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
   const hm = d => `${p2(d.getHours())}:${p2(d.getMinutes())}`;
 
-  // The quick picks for 預期交件, from `now` (a Date): the value is what `--due` takes. 今天下班前 is 18:00 today (while it is still before 18:00: after
-  // that it would already be late, so that pick is left out); a date alone means the end of that day, as `--due 2026-11-20` does. 這週五 is the coming
-  // Friday (today when it is Friday), 下週一 the Monday after today.
   function dueChoices(now) {
     const d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const add = n => new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + n);
-    const wd = d0.getDay();                                   // 0 Sunday … 6 Saturday
+    const wd = d0.getDay();
     const out = [];
     const six = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate(), 18, 0);
     if (now < six) out.push({ id: 'today', en: 'Before 6 pm today', zh: '今天下班前', value: `${ymd(d0)} 18:00`, at: six });
@@ -43,7 +40,6 @@
   }
   const budgetChoices = () => BUDGETS.slice();
 
-  // The form's state → the JSON task_user_create takes. Empty things are left as '' / null: the backend reads them as "not given".
   function payload(s) {
     let budget = null;
     if (s.budget === 'custom') budget = String(s.budgetCustom || '').trim() === '' ? null : Number(s.budgetCustom);
@@ -55,7 +51,6 @@
       due: due.replace('T', ' '), urgency: s.urgency || '', done_when: String(s.doneWhen || '').trim() };
   }
 
-  // What field 3 says next to the chips: the account, how much of the week is used and when it resets. u: task_card_usage's answer; null while asking.
   function usageLine(u, tr, nowMs) {
     if (!u) return { state: 'loading', text: tr('Reading the quota…', '讀取額度中…') };
     if (!u.success || u.pct == null) return { state: 'none', text: tr('Cannot read the quota', '讀不到額度') };
@@ -118,7 +113,6 @@
         `<span class="bn-k">${esc(tr('Shift + Enter to open', 'Shift + Enter 開卡'))}</span></div></form>`;
     }
 
-    // Repaint the form but keep what is being typed: the focused control, its caret, and the detail box's scroll.
     function paint(keepFocus = true) {
       if (!el) return;
       const form = el.querySelector('.bnf'), a = doc.activeElement, id = form && form.contains(a) ? a.id || '' : '',
@@ -154,7 +148,7 @@
     function close() {
       if (!el) return;
       seq++; el.remove(); el = null; S = null; busy = false;
-      const back = returnTo && returnTo !== doc.body && returnTo.isConnected ? returnTo : doc.querySelector('.bn-open');   // (WebKit leaves a clicked button unfocused: the body was active)
+      const back = returnTo && returnTo !== doc.body && returnTo.isConnected ? returnTo : doc.querySelector('.bn-open');
       if (back) { try { back.focus({ preventScroll: true }); } catch (e) {} }
       returnTo = null;
       if (env.changed) env.changed();
@@ -179,7 +173,7 @@
 
     function bind() {
       el.addEventListener('click', ev => {
-        if (ev.target === el) { if (!busy) close(); return; }                       // the dark outside the form
+        if (ev.target === el) { if (!busy) close(); return; }
         const b = ev.target.closest('[data-bn]'); if (!b || busy || b.disabled) return;
         const k = b.dataset.bn, v = b.dataset.v;
         if (k === 'cancel') { close(); return; }
@@ -201,12 +195,12 @@
       });
       el.addEventListener('submit', ev => { ev.preventDefault(); submit(); });
       el.addEventListener('keydown', ev => {
-        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); if (!busy) close(); return; }     // only the form: not the card, not the board
-        if (ev.isComposing || ev.keyCode === 229) return;                                                         // an IME choice is not a send
+        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); if (!busy) close(); return; }
+        if (ev.isComposing || ev.keyCode === 229) return;
         const t = ev.target;
         if (ev.key === 'Enter' && (ev.shiftKey || ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); submit(); return; }
         if (ev.key === 'Enter' && t.tagName === 'INPUT' && (t.id === 'bnTitle' || t.id === 'bnDone' || t.id === 'bnBudget')) { ev.preventDefault(); submit(); }
-        if (ev.key === 'Tab') {                                                                                    // keep the focus in the form
+        if (ev.key === 'Tab') {
           const f = [...el.querySelectorAll('input,select,textarea,button')].filter(x => !x.disabled && !x.hidden && x.offsetParent !== null);
           if (!f.length) return;
           const first = f[0], last = f[f.length - 1];

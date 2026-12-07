@@ -37,25 +37,24 @@ import sf_lang
 import tab_delivery
 from sf_log import _dlog
 
-MARK = agent_link.MEMORY_MARK   # first line of the request; web/chat.js folds the round on it, previews leave it out
+MARK = agent_link.MEMORY_MARK
 DEFAULT_IDLE_MIN = 45
 MIN_IDLE_MIN, MAX_IDLE_MIN = 5, 1440
 TICK_SEC = 60.0
-MIN_TURNS = 3            # turns (messages, replies, tool calls) since the last save, one of them a real message
-TURN_WINDOW = 200        # how far back the transcript is read
-SETTLE_S = 30.0          # activity this soon after a save is the save's own tail
-TAKE_WAIT = 30.0         # after sending, how long for the tab to take it
-ATTEMPT_WAIT = 300.0     # …and how long for the bot to write
+MIN_TURNS = 3
+TURN_WINDOW = 200
+SETTLE_S = 30.0
+TAKE_WAIT = 30.0
+ATTEMPT_WAIT = 300.0
 POLL = 2.0
-PROVIDERS = ("claude", "codex", "opencode", "grok", "cursor", "pi")   # the CLIs whose conversation ShellBot can read
+PROVIDERS = ("claude", "codex", "opencode", "grok", "cursor", "pi")
 
 _lock = threading.Lock()
-_flight = {}             # sid -> when the request in flight was sent
-_state = {}              # sid -> {"done_at": when the last request ended, "file": its summary file}
-_SEP = "\n\n---\n\n"     # between a wake-up brief and the task it came with (api_bots._bots_first_prompt)
+_flight = {}
+_state = {}
+_SEP = "\n\n---\n\n"
 
 
-# ── settings ───────────────────────────────────────────────────────────────
 def settings(cfg) -> tuple:
     """(on, idle minutes) from settings.bot_memory_autosave (default on) and
     settings.bot_memory_idle_min (default 45, kept between 5 min and a day)."""
@@ -68,7 +67,6 @@ def settings(cfg) -> tuple:
     return on, max(MIN_IDLE_MIN, min(MAX_IDLE_MIN, mins))
 
 
-# ── the request ────────────────────────────────────────────────────────────
 def prompt(role, entry, session_file, memory_path, lang=None, compact=False, review=False) -> str:
     """What the bot is asked. Starts with MARK; the second line is plain words, because that is the
     line a card shows for the last message. `compact` (bots.compact_due: the setting is on and MEMORY.md
@@ -111,7 +109,6 @@ def ended_by_request(events) -> bool:
     return False
 
 
-# ── which turns count ──────────────────────────────────────────────────────
 _HEADS = None
 
 
@@ -167,7 +164,7 @@ def substantive(turns, since: float = 0.0, min_turns: int = MIN_TURNS) -> bool:
     for i, t in enumerate(turns):
         kind, words = classify(t.get("text")) if t.get("kind") == "user_msg" else ("", "")
         if kind == "own":
-            start = i if words else i + 1     # a brief that came with a task is where the count starts
+            start = i if words else i + 1
     said = other = 0
     for t in turns[start:]:
         at = _ts(t)
@@ -181,7 +178,6 @@ def substantive(turns, since: float = 0.0, min_turns: int = MIN_TURNS) -> bool:
     return said >= 1 and said + other >= min_turns
 
 
-# ── when the last save was ─────────────────────────────────────────────────
 def _mtime(path) -> float:
     try:
         return path.stat().st_mtime
@@ -211,7 +207,6 @@ def _session_file(role, sid):
     return bots.new_session_file(role, sid)
 
 
-# ── the check ──────────────────────────────────────────────────────────────
 def _last_active(api, sid, s) -> float:
     """When the tab last did or was given something: its transcript and hook events (these survive a
     restart), or what a person typed."""
@@ -238,22 +233,20 @@ def why_not(api, sid, s, role, entry, idle_min, now=None) -> str:
     if not bots.is_memory_bot(entry):
         return "no_memory"
     if agent_status.worker_kind(getattr(s, "cmd", "") or "") not in PROVIDERS:
-        return "provider"             # no transcript to tell real conversation by
+        return "provider"
     with _lock:
         if sid in _flight:
-            return "writing"          # the last request is not done
+            return "writing"
     if getattr(api, "_bots_closing", lambda _sid: False)(sid):
         return "closing"
     last = _last_active(api, sid, s)
     if now - last < idle_min * 60:
         return "active"
     if last <= last_saved(role, sid) + SETTLE_S:
-        return "saved"                # nothing happened since the last save
-    reason = tab_delivery.busy_reason(api, sid)     # a turn, a menu, Telegram, the person's draft
+        return "saved"
+    reason = tab_delivery.busy_reason(api, sid)
     if reason:
         return reason
-    # Only into a box seen to be empty: where it cannot be read (Windows has no tmux, Codex's box is not
-    # one ShellBot reads) a draft could be there, and the request would go out joined to it (#35).
     if tab_delivery.composer_state(tab_delivery.capture(api, sid))[0] not in ("empty", "suggestion"):
         return "box_unread"
     if tab_delivery.pending(sid):
@@ -301,7 +294,7 @@ def start(api, sid, role, entry, cfg=None) -> dict:
         bots.ensure_dirs(role)
         before = (s._last_activity_time, s._last_user_activity_time)
         sent_at = time.time()
-        review = bots.review_due(role, cfg)          # the first save today also looks at its 執掌 and skills
+        review = bots.review_due(role, cfg)
         res = tab_delivery.deliver(api, sid, prompt(role, entry, path, bots.memory_file(role),
                                                      compact=bots.compact_due(role, cfg), review=review),
                                    submit=True, what="bot-memory", queue=False)
@@ -309,10 +302,10 @@ def start(api, sid, role, entry, cfg=None) -> dict:
             with _lock:
                 _flight.pop(sid, None)
             return {"success": False, "reason": res.get("reason") or res.get("code") or "busy"}
-        if review:                                      # asked today only once it went in (a busy tab is asked later)
+        if review:
             bots.mark_reviewed(role)
-        if s._last_user_activity_time >= sent_at:       # ShellBot typing it is not the person at the keyboard:
-            s._last_activity_time, s._last_user_activity_time = before   # the idle reaper's clock goes on
+        if s._last_user_activity_time >= sent_at:
+            s._last_activity_time, s._last_user_activity_time = before
     except Exception as e:
         with _lock:
             _flight.pop(sid, None)

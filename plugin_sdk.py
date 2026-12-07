@@ -62,15 +62,12 @@ class SFPlugin:
         self.manifest = manifest
         self.root = root
 
-    # ── lifecycle ──
     def on_load(self, api: "PluginHostAPI") -> None: ...
 
-    # ── session ──
     def on_session_change(self, sid: str) -> None: ...
     def on_session_open(self, sid: str, label: str) -> None: ...
     def on_session_close(self, sid: str) -> None: ...
 
-    # ── UI injection ──
     def sidebar_badge(self, sid: str) -> str:
         """Return a small HTML snippet rendered after the session label."""
         return ""
@@ -81,7 +78,6 @@ class SFPlugin:
         f = self.root / "settings.html"
         return f.read_text(encoding="utf-8") if f.exists() else ""
 
-    # ── office objects (a manifest's `office_objects`; see office_objects.py for the shapes) ──
     def office_summary(self, obj_id: str) -> dict:
         """The furniture's red number: {"badge": int, "hint": str}. A few stats, no content read."""
         return {"badge": 0}
@@ -100,7 +96,6 @@ class SFPlugin:
         """{"ok": bool, "message"?, "open"?: path, "tell"?: {"to": "b:<bot>", "text": one line}, "go"?: {...}}"""
         return {"ok": False}
 
-    # ── ergonomic helpers ──
     def asset(self, name: str) -> str:
         f = self.root / name
         return f.read_text(encoding="utf-8") if f.exists() else ""
@@ -176,7 +171,6 @@ class PluginRegistry:
             else:
                 inst = SFPlugin(manifest, root)
         else:
-            # Asset-only plugin (settings.html / sidebar.js, no Python).
             inst = SFPlugin(manifest, root)
 
         try:
@@ -187,7 +181,6 @@ class PluginRegistry:
         self.plugins.append(inst)
         print(f"[plugins] loaded {manifest.name} v{manifest.version}")
 
-    # ── dispatch helpers (one-line try/except wrappers) ──
 
     def _safe(self, fn, *a, **kw):
         try:
@@ -221,7 +214,6 @@ class PluginRegistry:
             return {"ok": True, "result": res}
         return {"ok": False, "message": f"plugin not found: {plugin_name}"}
 
-    # ── UI aggregation (returned to JS via Api.list_plugin_panels) ──
 
     def collect_settings_panels(self) -> list[dict]:
         """Return list of {name, version, html, sidebar_js, styles} for

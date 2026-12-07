@@ -25,7 +25,7 @@
   }
   function paint() {
     const b = document.getElementById('btn-office');
-    if (!b) { clearTimeout(timer); if (tries++ < 120) timer = setTimeout(paint, 500); return; }   // the entry row is built a moment after the page
+    if (!b) { clearTimeout(timer); if (tries++ < 120) timer = setTimeout(paint, 500); return; }
     const on = st.level === 'alert';
     let d = b.querySelector('.sfe-opsdot');
     b.classList.toggle('has-ops-alert', on);
@@ -35,8 +35,8 @@
       d.setAttribute('aria-label', tip); d.title = tip;
     } else if (d) d.remove();
   }
-  function poke() {                                           // the office, when it is open, learns the new numbers now, not at its next 30 s read
-    try { const o = root.SFOffice; if (o && o.isOpen && o.isOpen() && o.host && o.host.objectsChanged) o.host.objectsChanged(); } catch (_) { /* the next read gets it */ }
+  function poke() {
+    try { const o = root.SFOffice; if (o && o.isOpen && o.isOpen() && o.host && o.host.objectsChanged) o.host.objectsChanged(); } catch (_) { }
   }
   root.__sfOpsLevel = function (s) { st = norm(s); paint(); poke(); };
   async function load() {
@@ -46,7 +46,6 @@
     paint();
   }
 
-  // ── the switch (Settings -> Office) ──
   function injectSettings() {
     const box = document.getElementById('sx-office');
     if (!box) return;
@@ -64,7 +63,7 @@
         c.settings = c.settings || {};
         c.settings.experimental_ops = !enabled();
         injectSettings();
-        try { await a.save_settings(JSON.stringify(c.settings)); } catch (_) { /* the page keeps it; the next save carries it */ }
+        try { await a.save_settings(JSON.stringify(c.settings)); } catch (_) { }
         await load(); poke();
       });
     }

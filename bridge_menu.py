@@ -19,7 +19,7 @@ import time
 
 import sf_log
 
-STUCK_SEC = 600.0        # a send this long is given up on; the next request starts another thread
+STUCK_SEC = 600.0
 
 _ATTR = "_menu_sync"
 _LOCK = threading.Lock()
@@ -31,9 +31,9 @@ class MenuSync:
     def __init__(self, bridge):
         self._bridge = bridge
         self._lock = threading.Lock()
-        self._again = False            # a request came that no send has started for yet
-        self._busy = False             # a thread is sending, or is about to look for more
-        self._gen = 0                  # which thread owns the work; a stuck one is replaced by a newer
+        self._again = False
+        self._busy = False
+        self._gen = 0
         self._since = 0.0
         self._idle = threading.Event()
         self._idle.set()
@@ -42,7 +42,7 @@ class MenuSync:
         with self._lock:
             self._again = True
             if self._busy and time.monotonic() - self._since < STUCK_SEC:
-                return                                  # the thread at work comes back for it
+                return
             self._busy, self._gen = True, self._gen + 1
             self._since, gen = time.monotonic(), self._gen
             self._idle.clear()
@@ -51,7 +51,7 @@ class MenuSync:
     def _run(self, gen):
         while True:
             with self._lock:
-                if gen != self._gen:                    # given up on while it was stuck: a newer thread has the work
+                if gen != self._gen:
                     return
                 if not self._again:
                     self._busy = False
@@ -60,7 +60,7 @@ class MenuSync:
                 self._again, self._since = False, time.monotonic()
             try:
                 if getattr(self._bridge, "active", False):
-                    self._bridge._set_bot_commands()    # reads the tabs now, whatever they were at the request
+                    self._bridge._set_bot_commands()
             except Exception:
                 sf_log._swallow("bridge_menu: sending the menu")
 

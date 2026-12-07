@@ -59,19 +59,9 @@ def residue_in_composer(screen: str, tail: str) -> bool:
     return (bool(tail) and tail in re.sub(r"\s+", "", box)) or bool(_CHIP.search(box))
 
 
-# ── After the reply: is this still the Telegram turn, and is this text new? ──
-#
-# A tab running Claude Code in full-screen mode (alternate screen) redraws the
-# visible conversation on every change, and only the cells that changed. Each
-# redraw re-emits the reply markers of a reply that is still in view, with
-# whatever happened to be repainted in between: the same reply with letters
-# missing, tool progress, half of the screen. Every one of those spans differs,
 # so the exact-match dedup never matches, and each was forwarded as a "follow-up".
-# Measured: one reply in the transcript, 29 Telegram messages, all sent after
-# the user had moved on and was typing in the tab itself.
 
 _TG_TOKEN = re.compile(r"TG_REPLY_[0-9a-fA-F]+")
-# User records that are not someone giving the tab a new instruction.
 _NOT_A_PROMPT = ("This session is being continued from a previous conversation",
                  "<task-notification", "[Request interrupted")
 

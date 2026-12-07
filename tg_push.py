@@ -92,7 +92,7 @@ def send_one(token: str, chat: str, text: str, preview: bool = False):
     except urllib.error.URLError as e:
         return None, scrub(f"network: {e.reason}", token)[:120]
     except Exception as e:
-        return None, f"{type(e).__name__}"          # nothing of the message: it may hold the URL
+        return None, f"{type(e).__name__}"
 
 
 def send_direct(token: str, chat: str, text: str, schedule_id: str, preview: bool = False):
@@ -155,7 +155,7 @@ def _cli(args, rpc, app_up, environ=None, stdin=None, out=None, err=None) -> int
             print(f"OK {r.get('message') or 'sent by ShellBot'}", file=out)
             return 0
         if (r.get("details") or {}).get("sent"):
-            return fail(f"{r.get('message') or 'only part of it was sent'}")        # some went: a second send would repeat them
+            return fail(f"{r.get('message') or 'only part of it was sent'}")
         why = str(r.get("message") or "")
     token = str(fvars.get(var) or environ.get(var) or "").strip()
     if not token or not TOKEN_RE.fullmatch(token):

@@ -42,11 +42,11 @@ PREVIEW_MAX = 256 * 1024
 IMAGE_MAX_BYTES = 3 * 1024 * 1024
 THUMB_MAX_BYTES = 1_500_000
 THUMB_TIMEOUT = 2.0
-STAT_MAX = 200                          # files checked for "gone" in one listing
+STAT_MAX = 200
 OPENABLE = frozenset(e for t in ("pdf", "html", "md", "img", "pptx", "xlsx", "docx", "video") for e in dv.TYPE_EXTS[t])
 IMG_MAGIC = {"png": b"\x89PNG", "jpg": b"\xff\xd8", "jpeg": b"\xff\xd8", "gif": b"GIF8", "webp": b"RIFF"}
 IMG_MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
-TYPE_WORDS = {   # type → (en, zh)
+TYPE_WORDS = {
     "pdf": ("PDF report", "報告"), "html": ("web page", "網頁"), "zip": ("archive", "壓縮檔"), "md": ("note", "便條"),
     "img": ("picture", "圖片"), "pptx": ("slides", "簡報"), "xlsx": ("sheet", "試算表"), "docx": ("document", "文件"),
     "video": ("video", "影片"), "folder": ("folder", "資料夾"), "url": ("link", "連結"), "file": ("file", "檔案"),
@@ -105,7 +105,6 @@ def _(en, zh):
     return zh if getattr(_tl, "lang", "en") == "zh" else en
 
 
-# ── small words ──────────────────────────────────────────────────────────────
 def _suggest_label(verdict) -> str:
     return _("Suggested: take", "建議收下") if verdict == "keep" else _("Suggested: ignore", "建議忽略")
 
@@ -138,7 +137,6 @@ def short_path(path, home=None) -> str:
     return "~" + p[len(h):] if p.startswith(h.rstrip("/") + "/") else p
 
 
-# ── what a store call needs (database, clock, home) ──────────────────────────
 def _env(ctx) -> dict:
     d = ctx.deliv() or {}
     return {"path": d.get("path"), "home": d.get("home"), "now": d.get("now") or time.time(),
@@ -173,7 +171,6 @@ def _gone(row) -> bool:
     return row["kind"] == "file" and not os.path.exists(row["ref"])
 
 
-# ── the object ───────────────────────────────────────────────────────────────
 class Deliverables(oo.OfficeObject):
     declaration = DECLARATION
 
@@ -183,13 +180,12 @@ class Deliverables(oo.OfficeObject):
         ov = dv.overview(ctx.live_tabs() or {}, path=e["path"])
         return {"badge": ov["new"], "by_owner": ov["by_owner"], "by_task": ov["by_task"]}
 
-    # the list
     def list(self, ctx, query="", filters=None, sort="newest", offset=0, limit=oo.LIST_MAX) -> dict:
         _use(ctx)
         e, filters = _env(ctx), filters or {}
         live = ctx.live_tabs() or {}
         st = filters.get("state") or ""
-        states = (st,) if st in dv.STATES else dv.STATES[:-1]                # everything but the ignored ones
+        states = (st,) if st in dv.STATES else dv.STATES[:-1]
         task = filters.get("task")
         try:
             task = int(task) if task not in (None, "") else None
@@ -215,14 +211,14 @@ class Deliverables(oo.OfficeObject):
         if sort == "title":
             out.sort(key=lambda x: x["title"].casefold())
         groups = []
-        if want_owner:                                                      # one person: grouped by what the person decided
+        if want_owner:
             for state, en, zh in STATE_TITLES:
                 n = sum(1 for x in out if x["state_id"] == state)
                 if n:
                     groups.append({"id": state, "title": _(en, zh), "count": n})
             for x in out:
                 x["group"] = x["state_id"]
-        else:                                                               # everybody: grouped by owner, closed tabs last
+        else:
             newest = {}
             for x in out:
                 newest[x["group"]] = max(newest.get(x["group"], 0), x["mtime"])
@@ -278,7 +274,6 @@ class Deliverables(oo.OfficeObject):
                 "owner": _owner_name(ctx, r), "owner_key": key, "mtime": int(r["created_at"]), "size": 0, "fresh": fresh,
                 "tone": tone, "tags": tags, "state_id": r["state"]}
 
-    # one entry
     def item(self, ctx, item_id) -> dict:
         _use(ctx)
         e = _env(ctx)
@@ -289,7 +284,7 @@ class Deliverables(oo.OfficeObject):
         live = ctx.live_tabs() or {}
         gid, key = _owner_ids(r, live)
         zh = ctx.lang == "zh"
-        if r["kind"] == "file":                                          # files change: the verdict is taken again
+        if r["kind"] == "file":
             flag = "secret" if dv.secret_reason(r["ref"], e["home"], e["protected"]) else ""
             if flag != r["flag"] and os.path.exists(r["ref"]):
                 _set_flag(r["id"], flag, e["path"])
@@ -408,7 +403,6 @@ class Deliverables(oo.OfficeObject):
             return _("No thumbnail here. Open it to read it in your PDF viewer.", "這裡沒有縮圖。打開用 PDF 程式看。")
         return _("No preview for this kind of file. Open it with the button below.", "這種檔案沒有預覽，請按下面的「打開」。")
 
-    # the preview of an entry: (markdown, image data URL, how many <redacted> the body already had)
     def _preview(self, r, e):
         t = r["type"]
         if r["kind"] == "url" or t in ("html", "zip", "folder", "video", "pptx", "xlsx", "docx", "file"):
@@ -460,11 +454,10 @@ class Deliverables(oo.OfficeObject):
             return ""
         return f"data:{IMG_MIME[ext]};base64," + base64.b64encode(data).decode("ascii")
 
-    # the person's actions
     def action(self, ctx, item_id, action_id, args) -> dict:
         _use(ctx)
         e, args = _env(ctx), args or {}
-        if action_id == "judge":                                            # the whole candidate group, not one entry
+        if action_id == "judge":
             return self._judge(ctx, e)
         if action_id == "apply_suggestions":
             return self._apply(ctx, e)
@@ -496,7 +489,6 @@ class Deliverables(oo.OfficeObject):
             return {"ok": False, "refresh": True, "message": _("That is no longer possible for this entry.", "這一筆現在不能這樣做了。")}
         return {"ok": False}
 
-    # the candidate group's two buttons
     def _judge(self, ctx, e) -> dict:
         """一鍵判讀: the mechanical clean-up at once, then (the candidates with no suggestion yet) ONE question to the first
         primary bot through `ctx.judge(rows)` (api_deliverables); no provider or no primary bot: the clean-up only, and the
@@ -549,8 +541,7 @@ class Deliverables(oo.OfficeObject):
             return {"ok": False, "message": _("It has no open tab: wake it first.", "它現在沒有開著的分頁，先叫醒它。")}
         title = dv.mask_line(r["title"], 120, strict=False)
         where = dv.mask_line(r["ref"], 300, strict=False)
-        # ONE form, in Chinese whatever the page's language is (the board's 「（看板）…」 lines are the same): a bot is told by protocol
-        text = f"（交付物）請改「{title}」：{words}；檔案在{where}"     # the board's lines quote the title the same way: （看板）#N「…」
+        text = f"（交付物）請改「{title}」：{words}；檔案在{where}"
         tell = {"to": key, "text": text}
         if r["task_id"]:
             tell["after"] = {"action": "ask_logged", "args": {"text": words}}

@@ -40,18 +40,18 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-MAX_BODY = 8 * 1024 * 1024        # per envelope (voice clips fit; file transfer doesn't — by design)
-QUEUE_MAX = 64                    # pending requests per frame
-REQ_TTL = 60.0                    # a request nobody pulled for this long is dropped
-ONLINE_WINDOW = 45.0              # frame counts as online if it pulled within this window
+MAX_BODY = 8 * 1024 * 1024
+QUEUE_MAX = 64
+REQ_TTL = 60.0
+ONLINE_WINDOW = 45.0
 MAX_WAIT = 60
 
 
 class RelayState:
     def __init__(self):
         self.lock = threading.Lock()
-        self.frames = {}          # fid -> {"queue": deque, "cond": Condition, "last_pull": ts}
-        self.pending = {}         # rid -> {"event": Event, "resp": dict|None, "fid": fid, "ts": ts}
+        self.frames = {}
+        self.pending = {}
 
     def frame(self, fid):
         with self.lock:
@@ -93,7 +93,6 @@ class RelayState:
             f["last_pull"] = time.time()
             while True:
                 now = time.time()
-                # expire stale requests
                 while f["queue"] and now - f["queue"][0]["ts"] > REQ_TTL:
                     old = f["queue"].popleft()
                     self.pending.pop(old["id"], None)

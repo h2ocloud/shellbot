@@ -35,8 +35,8 @@ from sf_log import _dlog, _swallow
 
 HOURLY_S = 3600.0
 FIRST_TICK_S = 120.0
-DETECT_EVERY_S = 300.0         # the Connect page looks again at most this often
-DETECT_FLOOR_S = 15.0          # "Look again" no more often than this
+DETECT_EVERY_S = 300.0
+DETECT_FLOOR_S = 15.0
 _LOCK = threading.Lock()
 
 
@@ -64,7 +64,6 @@ def _open_path(path: str) -> None:
 
 
 class ConnectApiMixin:
-    # ── the engine, built once with what only the app knows ────────────────
     def _connect(self):
         eng = getattr(self, "_connect_engine", None)
         if eng is None:
@@ -128,7 +127,6 @@ class ConnectApiMixin:
     def _connect_open_tab(self, cmd: str, title: str) -> str:
         return self._connect_tabs().open(cmd, title)
 
-    # ── js_api ─────────────────────────────────────────────────────────────
     def connect_list(self, args: str = "") -> str:
         """{"success", "services": [status…], "clis": [the support table], "store": {supported, store},
         "catalog": [registry.catalog_entry…] (one line, bubble, section, can it be connected here), "platform",
@@ -138,7 +136,7 @@ class ConnectApiMixin:
         if eng.detected is None or _args(args).get("detect"):
             self._connect_detect_kick()
         plat = eng.platform or reg_mod.this_platform()
-        detect = self._connect_detect_state()                 # before the list: "not running" then means the list has it
+        detect = self._connect_detect_state()
         return _answer(success=True, services=eng.list(), clis=eng.clis.table("local_mcp"),
                        store=secrets.platform_support(eng.backend), broken=sorted(eng.registry.errors),
                        catalog=eng.registry.catalog(plat), platform=plat, detect=detect)
@@ -233,7 +231,6 @@ class ConnectApiMixin:
             s._startup_trust_pending = False
             self._send_text_to_session(s, text, submit=True)
 
-    # ── the phone, a bot's RED tag, Telegram ───────────────────────────────
     def _connect_compact(self) -> list:
         """What /link/bots carries as `connections`: the short status of every service that can be connected here
         (a new field; the old ones are untouched). One the catalog only lists (not yet, another kind of computer)
@@ -261,7 +258,6 @@ class ConnectApiMixin:
         st = eng.status(sid)
         return {"service": sid, "name": st["name"], "state": st["state"]}
 
-    # ── what already works (a one-shot thread; connectors/ starts none) ───
     def _connect_detect_claim(self, force: bool = False) -> bool:
         """Take the one look's turn: False while a look runs, or when the last ended less than DETECT_EVERY_S ago
         (DETECT_FLOOR_S when `force`)."""
@@ -294,7 +290,6 @@ class ConnectApiMixin:
         snap = self._connect().detected or {}
         return {"running": bool(getattr(self, "_connect_detecting", False)), "at": int(snap.get("at") or 0)}
 
-    # ── the hourly health check ────────────────────────────────────────────
     def _connect_tick(self, now: float) -> None:
         """Called by the status monitor on every pass: cheap. Once an hour (first one a couple of minutes
         after the app starts) a one-shot thread refreshes every connected service, so the monitor never waits."""
@@ -321,7 +316,7 @@ class ConnectApiMixin:
         import bridge_home
         eng, told = self._connect(), self.__dict__.setdefault("_connect_told", set())
         now = {(a["id"], a["state"]) for a in out["attention"]}
-        told.intersection_update(now)                       # one that is fine again may be told about again
+        told.intersection_update(now)
         for sid, state in sorted(now - told):
             st = eng.status(sid)
             text = "🔌 " + health.words(st) + "\n" + sf_lang.ui("Open ShellBot: Settings → Connect.", "請到 ShellBot 的「設定 → 連結」。")
@@ -334,7 +329,6 @@ class ConnectApiMixin:
         """The same check on demand (what the monitor does once an hour): {"success", "checked", "attention"}."""
         return _answer(success=True, **self._connect().refresh_all(force=True))
 
-    # ── sfctl connect list|status|start|test|disconnect <service> ──────────
     def _connect_sfctl(self, args: dict) -> dict:
         action, service = str(args.get("action") or ""), str(args.get("service") or "")
         as_json, eng = bool(args.get("json")), self._connect()
@@ -346,7 +340,7 @@ class ConnectApiMixin:
         def done(ok, text, payload):
             return {"success": ok, "message": json.dumps(payload, ensure_ascii=False) if as_json else text}
 
-        if eng.detected is None:                              # nothing looked for yet: start a look; this answer does not wait for it
+        if eng.detected is None:
             self._connect_detect_kick()
         if action == "list":
             rows = eng.list()
@@ -370,7 +364,7 @@ class ConnectApiMixin:
                 return done(False, reg_mod.pick(res["message"]["text"], lang) + " " + reg_mod.pick(res["message"]["next"], lang), res)
             step = (res["view"] or {}).get("step")
             text = line(res["status"])
-            if step and eng.store.get(service).get("state") != "connected":    # ShellBot's own steps (connected another way or not)
+            if step and eng.store.get(service).get("state") != "connected":
                 text += "\n" + sf_lang.ui("Now: ", "現在：") + reg_mod.pick(step["title"], lang)
                 text += "\n" + sf_lang.ui("Continue in ShellBot: Settings → Connect.", "請到 ShellBot 的「設定 → 連結」繼續。")
                 text += "\n" + health.step_words(service, res["view"], lang)
@@ -409,7 +403,7 @@ class ConnectApiMixin:
             text = reg_mod.pick(res["message"]["text"], lang) + " " + reg_mod.pick(res["message"]["next"], lang) + hint
             return {"success": False, "message": json.dumps(res, ensure_ascii=False) if as_json else text}
         text = health.words(res["status"], lang)
-        did = eng.last_result(service, before) if op == "act" and before else None      # what the action did, though the step may have moved on
+        did = eng.last_result(service, before) if op == "act" and before else None
         if did and did.get("text"):
             text += "\n" + sf_lang.ui("Did: ", "做了：") + f"{did['action']} → " + reg_mod.pick(did["text"], lang)
         more = health.step_words(service, res.get("view"), lang, with_result=not did) if res["status"]["state"] != "connected" else ""

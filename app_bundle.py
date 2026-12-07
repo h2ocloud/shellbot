@@ -44,7 +44,7 @@ OLD_LABEL = "ShellFrame"
 LSREGISTER = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/"
               "LaunchServices.framework/Support/lsregister")
 SHORTCUT, OLD_SHORTCUT = "ShellBot.lnk", "ShellFrame.lnk"
-DOCK_SETTLE_S = 3               # the Dock is started again at once; this long to read its pins
+DOCK_SETTLE_S = 3
 
 
 def app_dirs() -> list:
@@ -110,7 +110,7 @@ def migrate(dirs=None, run=subprocess.run, dock=True, log=lambda m: None) -> lis
             log(f"{old} and {new} are both there: the next update keeps one")
             continue
         try:
-            os.rename(old, new)          # the same folder: the same inode, the same bundle
+            os.rename(old, new)
         except OSError as e:
             log(f"{old} could not be renamed ({e}): it keeps its name")
             continue
@@ -244,7 +244,7 @@ def pin_dock(app_path, run=subprocess.run, log=lambda m: None, pause=time.sleep)
 
     def change(data):
         if not isinstance(data.get("persistent-apps"), list):
-            data["persistent-apps"] = []        # a Dock with none: the pin still lands in `data`
+            data["persistent-apps"] = []
         return dock_pin(data["persistent-apps"], app)
 
     return _edit_dock(change, run, log, pause, done=f"{LABEL} is pinned first in the Dock",
@@ -271,8 +271,6 @@ def refresh(template, dirs=None, run=subprocess.run, prepare=None, dock=True) ->
             steps.append(f".app not copied: {d} cannot be written")
             continue
         shutil.rmtree(dest, ignore_errors=True)
-        # A folder that cannot be written keeps an emptied copy: fill it, or `cp` would nest
-        # the template inside it.
         src = str(template) + ("/" if dest.exists() else "")
         r = run(["cp", "-R", src, str(dest)], capture_output=True, timeout=30)
         if getattr(r, "returncode", 0) != 0 or not dest.is_dir():
@@ -301,7 +299,6 @@ def refresh(template, dirs=None, run=subprocess.run, prepare=None, dock=True) ->
     return steps
 
 
-# ── Windows: the desktop shortcut ─────────────────────────────────────────
 def windows_desktop():
     """The Desktop folder as Windows has it (OneDrive may have moved it): the shell's
     known folder, as install.ps1's [Environment]::GetFolderPath("Desktop")."""
@@ -314,7 +311,7 @@ def windows_desktop():
             _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
                         ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
 
-        g = uuid.UUID("{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}")          # FOLDERID_Desktop
+        g = uuid.UUID("{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}")
         guid = GUID(g.fields[0], g.fields[1], g.fields[2], (ctypes.c_ubyte * 8)(*g.bytes[8:]))
         out = ctypes.c_wchar_p()
         if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(out)) != 0:

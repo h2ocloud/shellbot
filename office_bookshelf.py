@@ -25,13 +25,13 @@ import bots
 import office_objects as oo
 import sf_lang
 
-NEAR_FULL = bots.MEMORY_NEAR_FULL     # of MEMORY_CAP (the same share a save starts tidying at)
+NEAR_FULL = bots.MEMORY_NEAR_FULL
 TOPICS_PER_BOT = 60
 SESSIONS_PER_BOT = 5
 DOCS_PER_SKILL = 20
-ASKABLE = ("memory", "memory_topic", "skill")   # kinds whose owner can be asked to update them
-READ_MAX = 200_000                    # bytes read from one file
-SEARCH_MAX = 64_000                   # bytes of a file searched for a typed query
+ASKABLE = ("memory", "memory_topic", "skill")
+READ_MAX = 200_000
+SEARCH_MAX = 64_000
 SHARED = "shared"
 ROOT_PROGRAMS = {".claude": "Claude Code", ".codex": "Codex", ".grok": "Grok Build", ".agents": "Agents"}
 
@@ -72,7 +72,7 @@ def _read(path: Path, cap=READ_MAX) -> str:
         return ""
 
 
-_chars = bots.memory_chars       # the count MEMORY_CAP uses; the compaction step shares it
+_chars = bots.memory_chars
 
 
 def _mtime(path: Path) -> int:
@@ -196,7 +196,6 @@ def _add_skills(cat, skills, scope, role, owner, group, programs=None):
                                                 "programs": programs or [], "skill": name, "parent": sid}
 
 
-# ── the hooks ────────────────────────────────────────────────────────────────
 class Bookshelf(oo.OfficeObject):
     declaration = DECLARATION
 
@@ -225,7 +224,7 @@ class Bookshelf(oo.OfficeObject):
         if sort == "title":
             items.sort(key=lambda r: r["title"].casefold())
         else:
-            items.sort(key=lambda r: -r["mtime"])      # stable: shelf order breaks ties
+            items.sort(key=lambda r: -r["mtime"])
         groups = []
         counts = {}
         for r in items:

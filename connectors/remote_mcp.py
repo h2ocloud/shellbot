@@ -38,12 +38,12 @@ import sf_config
 from . import detect
 from .detect import same_url  # noqa: F401 (re-exported)
 
-REMOTE_CLIS = ("claude", "codex", "cursor")          # the programs that can take a remote server here: see clis.REMOTE_MODES
+REMOTE_CLIS = ("claude", "codex", "cursor")
 ENV_VAR = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 DEFAULT_DIR = {"claude": ".claude", "codex": ".codex"}
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,30}$")
 ADD_TIMEOUT_S = 40.0
-CODEX_ADDED = "added global mcp server"              # `codex mcp add --url` prints this once the entry is written, then starts a sign-in
+CODEX_ADDED = "added global mcp server"
 _ROW_SAFE = re.compile(r"[^\w .@+-]", re.U)
 
 
@@ -76,7 +76,7 @@ def launch_until(argv, env, marker: str, timeout: float, spawn=None) -> bool:
         return False
     lines = queue.Queue()
 
-    def pump():                                  # a pipe's readline: bytes from a real program, text from a stand-in
+    def pump():
         try:
             while True:
                 raw = proc.stdout.readline()
@@ -130,7 +130,6 @@ class Remote:
         self.home = Path(home) if home else Path.home()
         self.cfg_dir = Path(cfg_dir) if cfg_dir else sf_config.config_dir()
 
-    # ── which folders ──────────────────────────────────────────────────────
     def _base(self, cli) -> dict:
         env = self.env(cli) if callable(self.env) else (self.env if self.env is not None else dict(os.environ))
         return {k: v for k, v in dict(env).items() if k != ENV_VAR.get(cli)}
@@ -166,7 +165,6 @@ class Remote:
         except Exception:
             return False
 
-    # ── looking ────────────────────────────────────────────────────────────
     def _cursor_file(self, prof) -> Path:
         home = prof.env.get("HOME") or prof.env.get("USERPROFILE")
         return (Path(home) if home else self.home) / ".cursor" / "mcp.json"
@@ -238,9 +236,8 @@ class Remote:
         if e is None:
             return {"entry": "absent", "auth": "unknown"}
         same = isinstance(e, dict) and same_url(e.get("url"), url)
-        return {"entry": "same" if same else "conflict", "auth": "unverified" if same else "unknown"}   # Cursor's own sign-in cannot be read from here
+        return {"entry": "same" if same else "conflict", "auth": "unverified" if same else "unknown"}
 
-    # ── adding ─────────────────────────────────────────────────────────────
     def add(self, prof, name: str, url: str) -> str:
         """One of added | present | conflict | failed | unknown | missing. Looks first and never replaces."""
         if not self.installed(prof.cli) and not (prof.cli == "cursor" and (self.home / ".cursor").is_dir()):
@@ -256,7 +253,6 @@ class Remote:
                 if r.rc != 0:
                     return "failed"
             elif prof.cli == "codex":
-                # `codex mcp add --url` writes the entry and then waits for a browser sign-in; ShellBot only wants the entry.
                 self.launcher([self.find("codex"), "mcp", "add", name, "--url", url], prof.env, CODEX_ADDED, ADD_TIMEOUT_S)
             elif not self._write_cursor(prof, name, url):
                 return "failed"
@@ -264,7 +260,7 @@ class Remote:
             raise
         except Exception:
             return "failed"
-        return "added" if self.look(prof, name, url)["entry"] == "same" else "failed"     # what counts is what the program now holds
+        return "added" if self.look(prof, name, url)["entry"] == "same" else "failed"
 
     def _write_cursor(self, prof, name, url) -> bool:
         """Merge the server into ~/.cursor/mcp.json: every other server and key kept; a file that is not the JSON it
@@ -289,7 +285,6 @@ class Remote:
         except OSError:
             return False
 
-    # ── the whole set ──────────────────────────────────────────────────────
     def _each(self, clis):
         for cli in (clis or REMOTE_CLIS):
             if cli not in REMOTE_CLIS:

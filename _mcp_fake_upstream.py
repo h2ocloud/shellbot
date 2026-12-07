@@ -27,9 +27,9 @@ class Upstream:
         self.tools = TOOLS + (EXTRA if extra else [])
         self.hang = hang                   # accept the request and never answer (until stop())
         self.release = threading.Event()
-        self.requests = []                 # {"method", "headers", "body"}
+        self.requests = []
         self.sessions = 0
-        self.expire_next = False           # the next request with a session id gets 404 once
+        self.expire_next = False
         self.server = None
         outer = self
 

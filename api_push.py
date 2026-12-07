@@ -35,7 +35,7 @@ import sf_push
 from api_host import main
 
 _YELLOW = re.compile(r"\[\[\s*SF\s*:\s*YELLOW\s*:\s*([^\]]+?)\s*\]\]")
-_MARKER = re.compile(r"\[\[\s*SF\s*:[^\]]*\]\]")      # [[SF:GREEN]], [[SF:TO:…|…]], [[SF:MEMORY:SAVED]]…
+_MARKER = re.compile(r"\[\[\s*SF\s*:[^\]]*\]\]")
 WITHDRAW_DEDUP_S = 60.0
 
 
@@ -69,7 +69,6 @@ class PushApiMixin:
         """The running Frame Link, never started from here (phones reach this computer only through it)."""
         return getattr(self, "frame_link", None)
 
-    # ── the phone's routes ──────────────────────────────────────────────────
     def _push_route(self, cmd: str, args: dict) -> dict:
         peer = str((args or {}).get("peer_id") or "")
         if cmd == "push_register":
@@ -107,7 +106,6 @@ class PushApiMixin:
         sf_log._dlog("link", f"peer {peer_id[:8]} renamed itself")
         return {"success": True, "message": f"renamed to {name}"}
 
-    # ── sending ─────────────────────────────────────────────────────────────
     def _push_cue(self, kind, sid, *, text="", qid="", options=(), primary=None, title=None, exclude=()):
         link = self._push_link_obj()
         if link is None or not sf_push.devices():
@@ -176,20 +174,19 @@ class PushApiMixin:
         except Exception:
             sf_log._swallow("push:a2a_result")
 
-    # ── the status monitor ──────────────────────────────────────────────────
     def _push_observe(self, out: dict):
         """Once per status-monitor pass (api_status._notify_transitions). Never raises."""
         try:
             if self._push_link_obj() is None or not sf_push.devices():
                 return
             tracker = self.__dict__.setdefault("_push_tracker", sf_notify.TransitionTracker())
-            asked = self.__dict__.setdefault("_push_asked", {})      # sid -> the question on the phones
+            asked = self.__dict__.setdefault("_push_asked", {})
             tracker.prune(out.keys())
             for sid, res in list(out.items()):
                 res = res if isinstance(res, dict) else {}
                 event = tracker.observe(sid, res)
                 if res.get("state") == "working" and bridge_home.red_pending(sid):
-                    bridge_home.forget(sid)           # a new turn answered the question or moved on
+                    bridge_home.forget(sid)
                 if event == "BLOCKED":
                     self._push_cue("stuck", sid, text=str(res.get("blocked") or "")
                                    or sf_lang.ui("Waiting for you", "等你回應", screen=True))
@@ -197,7 +194,7 @@ class PushApiMixin:
                     threading.Thread(target=self._push_turn_end, args=(sid, res), daemon=True,
                                      name=f"push-turn-{sid}").start()
                 self._push_decision(sid, asked)
-            for sid in [s for s in asked if s not in out]:              # the tab is gone
+            for sid in [s for s in asked if s not in out]:
                 self._push_withdraw([f"q.{asked.pop(sid)}"])
         except Exception:
             sf_log._swallow("push:observe")
@@ -228,7 +225,7 @@ class PushApiMixin:
             path = agent_status.resolve_transcript(self._worker_ctx(sid, s)) if s else None
             evs = agent_status._read_tail_events(path)[1] if path else []
             if bot_memory.ended_by_request(evs):
-                return                       # a bot saving its memory: nobody is told it finished
+                return
             bridge_home.on_turn_end(self, sid, read_events=lambda _sid: evs)
             if bridge_home.red_pending(sid):
                 return

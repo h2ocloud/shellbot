@@ -7,7 +7,6 @@
  * mismatched face. Everything is scoped under .cn-*; the page's own styles are untouched.
  */
 
-/* ── Settings → Connect ── */
 .cn-panel .cn-intro { margin: 0 0 10px; font-size: 12px; line-height: 1.55; color: #a9b1d6; }
 .cn-panel .cn-empty { margin: 8px 0; font-size: 12px; color: #565f89; }
 .cn-list { display: flex; flex-direction: column; gap: 8px; }
@@ -29,7 +28,6 @@
 .cn-dot.busy { background: #7aa2f7; animation: cn-pulse 1s ease-in-out infinite; }
 @keyframes cn-pulse { 50% { opacity: .25; } }
 
-/* ── the catalog (Settings → Connect): search, bubbles, sections of two-column rows ── */
 .cg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 2px; }
 .cg-head h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--c-text); }
 .cg-count { border: 0; background: none; padding: 2px 4px; color: var(--c-soft); font-size: 12px; cursor: pointer; border-radius: 6px; white-space: nowrap; }
@@ -74,9 +72,8 @@
   .cg-grid { grid-template-columns: 1fr; }
 }
 
-/* ── the card ── */
-.modal-overlay.cn-overlay { z-index: 120; }                       /* above Settings, which opens it */
-.cn-card, .cn-panel {                                              /* the theme's colours, shared by the card and the catalog */
+.modal-overlay.cn-overlay { z-index: 120; }
+.cn-card, .cn-panel {
   --c-bg: #1f2335; --c-head: #1a1d2d; --c-raised: #24283b; --c-line: #292e42; --c-line2: #3b4261;
   --c-text: #c0caf5; --c-soft: #a9b1d6; --c-dim: #787c99; --c-blue: #7aa2f7; --c-amber: #e0af68; --c-green: #9ece6a; --c-red: #f7768e;
 }
@@ -125,7 +122,6 @@
 .cn-fyi b { font-size: 11.5px; font-weight: 600; color: var(--c-blue); }
 .cn-fyi p { margin: 2px 0 0; color: var(--c-soft); }
 
-/* a result or an error, in one line with its reason */
 .cn-msg { display: flex; align-items: flex-start; gap: 0; margin-top: 10px; padding: 8px 12px; border: 1px solid var(--c-line2); background: var(--c-raised); border-radius: 8px; }
 .cn-msg .cn-dot { margin-top: 7px; }
 .cn-msg > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -141,7 +137,6 @@
 .cn-rows li.tone-bad .cn-row-st { color: var(--c-red); }
 .cn-msg .cn-btn { margin-left: 10px; flex: none; }
 
-/* a button that does one thing for you, and the tick boxes it takes */
 .cn-acts { margin: 0 0 4px; display: flex; flex-direction: column; gap: 8px; }
 .cn-manual { margin: 8px 0 4px; padding: 10px 12px; border: 1px solid var(--c-line2); border-radius: 8px; background: var(--c-head); display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; }
 .cn-manual-head { color: var(--c-soft); font-weight: 600; }
@@ -157,7 +152,6 @@
 .cn-opt.on .cn-box { background: var(--c-blue); border-color: var(--c-blue); }
 .cn-opt.on .cn-box::after { content: ''; position: absolute; left: 3.5px; top: 0; width: 3.5px; height: 8px; border: solid #16161e; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 
-/* the first question: one card per way */
 .cn-routes { display: flex; flex-direction: column; gap: 8px; }
 .cn-route { display: flex; gap: 11px; width: 100%; text-align: left; padding: 10px 14px; color: inherit; cursor: pointer; background: var(--c-raised); border: 1.5px solid var(--c-line2); border-radius: 10px; }
 .cn-route:hover { border-color: #55608c; }
@@ -174,7 +168,6 @@
 .cn-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 1px; }
 .cn-chips i { font-style: normal; font-size: 11px; padding: 0 8px; line-height: 19px; border-radius: 6px; background: var(--c-line); color: var(--c-soft); }
 
-/* "I'm stuck": the usual problems at this step */
 .cn-stuck { border: 1px solid rgba(224, 175, 104, .45); background: rgba(224, 175, 104, .05); border-radius: 10px; padding: 10px 14px 12px; }
 .cn-stuck-head { font-size: 11.5px; font-weight: 600; color: var(--c-amber); padding-bottom: 5px; border-bottom: 1px solid var(--c-line); }
 .cn-prob { border-bottom: 1px solid var(--c-line); }
@@ -186,7 +179,6 @@
 .cn-prob-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 5px; }
 .cn-stuck-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 
-/* the test: where it is, and what it came to */
 .cn-run { display: flex; align-items: center; gap: 11px; padding: 10px 12px; border: 1px solid var(--c-line2); background: var(--c-raised); border-radius: 8px; }
 .cn-run small { display: block; color: var(--c-dim); font-size: 11.5px; }
 .cn-spin { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2.5px solid var(--c-line2); border-top-color: var(--c-blue); animation: cn-spin .9s linear infinite; }
@@ -201,7 +193,6 @@
 .cn-big.ok { color: var(--c-green); border-color: rgba(158, 206, 106, .7); background: rgba(158, 206, 106, .1); }
 .cn-big.bad { color: var(--c-red); border-color: rgba(247, 118, 142, .7); background: rgba(247, 118, 142, .1); }
 .cn-sect { margin-top: 12px; }
-/* the ways to connect a service, with what was found on this computer for each */
 .cn-protos { display: flex; flex-direction: column; gap: 6px; }
 .cn-proto { display: flex; align-items: flex-start; gap: 9px; padding: 7px 10px; border: 1px solid var(--c-line2); border-radius: 8px; background: var(--c-raised, #1f2335); }
 .cn-proto.on { border-color: rgba(158, 206, 106, .55); background: rgba(158, 206, 106, .06); }
@@ -224,7 +215,6 @@
 .cn-kv { flex-wrap: wrap; }
 .cn-kv-note { flex-basis: 100%; color: var(--c-dim); font-size: 11.5px; line-height: 1.5; }
 
-/* ── footer and buttons ── */
 .cn-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 20px; background: var(--c-head); border-top: 1px solid var(--c-line); flex: none; }
 .cn-foot-l, .cn-foot-r { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cn-btn { padding: 5px 14px; border-radius: 7px; border: 1px solid var(--c-line2, #3b4261); background: #24283b; color: #c0caf5; font-size: 12.5px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background .12s, border-color .12s; }
@@ -241,7 +231,6 @@
   outline: 2px solid #7aa2f7; outline-offset: 2px;
 }
 
-/* ── the sidebar card: a service needs reconnecting ── */
 #cn-side { padding: 0 8px; }
 #cn-side[hidden] { display: none; }
 .cn-sc { display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 4px 6px; margin: 6px 0 2px; padding: 8px 6px 8px 10px; background: rgba(247, 118, 142, .08); border: 1px solid rgba(247, 118, 142, .45); border-radius: 8px; }
@@ -259,7 +248,6 @@
   .cn-body { padding-left: 14px; padding-right: 14px; }
 }
 
-/* icons (web/icons.js) */
 .cn-big .sfi { width: 20px; height: 20px; vertical-align: 0; }
 .cn-x .sfi { width: 18px; height: 18px; vertical-align: -4px; }
 .cn-sc-x .sfi { width: 13px; height: 13px; vertical-align: -2px; }

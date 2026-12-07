@@ -49,14 +49,12 @@
   let rowEl = null, entry = null, card = null, lastFocus = null;
   const btn = {};
 
-  // ── state ──────────────────────────────────────────────────────────────
   function isOn(kind) {
     if (kind === 'bots' && root.SFBots && root.SFBots.enabled) return !!root.SFBots.enabled();
     const c = cfg();
     return !!(c && c.settings && c.settings[FEATURES[kind].flag] === true);
   }
 
-  // ── the row ────────────────────────────────────────────────────────────
   function build() {
     const sb = document.getElementById('sidebar');
     if (!sb || document.getElementById('sb-entry')) return !!document.getElementById('sb-entry');
@@ -87,7 +85,6 @@
     b.querySelector('.sfe-label').textContent = name;
   }
 
-  // The foot's icons get their short word beside them; the full name stays in the title.
   const FOOT_WORDS = { 'btn-guide': () => t('Guide', '導覽'), 'btn-ai-skill': () => t('For AI', '給 AI') };
   function paintFoot() {
     Object.keys(FOOT_WORDS).forEach(id => {
@@ -104,15 +101,12 @@
     });
   }
 
-  // Words when every button's label fits; icons with titles when not. The row tries icon + word, then the word alone, and in a
-  // narrow sidebar (a row under NARROW px: the sidebar under about 185 px) stays icons only.
   const NARROW = 164;
-  // Measured with the buttons' own transitions off (.sfe-measure), or the width read is one the buttons are still moving towards.
   const overflows = row => row.scrollWidth > row.clientWidth + 1;
   function trial(el, row, mode) {
     el.classList.add('sfe-measure', mode);
     const over = overflows(row);
-    if (over) { el.classList.remove(mode); void row.offsetWidth; }     // settle the result before the transitions are let back in
+    if (over) { el.classList.remove(mode); void row.offsetWidth; }
     el.classList.remove('sfe-measure');
     return !over;
   }
@@ -120,10 +114,6 @@
     const f = document.getElementById('sb-footer-row');
     if (!f) return;
     f.classList.remove('sfe-words');
-    // Keep the footer icon-only while the sidebar is genuinely narrow. The
-    // Settings button may shrink to its gear first, which can otherwise make
-    // the words appear to fit even though the entry row has already switched
-    // to its narrow mode.
     if (f.clientWidth < NARROW + 10) return;
     trial(f, f, 'sfe-words');
   }
@@ -149,7 +139,6 @@
     fit();
   }
 
-  // ── what a press does ──────────────────────────────────────────────────
   function press(kind) {
     if (isOn(kind)) openFeature(kind);
     else intro(kind, btn[kind]);
@@ -165,7 +154,6 @@
     const roster = (B.state && B.state().roster) || {};
     const any = Object.keys(roster).some(k => roster[k] && roster[k].bot);
     if (!any && B.newBot) { B.newBot(); return; }
-    // The BOTS section and the primary card, brought into view and lit for a moment.
     const sect = document.querySelector('#sidebar .sfb-section');
     const prims = [...document.querySelectorAll('#sfb-primary .sfb-card')];
     [sect, ...prims].forEach(el => {
@@ -176,7 +164,6 @@
     if (sect) { try { sect.scrollIntoView({ block: 'center' }); } catch (_) {} }
   }
 
-  // ── the intro card ─────────────────────────────────────────────────────
   function closeIntro(restore) {
     if (!card) return;
     document.removeEventListener('keydown', onKey, true);
@@ -226,7 +213,6 @@
     if (yes) yes.focus();
   }
 
-  // The same save path as the Settings switch: the page's copy of settings, saved whole.
   async function turnOn(kind) {
     const F = FEATURES[kind], c = cfg(), a = api();
     const c0 = card;
@@ -257,22 +243,20 @@
     openFeature(kind);
   }
 
-  // ── boot ───────────────────────────────────────────────────────────────
   function boot(tries) {
     if (!host() || !cfg()) { if (tries < 240) setTimeout(() => boot(tries + 1), 250); return; }
     paint();
-    const s = document.getElementById('btn-settings');                       // the language may have changed in Settings
+    const s = document.getElementById('btn-settings');
     if (s) s.addEventListener('click', () => setTimeout(paint, 0));
-    document.addEventListener('sf-lang', paint);                              // …and is changed there: the page says so (index.html applyI18n)
+    document.addEventListener('sf-lang', paint);
     if (root.MutationObserver) {
-      new MutationObserver(paint).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // sfb-on: bots switched on or off
+      new MutationObserver(paint).observe(document.body, { attributes: true, attributeFilter: ['class'] });
       const ro = root.ResizeObserver ? new root.ResizeObserver(refit) : null;
       const f = document.getElementById('sb-footer-row');
       if (ro) {
         if (rowEl) ro.observe(rowEl);
         if (f) ro.observe(f);
       }
-      // What a row holds changes its need for room: the guide's count of new features, the board's count, a label's language.
       const mo = new MutationObserver(refit);
       [rowEl, f].forEach(el => { if (el) mo.observe(el, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden'] }); });
     }
@@ -280,7 +264,6 @@
     root.addEventListener('resize', refit);
   }
 
-  // The row exists from the first frame (the page's scripts sit after the sidebar), so web/board.js finds its button.
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { build(); boot(0); });
   else { build(); boot(0); }
   root.SFEntry = { paint, fit, press, intro, closeIntro, isOn, openFeature, isOpen: () => !!card };

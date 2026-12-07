@@ -25,12 +25,11 @@ from collections import OrderedDict
 PREVIEW_IMG = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
                ".webp": "image/webp", ".bmp": "image/bmp"}
 PREVIEW_MAX = 12 * 1024 * 1024
-SCAN_MAX = 512 * 1024 * 1024        # how far back into a transcript one lookup reads
+SCAN_MAX = 512 * 1024 * 1024
 _SOURCE = re.compile(r"\[Image: source: ([^\]\n]+)\]")
 _REF = re.compile(r"^[0-9A-Za-z._:+\-]{1,80}$")
 
 
-# ── what a record holds ────────────────────────────────────────────────────
 def image_blocks(content) -> list:
     """[[path, block], …]: the image blocks of a Claude message's content, in order. Claude Code writes a
     "[Image: source: <path>]" text block after the picture it belongs to (a message with several: the next
@@ -43,7 +42,7 @@ def image_blocks(content) -> list:
             out.append(["", c])
         elif c.get("type") == "text" and isinstance(c.get("text"), str):
             marks = _SOURCE.findall(c["text"])
-            if marks and not _SOURCE.sub("", c["text"]).strip():          # a block of nothing but those marks
+            if marks and not _SOURCE.sub("", c["text"]).strip():
                 for p in marks:
                     slot = next((s for s in out if not s[0]), None)
                     if slot:
@@ -128,7 +127,6 @@ def codex_extras(o: dict, payload) -> dict:
     return out
 
 
-# ── finding one in the transcript ─────────────────────────────────────────
 def _lines_backwards(path: str, chunk: int = 4 << 20):
     """The file's lines, last first, reading `chunk` bytes at a time and no more than SCAN_MAX in all."""
     with open(path, "rb") as f:
@@ -156,7 +154,7 @@ def _decode(rec: dict) -> dict:
     return {"mime": m.group(1), "b64": m.group(2)} if m else {}
 
 
-COPY_LOOKBACK = 400                 # lines read back from a UserMessage for the picture Codex sent the model
+COPY_LOOKBACK = 400
 _IMG_PATH = re.compile(r'path="([^"]+)"')
 
 
@@ -198,10 +196,10 @@ def find(transcript: str, kind: str, ref: str, n: int):
     "codex"); None when there is no such record or picture. Searched from the end: what the person just sent is there."""
     if not _REF.match(str(ref or "")) or not isinstance(n, int) or n < 0:
         return None
-    want = (ref[3:] if ref.startswith("ts:") else ref).encode()       # a timestamp ref is the timestamp itself in the line
+    want = (ref[3:] if ref.startswith("ts:") else ref).encode()
     lines = _lines_backwards(transcript)
     for ln in lines:
-        if want not in ln:                   # parentUuid / source_uuid mention it too: a line is checked, not trusted
+        if want not in ln:
             continue
         try:
             o = json.loads(ln)
@@ -216,7 +214,7 @@ def find(transcript: str, kind: str, ref: str, n: int):
             if n >= len(pics):
                 return None
             url = pics[n][1]
-            if not url and pics[n][0] and o["payload"].get("type") == "item_completed":     # the copy the model got
+            if not url and pics[n][0] and o["payload"].get("type") == "item_completed":
                 url = _codex_copy(lines, pics[n][0], o["payload"].get("turn_id"))
             return {"path": pics[n][0], **_decode({"url": url})}
         t = o.get("type")
@@ -290,7 +288,7 @@ def picture(transcript: str, kind: str, ref: str, n: int, limit: int = PREVIEW_M
             with open(src, "rb") as f:
                 return {"success": True, "path": src, "data": f"data:{mime};base64," + base64.b64encode(f.read()).decode("ascii")}
     except OSError:
-        pass                                  # unreadable now: the transcript's copy still answers
+        pass
     b64 = rec.get("b64") or ""
     if not b64:
         return {"success": False, "code": "missing"}
@@ -299,10 +297,7 @@ def picture(transcript: str, kind: str, ref: str, n: int, limit: int = PREVIEW_M
     return {"success": True, "path": "", "data": f"data:{rec.get('mime') or 'image/png'};base64,{b64}"}
 
 
-# ── a picture for another device (POST /link/chat, action "image") ────────
 # Stricter than `picture`: the phone names a picture only by record and index (never a path), the transcript's own
-# copy is preferred and disk is read only for a record that has none (Codex keeps a pasted picture as a file path),
-# and then only a real picture file (its first bytes, not its name) whose real path, links resolved, is in `roots`.
 # The answer never carries a path.
 LINK_MAX = 8 * 1024 * 1024
 _MAGIC = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF87a", "image/gif"),
@@ -326,10 +321,6 @@ def inside(real: str, roots) -> bool:
     return False
 
 
-# A phone asks for a picture smaller (args.max_edge, v0.69.1): through the relay the answer is base64 twice over
-# and its body stops at 8 MB, so a picture of about 4.4 MB came back 413. The Mac shrinks it with sips (built in)
-# to a JPEG whose longest side is max_edge; a picture already that small, another system, or a sips that fails
-# answer the picture as it is. A picture to be shrunk may be read up to SHRINK_SRC_MAX.
 SHRINK_SRC_MAX = 24 * 1024 * 1024
 EDGE_MIN, EDGE_MAX = 64, 8192
 _DIM = re.compile(r"pixel(Width|Height): (\d+)")
@@ -394,7 +385,7 @@ def shared(transcript: str, kind: str, ref: str, n, roots=(), limit: int = LINK_
     """{"success": True, "mime", "data": data: URL[, "resized", "original_bytes" when max_edge is given]} or
     {"success": False, "code": "missing" | "too_large" | "not_image" | "outside"}."""
     edge = edge_of(max_edge)
-    cap = max(limit, SHRINK_SRC_MAX) if edge and can_shrink() else limit      # what may be read: it is shrunk after
+    cap = max(limit, SHRINK_SRC_MAX) if edge and can_shrink() else limit
     if isinstance(n, bool) or not isinstance(n, int):
         try:
             n = int(n)

@@ -80,7 +80,6 @@ class GrokLinkApiMixin:
         except Exception:
             _swallow("grok_link:shutdown")
 
-    # ── the card (js_api; see the module docstring) ──
     def grok_link_state(self, force=False, lang="") -> str:
         return _json(lambda: self._grok_card().snapshot(force is True, str(lang or "")))
 

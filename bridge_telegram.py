@@ -23,12 +23,10 @@ from dataclasses import dataclass
 import sf_config as _sf_config
 from usage_probe import detect_ai as _detect_ai
 
-# Cross-platform temp dir — keep /tmp on Unix for continuity with existing
-# installs, fall back to %TEMP% on Windows
 _IS_WIN = _sys.platform == "win32"
 _TMP_DIR = tempfile.gettempdir() if _IS_WIN else "/tmp"
 _LOG_FILE = _os.path.join(_TMP_DIR, "shellframe_bridge.log")
-_LOG_MAX = 1 * 1024 * 1024  # 1MB cap — auto-truncate to prevent unbounded growth
+_LOG_MAX = 1 * 1024 * 1024
 _log_write_count = 0
 
 def _blog(msg: str):
@@ -37,10 +35,10 @@ def _blog(msg: str):
     try:
         if not msg.endswith('\n'):
             msg = msg + '\n'
-        with _sf_config.open_private(_LOG_FILE, 'a') as f:     # 0600; an older log is tightened on first write
-            f.write(time.strftime("%m-%d %H:%M:%S ") + msg)   # when: a 409 or a second [restore] is read by its time
+        with _sf_config.open_private(_LOG_FILE, 'a') as f:
+            f.write(time.strftime("%m-%d %H:%M:%S ") + msg)
         _log_write_count += 1
-        if _log_write_count % 200 == 0:  # check size every 200 writes
+        if _log_write_count % 200 == 0:
             try:
                 if _os.path.getsize(_LOG_FILE) > _LOG_MAX:
                     with open(_LOG_FILE, 'r', encoding='utf-8') as f:
@@ -56,20 +54,17 @@ import pyte
 
 from bridge_base import BridgeBase, BridgeConfigBase
 import bridge_delivery
-import bridge_home   # the primary bot's place here (routing, decisions, pairing)
-import bridge_menu   # the command menu is sent off the thread that changed the tabs
-import bridge_queue  # a message for a busy tab waits (30 min, ⚡ to cut in)
-import tg_reply_route  # a Telegram reply to a push goes to whoever made it, not the selected tab
+import bridge_home
+import bridge_menu
+import bridge_queue
+import tg_reply_route
 from tg_origins import split_for_telegram  # noqa: F401  (moved to the leaf sfctl tg-push shares)
 
 try:
-    import agent_link  # agent-to-agent messaging rules (experimental)
+    import agent_link
 except Exception:
     agent_link = None
 
-
-# ── Dynamic filter system ──
-# Loads rules from filters.json (local or remote), falls back to hardcoded defaults.
 
 import os as _os
 from pathlib import Path as _Path
@@ -85,14 +80,12 @@ def _load_filters():
     if _filters_cache:
         return _filters_cache
 
-    # Try local file
     try:
         with open(_FILTERS_FILE, encoding='utf-8') as f:
             _filters_cache = json.load(f)
     except:
         _filters_cache = {}
 
-    # Background: fetch remote and update local if version is newer
     def _fetch_remote():
         global _filters_cache
         try:
@@ -118,11 +111,6 @@ def _build_regex():
     loading_words = f.get("loading_words", ["Channelling", "Undulating", "Gitifying", "Thinking", "Initializing"])
     box_chars = f.get("box_drawing_chars", "╭╮╰╯│─┌┐└┘┤├┬┴┼═║╔╗╚╝╠╣╦╩╬")
     mcp_pats = f.get("mcp_patterns", ["plugin:.*MCP", "MCP server failed", "reply failed", "allowlisted"])
-    # 回歸守則：`.*` 開頭且無 ^ 錨點的 pattern 在長無空白行（base64/JWT/
-    # minified 輸出）上是 O(N²) 災難性回溯——實測 `.*\d+%\s*left.*` 對一行
-    # 40KB base64 要 9 秒，flush loop 整條卡死（2026-07-07「TG 收不到」事故）。
-    # filters 可能來自遠端/使用者編輯，這裡一律自動補 ^（MULTILINE 下 regex
-    # 引擎只在行首嘗試 → 線性）。
     status_pats = ['^' + p if p.startswith('.*') else p
                    for p in f.get("status_bar_patterns", [])]
     osc_pats = f.get("osc_cleanup_patterns", [])
@@ -186,11 +174,9 @@ def strip_ansi(text, sent_texts=None):
     """
     c = _get_compiled()
 
-    # Strip ANSI first
     clean = c["ansi"].sub('', text)
     clean = c["spinner"].sub('', clean)
 
-    # Regex cleaning + keyword filter
     clean = c["loading"].sub('', clean)
     clean = c["tui"].sub('', clean)
     clean = c["mcp"].sub('', clean)
@@ -198,7 +184,6 @@ def strip_ansi(text, sent_texts=None):
         clean = c["status"].sub('', clean)
     for osc_re in c["osc"]:
         clean = osc_re.sub('', clean)
-    # Remove thinking indicators
     clean = re.sub(r'\(thinking\)', '', clean)
     clean = re.sub(r'\(thought for \d+s?\)', '', clean)
     clean = re.sub(r'[•›]\s*$', '', clean, flags=re.MULTILINE)
@@ -230,7 +215,7 @@ def strip_ansi(text, sent_texts=None):
             stripped = stripped[2:]
         elif stripped.startswith('• '):
             stripped = stripped[2:]
-        elif stripped.startswith('\u23fa '):  # ⏺
+        elif stripped.startswith('\u23fa '):
             stripped = stripped[2:]
 
         if stripped.startswith('[TG @') or stripped.startswith('[TG@'):
@@ -254,34 +239,23 @@ def strip_ansi(text, sent_texts=None):
     return '\n'.join(lines)
 
 
-# 高信心 Claude Code / Codex TUI 哨兵：一旦在 marker 區間內出現這些行，代表後面
-# 全是終端重繪殘影、評分提示或重複內容（串流抓取把結尾 UI 吃進 start/end 之間）。
 # 正常回應絕不會含這些字串，故就地截斷整段尾巴最安全。
 _TUI_SENTINEL_RE = re.compile(
     r'(?:how is claude doing this session)'
     r'|(?:\b\d\s*:\s*(?:bad|fine|good|dismiss)\b.*\b\d\s*:\s*(?:bad|fine|good|dismiss)\b)'
     r'|(?:^\s*\d\s*:\s*(?:bad|fine|good|dismiss)\s*$)'
     r'|(?:\besc to interrupt\b)'
-    # turn 結束 footer：動詞會輪換（Cooked/Crunched/Cogitated/…），不能列舉——
-    # 認「<verb>ed/ing for <時長>」到行尾的形狀（2026-07-24 Crunched/Cogitated 漏網）
     r'|(?:^[✻✢✳∗✽·●⏺•*─\-\s]{0,3}\w+(?:ed|ing)\s+for\s+(?:\d+[hm]\s*)*\d+(?:\.\d+)?s?\s*(?:[·(].*)?$)'
     r'|(?:new task\?\s*/clear)|(?:/clear to save)',
     re.IGNORECASE)
 
-# 「回合進行中」的畫面標記。Claude 的 footer 是 esc to interrupt；grok 忙碌時是 Ctrl+c:cancel
-# （閒置時的 Ctrl+x:shortcuts 不命中）。注入前的 busy guard 與送達驗證都看這個。
 _TURN_BUSY_RE = re.compile(r"esc to interrupt|Ctrl\+c:cancel|ctrl\+c to stop", re.I)
 
 # Stray reply-marker tokens that can leak into a span when a TUI repaint nests
-# a fresh [[TG_REPLY_xxx]] inside an earlier still-open block.
 _REPLY_MARKER_TOKEN_RE = re.compile(
     r'(?:\[\[|<<)/?TG_REPLY_[0-9a-fA-F]+(?:\]\]|>>)')
 
-# 模型偶爾把 [[TG_REPLY_x]] 寫成 <<TG_REPLY_x>>——而且是**黏性**的：同一個
-# session 一旦寫過一次，往後每回合都照抄自己上一輪的寫法，該分頁的回覆從此
-# 永遠配不到 marker，只能等 30s fallback 兜底（使用者體感＝「回覆解析不
 # 到 / 要自己 /fetch」）。token 本身是 8 位 hex 亂數，換個括號不可能撞到別
-# 的東西，所以抽取前先把別名正規化回官方寫法。
 _REPLY_MARKER_ALT_RE = re.compile(r'<<(/?TG_REPLY_[0-9a-fA-F]+)>>')
 
 
@@ -311,17 +285,7 @@ def _is_marker_fragment(line: str, markers) -> bool:
     return False
 
 
-# 串流渲染的中間狀態：TUI 逐步畫出一段長回覆時，每次重繪都在原始 PTY 串流
-# 留下一份「畫到一半」的版本，而它們全都落在 marker span 內 → 被當成正文。
-# 特徵是**後一版是前一版的嚴格延伸**（`…是否仍維` → `…是否仍維持「文件齊備」`），
-# 所以逐行去重完全擋不住（每行都不一樣）——2026-08-31 s88「日常」實案。
-# 只往後看有限行數：中間狀態必然彼此相鄰，限制窗口讓成本維持線性
-# （長回覆數百行時，全量兩兩比較會是 O(n²)，踩到效能紅線）。
 _STREAM_FOLD_WINDOW = 40
-# 前綴要夠長才摺疊。短行的前綴關係在正常內容裡很常見（清單的 `- todo` 與
-# `- todo list 要整理` 是兩個合法項目），無條件摺疊會變成**靜默刪內容**——
-# 那正是這個檔案修了一整輪要避免的事。串流中間狀態通常是被截在句子中途的
-# 長句（實案都在 20 字以上），12 字門檻足以分開兩者。
 _STREAM_FOLD_MIN_LEN = 12
 
 
@@ -357,7 +321,6 @@ def clean_mobile_marker_response(text: str, markers=()) -> str:
     seen = set()
     for line in _fold_streaming_prefixes((text or "").splitlines()):
         # Drop any residual reply-marker token that leaked into the span
-        # (nested repaints can carry a stray [[TG_REPLY_xxx]] / [[/TG_REPLY_xxx]]).
         stripped = _REPLY_MARKER_TOKEN_RE.sub("", line).strip()
         if not stripped:
             continue
@@ -373,10 +336,6 @@ def clean_mobile_marker_response(text: str, markers=()) -> str:
             continue
         if re.search(r'\b(max_output_tokens|yield_time_ms|session_id|exec_command|write_stdin)\b', stripped):
             continue
-        # Global de-dup: a TUI repaints by re-emitting overlapping scroll
-        # windows, so the same line lands in the linearized PTY stream several
-        # times (non-consecutively). Keep only the first occurrence so a reply
-        # longer than the viewport isn't forwarded as a repeated blob.
         if stripped in seen:
             continue
         seen.add(stripped)
@@ -390,7 +349,7 @@ def _parse_duration(s: str):
     s = (s or "").strip().lower()
     if not s:
         return None
-    if s.isdigit():                       # 裸數字＝分鐘
+    if s.isdigit():
         return min(int(s) * 60, 86400)
     total, matched = 0, False
     for num, unit in re.findall(r"(\d+)\s*([hms])", s):
@@ -424,8 +383,6 @@ def tg_api(token: str, method: str, data=None, timeout: float = 35) -> dict:
 
 _DEFAULT_USER_PROMPT_PATHS = ["~/.claude/CLAUDE.md"]
 
-# The built-in Telegram per-message prompt; settings.tg_prompt (Settings → Advanced) replaces
-# it, and a missing or empty one falls back to this.
 _TG_PROMPT_BASE = (
     "[TG] Replying to Telegram mobile — keep responses short and "
     "skimmable: bullets > paragraphs, fence code blocks, no tables (TG "
@@ -440,8 +397,6 @@ _TG_PROMPT_BASE = (
     "Bump `version.json` + CHANGELOG.md for anything user-visible.\n\n"
 )
 
-# The coordination part of the TG prompt: work stays in this tab unless the person asks for
-# another one. (A switch once swapped in a "delegate by default" version; it was retired.)
 _TG_COORD_MANUAL = (
     "Coordination: handle the "
     "work in THIS tab by default. Use `sfctl delegate` / `sfctl new` only when "
@@ -464,7 +419,7 @@ def _read_config() -> dict:
 
 
 _SETTINGS_CACHE = {"ts": 0.0, "val": {}}
-_SETTINGS_CACHE_TTL = 1.0  # seconds
+_SETTINGS_CACHE_TTL = 1.0
 
 
 def _read_settings() -> dict:
@@ -483,8 +438,6 @@ def _read_settings() -> dict:
     return val
 
 
-# config.json 的寫入鎖必須跟 App 其他寫入者是同一把（sf_config.CONFIG_LOCK）：
-# 各用各的鎖時，App 與 TG 同時「讀→改→寫」會互相蓋掉對方的修改。
 import sf_config as _sf_config
 
 
@@ -496,17 +449,15 @@ def _update_settings(patch: dict) -> bool:
             cfg_file = _sf_config.config_file()
             cfg = _read_config()
             if not cfg and cfg_file.exists() and cfg_file.stat().st_size > 0:
-                # _read_config() 讀不懂時回 {}；照寫下去整份 config 只剩 settings。
                 _blog("  _update_settings: config.json unreadable; not overwriting it\n")
                 return False
             settings = cfg.get("settings") or {}
             settings.update(patch)
             cfg["settings"] = settings
             cfg_file.parent.mkdir(parents=True, exist_ok=True)
-            # 原子寫入：main.py 隨時可能在讀 config.json，寫一半的檔會被當成壞檔。
             # 0600 and a unique temp name (config.json holds tokens; main.py's writer does the same)
             _sf_config.write_private_atomic(cfg_file, json.dumps(cfg, ensure_ascii=False, indent=2))
-            _SETTINGS_CACHE["ts"] = 0.0  # invalidate so the write is seen at once
+            _SETTINGS_CACHE["ts"] = 0.0
             return True
         except Exception as e:
             _blog(f"  _update_settings failed: {e}\n")
@@ -514,12 +465,6 @@ def _update_settings(patch: dict) -> bool:
 
 
 # ── Line-oriented agents: instructions must not look like user messages ──
-#
-# A TUI agent (claude, codex) receives our per-turn wrapper as one bracketed
-# paste and treats it as context for the turn. An agent whose channel is a
-# line-oriented REPL cannot: every injected instruction arrives looking exactly
-# like something the user typed, so it *answers* each rule ("got it, noted!")
-# and only reaches the real question at the end. Framing the instruction part
 # lets such an agent route it to its system prompt instead. Agents that don't
 # understand the markers never see them — the gate is the launch command.
 SYSTEM_DIRECTIVE_START = "<<<SF:SYSTEM>>>"
@@ -540,18 +485,7 @@ def wants_system_directive(cmd: str) -> bool:
     return any(name in c for name in system_directive_agents())
 
 
-# Line-oriented agents（REPL 型：讀一行、跑一行）。跟 system_directive 的
 # 清單**刻意分開**——那個管「指令要不要加框」，這個管「送達驗證適不適用」，
-# 兩者未必重疊。
-#
-# 為什麼要這份清單：`_verify_injection` 的 delivered 只認兩個 **Claude Code
-# TUI 專屬**訊號——畫面出現 `esc to interrupt` footer、或 bridge 抽到新回覆
-# （last_extraction_ts）。line-oriented REPL 兩個都不會有 → delivered 永遠
-# False → 觸發「補裸 Enter」（agent 多收一次空輸入、多回一次）＋45 秒後
-# 「無法確認送達」通知。訊息其實每次都送到了（2026-08-29 pi 分頁實案）。
-# 精確比對的代價：**wrapper 也要列出來**。實際用到的 preset 走的是
-# `sf-pi-spark`／`sf-sparkagent`（帶金鑰與 provider 設定的啟動器），漏了它們
-# 這個修法就只對裸 `pi` 生效、preset 開的分頁照樣跳針。
 _DEFAULT_LINE_ORIENTED_AGENTS = (
     "sparkagent", "sf-sparkagent", "pi", "sf-pi-spark",
 )
@@ -650,21 +584,14 @@ def load_user_instructions(max_chars: int | None = None) -> str:
 @dataclass
 class TelegramBridgeConfig(BridgeConfigBase):
     bot_token: str = ""
-    stt_backend: str = "auto"   # auto / plugin / local / remote / off
+    stt_backend: str = "auto"
 
 
-# ── Precompiled hot-path patterns (item 2) ──
-# These run per-line / per-block inside _flush_loop's extraction chain
-# (_is_bridge_noise_line, _is_tool_call, _extract_new_text, _detect_menu_prompt).
-# `re` caches compiled literals, but hoisting to module constants removes the
-# per-call pattern hash + cache lookup on the busy-output path where these fire
-# thousands of times per second over wide-char (CJK) terminal content.
 _NOISE_TOOLCALL_RE = re.compile(r'^[A-Z][\w\s]*\(.+\)$')
 _NOISE_LINES_EXPAND_RE = re.compile(r'^(?:\.\.\. )?\+\d+\s+lines?\s+\(ctrl[+ ]o to expand\)')
 _NOISE_MODE_RE = re.compile(r'\b(?:auto mode on|esc to interrupt|shift\+tab to cycle)\b')
 _NOISE_THOUGHT_RE = re.compile(r'\b(?:thought|thinking) for \d+s\b')
 _NOISE_SESSION_END_RE = re.compile(
-    # 動詞輪換＋符號不固定（✻✳✢…）——認「<verb>ed/ing for <時長>」形狀
     r'^[✻✢✳∗✽·●⏺•*─\-\s]{0,3}[a-z]+(?:ed|ing)\s+for\s+(?:\d+[hm]\s*)*\d+(?:\.\d+)?s?\b')
 _NOISE_RATING_NUM_RE = re.compile(r'^\d+:\s*\w+')
 _NOISE_RATING_OPT_RE = re.compile(r'\d+:\s*(?:bad|fine|good|dismiss)')
@@ -673,10 +600,8 @@ _NUMBERED_ITEM_RE = re.compile(r'\d+\.?\s')
 _USERNAME_PREFIX_RE = re.compile(r'^(\w+):\s')
 _MENU_ITEM_RE = re.compile(r'^(\d+)[\.\)]\s+(.+)$')
 _MENU_END_RE = re.compile(r'esc|cancel|tab|enter', re.I)
-_MENU_END_WORD_RE = re.compile(r'\b(?:esc|cancel|tab|enter)\b', re.I)     # in a wrapped option: whole words only
-_KEY_HINT_TAIL_RE = re.compile(r'\s*\((?:esc|tab|shift\+tab|enter|[a-z])\)\s*$', re.I)   # its "(shift+tab)"
-# Picker chrome（如 /model 的「◉ xHigh effort ←/→ to adjust」）不是選項也不是
-# 結尾，但也不該把已收集的選項 reset 掉——那正是 /model 選單偵測不到的原因。
+_MENU_END_WORD_RE = re.compile(r'\b(?:esc|cancel|tab|enter)\b', re.I)
+_KEY_HINT_TAIL_RE = re.compile(r'\s*\((?:esc|tab|shift\+tab|enter|[a-z])\)\s*$', re.I)
 _MENU_CHROME_RE = re.compile(r'[◉○←→]|to adjust', re.I)
 _MENU_ACTION_RE = re.compile(
     r'Action Required|Would you like|Do you want|approval|approve|permission', re.I)
@@ -699,7 +624,7 @@ def menu_block(lines):
       words may hold "(shift+tab)" or "description": only a footer's whole word ends it.
     - Its numbers run 1, 2, 3…: a list that starts later has its top off the screen."""
     width = max((len(ln.rstrip()) for ln in lines), default=0)
-    edge = sum(1 for ln in lines if len(ln.rstrip()) >= width - 1) >= 2   # the width is the screen's (a rule spans it)
+    edge = sum(1 for ln in lines if len(ln.rstrip()) >= width - 1) >= 2
     best, opts, first, last, col = ([], -1, -1), [], -1, -1, 0
 
     def done():
@@ -707,10 +632,10 @@ def menu_block(lines):
         if len(opts) >= 2 and all(int(o["num"]) == i + 1 for i, o in enumerate(opts)):
             best = (list(opts), first, last)
     for i, line in enumerate(lines):
-        body = line.lstrip().lstrip('❯›').lstrip()                    # the ❯ cursor may sit on any item
+        body = line.lstrip().lstrip('❯›').lstrip()
         m = _MENU_ITEM_RE.match(body)
         if m:
-            if opts and m.group(1) == "1":                            # another menu starts
+            if opts and m.group(1) == "1":
                 done()
                 opts = []
             if not opts:
@@ -728,27 +653,17 @@ def menu_block(lines):
                 done()
                 opts = []
             elif text and not _MENU_END_RE.search(line) and not _MENU_CHROME_RE.search(line):
-                opts = []                                               # a non-menu line in the middle
+                opts = []
     done()
     return best
 
-# Rate-limit detection patterns (read from live screen, not from extract path)
 _RATE_LIMIT_RE = re.compile(
     r"hit your (?:session|usage) limit|/rate-limit-options|/usage-credits to finish",
     re.I)
 _RATE_LIMIT_RESET_RE = re.compile(r'resets?\s+([^\n·]+?)(?:\s*[\|·]|$)', re.I | re.MULTILINE)
-# "Usage limit reset · continuing automatically" — printed when the window rolls
-# over. Deliberately not matching "resets", because "resets 10:40pm" is part of
-# the *banner*: reading it as a clear would silently swallow every real episode.
 _RATE_LIMIT_CLEARED_RE = re.compile(r'limit\s+reset(?!s)\b', re.I)
-# The horizontal rules that fence the input box. Used to find where the live
-# prompt starts, so "how far above the prompt is this banner" is answerable.
 _INPUT_BOX_RULE_RE = re.compile(r'^\s*[\u2500-\u257f\-=_]{20,}\s*$')
-# A live episode leaves the banner within a few lines of the input box: the
-# auto-continue path adds one status line, the /rate-limit-options menu about
-# five (prompt + numbered choices + the Enter/Esc footer). Beyond that the
 # conversation has moved on and the banner is scrollback — which never ages
-# out, so it would match forever.
 _RATE_LIMIT_LIVE_TAIL = 6
 
 
@@ -789,15 +704,7 @@ class _OrderedSet:
         return f"_OrderedSet({list(self._d)!r})"
 
 
-# Virtual-terminal geometry for the per-slot pyte screen. ROWS must track the
-# real PTY height: pyte only ever paints the rows the CLI addresses, so a
-# screen taller than the terminal keeps whatever was last painted on the rows
 # below the viewport — stale "ghost" text that never gets cleared. `_live_tail`
-# then samples ghosts instead of the live footer and every screen-based signal
-# (delivery verify, busy guard, stall watchdog) goes blind on that tab.
-# COLS stays generous: the CLI already wrapped its output at the real width, so
-# a wider virtual screen only leaves unused space on the right, while a screen
-# narrower than the real terminal would wrap text the terminal did not.
 _SCREEN_ROWS_DEFAULT = 50
 _SCREEN_ROWS_MIN, _SCREEN_ROWS_MAX = 10, 200
 _SCREEN_COLS_MIN, _SCREEN_COLS_MAX = 200, 500
@@ -830,141 +737,70 @@ class SessionSlot:
                  prepare_fn=None, cmd: str = "", cols: int = 0, rows: int = 0):
         self.sid = sid
         self.label = label
-        self.cmd = cmd  # session launch command — AI-vs-shell gate for delivery verify
+        self.cmd = cmd
         self.write_fn = write_fn
-        self.peek_fn = peek_fn  # returns recent PTY bytes (last ~1KB ring buffer)
-        self.prepare_fn = prepare_fn  # readies the pane for input (exits copy-mode)
+        self.peek_fn = peek_fn
+        self.prepare_fn = prepare_fn
         self.index = index
         self.output_lock = threading.Lock()
-        # Serializes PTY input writes so concurrent sends (a paste TG split
-        # into several messages, or rapid back-to-back messages) can't
-        # interleave into one mangled input buffer.
         self.write_lock = threading.Lock()
         self.last_output_time = 0
         self.first_output_time = 0
         self.sent_texts = []
         self.has_user_msg = False
-        self.pending_menu = False  # True if last extract found a menu prompt
-        self.pending_menu_options = []  # [{"num": "1", "text": "..."}]
-        self.last_signal = ""  # last [[SF:...]] state we already pushed (dedup)
-        self.awaiting_response = False  # True between user msg and first AI response extraction
+        self.pending_menu = False
+        self.pending_menu_options = []
+        self.last_signal = ""
+        self.awaiting_response = False
         self.pending_raw = ""
         self.expect_marker = False
         self.reply_start_marker = ""
         self.reply_end_marker = ""
-        self.marker_prompt = ""         # injected wrapper instruction (to exclude its echo)
-        # 回合編號：每則新的使用者訊息（或選單選擇）+1。flush 抽取時記下編號，
-        # 送出（可能耗時數十秒）後的 commit 只在編號沒變時才重置回合狀態——否則
-        # 會把送出期間才到的新訊息狀態一起清掉，新回合的回覆被當舊輸出排掉。
+        self.marker_prompt = ""
         self.turn_epoch = 0
-        # 還在等回覆的 marker 組，最舊在前：{"start","end","prompt","epoch","answered"}。
-        # 新訊息不會把還沒回的舊 marker 擠掉——使用者在 AI 回覆途中或排隊時
-        # 補一句，前一則的回覆仍會被認出、轉發。
         self.reply_markers = []
-        # Marker-scan throttle (flush-loop hot path). One failed scan costs a
-        # full strip_ansi over pending_raw (≤120KB ≈ 45ms) — re-arm only when
-        # BOTH the rescan interval elapsed AND new PTY bytes arrived
-        # (_feed_gen advanced). Unthrottled per-tick rescans after the 120s
-        # force window were the 2026-07-06 96%-CPU regression.
         self.marker_next_scan_ts = 0.0
         self.marker_scan_gen = -1
-        # marker 抽取失敗時，fallback 純文字轉發的 _peek 節流（每 3s 最多一次）。
         self._fb_next_ts = 0.0
-        # 這則使用者訊息送出的時刻——fallback 的等待時鐘用它，而非
-        # first_output_time（後者在忙碌分頁會停在很久以前，害 total 變幾萬秒、
-        # fallback 一送新訊息就誤觸把上一則回覆重送。v0.29.22）。
         self.msg_sent_ts = 0.0
-        # 這個「訊息 epoch」內是否已轉發過至少一個 marker block。用來支援
-        # follow-up 連續訊息（第一則回覆後保持監聽、每個新 block 各轉發一次），
-        # 並讓「模型漏 marker」的 fallback 只在完全沒轉發過 marker 時才觸發
-        # （避免對已用 marker 的分頁重複發 peek）。新使用者訊息時重置。
         self.marker_forwarded = False
-        # 這個 epoch 真的送出去的 block（送成功才記）：重畫判斷與後續則數上限用。
         self.turn_sent = []
-        # True while a TG message is waiting in the busy-guard queue / being
-        # written into the PTY. /fetch reads it to tell the user their message
-        # is queued (not lost) instead of silently showing the previous reply.
         self.inject_pending = False
-        self.last_extraction_ts = 0.0   # time of last successful response extraction
-        # Throttle for sendChatAction. TG keeps the typing bubble alive ~5s,
-        # so 4s pacing keeps it visible without burning 10× the API calls the
-        # old 0.5s flush-tick rhythm produced.
+        self.last_extraction_ts = 0.0
         self.last_typing_ts = 0.0
-        # Last AI reply we extracted + sent. Kept so `sfctl history-audit`
-        # can diff "what we believe the reply was" vs "what get_clean_history
-        # returns to the scroll-up overlay" — the previous fix-by-guesswork
         # cycle (v0.11.60) was wrong precisely because we never measured.
         self.last_extracted_text = ""
-        # Rolling window of recent extractions (newest last). Cap small —
-        # this is for audit/debug only, not a transcript. Each entry:
-        # (ts: float, text: str).
         self.recent_extractions = []
-        # Stall detection: warn when we wrote to the session but got no
-        # meaningful output for ~15s. Common cause: macOS TCC permission
-        # dialog blocking the CLI in the background.
-        self.last_write_ts = 0.0        # time of last TG → PTY write
-        self.last_chunk_ts = 0.0        # time of last PTY chunk (NOT reset by extraction)
+        self.last_write_ts = 0.0
+        self.last_chunk_ts = 0.0
         self.stall_warned = False
-        # Claude Code auto-compact: last time we auto-fired /compact on this
         # slot. Used as cooldown so we don't spam the command while context
-        # is still settling after a previous compact.
         self.last_compact_ts = 0.0
-        # Completion notification: last time we posted a macOS banner for
-        # this slot's AI reply. Cooldown prevents multi-chunk spam.
         self.last_notify_ts = 0.0
-        # Virtual terminal for screen-based text extraction
-        # Use HistoryScreen to keep scrollback — 50-line screen loses long responses
-        # history 由 3000 降至 800：兼顧長回應擷取與 per-tab 記憶體/掃描成本（撐 10+ tab）
-        # Height mirrors the real PTY (see _screen_dims) so no row below the
-        # viewport can hold ghost text; resize_session() keeps it in sync.
-        # 這個分頁是否曾經被確認「CLI 已就緒」——只擋第一次注入，之後不再
-        # 每則訊息都去 capture-pane。
         self.ready_confirmed = False
-        # 已經把信任對話框的按鈕推到 TG 了嗎（避免每次偵測都洗版）
         self.trust_prompt_sent = False
         self.screen_cols, self.screen_rows = _screen_dims(cols, rows)
         self.screen = pyte.HistoryScreen(self.screen_cols, self.screen_rows,
                                          history=800)
         self.stream = pyte.Stream(self.screen)
-        self._history_offset = 0  # tracks processed history lines
-        # 飽和後重掃 scrollback 尾端的 dirty gate：上次重掃時的 _feed_gen。
-        # 用 feed_gen 而非「最後一行內容」——後者在空白行時有盲點（M-1）。
+        self._history_offset = 0
         self._hist_scan_gen = -1
-        # perf_debug 診斷用：上次 _pick_marker_reply 清洗後 marker 還在不在
         self._dbg_clean_has = None
-        self.sent_responses = _OrderedSet(("Understood.", "Understood"))  # pre-filter acks
-        # Dirty flag for the periodic slow-tick scan (auto-compact). Set by
-        # feed_output on every PTY chunk, cleared after a settled screen scan.
+        self.sent_responses = _OrderedSet(("Understood.", "Understood"))
         # The Claude token gauge only changes when the session produces output,
-        # so a slot with no new bytes needs no re-render — this lets idle slots
-        # skip the expensive pyte screen.display rebuild entirely. Starts True
-        # so the first scan runs.
         self.scan_dirty = True
-        # screen.display cache. pyte's `display` is a property that re-renders
-        # every row (cols × rows string build) on each access — the measured
-        # flush-loop hotspot. We bump `_feed_gen` on every PTY chunk and cache
-        # the rendered rows against it, so multiple reads of an unchanged screen
-        # (auto-compact tail + extract in the same tick, repeated menu scans)
-        # pay the render once.
         self._feed_gen = 0
         self._display_cache = None
         self._display_cache_gen = -1
-        # 送達回執不需要 slot 欄位：_send() 以閉包捕獲當時那則訊息的
-        # origin_msg_id，天生就是「舊的那則停在它最後的狀態」（SA A3.5 的意圖），
-        # 且沒有跨執行緒競態。曾經宣告過 slot.pending_reaction，全檔零讀取＝
-        # 死狀態，已移除（QA m-1）。
-        # ── 長回合心跳 ──（狀態全部是 float/int/str，閘門 O(1)、不碰 buffer）
-        self._hb_next_ts = 0.0      # 下一次允許發心跳的時間（指數退避）
-        self._hb_count = 0          # 這個 epoch 閘門觸發過幾次（算退避倍率）
-        self._hb_interval = 0.0     # 閘門上次用的退避間隔（內容去重的時間基準）
-        self._hb_last_hash = ""     # 內容 hash，一樣且未滿 2×間隔才跳過
-        self._hb_last_sent_ts = 0.0  # 上次**實際送出**的時刻（不是閘門觸發時刻）
-        self._hb_quiet = False      # /quiet：這個 epoch 使用者要求安靜
-        # ── 進行中預覽 ──
-        self._preview_count = 0     # 每個 epoch 最多 PREVIEW_MAX 次
-        self._preview_gen = -1      # buffer 沒新 bytes 就不重取（_feed_gen gate）
-        self._preview_last = ""     # 與上次相同就跳過
-        # 送出失敗 ⚠ 警告的節流閘（M-4）：下次允許發警告的時刻
+        self._hb_next_ts = 0.0
+        self._hb_count = 0
+        self._hb_interval = 0.0
+        self._hb_last_hash = ""
+        self._hb_last_sent_ts = 0.0
+        self._hb_quiet = False
+        self._preview_count = 0
+        self._preview_gen = -1
+        self._preview_last = ""
         self._send_fail_warn_ts = 0.0
 
 
@@ -978,91 +814,49 @@ class TelegramBridge(BridgeBase):
 
     def __init__(self, bridge_id: str, config: TelegramBridgeConfig, on_status_change=None, on_reload=None, on_close_session=None, on_restart=None, on_check_update=None, on_new_session=None, on_consume_init=None, on_model_info=None, on_agent_status=None, on_input_blocked=None,
                  on_answer_dialog=None):
-        # write_fn not used directly — each session slot has its own
         super().__init__(bridge_id, config, write_fn=None, on_status_change=on_status_change)
         self.bot_info = {}
         self._thread = None
         self._stop_event = threading.Event()
-        self._on_reload = on_reload  # callback for hot-reload from TG
-        self._on_close_session = on_close_session  # callback(sid) to close a session
-        self._on_restart = on_restart  # callback for full app restart from TG
-        self._on_check_update = on_check_update  # callback for update check from TG
-        self._on_new_session = on_new_session  # callback(cmd) -> sid, create new session
-        # on_consume_init is still accepted (an app that has not restarted passes it on `sfctl
-        # reload`) and ignored: the first-message init prompt was retired.
-        self._on_model_info = on_model_info  # callback(sid) -> {name,effort,provider}|None
-        # callback(sid) -> (status_dict, age_s)|None — **唯讀** StatusTracker 快取。
-        # 心跳的狀態行用它，禁止在裡面呼叫 status_for()（會觸發 transcript 解析）。
-        # main.py 尚未重啟時是 None，心跳自動降級成只有第一行，不會失效。
+        self._on_reload = on_reload
+        self._on_close_session = on_close_session
+        self._on_restart = on_restart
+        self._on_check_update = on_check_update
+        self._on_new_session = on_new_session
+        self._on_model_info = on_model_info
         self._on_agent_status = on_agent_status
-        # callback(sid) -> str：分頁正卡在會吃掉輸入的啟動對話框時回傳原因，
-        # 否則回空字串。只在「這個分頁的第一次注入」用（見 _wait_input_safe）。
-        # 刻意做成**偵測危險狀態**而不是「偵測就緒」：就緒訊號抓不到只會退回
-        # 舊行為，抓錯就緒卻會把正常分頁的訊息全擋掉（實測 _AI_READY_RE 對
-        # Claude Code 2.x 的 ❯ composer 根本配不到，做成就緒閘門會災難）。
         self._on_input_blocked = on_input_blocked
-        # callback(sid, trust: bool) -> bool：替分頁回答啟動信任對話框。
-        # 讓對話框可以「帶回手機」用按鈕選，不必跑去桌面點。
         self._on_answer_dialog = on_answer_dialog
         self._offset = 0
         self._flush_thread = None
         self._watchdog_thread = None
         self._last_poll_tick = 0.0
 
-        # Multi-session state
-        self.slots = {}            # sid -> SessionSlot
-        self._slot_order = []      # ordered list of sids
-        self._user_active = {}     # user_id -> sid (current session per user)
-        self._user_chat = {}       # user_id -> chat_id
-        # sid -> signature of the rate-limit episode already announced. On the
-        # slot it would be lost on every bridge start (fresh SessionSlot), and
-        # the bridge starts more often than an episode lasts — that alone
-        # re-announced a limit that had been over for hours. Persisted with the
-        # rest of the routing state.
+        self.slots = {}
+        self._slot_order = []
+        self._user_active = {}
+        self._user_chat = {}
         self._rate_limit_seen = {}
         self._slots_lock = threading.Lock()
         self._last_prune_ts = 0.0
 
-        # 送達回執：全域開關（連續失敗後關掉，reload/restart 才復原）
-        # 與 per-chat 連續失敗計數。
         self._reaction_disabled = False
-        self._reaction_fail = {}   # chat_id -> 連續失敗次數
+        self._reaction_fail = {}
 
-        # Voice Apply-gate: transcribed voice waits for an inline Apply tap
         # before being forwarded to the session. token -> {text, user_id, chat_id}
         self._pending_voice = {}
         self._voice_seq = 0
 
-        # ── Perf instrumentation (item 0) ──
-        # Cumulative time/count per _flush_loop phase; a 60s summary line is
-        # written to the bridge log when settings.perf_debug is on. Left in
-        # permanently so future regressions can be re-measured with one flag.
-        self._perf = {}                 # name -> [total_seconds, call_count]
-        self._perf_enabled = False      # refreshed once per 60s window
+        self._perf = {}
+        self._perf_enabled = False
         self._perf_window_start = 0.0
         self._perf_ticks = 0
 
-        # ── Adaptive tick wake (item 3) ──
-        # feed_output sets this Event so an idle (slow-tick) flush loop wakes
-        # immediately when new PTY output lands, instead of waiting out the
-        # widened sleep interval.
         self._flush_wake = threading.Event()
 
-        # ── Inbound update dispatch queue (v0.29.7) ──
-        # _handle_update used to run INLINE in _poll_loop. Two silent-drop
-        # modes followed (回報：「TG 傳入有時候收不到」)：
-        #   1. slow inline work (voice STT / photo download can take 60s+)
-        #      froze getUpdates → watchdog declared the poll wedged →
-        #      self-reload killed the in-flight message (offset already saved
         #      = never re-fetched);
-        #   2. any exception in _handle_update bubbled to the poll-loop
-        #      except → message lost with only a [poll] log line.
-        # Now the poll loop only enqueues; a dedicated FIFO worker handles
-        # updates one at a time (preserves per-batch ordering) and a crash
-        # notifies the sender instead of vanishing.
         self._update_queue = _queue.Queue()
 
-    # ── Perf instrumentation helpers ──
 
     def _perf_t(self):
         """Return a monotonic start stamp when perf_debug is on, else None.
@@ -1109,7 +903,6 @@ class TelegramBridge(BridgeBase):
                 parts.append(f"{name}={tot*1e3:.1f}ms/{cnt}x({mean_us:.0f}µs)")
             _blog(f"[perf] window={window:.0f}s ticks={self._perf_ticks} slots={len(self.slots)} "
                   + " ".join(parts) + "\n")
-        # Reset window + refresh flag for the next interval.
         self._perf.clear()
         self._perf_ticks = 0
         self._perf_window_start = now
@@ -1118,7 +911,6 @@ class TelegramBridge(BridgeBase):
         except Exception:
             self._perf_enabled = False
 
-    # ── IPC with main.py (via sfctl file mechanism) ──
 
     _CMD_FILE = _os.path.join(_TMP_DIR, "shellframe_cmd.json")
     _RESULT_FILE = _os.path.join(_TMP_DIR, "shellframe_result.json")
@@ -1126,15 +918,12 @@ class TelegramBridge(BridgeBase):
     def _sfctl_call(self, cmd: str, args: dict = None, timeout: float = 5.0) -> dict:
         """Send a command to main.py via sfctl IPC and wait for result."""
         import os as _os
-        # Clean stale result
         try:
             _os.unlink(self._RESULT_FILE)
         except OSError:
             pass
-        # Write command
         with open(self._CMD_FILE, 'w', encoding='utf-8') as f:
             json.dump({"cmd": cmd, "args": args or {}, "ts": time.time()}, f, ensure_ascii=False)
-        # Wait for result
         deadline = time.time() + timeout
         while time.time() < deadline:
             time.sleep(0.2)
@@ -1148,7 +937,6 @@ class TelegramBridge(BridgeBase):
                     pass
         return {"success": False, "message": "Timeout waiting for main.py"}
 
-    # ── Session management ──
 
     def register_session(self, sid: str, label: str, write_fn, peek_fn=None,
                          prepare_fn=None, cmd: str = "", cols: int = 0,
@@ -1158,10 +946,7 @@ class TelegramBridge(BridgeBase):
         cols/rows are the session's live PTY geometry — the virtual screen is
         built (or re-sized) to match, see _screen_dims."""
         if sid in self.slots and rows:
-            # Re-register (restart / re-attach) also carries fresh geometry.
-            # Only when the caller actually knows it — a geometry-less
             # re-register must not reset a correctly sized screen back to the
-            # 200x50 default.
             self.resize_session(sid, cols, rows)
         with self._slots_lock:
             if sid in self.slots:
@@ -1179,8 +964,6 @@ class TelegramBridge(BridgeBase):
                                           peek_fn=peek_fn, prepare_fn=prepare_fn,
                                           cmd=cmd, cols=cols, rows=rows)
             self._slot_order.append(sid)
-        # 重啟後分頁比 poll loop 晚註冊：這時才把「重啟前使用者選的分頁」補回來
-        # （見 _restore_user_routing 的 pending），否則訊息會一直落在第一格。
         self._apply_pending_routing(sid)
 
     def _apply_pending_routing(self, sid: str):
@@ -1252,9 +1035,6 @@ class TelegramBridge(BridgeBase):
             if sid in self.slots:
                 slot = self.slots[sid]
                 gone_labels[sid] = slot.label
-                # 分頁死掉時把最後畫面留在 log 裡：tmux session 一沒，
-                # 現場就完全蒸發，事後只剩「分頁不見了」查不出死因
-                # （2026-08-28 s169 開了 3 分鐘就消失，無跡可循）。
                 try:
                     tail = (self._live_tail(slot, rows=8) or "").strip()
                 except Exception:
@@ -1271,9 +1051,6 @@ class TelegramBridge(BridgeBase):
         for i, s in enumerate(self._slot_order):
             if s in self.slots:
                 self.slots[s].index = i + 1
-        # 使用者手上的分頁消失 → 改指第一格，但**必須講**（見
-        # _notify_active_slot_gone）：靜默改指等於下一則工作指令悄悄落到
-        # 別的分頁，手機端只看得到 👀/🫡。
         reroutes = []
         for uid, active_sid in list(self._user_active.items()):
             if active_sid in self.slots:
@@ -1344,9 +1121,7 @@ class TelegramBridge(BridgeBase):
     def reorder_slots(self, ordered_sids: list):
         """Reorder session slots to match the given sid list. Reindexes /1, /2, etc."""
         with self._slots_lock:
-            # Keep only sids that exist in slots
             new_order = [s for s in ordered_sids if s in self.slots]
-            # Append any existing sids not in the new order (safety)
             for s in self._slot_order:
                 if s not in new_order and s in self.slots:
                     new_order.append(s)
@@ -1357,7 +1132,6 @@ class TelegramBridge(BridgeBase):
     def get_active_sid(self, user_id: int) -> str:
         """Get the active session for a user. Defaults to UI-selected or first slot."""
         self._prune_stale_slots()
-        # Your own pick while its tab is open, else the primary bot (also when that tab closed).
         sid = next((x for x in (self._user_active.get(user_id), bridge_home.primary_slot(self)) if x in self.slots), "")
         if sid and sid in self.slots:
             return sid
@@ -1368,15 +1142,11 @@ class TelegramBridge(BridgeBase):
             return self._slot_order[0]
         return ""
 
-    # ── Lifecycle ──
 
     def start(self):
         if self.active:
             return
 
-        # Load before either thread spawns. The poll loop restores this too,
-        # but detection runs on the flush thread — a limit that is live across
-        # a restart could otherwise be re-announced in the gap.
         self._load_rate_limit_seen()
 
         result = tg_api(self.config.bot_token, "getMe")
@@ -1390,7 +1160,6 @@ class TelegramBridge(BridgeBase):
         self.paused = False
         self._stop_event.clear()
 
-        # Register slash commands with BotFather-style menu
         self._set_bot_commands()
 
         self._thread = threading.Thread(target=self._poll_loop, daemon=True)
@@ -1407,13 +1176,13 @@ class TelegramBridge(BridgeBase):
 
         self._emit_status({"state": "connected", "bot": self.bot_info.get("username", "")})
 
-        bridge_home.announce_start(self)   # once, when a person connects; not on restarts
+        bridge_home.announce_start(self)
 
     def stop(self):
         self.active = False
         self._stop_event.set()
         self.connected = False
-        self._persist_pending_updates()   # P0-7
+        self._persist_pending_updates()
         if self._thread and self._thread.is_alive() and threading.current_thread() is not self._thread:
             self._thread.join(timeout=2.0)
         self._emit_status({"state": "stopped"})
@@ -1431,20 +1200,14 @@ class TelegramBridge(BridgeBase):
         they still respond), they just aren't suggested.
         """
         commands = []
-        # Numbered session switchers FIRST — most-used action on mobile TG
         with self._slots_lock:
             for sid in self._slot_order:
                 slot = self.slots[sid]
-                # 只放分頁名。模型曾經掛在這裡，但 setMyCommands 是「註冊當下」
-                # 的快照：分頁久沒動，badge 就凍在幾天前那次對話的模型，而手機端
-                # 看不出它已經過期（日常使用中回報：整排顯示同一個模型，其中一個
-                # 分頁停在幾週前那次對話的舊模型）。模型改在 /N 切過去時即時算。
                 desc = f"Switch to {slot.label}"
                 commands.append({
                     "command": str(slot.index),
                     "description": desc[:256],
                 })
-        # Generic ops after the session list
         commands.extend([
             {"command": "home", "description": "⭐ Back to the primary bot"},
             {"command": "fetch", "description": "Fetch latest AI reply"},
@@ -1463,12 +1226,6 @@ class TelegramBridge(BridgeBase):
             {"command": "close", "description": "Close current session (with confirm)"},
         ])
         # The claude-plugins-official telegram plugin shares this bot token
-        # and continuously overwrites the all_private_chats scope with its
-        # own /start /help /status commands. We can't win that race at the
-        # same scope level, so we set per-chat scope (botCommandScopeChat)
-        # which is the HIGHEST priority for any specific chat. This ensures
-        # our commands always show up for allowed users regardless of what
-        # the plugin does to all_private_chats.
         cmds = commands[:30]
         tg_api(self.config.bot_token, "setMyCommands", {"commands": cmds})
         for uid in (self.config.allowed_users or []):
@@ -1476,9 +1233,6 @@ class TelegramBridge(BridgeBase):
                 "commands": cmds,
                 "scope": {"type": "chat", "chat_id": uid},
             })
-        # Force the chat menu button to be the "commands" list. Without this
-        # the TG client on some platforms (esp. iOS) can get stuck showing an
-        # empty / stale menu, even when setMyCommands has succeeded.
         tg_api(self.config.bot_token, "setChatMenuButton", {
             "menu_button": {"type": "commands"},
         })
@@ -1486,9 +1240,7 @@ class TelegramBridge(BridgeBase):
     def _slot_model_suffix(self, slot):
         """' · Opus 4.8 · xhigh' for a slot (mirrors the desktop sidebar
         badge), or '' when unknown / non-AI. Cheap; main.py mtime-caches."""
-        # 側邊欄的模型徽章關掉時，TG 這邊也要一起消失——同一個開關管兩邊，
         # 不要各有一套狀態：日常使用中回報本地早就關掉了，TG 卻還在顯示一個
-        # 不準的值。
         if _read_settings().get("show_model_badge") is False:
             return ""
         if not self._on_model_info:
@@ -1506,7 +1258,6 @@ class TelegramBridge(BridgeBase):
         """Re-register commands after sessions change: returns at once, bridge_menu sends them."""
         bridge_menu.request(self)
 
-    # ── Output capture (PTY → TG) ──
 
     # Cooldown so multi-chunk extractions don't stack notifications.
     _COMPLETE_NOTIFY_COOLDOWN = 30.0
@@ -1528,8 +1279,6 @@ class TelegramBridge(BridgeBase):
         now = time.time()
         if now - getattr(slot, "last_notify_ts", 0.0) < self._COMPLETE_NOTIFY_COOLDOWN:
             return
-        # Skip when shellframe has user attention. isActive() is the simple
-        # "app is frontmost + not hidden" check.
         try:
             from AppKit import NSApp
             if NSApp is not None and NSApp.isActive():
@@ -1540,8 +1289,6 @@ class TelegramBridge(BridgeBase):
         label = (slot.label or slot.sid or "session").replace('"', "'")
         try:
             import subprocess as _sp
-            # Keep the script simple — escaping anything beyond quotes in
-            # osascript strings is fragile. Fixed copy.
             script = (
                 f'display notification "AI reply ready — click to view" '
                 f'with title "ShellBot" '
@@ -1619,17 +1366,11 @@ class TelegramBridge(BridgeBase):
         if now - getattr(slot, 'last_compact_ts', 0.0) < self._AUTO_COMPACT_COOLDOWN:
             return
         # Don't step on an in-flight response — /compact would land as the
-        # user's next message. Also require 2s of PTY silence so we're sure
-        # the TUI is at an input prompt, not mid-render.
         if slot.awaiting_response:
             return
         if slot.last_chunk_ts > 0 and now - slot.last_chunk_ts < 2.0:
             return
-        # Scan the last few rendered rows (status bar lives at the bottom).
-        # Screen is settled here (guards above ensure no in-flight output), so
         # this is a real scan — clear the dirty flag so we don't re-render an
-        # unchanged screen every 2s while the slot sits idle. feed_output
-        # re-arms it on the next PTY chunk.
         _t_disp = self._perf_t()
         try:
             tail = '\n'.join(self._slot_display(slot)[-8:])
@@ -1685,44 +1426,23 @@ class TelegramBridge(BridgeBase):
                 daemon=True,
             ).start()
 
-    # Process owners of on-screen windows that indicate a modal / permission
-    # dialog is blocking foreground work. Checked before firing stall warnings
     # so we don't cry wolf on long-running AI tasks.
     _POPUP_OWNERS = frozenset({
-        "CoreServicesUIAgent",      # quarantine / "are you sure you want to open" / auth
-        "SecurityAgent",            # admin password / keychain prompts
-        "universalAccessAuthWarn",  # Accessibility prompts
-        # UserNotificationCenter deliberately EXCLUDED (回報 2026-07-06:
-        # 常收到「popup detected (UserNotificationCenter)」誤報). It owns EVERY
-        # macOS notification banner — Slack/Mail/Calendar/etc. — not just TCC
-        # dialogs. A transient banner appearing while a session waits fired a
+        "CoreServicesUIAgent",
+        "SecurityAgent",
+        "universalAccessAuthWarn",
         # false "blocking popup" alarm; banners don't block foreground work and
-        # "去把它關掉" is useless when away. The genuinely-modal owners below
         # actually block and are effectively never spurious.
-        # loginwindow deliberately excluded: it's always running and frequently
-        # owns transparent/system-management windows during normal operation
-        # (sleep/wake transitions, screen-lock manager, Touch ID prep), so
-        # CGWindowList kCGWindowListOptionOnScreenOnly matches it during any
-        # long Claude response → false "popup detected (loginwindow)" alarm
         # whenever the model thinks for >25s. Real lock-screen blocking can't
-        # be dismissed remotely anyway, so detecting it has no upside.
     })
 
-    # A real modal dialog has visible bounds; system-management windows
     # (loginwindow's 0x0, transparent transition surfaces) do not. Require a
-    # dialog-sized visible window before treating an owner match as blocking.
     _POPUP_MIN_W = 120
     _POPUP_MIN_H = 60
 
-    # ── 送達回執（reaction 狀態機，A3）──
-    # setMessageReaction 只吃 Telegram 固定的 emoji 白名單。任務單提的 ✅
-    # **不在白名單、會被拒**（SA A3.3）。👀 repo 早在 slash command 路徑用了、
     # 已驗證；🫡 於 2026-08-17 用真實 bot token 實測 setMessageReaction 回
-    # {"ok":true}。用 reaction 而不是新訊息，是因為它就地標在使用者自己那則
-    # 訊息上：不佔對話列、不推播、不洗版；而且「bot 只能有一個 reaction、
-    # 後設的取代先設的」天生就是一個狀態機，不需要額外去重。
-    REACTION_SEEN = "👀"        # T0：已收下，準備注入
-    REACTION_DELIVERED = "🫡"   # T1：確認送進 session 了
+    REACTION_SEEN = "👀"
+    REACTION_DELIVERED = "🫡"
     _REACTION_FAIL_LIMIT = 3
 
     def _reactions_enabled(self) -> bool:
@@ -1751,9 +1471,6 @@ class TelegramBridge(BridgeBase):
         resp = tg_api(self.config.bot_token, "setMessageReaction", data, timeout=5)
         if resp.get("ok"):
             self._reaction_fail.pop(chat_id, None)
-            # 成功也記一行——QA 2026-08-17 指出新功能在 production 的觸發次數
-            # 全部是 0、無從驗證。每則使用者訊息最多 2 行，量很小，換到的是
-            # 「這個功能到底有沒有在動」可被稽核。
             _blog(f"[reaction] {chat_id} msg={message_id} "
                   f"{emoji or 'clear'} ok ({(time.time() - t0) * 1000:.0f}ms)\n")
             return True
@@ -1761,8 +1478,6 @@ class TelegramBridge(BridgeBase):
         n = self._reaction_fail.get(chat_id, 0) + 1
         self._reaction_fail[chat_id] = n
         _blog(f"[reaction] {chat_id} {emoji or 'clear'} failed ({n}): {desc[:120]}\n")
-        # 單則失敗不退回文字（沒有告知價值，退回文字反而製造雜訊）；
-        # 同一 chat 連續失敗 3 次才一次性告知並全域停用。
         if n >= self._REACTION_FAIL_LIMIT and not self._reaction_disabled:
             self._reaction_disabled = True
             _blog("[reaction] disabled (TG API keeps rejecting)\n")
@@ -1814,8 +1529,6 @@ class TelegramBridge(BridgeBase):
             owner = w.get("kCGWindowOwnerName", "")
             if owner not in self._POPUP_OWNERS:
                 continue
-            # Must be a real, visible, dialog-sized window — not a 0x0 or
-            # transparent system-management surface.
             if float(w.get("kCGWindowAlpha", 1.0)) <= 0.0:
                 continue
             b = w.get("kCGWindowBounds", {}) or {}
@@ -1842,8 +1555,6 @@ class TelegramBridge(BridgeBase):
                f"macOS popup detected ({popup_owner}) — bring shellframe to "
                f"the front and dismiss it.")
 
-        # 1) TG warning to users who have this session active (or any user if
-        #    it's the default-active slot)
         target_chats = set()
         for uid, active_sid in list(self._user_active.items()):
             if active_sid == sid and uid in self._user_chat:
@@ -1856,7 +1567,6 @@ class TelegramBridge(BridgeBase):
                 "chat_id": chat_id, "text": msg,
             })
 
-        # 2) Local macOS Notification Center bubble (silent no-op on other OSes)
         try:
             import subprocess as _sp
             note = (f'display notification "Session {label} stalled — '
@@ -1876,7 +1586,6 @@ class TelegramBridge(BridgeBase):
             return
         with slot.output_lock:
             was_empty = slot.last_output_time == 0
-            # Feed into pyte virtual terminal
             try:
                 slot.stream.feed(raw_text)
             except Exception:
@@ -1884,14 +1593,6 @@ class TelegramBridge(BridgeBase):
             slot.pending_raw += raw_text
             if len(slot.pending_raw) > self._PENDING_RAW_MAX:
                 keep = slot.pending_raw[-self._PENDING_RAW_MAX:]
-                # 截斷時**保住 start marker**（v0.29.37）。長輸出（研究報告、
-                # 長 build log）會把 buffer 撐到上限，開頭的 [[TG_REPLY_x]]
-                # 被擠出去 → span 永遠配不出來 → 每則回覆都得等 30s fallback
-                # 兜底（回報「愛回不回」的其中一條），而且每 3s 還要對
-                # 120KB 白跑一次 strip_ansi（實測 31ms／次，log 中 81% 的
-                # marker-miss 都是 raw=False）。把它接回保留區開頭，span 就
-                # 還能配對——這是效能與功能同一個修法。
-                # 還在等回覆的每一組都要保住（使用者回覆途中補一句時不只一組）。
                 starts = [m.get("start") for m in (getattr(slot, "reply_markers", None) or [])
                           if not m.get("answered")]
                 starts.append(slot.reply_start_marker)
@@ -1901,13 +1602,11 @@ class TelegramBridge(BridgeBase):
                 slot.pending_raw = keep
             now_ts = time.time()
             slot.last_output_time = now_ts
-            slot.last_chunk_ts = now_ts  # for stall detection (not reset by flush)
-            slot.scan_dirty = True       # new bytes → allow next slow-tick scan
-            slot._feed_gen += 1          # invalidate the cached screen.display
+            slot.last_chunk_ts = now_ts
+            slot.scan_dirty = True
+            slot._feed_gen += 1
             if was_empty or slot.first_output_time == 0:
                 slot.first_output_time = now_ts
-        # Wake the flush loop if it widened its sleep while everything was idle
-        # (adaptive tick) so new output is picked up without waiting it out.
         self._flush_wake.set()
         if was_empty and slot.awaiting_response:
             threading.Thread(target=self._send_typing, args=(sid,), daemon=True).start()
@@ -1923,41 +1622,27 @@ class TelegramBridge(BridgeBase):
             return cache
         try:
             disp = list(slot.screen.display)
-        except (IndexError, KeyError):   # read mid-feed (lock-free): pyte raised; the last one, re-read next tick
+        except (IndexError, KeyError):
             return cache or []
         slot._display_cache = disp
         slot._display_cache_gen = gen
         return disp
 
-    # AI response markers used by CLI tools
     AI_MARKERS = ('• ', '⏺ ', '⏺')
-    # Prompt markers that signal end of AI response / start of user input
     PROMPT_MARKERS = ('› ', '❯ ', '> ', '›', '❯')
 
-    # Responses that are system-prompt acks, not real replies
     _FILTERED_RESPONSES = {"Understood.", "Understood"}
 
-    # Per-turn TG preamble is loaded dynamically from config via
-    # get_tg_prompt() — users edit it in Settings → TG Bridge → Per-turn
-    # preamble. get_tg_prompt() builds the built-in text.
 
     # Claude Code status-bar token gauge:
-    #   Sonnet 4.6 (1M context) · Claude Max · 12% left
-    #   Opus 4.7 … · 6% left
-    #   claude-3-5-sonnet … · 4% left
     # We don't bind to colour / unicode bullets so the bar's many cosmetic
-    # variations (different plans, 1M vs 200k context, different models)
-    # all fall under one capture.
     _CLAUDE_TOKEN_RE = re.compile(
         r'(?:sonnet|opus|haiku|claude[-\s])[^%\n]{0,160}?(\d+)\s*%\s*left',
         re.IGNORECASE,
     )
-    # Default threshold + cooldown for Auto /compact (overridable via
-    # config.settings.claude_auto_compact_threshold).
-    _AUTO_COMPACT_DEFAULT_THRESHOLD = 15  # %
-    _AUTO_COMPACT_COOLDOWN = 90.0         # seconds
+    _AUTO_COMPACT_DEFAULT_THRESHOLD = 15
+    _AUTO_COMPACT_COOLDOWN = 90.0
 
-    # All 48 spinner verbs from Claude Code source (Spinner.tsx)
     _SPINNER_VERBS = {
         'Accomplishing', 'Actioning', 'Actualizing', 'Baking', 'Brewing',
         'Calculating', 'Cerebrating', 'Churning', 'Clauding', 'Coalescing',
@@ -1971,21 +1656,16 @@ class TelegramBridge(BridgeBase):
         'Schlepping', 'Shucking', 'Simmering', 'Smooshing', 'Spinning',
         'Stewing', 'Synthesizing', 'Thinking', 'Transmuting', 'Vibing',
         'Working',
-        # Codex-specific (observed)
         'Channelling', 'Undulating', 'Gitifying', 'Unfurling', 'Sautéing',
     }
 
     @staticmethod
     def _is_tool_call(text):
         """Detect tool calls: ToolName(params) pattern."""
-        # Pattern: starts with capitalized word(s) followed by (
-        # e.g., "Web Search(...)", "Fetch(https://...)", "Read(/path/...)"
         if _TOOLCALL_PREFIX_RE.match(text):
             return True
-        # Codex style: "Searching the web", "Searched xxx"
         if text.startswith(('Searching ', 'Searched ')):
             return True
-        # Tool result prefix
         if text.startswith('⎿'):
             return True
         return False
@@ -2035,22 +1715,14 @@ class TelegramBridge(BridgeBase):
             return True
         if s.startswith(('└', '╰', '⎿')):
             return True
-        # Claude Code session-end UI: "✻ Cooked for Xs", "─ Worked for Xs"
         if _NOISE_SESSION_END_RE.match(lower):
             return True
-        # Claude Code rating prompt: "How is Claude doing this session?"
         if 'how is claude doing this session' in lower:
             return True
-        # Rating options line: "1: Bad    2: Fine    3: Good    0: Dismiss"
         if _NOISE_RATING_NUM_RE.match(s) and _NOISE_RATING_OPT_RE.search(lower):
             return True
         return False
 
-    # deque 飽和後每次重掃的 scrollback 尾端行數。
-    # 成本：QA 用同一個飽和 slot 做 A/B（64 vs 0，各 200 次呼叫）實測
-    # **+1.09 ms/次**（不是我原本註解寫的 0.65ms——那是只算 history 行 join、
-    # 漏掉多出來 64 行流進 block 解析的成本）。呼叫頻率中位數 12 次/60s、
-    # 最高 27 次/60s → +13～29 ms/60s，在 50ms 單項紅線內。
     _HISTORY_SATURATED_TAIL = 64
 
     def _extract_new_text(self, slot):
@@ -2062,38 +1734,17 @@ class TelegramBridge(BridgeBase):
         3. Collect ALL subsequent lines until hitting a prompt marker (› / ❯) or another AI marker
         4. Join collected lines as one response; skip if already in sent_responses
         """
-        # `sfctl reload` 時 main.py 會用快照把 sent_responses 還原成 plain set
-        # （hot_reload_bridge），保序性會悄悄消失。這裡一次 isinstance（~50ns）
-        # 把它正規化回 _OrderedSet，免得 reload 後 P0-2 的重掃失去可靠去重。
         if not isinstance(slot.sent_responses, _OrderedSet):
             slot.sent_responses = _OrderedSet(slot.sent_responses)
 
-        # Build full line list: unprocessed history + current display
         all_lines = []
 
-        # History lines that scrolled off the top (pyte.HistoryScreen)
-        # Each history line is a StaticDefaultDict mapping col -> Char.
-        # 只在「真的有新 history 行」時才走訪（用 islice 取 tail，不再每次把整個
-        # deque materialize 成 list）；多數 tick 螢幕內滾動、history 沒增長 → 直接跳過。
         htop = slot.screen.history.top
         hlen = len(htop)
         cols = slot.screen.columns
         if slot._history_offset > hlen:
-            slot._history_offset = 0  # history 被 deque maxlen 截斷 → 重置
+            slot._history_offset = 0
         start = slot._history_offset
-        # ── P0-2：deque 飽和 → scrollback 永久失明 ──
-        # history.top 是 deque(maxlen=800)。**滿了之後 len() 恆為 800**，舊行從
-        # 左邊被擠掉、長度不變 → `_history_offset` 卡死在 800，`> hlen` 為假
-        # （相等）、`< hlen` 也為假 → 這個 slot 此後永遠不再掃任何 scrollback，
-        # 只剩 50 行 live screen 可抽，兩次 flush tick 之間捲過去的回覆永久遺失。
-        # 長壽命分頁（跑了兩天的 s87）必然早就飽和。修法：飽和後改為固定重掃
-        # 尾端 K 行，重複內容交給 sent_responses（_OrderedSet，見 P1-13）擋。
-        #
-        # dirty gate 用 `_feed_gen`（每個 PTY chunk +1），**不是**「history 最後
-        # 一行的 signature」。M-1：signature 版有空白行盲點——TUI 捲出去的最後
-        # 一行常常是空白，前後兩次都是 ''，重掃就被整個跳過，其間捲過去超出 64
-        # 行窗的內容永久遺失（靜默丟訊沒根治）。`_feed_gen` 單調遞增、無盲點、
-        # O(1)，而且是 repo 既有的 dirty-gate 慣用法（marker_scan_gen 同款）。
         maxlen = getattr(htop, "maxlen", None) or 0
         if maxlen and hlen >= maxlen:
             gen = getattr(slot, "_feed_gen", 0)
@@ -2106,35 +1757,26 @@ class TelegramBridge(BridgeBase):
                 all_lines.append(text)
             slot._history_offset = hlen
 
-        # Current screen display
         _t_disp = self._perf_t()
         for line in self._slot_display(slot):
             all_lines.append(line.rstrip())
         self._perf_end("screen_display", _t_disp)
 
-        # Collect response blocks: list of (list-of-lines, closed).
-        # `closed` = 這個 block 已被提示行／下一個 AI marker 終結。**只有結尾那個
-        # block 可能是 closed=False**，代表內容還在增長——B-1 的判定關鍵。
         blocks = []
         current_block = None
 
         for line in all_lines:
             stripped = line.rstrip().strip()
 
-            # Skip spinner/status lines (6 spinner chars from Claude Code source)
             if any(stripped.startswith(s) for s in ('✻ ', '✢ ', '✳ ', '∗ ', '✽ ', '· ')):
                 continue
-            # Skip standalone spinner verb lines (e.g., "Simmering…")
             first_word = stripped.split('…')[0].split('(')[0].split(' ')[0].rstrip('.')
             if first_word in self._SPINNER_VERBS:
                 continue
 
-            # Check for prompt markers — ends current block
-            # But numbered menu items (› 1. xxx) should be included in the block
             if stripped.startswith(self.PROMPT_MARKERS):
                 after_prompt = stripped.lstrip('›❯ ')
                 if current_block is not None and _NUMBERED_ITEM_RE.match(after_prompt):
-                    # This is a numbered menu item — include in current block
                     current_block.append(after_prompt)
                 else:
                     if current_block is not None:
@@ -2142,11 +1784,9 @@ class TelegramBridge(BridgeBase):
                         current_block = None
                 continue
 
-            # Check for AI response marker — starts a new block
             marker_hit = False
             marker = self._ai_marker_prefix(line.rstrip())
             if marker:
-                # If we were already collecting, save that block first
                 if current_block is not None:
                     blocks.append((current_block, True))
                 current_block = [stripped[len(marker):].strip()]
@@ -2155,7 +1795,6 @@ class TelegramBridge(BridgeBase):
             if marker_hit:
                 continue
 
-            # If we're inside a response block, collect the line (even if empty)
             if current_block is not None:
                 current_block.append(stripped)
 
@@ -2165,17 +1804,14 @@ class TelegramBridge(BridgeBase):
 
         new_texts = []
         for block_lines, block_closed in blocks:
-            # Strip trailing empty lines
             while block_lines and not block_lines[-1]:
                 block_lines.pop()
-            # Strip leading empty lines
             while block_lines and not block_lines[0]:
                 block_lines.pop(0)
 
             if not block_lines:
                 continue
 
-            # Remove decoration lines and tool result lines within block
             block_lines = [l for l in block_lines if not (
                 (l and all(c in '─━═│║╭╮╰╯┌┐└┘ |-_' for c in l)) or
                 self._is_bridge_noise_line(l) or
@@ -2183,7 +1819,6 @@ class TelegramBridge(BridgeBase):
                 l.strip().startswith('Sources:') or
                 l.strip().startswith('- http')
             )]
-            # Re-trim
             while block_lines and not block_lines[-1]:
                 block_lines.pop()
             while block_lines and not block_lines[0]:
@@ -2193,37 +1828,25 @@ class TelegramBridge(BridgeBase):
 
             text = '\n'.join(block_lines)
 
-            # Strip AI echo of username prefix (e.g., "Name: response" → "response")
-            # Some AI tools mimic the input prefix format in their responses
             for sent in slot.sent_texts:
-                # Extract username prefix pattern from sent text (e.g., "Name: ")
                 m = _USERNAME_PREFIX_RE.match(sent)
                 if m:
-                    prefix = m.group(0)  # "Name: "
+                    prefix = m.group(0)
                     if text.startswith(prefix):
                         text = text[len(prefix):]
                         block_lines[0] = block_lines[0][len(prefix):]
                     break
 
-            # Skip filtered responses (system acks, tool-use status)
             first_line = block_lines[0].strip() if block_lines else ""
             if text.strip() in self._FILTERED_RESPONSES:
                 slot.sent_responses.add(text)
                 continue
-            # Skip tool calls (ToolName(params) pattern)
             if self._is_tool_call(first_line):
                 slot.sent_responses.add(text)
                 continue
 
-            # Skip if already sent or is a superset of previously sent
             if text in slot.sent_responses:
                 continue
-            # Check if this is an expanded version of something already sent.
-            # P1-13：舊版在同一個迴圈裡對兩種關係各 `break` 一次，先撞到哪一種
-            # 取決於 set 的迭代順序 → 同一份輸入可能這次轉發、下次不轉發。改成
-            # 先掃完再決策，且明訂優先序：**「已被某則送過的內容包含」優先**
-            # （使用者已經看過這段字，重送就是洗版），否則把所有被 text 包含的
-            # 舊短版本一次清掉。結果與迭代順序無關。
             already_sent = False
             supersets = []
             for prev in slot.sent_responses:
@@ -2235,31 +1858,11 @@ class TelegramBridge(BridgeBase):
             if already_sent:
                 continue
             # ── B-1（QA Blocker）：內容還在增長時，不要把每一版都當「加長版、該送」──
-            # 飽和分頁重掃 scrollback 尾端時，一個**沒有被提示行終結**的 AI block
-            # 每輪會多吃進上一輪新增的幾行 → 每輪產生一份比上輪更長的文字。
-            # 舊碼走到這裡會判定「這是加長版」→ 丟掉舊的短版本 → 送新的，
-            # 於是同一段內容被轉發 64 次、每則遞增一行（長 build / `tail -f` /
-            # 訓練 log 這類純捲動 shell 分頁）。去重集合完全沒有機會擋，因為
-            # 每一版都是全新字串。
-            # 修法：block 尚未終結（closed=False）＝仍在增長，這一版不送、
-            # **也不動去重集合**——等它被提示行終結、或停止增長後再送最終完整版。
-            # 已終結的 block 走原本的展開邏輯，Claude Code TUI 那條正確路徑
-            # （實測 0→1）完全不受影響。
             if supersets and not block_closed:
                 continue
             for prev in supersets:
                 slot.sent_responses.discard(prev)
 
-            # Skip echo of sent text. Three detection modes:
-            #   1. reply is entirely nested inside a sent text (nr in ns)
-            #   2. sent text starts the reply (ns[:25] in nr) — catches the
-            #      "the user: xxx" prefix echo
-            #   3. reply contains a long contiguous chunk from a sent text
-            #      (>= ECHO_CHUNK_MIN chars) — catches preamble drift where
-            #      the AI emits "...sfctl restart — full restart for main.py
-            #      / web/index.html..." in the middle of its reply. Mode 1/2
-            #      miss this because the reply is larger than any single sent
-            #      text and doesn't start at the preamble's first 25 chars.
             ECHO_CHUNK_MIN = 30
             is_echo = False
             nr = text.replace(' ', '').replace('\n', '').lower()
@@ -2270,7 +1873,6 @@ class TelegramBridge(BridgeBase):
                 if nr in ns or ns[:25] in nr:
                     is_echo = True
                     break
-                # Sliding-window substring match for longer sent texts.
                 if len(ns) >= ECHO_CHUNK_MIN:
                     step = 5
                     for i in range(0, len(ns) - ECHO_CHUNK_MIN + 1, step):
@@ -2284,22 +1886,11 @@ class TelegramBridge(BridgeBase):
 
             new_texts.append(text)
 
-        # Mark as sent
         for text in new_texts:
             slot.sent_responses.add(text)
-        # Keep sent_responses from growing forever (last 200). 保序容器下這才
-        # 真的是「最近加入的 100 筆」——plain set 版的 list(s)[-100:] 是任意
-        # 順序，會把最新回覆丟掉、留下遠古的（P0-2 重掃 scrollback 後就會
-        # 變成隨機重複轉發）。
         if len(slot.sent_responses) > 200:
             slot.sent_responses = _OrderedSet(list(slot.sent_responses)[-100:])
 
-        # If no normal responses extracted, check for a pending menu prompt
-        # (e.g., Claude permission dialog: ❯ 1. Yes / 2. No).
-        # Skip when a rate-limit screen is up — the dedicated _detect_rate_limit
-        # path (slow_tick) already notifies; firing the generic menu here too
-        # would produce a double notification and a confusing 1./2. menu without
-        # context (rate-limit options look like an ordinary numbered menu).
         if not new_texts:
             rate_limit_active = _RATE_LIMIT_RE.search(
                 "\n".join(l.rstrip() for l in self._slot_display(slot)))
@@ -2315,9 +1906,6 @@ class TelegramBridge(BridgeBase):
 
         return new_texts
 
-    # 同時追蹤、尚未收到回覆的舊 marker 組上限（不含新的這組），以及存活時限：
-    # 模型偶爾忘了包 marker，那組就永遠「未回覆」——不設時限的話，之後每則新
-    # 訊息都會因為它而不清 buffer，等於永久關掉 v0.29.22 的重送防護。
     _MAX_INFLIGHT_MARKERS = 3
     _INFLIGHT_MARKER_TTL = 600.0
 
@@ -2339,14 +1927,9 @@ class TelegramBridge(BridgeBase):
                         and now - m.get("ts", now) < self._INFLIGHT_MARKER_TTL
                         ][-self._MAX_INFLIGHT_MARKERS:]
             if marker and inflight:
-                # 舊回覆還在路上：保留 buffer 與輸出時鐘，讓它照常被抽出轉發。
-                # 清掉它正是「回覆途中補一句，前一則回覆就不見」的根因。
                 slot.reply_markers = inflight + [
                     dict(marker, epoch=slot.turn_epoch, answered=False, ts=now)]
             else:
-                # 每則新訊息都清 buffer + 重置輸出時鐘：新 epoch 從乾淨開始，避免
-                # 舊 block 與 stale first_output_time 混進來（v0.29.22 的「剛送出
-                # 就重送上一則」根因之一）。
                 slot.pending_raw = ""
                 slot.first_output_time = 0
                 slot.last_output_time = 0
@@ -2354,9 +1937,8 @@ class TelegramBridge(BridgeBase):
                                       if marker else [])
             slot.msg_sent_ts = now
             slot.has_user_msg = True
-            slot.awaiting_response = True  # arm typing indicator + flush extraction
+            slot.awaiting_response = True
             slot.turn_sent = []
-            # 新 epoch：重置心跳 / 預覽狀態（A4.3 停止條件之一）
             slot._hb_next_ts = 0.0
             slot._hb_count = 0
             slot._hb_interval = 0.0
@@ -2374,19 +1956,15 @@ class TelegramBridge(BridgeBase):
                 slot.marker_next_scan_ts = 0.0
                 slot.marker_scan_gen = -1
                 slot._fb_next_ts = 0.0
-                slot.marker_forwarded = False   # 新訊息 epoch：重新允許 fallback
+                slot.marker_forwarded = False
             else:
                 slot.expect_marker = False
                 slot.reply_start_marker = ""
                 slot.reply_end_marker = ""
                 slot.marker_prompt = ""
-            # Track what we send so we can filter echo from output. Cap at 30:
-            # each user msg adds up to ~4 entries (text, preamble, marker prompt,
-            # wrapper tags); at 10 the history covered only a few turns.
             slot.sent_texts.extend(t for t in track_texts if t)
             if len(slot.sent_texts) > 30:
                 slot.sent_texts = slot.sent_texts[-30:]
-            # Mark the start of a write → reply watch cycle for stall detection
             slot.last_write_ts = now
             slot.stall_warned = False
         return slot.turn_epoch
@@ -2410,15 +1988,12 @@ class TelegramBridge(BridgeBase):
         while True:
             e = clean_raw.find(end_m, i)
             if e < 0:
-                # No more ends. A start after the last consumed end is an
-                # in-progress (still-streaming) reply.
                 s = clean_raw.find(start_m, i)
                 if s >= 0:
                     spans.append((s, -1, ""))
                 break
             s = clean_raw.rfind(start_m, i, e)
             if s < 0:
-                # Stray end with no preceding start in range — skip past it.
                 i = e + m
                 continue
             spans.append((s, e, clean_raw[s + n:e]))
@@ -2444,23 +2019,17 @@ class TelegramBridge(BridgeBase):
             except Exception:
                 pass
         clean_raw = normalize_reply_markers(strip_ansi(raw, sent_texts=[]))
-        # A6.0 診斷（僅 perf_debug=on）：記下「清洗後 marker 還在不在」，供
-        # _try_marker_extract 的失敗分支印 [marker-miss]。放這裡是因為 clean_raw
-        # 只存在於本函式內，重算一次 strip_ansi 要 30ms（120KB）。
         if getattr(self, "_perf_enabled", False):
             slot._dbg_clean_has = slot.reply_start_marker in clean_raw
         entries = [m for m in (getattr(slot, "reply_markers", None) or [])
                    if m.get("start") and m.get("end")]
         if not entries or entries[-1]["start"] != slot.reply_start_marker:
-            # 狀態不是 _begin_turn 設的（舊測試、熱重載前的 slot）：只有目前這組。
             entries = [{"start": slot.reply_start_marker, "end": slot.reply_end_marker,
                         "prompt": getattr(slot, "marker_prompt", "") or "",
                         "epoch": getattr(slot, "turn_epoch", 0)}]
         sent = getattr(slot, "sent_responses", ())
         slot._picked_marker = None
         last = ("", False)
-        # 最舊的先：使用者在回覆途中或排隊時補一句，前一則的回覆先送，
-        # 不會因為 marker 換成新的那組而被忽略。
         for entry in entries:
             reply, has_open = self._marker_entry_reply(clean_raw, entry)
             if reply and reply not in sent:
@@ -2484,9 +2053,7 @@ class TelegramBridge(BridgeBase):
             cleaned = clean_mobile_marker_response(inner, (start_m, end_m))
             if not cleaned:
                 continue
-            # Drop the wrapper-instruction echo: its inner span is part of the
             # instruction prose (e.g. bare 「和」). Real replies are never a
-            # substring of the instruction we injected.
             if instr_n and cleaned.replace(" ", "") in instr_n:
                 continue
             candidates.append(cleaned)
@@ -2494,20 +2061,12 @@ class TelegramBridge(BridgeBase):
             return "", has_open
         return candidates[-1], has_open
 
-    # pending_raw 上限。超過就保留尾端（並保住 start marker，見 feed_output）。
     _PENDING_RAW_MAX = 120000
 
-    # Minimum spacing between marker scans for one slot. A scan is a full
-    # strip_ansi over pending_raw (≤120KB ≈ 45ms measured) — per-tick (0.5s)
-    # rescans burn ~18% CPU per stuck slot (2026-07-06 regression).
     _MARKER_RESCAN_INTERVAL = 3.0
-    # 預檢用的尾端視窗（strip_ansi 16KB 實測 4.2ms，仍比全量 31ms 省 7 倍）
     _MARKER_PROBE_TAIL = 16384
-    # 預檢確認「marker 真的不在」時的重掃間隔。拉長但不放棄。
     _MARKER_PROBE_BACKOFF = 15.0
 
-    # 串流中（未閉合 start marker）時，最多壓住已完成 block 多久。時鐘從
-    # slot.msg_sent_ts 起算，見 _try_marker_extract 的 M-3 註解。
     _OPEN_SPAN_WAIT_S = 30.0
 
     def _is_forward_noise_line(self, s: str) -> bool:
@@ -2522,7 +2081,6 @@ class TelegramBridge(BridgeBase):
         rule_chars = sum(c in "─━—═-" for c in s)
         return rule_chars >= 6 and rule_chars >= len(s.replace(" ", "")) * 0.5
 
-    # 一輪 TG 在第一則回覆後最多再轉發幾則（背景任務完成通知等），超過就停聽。
     _MAX_FOLLOWUPS = 3
     _FOLLOWUP_CAP_NOTICE = ("（這個分頁後續輸出太多，已停止自動轉發這一輪。"
                             "要看最新內容請用 /fetch）")
@@ -2550,14 +2108,7 @@ class TelegramBridge(BridgeBase):
         gen = getattr(slot, "_feed_gen", 0)
         if gen == slot.marker_scan_gen:
             return ""
-        # 便宜預檢（v0.29.37）：`_pick_marker_reply` 要對整個 pending_raw 跑
-        # strip_ansi——實測 120KB＝**31ms**，而 log 顯示 81% 的掃描是
-        # `raw=False`（marker 根本不在 buffer）＝31ms 註定白花。這裡先用
-        # str.find 確認 marker 痕跡（實測 0.016ms，快 1900 倍）。
-        # **不直接放棄**：找不到時改用「較長節流」而非跳過，因為 TUI 有機會把
-        # ANSI 插進 marker 中間讓 find 失手——寧可延遲重掃，也不製造新的靜默
         # 丟訊（那是這個檔案修了一整輪的東西）。marker token 的 `TG_REPLY_`
-        # 前綴夠短，被 ANSI 打斷的機率低。
         probe = (slot.reply_start_marker or "")[:9]
         if probe and probe not in slot.pending_raw:
             tail = slot.pending_raw[-self._MARKER_PROBE_TAIL:]
@@ -2567,32 +2118,18 @@ class TelegramBridge(BridgeBase):
                 return ""
         reply, has_open = self._pick_marker_reply(slot, allow_inprogress=False)
         miss_reason = ""
-        # M-3（SA A5.2 指名）：未閉合 span 的強制等待，時鐘要以「**這則使用者
-        # 訊息**送出」為起點，不能用 total。`total = now - first_output_time`，
-        # 而 first_output_time 每次 flush 後歸零 → 持續輸出的分頁 total 幾乎
-        # 永遠 < 30 → 只要 buffer 裡存在一個未閉合的 [[TG_REPLY_x]]（TUI 重繪
-        # 很容易製造），**已經寫完的 block 會被無限期壓住**。這是「愛回不回」
-        # 的其中一條路徑。理由與 BT 的 msg_sent_ts 註解相同。
         waited_since_msg = now - (getattr(slot, "msg_sent_ts", 0.0) or now)
         if has_open and waited_since_msg < self._OPEN_SPAN_WAIT_S:
             reply = ""
             miss_reason = "open-span-wait"
-        # follow-up 支援：_pick_marker_reply 回「最後一個完整 block」，第一則
-        # 轉發後它會一直回同一個 → 若已在 sent_responses 就當「沒有新的」，
-        # 走節流等下一個真正的新 block（feed_gen 前進才會重掃）。
         if reply and reply in getattr(slot, "sent_responses", ()):
             reply = ""
             miss_reason = "dup"
-        # 全螢幕模式重畫已送回覆：缺字、夾雜其他畫面，逐字去重永遠對不上。
         if (reply and getattr(slot, "marker_forwarded", False)
                 and bridge_delivery.repaint_of(reply, getattr(slot, "turn_sent", ()))):
             reply = ""
             miss_reason = "repaint"
         if not reply:
-            # A6.0 步驟 0 診斷：分辨「strip_ansi 吃掉 marker」(raw=True clean=False)
-            # /「120KB 驅逐或模型沒吐」(raw=False)/「span 配對或清洗過濾」
-            # (raw=True clean=True) 三種假說。僅 perf_debug=on 時兩次 str.find
-            # （120KB ≈ 0.032ms × 2），off 時只有一次 bool 判斷。
             if getattr(self, "_perf_enabled", False):
                 raw_has = slot.reply_start_marker in slot.pending_raw
                 clean_has = getattr(slot, "_dbg_clean_has", None)
@@ -2606,9 +2143,6 @@ class TelegramBridge(BridgeBase):
         slot.marker_scan_gen = -1
         return reply
 
-    # 模型沒吐出 [[TG_REPLY]] marker 時，等 turn 結束後這麼久就 fallback 轉發
-    # 純文字（而非無限等一個永遠不會出現的 marker）。給足時間讓真的有 marker
-    # 的慢回覆先正常走 marker 路徑。
     _MARKER_FALLBACK_SECS = 30.0
 
     def _marker_fallback_text(self, slot) -> str:
@@ -2632,7 +2166,6 @@ class TelegramBridge(BridgeBase):
             s = ln.strip()
             if not s:
                 continue
-            # 丟掉 wrapper 指示本身的回顯（「最終要回 Telegram 的文字請放在…」）
             if instr and s.replace(" ", "") in instr:
                 continue
             if self._is_forward_noise_line(s):
@@ -2640,10 +2173,6 @@ class TelegramBridge(BridgeBase):
             kept.append(s)
         return "\n".join(kept).strip()
 
-    # Explicit agent signal marker — a worker prints one of these on its own
-    # line to declare this tab's state. Tolerates leading bullet/cursor glyphs
-    # (⏺ ❯ › • * -) that Claude/Codex prepend to the first line of a reply.
-    # Line-anchored so the wrapper instructions (which mention the markers
     # inline inside prose) never match.
     _SIGNAL_RE = re.compile(
         r'^[\s>❯›⏺•*\-]*\[\[\s*SF\s*:\s*(WORKING|GREEN|RED|YELLOW)\s*'
@@ -2663,15 +2192,13 @@ class TelegramBridge(BridgeBase):
         sig_state, sig_reason, kept = self._detect_signal_in_lines(new_lines)
         if sig_state and sig_state != getattr(slot, "last_signal", ""):
             slot.last_signal = sig_state
-            if sig_state == "RED" and not slot.has_user_msg:   # not a Telegram turn: push it ourselves
+            if sig_state == "RED" and not slot.has_user_msg:
                 bridge_home.push_decision(self, slot, sig_reason)
             _blog(f"[signal] {slot.sid} state={sig_state} reason={sig_reason!r}\n")
-            # Surface to local HTTP API clients (e.g. OpenClaw) so they can poll
-            # GET /events and respond. No-op when the API server is disabled.
             try:
                 import api_server
                 extra = {}
-                if sig_state == "RED":          # the phone answers with these (/link/signals, docs/mobile-link.md)
+                if sig_state == "RED":
                     self._detect_menu_prompt(slot)
                     extra = {"role": bridge_home.role_of(self, slot.sid), "options": [
                         {"n": int(o["num"]), "text": o["text"]} for o in slot.pending_menu_options or []]}
@@ -2723,7 +2250,6 @@ class TelegramBridge(BridgeBase):
                 kept.append(line)
         return state, reason, kept
 
-    # [[SF:TO:<role>|<message>]] — one agent addressing another by roster role.
     _A2A_RE = re.compile(
         r'^[\s>❯›⏺•*\-]*\[\[\s*SF\s*:\s*TO\s*:\s*([^|\]]+?)\s*\|\s*(.+?)\s*\]\]\s*$',
         re.IGNORECASE | re.DOTALL)
@@ -2744,8 +2270,6 @@ class TelegramBridge(BridgeBase):
         except Exception:
             return new_lines
         if not enabled:
-            # Still strip the markers: with the feature off they are noise, not
-            # something the user wants forwarded to their phone.
             return [ln for ln in new_lines if not self._A2A_RE.match(ln)]
 
         kept = []
@@ -2777,8 +2301,6 @@ class TelegramBridge(BridgeBase):
     def _detect_menu_prompt(self, slot) -> str:
         """Detect a numbered menu prompt waiting for user input.
         Returns formatted menu string or empty if none found."""
-        # Consecutive "N. xxx" lines on the current screen; Codex and Claude both
-        # use this shape for approval / action-required prompts (menu_options).
         lines = [l.rstrip() for l in self._slot_display(slot)]
         slot.pending_menu_options = menu_options(lines)
         if slot.pending_menu_options:
@@ -2818,22 +2340,17 @@ class TelegramBridge(BridgeBase):
         hit_idx = -1
         for i, row in enumerate(rows):
             if _RATE_LIMIT_RE.search(row):
-                hit_idx = i          # last match wins — a retried episode is
-                                     # the one we care about, not the first
+                hit_idx = i
         if hit_idx < 0:
             return None
-        # The episode ended on screen: Claude printed its own reset line below
-        # the banner. Both stay visible for the rest of the conversation.
         for row in rows[hit_idx + 1:]:
             if _RATE_LIMIT_CLEARED_RE.search(row):
                 return None
-        # Still on screen but no longer the live state.
         box_top = len(rows)
         rule_idx = [i for i, row in enumerate(rows) if _INPUT_BOX_RULE_RE.match(row)]
         for a, b in zip(rule_idx, rule_idx[1:]):
-            if b - a <= 12:      # a long typed prompt still fences as one box
-                box_top = a          # last such pair is the input box; earlier
-                                     # rules are markdown in the conversation
+            if b - a <= 12:
+                box_top = a
         if sum(1 for row in rows[hit_idx + 1:box_top] if row.strip()) > _RATE_LIMIT_LIVE_TAIL:
             return None
         screen_text = "\n".join(rows)
@@ -2919,7 +2436,6 @@ class TelegramBridge(BridgeBase):
         4. Last resort: read raw PTY ring buffer via peek_fn
         """
         all_lines = []
-        # Prefer tmux capture — it gives clean rendered text including scrollback
         captured = self._tmux_capture(slot.sid)
         if captured:
             all_lines = captured.split('\n')
@@ -2932,7 +2448,6 @@ class TelegramBridge(BridgeBase):
             for line in self._slot_display(slot):
                 all_lines.append(line.rstrip())
 
-        # Find AI response blocks (same logic as _extract_new_text)
         blocks = []
         current_block = None
         for line in all_lines:
@@ -2946,7 +2461,6 @@ class TelegramBridge(BridgeBase):
                     current_block = None
                 continue
 
-            # Check all AI markers
             marker_hit = False
             marker = self._ai_marker_prefix(line.rstrip())
             if marker:
@@ -2961,7 +2475,6 @@ class TelegramBridge(BridgeBase):
             blocks.append(current_block)
 
         if blocks:
-            # Take the last block, clean up
             last = blocks[-1]
             while last and not last[-1]:
                 last.pop()
@@ -2976,12 +2489,10 @@ class TelegramBridge(BridgeBase):
             if text and text not in self._FILTERED_RESPONSES and not self._is_tool_call(last[0].strip() if last else ""):
                 return text
 
-        # Fallback 1: scan all_lines for any meaningful content (no AI markers found)
         meaningful = self._extract_meaningful_lines(all_lines)
         if meaningful:
             return '\n'.join(meaningful[-12:])
 
-        # Fallback 2: raw PTY buffer (when pyte screen is empty)
         if slot.peek_fn:
             raw = slot.peek_fn()
             if raw:
@@ -3000,10 +2511,8 @@ class TelegramBridge(BridgeBase):
             stripped = line.strip()
             if not stripped:
                 continue
-            # Skip pure decoration / box-drawing
             if all(c in '─━═│║╭╮╰╯┌┐└┘ |-_' for c in stripped):
                 continue
-            # Skip spinner verbs ("Cooking…", "Thinking…")
             first_word = stripped.split('…')[0].split('(')[0].split(' ')[0].rstrip('.')
             if first_word in self._SPINNER_VERBS:
                 continue
@@ -3011,13 +2520,10 @@ class TelegramBridge(BridgeBase):
                 continue
             if self._is_forward_noise_line(stripped):
                 continue
-            # Skip prompt-only lines (› / ❯ alone)
             if stripped in ('›', '❯', '> ', '>'):
                 continue
-            # Skip Claude Code status bar markers
             if stripped.startswith(('? for shortcuts', 'esc to ', '⏵⏵ accept')):
                 continue
-            # Drop AI markers (• / ⏺) prefix and › prompt prefix to clean output
             marker = self._ai_marker_prefix(line.rstrip())
             if marker:
                 stripped = stripped[len(marker):].strip()
@@ -3030,32 +2536,22 @@ class TelegramBridge(BridgeBase):
             result.append(stripped)
         return result
 
-    # Stall thresholds
-    STALL_WRITE_MIN_AGE = 15.0   # TG msg must be at least this old to consider stalling
-    STALL_SILENCE_MIN = 10.0     # PTY must have been silent at least this long
+    STALL_WRITE_MIN_AGE = 15.0
+    STALL_SILENCE_MIN = 10.0
 
-    # Adaptive flush cadence (item 3)
-    FLUSH_INTERVAL_BUSY = 0.5    # any slot has pending output / is awaiting
-    FLUSH_INTERVAL_IDLE = 2.0    # everything quiet — widen to cut idle wakeups
-    FLUSH_IDLE_TICKS = 6         # consecutive quiet ticks before widening (~3s)
-    STALL_PERIOD = 2.0           # stall-watch + prune cadence (wall clock)
-    COMPACT_PERIOD = 8.0         # auto-compact screen scan cadence (slow-moving %)
+    FLUSH_INTERVAL_BUSY = 0.5
+    FLUSH_INTERVAL_IDLE = 2.0
+    FLUSH_IDLE_TICKS = 6
+    STALL_PERIOD = 2.0
+    COMPACT_PERIOD = 8.0
 
-    # ── 長回合心跳（A4）──
-    # 設計原則：**零新增掃描**。閘門掛在既有 2s slow_tick 上，只讀 slot 上的
-    # float/bool 欄位（O(1)、不碰 buffer、不 render screen）；狀態文字讀
-    # main.py 那條 0.6s monitor thread 已經算好的 StatusTracker 快取。
-    # 洗版防線有四道：180s 首次門檻、指數退避、內容 hash 去重、/quiet 出口。
-    # 寧可漏發不可多發。
-    HEARTBEAT_FIRST_S = 180.0     # 3 分鐘沒消息才開始（正常回合完全不會被打擾）
-    HEARTBEAT_INTERVAL_S = 300.0  # 基礎間隔 5 分鐘
-    HEARTBEAT_BACKOFF = 1.5       # 每發一次拉長 1.5 倍
-    HEARTBEAT_MAX_S = 1800.0      # 上限 30 分鐘一則
-    # 心跳裡的狀態資料超過這麼久沒更新就不印（免得講的活動早就過期）
+    HEARTBEAT_FIRST_S = 180.0
+    HEARTBEAT_INTERVAL_S = 300.0
+    HEARTBEAT_BACKOFF = 1.5
+    HEARTBEAT_MAX_S = 1800.0
     HEARTBEAT_STATUS_MAX_AGE_S = 30.0
-    # ── 進行中預覽（A5.2 折衷）──
-    PREVIEW_AFTER_S = 900.0       # 等滿 15 分鐘才第一次
-    PREVIEW_MAX = 2               # 每個 epoch 上限
+    PREVIEW_AFTER_S = 900.0
+    PREVIEW_MAX = 2
     PREVIEW_CHARS = 300
 
     # 背景 agent 進度行：「Waiting for N background agent…」「↓ 933.7k tokens」
@@ -3081,25 +2577,13 @@ class TelegramBridge(BridgeBase):
             for uid, chat_id in list(self._user_chat.items()):
                 if uid not in self._user_active:
                     chats.add(chat_id)
-        return chats | tg_reply_route.guest_chats(sid)    # a one-off reply sent here: its answer goes back
+        return chats | tg_reply_route.guest_chats(sid)
 
-    # TG flood-wait 的 description 形狀：'Too Many Requests: retry after 12'
     _RETRY_AFTER_RE = re.compile(r'retry after (\d+)', re.I)
-    # flush loop 是所有分頁共用的單執行緒——在這裡 sleep 或等 HTTPS 就等於全部
-    # 分頁一起卡。短的 flood-wait 就地重試一次；長的交給呼叫端退避後重抽
-    # （回覆沒進去重集合，不會遺失）。
-    # M-4：最壞阻塞必須壓在改動前（單次 tg_api 預設 timeout=35s）之下。
-    #   10s + sleep(≤3s) + 10s = 23s < 35s。逾時警告改走背景 thread，不佔這條路。
     _SEND_INLINE_RETRY_MAX_S = 3.0
     _SEND_TIMEOUT_S = 10.0
-    # 送出失敗的 ⚠ 警告：每個 slot 最少間隔這麼久才再發一次（防洗版）。
     _SEND_FAIL_NOTIFY_INTERVAL_S = 300.0
 
-    # 永久性投遞失敗——重試再多次也不會成功（使用者封鎖了 bot、把 bot 踢出
-    # 群組、chat 不存在、帳號被停用）。這種收件人**不可以**讓整批判定成失敗，
-    # 否則已經成功收到的人會被無限重送（回報 2026-08-19「對話1跳針」：兩個
-    # chat 封鎖了 bot → 每輪 flush 都 FAILED → 不進去重 → 重抽重送，但他其實
-    # 每次都收到了）。
     _PERMANENT_SEND_RE = re.compile(
         r"bot was blocked by the user|user is deactivated|chat not found"
         r"|bot was kicked|have no rights to send|PEER_ID_INVALID", re.I)
@@ -3115,7 +2599,7 @@ class TelegramBridge(BridgeBase):
                       {"chat_id": chat_id, "text": text},
                       timeout=self._SEND_TIMEOUT_S)
         if resp.get("ok"):
-            tg_reply_route.note_tab(self, sid, chat_id, text, resp)     # a reply to it goes back to this tab
+            tg_reply_route.note_tab(self, sid, chat_id, text, resp)
             return True, 0.0, False
         desc = str(resp.get("description") or "")
         m = self._RETRY_AFTER_RE.search(desc)
@@ -3166,7 +2650,7 @@ class TelegramBridge(BridgeBase):
         if not res:
             return ""
         if age is not None and age > self.HEARTBEAT_STATUS_MAX_AGE_S:
-            return ""      # 資料太舊，講出來只會誤導
+            return ""
         state = res.get("state") or ""
         action = res.get("action") or res.get("summary") or ""
         task = res.get("task") or ""
@@ -3214,16 +2698,6 @@ class TelegramBridge(BridgeBase):
         status_line = self._heartbeat_status_line(sid)
         bg_line = self._heartbeat_bg_line(slot)
 
-        # ── 內容 hash 去重（M-2 修正）──
-        # 舊條件 `sig == _hb_last_hash and _hb_count > 1` 是錯的：跳過時不更新
-        # `_hb_last_hash`，於是**狀態一旦不變，第 2 則之後全部永久靜音**。而
-        # 「長時間卡住、狀態一直沒變」正是 s87「愛回不回」的形狀——等於我們修
-        # s87 的功能在 s87 的情境下自己失效（QA M-2）。
-        # SA 規格是「內容相同 **且** 距上次實際送出未滿 2 × 當前間隔」才跳過：
-        # 退避計數照樣推進，所以沉默會愈拉愈長，但**永遠不會永久靜音**。
-        # 另外：`status_line` 與 `bg_line` 都空時（main.py 還沒 restart、或
-        # shell 分頁）根本沒有「資訊」可以去重，訊息裡唯一會變的就是已等時間
-        # ——這種情況不做內容去重，交給退避節流就好，否則就是保證只發一則。
         now = time.time()
         sig = f"{status_line}|{bg_line}"
         informative = bool(status_line or bg_line)
@@ -3277,7 +2751,7 @@ class TelegramBridge(BridgeBase):
             return ""
         gen = getattr(slot, "_feed_gen", 0)
         if gen == slot._preview_gen:
-            return ""            # buffer 沒新 bytes → 不可能有新東西可預覽
+            return ""
         slot._preview_gen = gen
         t0 = self._perf_t()
         try:
@@ -3291,7 +2765,7 @@ class TelegramBridge(BridgeBase):
             return ""
         body = raw[:self.PREVIEW_CHARS] + ("…" if len(raw) > self.PREVIEW_CHARS else "")
         if body == slot._preview_last:
-            return ""            # S6：卡死的分頁不該重複貼同一段
+            return ""
         slot._preview_last = body
         slot._preview_count += 1
         return body
@@ -3303,12 +2777,6 @@ class TelegramBridge(BridgeBase):
         last_stall_mono = 0.0
         last_compact_mono = 0.0
         while self.active and not self._stop_event.is_set():
-            # Adaptive sleep. When quiet for a few ticks, widen to 2s but let
-            # feed_output's _flush_wake cut it short the instant new PTY output
-            # lands (no added latency). While busy, sleep the fixed 0.5s — we do
-            # NOT wait on the event there, or continuous output (which sets it
-            # every chunk) would spin the loop with no delay. Clear once per tick
-            # so a set during a busy sleep doesn't short-circuit the next idle wait.
             if idle_streak >= self.FLUSH_IDLE_TICKS:
                 self._flush_wake.wait(timeout=self.FLUSH_INTERVAL_IDLE)
             else:
@@ -3318,28 +2786,20 @@ class TelegramBridge(BridgeBase):
             self._perf_ticks += 1
             self._perf_maybe_emit()
             now_mono = time.monotonic()
-            # Stall-watch + prune run on a wall-clock cadence (independent of the
-            # now-variable sleep interval); auto-compact runs less often still —
             # the token gauge is slow-moving, so an 8s scan is plenty and it's
-            # the sole remaining screen.display render on active tabs.
             stall_tick = (now_mono - last_stall_mono) >= self.STALL_PERIOD
             compact_tick = (now_mono - last_compact_mono) >= self.COMPACT_PERIOD
             if stall_tick:
                 last_stall_mono = now_mono
             if compact_tick:
                 last_compact_mono = now_mono
-            slow_tick = stall_tick  # stall + prune share the 2s cadence
+            slow_tick = stall_tick
             if slow_tick:
                 self._prune_stale_slots()
             with self._slots_lock:
                 sids = list(self._slot_order)
-            # Track whether anything needed attention this tick to drive the
-            # adaptive interval. A slot with pending output or an awaited reply
-            # counts as busy; all-quiet ticks accumulate toward widening.
             tick_busy = False
 
-            # Stall detection runs first, outside the output_lock path below,
-            # because a truly stalled slot has no output activity to flush.
             if slow_tick:
                 _t_st = self._perf_t()
                 now_stall = time.time()
@@ -3358,12 +2818,6 @@ class TelegramBridge(BridgeBase):
                         ).start()
                 self._perf_end("stall_detect", _t_st)
 
-            # ── 長回合心跳閘門（A4.2）──
-            # 全部掛在既有的 2s slow_tick 上，**不新增迴圈、不新增掃描**。
-            # 這裡只做欄位比較（O(1)/slot，實測見 heartbeat_gate phase）：
-            # 不碰輸出緩衝、不 render screen、不跑 regex。唯一昂貴的動作
-            # （live tail 讀取、tmux peek）都在 _send_heartbeat 的背景 thread
-            # 裡，而且最快 300s 才一次。
             if slow_tick:
                 _t_hb = self._perf_t()
                 now_hb = time.time()
@@ -3371,22 +2825,17 @@ class TelegramBridge(BridgeBase):
                     slot = self.slots.get(sid)
                     if not slot:
                         continue
-                    # G1 有等待中的使用者訊息（idle slot 直接出局＝等價 dirty gate）；還在排隊（沒送進去）的不算
                     if not slot.awaiting_response or getattr(slot, "inject_pending", False):
                         continue
-                    # G-quiet 使用者這輪說了「別吵」
                     if slot._hb_quiet:
                         continue
-                    # G2 這個 epoch 還沒回過任何東西
                     if slot.marker_forwarded:
                         continue
                     if slot.last_extraction_ts > slot.msg_sent_ts:
                         continue
-                    # G3 首次門檻
                     waited = now_hb - (slot.msg_sent_ts or now_hb)
                     if waited < self.HEARTBEAT_FIRST_S:
                         continue
-                    # G4 間隔節流（指數退避）
                     if now_hb < slot._hb_next_ts:
                         continue
                     # G5 有人收（不要對空氣心跳）
@@ -3397,16 +2846,12 @@ class TelegramBridge(BridgeBase):
                         self.HEARTBEAT_INTERVAL_S
                         * (self.HEARTBEAT_BACKOFF ** slot._hb_count))
                     slot._hb_next_ts = now_hb + interval
-                    slot._hb_interval = interval   # 內容去重的 2×間隔基準
+                    slot._hb_interval = interval
                     slot._hb_count += 1
                     threading.Thread(target=self._send_heartbeat,
                                      args=(sid, waited), daemon=True).start()
                 self._perf_end("heartbeat_gate", _t_hb)
 
-            # Rate-limit detection: scan live screen for session/usage-limit
-            # banners and /rate-limit-options menus. Runs on every slow_tick
-            # (2s cadence) so it catches episodes quickly regardless of whether
-            # the affected tab has an active user or has_user_msg set.
             if slow_tick and _read_settings().get("rate_limit_notify", True):
                 for sid in sids:
                     slot = self.slots.get(sid)
@@ -3428,24 +2873,16 @@ class TelegramBridge(BridgeBase):
                                 daemon=True,
                             ).start()
                     else:
-                        # Signal gone (limit reset / user acted) — forget the
-                        # episode so the next one announces itself.
                         if self._rate_limit_seen.pop(sid, None) is not None:
                             self._save_state()
 
-            # Claude auto-compact check — runs outside output_lock so the
-            # scan doesn't contend with feed_output. 一個 regex 掃最後 ~8 行 /slot，
-            # 降到每 8s 一次（auto-compact 屬慢變化）＋dirty-flag 過濾，是活躍 tab
-            # 上唯一殘留的 screen.display render。
             if compact_tick:
                 _t_ac = self._perf_t()
                 for sid in sids:
                     slot = self.slots.get(sid)
                     if not slot:
                         continue
-                    # Dirty-flag gate: a slot with no new output since its last
                     # settled scan can't have changed its token gauge — skip the
-                    # pyte screen.display rebuild entirely (the idle CPU floor).
                     if not slot.scan_dirty:
                         continue
                     try:
@@ -3459,42 +2896,24 @@ class TelegramBridge(BridgeBase):
                 if not slot:
                     continue
 
-                # Refresh the TG typing indicator while the session is waiting
-                # on a reply. Kept OUT of `slot.output_lock` so a slow/wedged
                 # sendChatAction can never backpressure `feed_output` (PTY
-                # ingest also takes that lock — sharing it with a 3-35s HTTPS
-                # call was the actual root cause of "typing feels unstable").
-                # `_send_typing` itself throttles to 4s and fires per-uid in
-                # background threads, so this call returns ~immediately.
                 if slot.awaiting_response:
                     self._send_typing(sid)
                     tick_busy = True
 
-                # P0-3/P0-4 commit model：抽取階段**只**決定「要送什麼」，所有
-                # 不可逆副作用（進去重集合、清 pending_raw、關 marker 監聽）
-                # 一律等 sendMessage 真的回 ok:true 才套用。舊版順序相反，
-                # 於是 TG 一失敗／沒有收件人，回覆就永久蒸發。
                 dedup_pending = []
                 commit_fallback_reset = False
                 commit_marker_forwarded = False
-                picked_marker = None      # 這次轉發的是哪一組 marker 的回覆
-                older_turn_reply = False  # 它屬於比目前更舊的回合（回覆途中又來了新訊息）
+                picked_marker = None
+                older_turn_reply = False
 
                 with slot.output_lock:
                     if slot.last_output_time == 0:
                         continue
-                    # 抽取當下的回合編號。下面送 TG 可能要數十秒，期間新訊息會讓
-                    # 編號前進——commit 時編號不同就不准重置回合狀態。
                     epoch_at_extract = getattr(slot, "turn_epoch", 0)
-                    tick_busy = True  # pending output → stay on the fast cadence
+                    tick_busy = True
                     if not slot.has_user_msg:
-                        # Drain old content so it won't be re-extracted later
-                        # when a TG message arrives. This advances _history_offset
-                        # and marks existing AI blocks as "sent".
                         # Master-delegated workers live here (the maintainer never DM'd
-                        # the tab), so this is the ONLY place their [[SF:...]]
-                        # signals can be caught — run signal detection on the
-                        # drained lines so done/stuck/decision still notifies.
                         now = time.time()
                         idle = now - slot.last_output_time
                         if idle >= 1.0:
@@ -3516,20 +2935,10 @@ class TelegramBridge(BridgeBase):
                     now = time.time()
                     idle = now - slot.last_output_time
                     total = now - slot.first_output_time
-                    # Wait for 3s idle OR 120s total before extracting
-                    # Claude can take 2+ minutes for long responses
                     if idle < 3.0 and total < 120.0:
                         continue
 
                     if slot.expect_marker:
-                        # 回歸守則：這裡在 total ≥ 120s 後每 tick 都會進來
-                        # （idle<3 的閘門被 total 分支繞過），所以掃描本身
-                        # 必須節流 + dirty-gated——2026-07-06 的 96% CPU 事故
-                        # 就是這條路徑每 0.5s 對 120KB pending_raw 跑兩次
-                        # strip_ansi。節流邏輯在 _try_marker_extract 內。
-                        # 回覆送出後使用者改在分頁裡下了新指令 → 這輪 TG 結束，之後
-                        # 畫面上的 marker 都是重畫（見 bridge_delivery，一則回覆實測
-                        # 被重送 29 次）。
                         if slot.marker_forwarded and bridge_delivery.turn_superseded(
                                 getattr(self, "_on_agent_status", None), sid,
                                 [m.get("start") for m in getattr(slot, "reply_markers", None) or []]
@@ -3541,31 +2950,14 @@ class TelegramBridge(BridgeBase):
                         _t_mk = self._perf_t()
                         marked_reply = self._try_marker_extract(slot, now, total)
                         self._perf_end("extract_marker", _t_mk)
-                        # getattr：sfctl reload 留下的舊 slot 沒有 turn_sent。
                         if marked_reply and len(getattr(slot, "turn_sent", ())) > self._MAX_FOLLOWUPS:
-                            # 不論原因，一輪 TG 最多 1 則回覆 + N 則後續，之後停聽並說一聲。
                             _blog(f"[turn] {sid} follow-up cap reached — stop forwarding\n")
                             new_lines, dedup_pending = [self._FOLLOWUP_CAP_NOTICE], []
                             commit_fallback_reset = True
                         elif not marked_reply:
-                            # FALLBACK（v0.29.15，回報：「回覆傳不回來、都要自己
-                            # fetch」）：模型有時根本沒吐出 [[TG_REPLY]] marker（忘了
-                            # 或吐錯），舊版就永遠等一個不會出現的 marker → 無限
-                            # 靜默。這裡**不重置 last_output_time**（讓 flush 每
-                            # tick 重入持續嘗試；marker 掃描由 _try_marker_extract
-                            # 自身節流），並在 turn 結束（live tail 無 'esc to
-                            # interrupt'）且等夠久後，改用 /fetch 那條純文字抽取
-                            # 自動轉發，使用者不必再手動 fetch。fallback 的 _peek
-                            # 另用 _fb_next_ts 節流到每 3s，避免每 tick 都 tmux
-                            # capture。
                             turn_ended = not _TURN_BUSY_RE.search(self._live_tail(slot))
-                            # marker_forwarded=True 代表這 epoch 已用 marker 轉發過
-                            # → 「沒有新 block」是正常等待，不是漏 marker，別 fallback
-                            # 發 peek（會重送）。只有從頭到尾都沒 marker 才 fallback。
                             if slot.marker_forwarded:
                                 continue
-                            # 時鐘用「自這則使用者訊息送出」算，不用 total（見
-                            # msg_sent_ts 註解）——否則忙碌分頁一送新訊息就誤觸。
                             waited = now - (slot.msg_sent_ts or now)
                             if not (turn_ended and waited >= self._MARKER_FALLBACK_SECS):
                                 continue
@@ -3573,51 +2965,27 @@ class TelegramBridge(BridgeBase):
                                 continue
                             slot._fb_next_ts = now + 3.0
                             fb = self._marker_fallback_text(slot)
-                            # 去重：畫面上若還是上一則（已送過的）回覆，絕不重送
-                            # ——這是「剛送出就回上一則」重複的直接防線。
                             if not fb or fb in slot.sent_responses:
                                 continue
                             _blog(f"[send] {sid} marker missing → fallback "
                                   f"forward ({len(fb)} chars) after {total:.0f}s\n")
                             new_lines = [fb]
-                            # P0-3/P0-4：**不再**在送出前就 add()／清 buffer。
-                            # 舊版先污染去重集合再 fire-and-forget sendMessage，
-                            # 429/400/逾時一律回覆永久蒸發（永不重送、永不重抽）。
-                            # 這些副作用改到「TG 真的回 ok:true」之後才 commit。
                             dedup_pending = [fb]
                             commit_fallback_reset = True
                         else:
-                            # Drain pyte history so the same screen repaint is not
-                            # re-extracted on a later mobile turn.
                             try:
                                 self._extract_new_text(slot)
                             except Exception:
                                 pass
                             new_lines = [marked_reply]
-                            # P0-3：add() 延到 sendMessage 回 ok:true 之後。
                             dedup_pending = [marked_reply]
                             commit_marker_forwarded = True
                             picked_marker = getattr(slot, "_picked_marker", None)
                             older_turn_reply = bool(
                                 picked_marker
                                 and picked_marker.get("epoch", epoch_at_extract) < epoch_at_extract)
-                            # Follow-up 連續訊息（回報 2026-07-26：「只回一則、
-                            # 背景 subagent 完成的訊息漏掉」）：**不再**清掉
-                            # expect_marker / markers / has_user_msg——保持 marker
-                            # 監聽，AI 之後每包一個新的 [[TG_REPLY]] block（例如
-                            # 背景 worker 跑完的完成通知）都會被當「新 block」轉發
-                            # 一次（去重在 _try_marker_extract）。只有新使用者訊息
                             # 才重置 token / marker_forwarded。marker_forwarded 讓
-                            # fallback 只在完全沒用過 marker 時才觸發。
-                            # 不清 pending_raw：後續 block 會 append 進來，靠
-                            # sent_responses 去重避免重送舊的。
                     else:
-                        # Extract new text via screen diff (only final changes).
-                        # Guarded: _extract_new_text does heavy pyte/regex parsing;
-                        # a throw on pathological screen content used to propagate
-                        # out of the flush loop and silently kill the thread
-                        # (daemon-thread exceptions go to stderr, not the log →
-                        # no traceback, auto-reply just stops for ALL tabs).
                         _t_ex = self._perf_t()
                         try:
                             new_lines = self._extract_new_text(slot)
@@ -3626,51 +2994,30 @@ class TelegramBridge(BridgeBase):
                                   f"(loop survives): {type(e).__name__}: {e}\n")
                             new_lines = []
                         self._perf_end("extract_new_text", _t_ex)
-                        # P0-3：_extract_new_text 內部已先 add() 進去重集合。
-                        # 這裡先撤回，統一由 commit 階段在送成功後才寫入——
-                        # 否則送失敗／沒收件人時同樣是永久蒸發。
                         for _t in new_lines:
                             slot.sent_responses.discard(_t)
                         dedup_pending = list(new_lines)
                     if not older_turn_reply:
-                        # 較舊回合的回覆：新回合已經送出、正在等，它的回聲過濾
-                        # 清單與等待狀態不能被這次抽取清掉。
                         slot.sent_texts.clear()
                     slot.last_output_time = 0
                     slot.first_output_time = 0
-                    # Response extracted → close the stall-watch window
                     if new_lines and not older_turn_reply:
                         was_awaiting = slot.awaiting_response
                         slot.last_write_ts = 0.0
                         slot.stall_warned = False
-                        slot.awaiting_response = False  # response delivered, stop typing
+                        slot.awaiting_response = False
                         slot.last_extraction_ts = now
-                        # Stash the extracted text for `sfctl history-audit`.
-                        # This is the ground-truth "what the AI actually said"
-                        # — anything the user sees in scroll-up that contradicts
-                        # this is a buffer-fidelity bug we can now measure.
                         extracted = '\n'.join(new_lines)
                         slot.last_extracted_text = extracted
                         slot.recent_extractions.append((now, extracted))
                         if len(slot.recent_extractions) > 5:
                             slot.recent_extractions = slot.recent_extractions[-5:]
-                        # Notify user if shellframe isn't in front. Only fire
-                        # when the slot was actively awaiting a response —
-                        # otherwise late-arriving background output (status
-                        # bar refreshes, scrollback tail) would trigger.
                         if was_awaiting:
                             try:
                                 self._maybe_notify_completion(slot)
                             except Exception as e:
                                 _blog(f"[notify] scheduling failed: {e}\n")
-                    # Keep has_user_msg=True so subsequent responses still get
-                    # forwarded.  It resets only when a NEW user message arrives
-                    # (the _handle_update path sets it fresh each time).
 
-                # Debug log — only when there's actually output to forward.
-                # Previously dumped the full screen on every empty flush so the
-                # 1MB log cap rotated every few minutes and real signals (poll
-                # exceptions, conflicts, watchdog hits) got buried.
                 if new_lines:
                     log_msg = (f"flush {sid}: new_lines={len(new_lines)} "
                                f"users={dict(self._user_active)} has_msg={slot.has_user_msg}\n")
@@ -3680,11 +3027,7 @@ class TelegramBridge(BridgeBase):
                 else:
                     continue
 
-                # Route [[SF:TO:...]] markers, then fire desktop + TG
-                # banner on a [[SF:STATE]] transition; both strip their raw
-                # marker lines out of the forwarded text. Guarded like the drain
                 # path (2467) — an a2a/signal error must not kill the flush
-                # thread (would stop auto-reply for ALL tabs).
                 try:
                     _t_b = self._perf_t()
                     new_lines = self._detect_and_route_a2a(slot, new_lines)
@@ -3696,9 +3039,6 @@ class TelegramBridge(BridgeBase):
                     _blog(f"[flush] {sid} a2a/signal detect failed "
                           f"(loop survives): {type(e).__name__}: {e}\n")
                 if not new_lines:
-                    # 整段被 a2a/signal 吃掉（例如純 [[SF:GREEN]] 行）：沒有東西
-                    # 要送，但內容確實**已經處理過**——必須進去重集合，否則下一波
-                    # 輸出會把同一段重抽一次。這不是 P0-3 的「送出失敗」情境。
                     for _t in dedup_pending:
                         slot.sent_responses.add(_t)
                     continue
@@ -3711,7 +3051,6 @@ class TelegramBridge(BridgeBase):
                     and new_lines[0].startswith("❓ ")
                 )
 
-                # Detect file paths + split for TG. Guarded: regex/splitting on
                 # pathological reply content must not kill the flush thread.
                 try:
                     file_paths = self._extract_file_paths(clean)
@@ -3720,11 +3059,9 @@ class TelegramBridge(BridgeBase):
                           f"{type(e).__name__}: {e}\n")
                     file_paths = []
 
-                # Tag with session label
                 prefix = f"[{slot.label}] " if len(self.slots) > 1 else ""
                 msg = prefix + clean
 
-                # Long replies are split into multiple TG messages (≤4096 cap),
                 # never truncated. Menu prompts stay single (kept short by design).
                 try:
                     msg_parts = [msg] if is_menu_prompt else split_for_telegram(msg)
@@ -3733,34 +3070,19 @@ class TelegramBridge(BridgeBase):
                           f"{type(e).__name__}: {e}\n")
                     msg_parts = [msg[:3900]]
 
-                # Collect target chat_ids
                 target_chats = self._target_chats_for(sid)
 
                 # ── P0-4：沒有任何收件人 → 保留，不要標記成已送 ──
-                # 舊版照樣把回覆加進 sent_responses 再送給零個人，之後連
-                # /fetch 都救不回來（去重集合已污染）。master 派工出去的
-                # worker 分頁天生落在這個洞裡。
                 if not target_chats:
                     _blog(f"[flush] {sid} no target chat, keep for /fetch "
                           f"({len(new_lines)} block(s) held)\n")
                     continue
 
-                # 逐收件人判定（v0.29.36）。舊版一律「任一失敗＝整批 FAILED」，
-                # 於是**一個封鎖 bot 的 chat 就能讓所有正常收件人被無限重送**。
-                # 現在分三種結果：any_ok（有人真的收到）、retryable_fail
-                # （429/逾時/網路——值得重抽）、permanent_fail（403 封鎖等，
-                # 重試無意義）。
                 any_ok = False
                 retryable_fail = False
                 dead_chats = set()
                 retry_after = 0.0
                 for chat_id in target_chats:
-                    # 每個收件人的送訊/送檔各自 try——一個 send 失敗（尤其
-                    # v0.29.14 影片走 _send_tg_file：大檔 sendDocument 失敗、
-                    # 路徑消失）以前會**衝出 flush 迴圈、靜默殺掉整條 flush
-                    # 執行緒 → 所有分頁停止自動回覆**（回報 2026-07-14
-                    # 「/fetch 後很容易斷、不自動回覆」的根因）。現在只記錄
-                    # 跳過，執行緒永不因單次 send 而死。
                     try:
                         if is_menu_prompt:
                             self._send_choice_menu(chat_id, slot, msg)
@@ -3776,7 +3098,6 @@ class TelegramBridge(BridgeBase):
                                 else:
                                     retryable_fail = True
                                     retry_after = max(retry_after, ra)
-                        # Send detected files as documents
                         for fp in file_paths:
                             tg_reply_route.note_tab(self, sid, chat_id, _Path(fp).name,
                                                  self._send_tg_file(chat_id, fp))
@@ -3785,8 +3106,6 @@ class TelegramBridge(BridgeBase):
                         _blog(f"[flush] {sid} send to {chat_id} failed "
                               f"(loop survives): {type(e).__name__}: {e}\n")
 
-                # 永久失效的收件人：從路由表移除，否則每則回覆都要再撞一次 403，
-                # 而且警告也會一直發給收不到的人。
                 if dead_chats:
                     for _uid, _cid in list(self._user_chat.items()):
                         if _cid in dead_chats:
@@ -3795,18 +3114,11 @@ class TelegramBridge(BridgeBase):
                     _blog(f"[flush] {sid} dropped dead chat(s) "
                           f"{sorted(dead_chats)} — blocked/invalid, unrouted\n")
 
-                # ── commit / rollback（P0-3，v0.29.36 改為逐收件人）──
-                # commit 條件：有人真的收到，或雖然沒人收到但**全是永久失敗**
-                # （重抽重送也不會成功，留在 buffer 只會變成無限重試）。
-                # 只有「可重試的失敗」才 rollback 重抽。
                 if any_ok or not retryable_fail:
                     for _t in dedup_pending:
                         slot.sent_responses.add(_t)
                     if getattr(slot, "turn_epoch", 0) == epoch_at_extract:
                         slot.turn_sent = list(getattr(slot, "turn_sent", ())) + dedup_pending
-                    # 送出期間（可能數十秒）若到了新訊息，turn_epoch 已前進：下面的
-                    # 回合重置屬於舊回合，套上去會把新回合的 has_user_msg／marker
-                    # 清掉，新回覆就被當舊輸出排掉（靜默丟回覆）。只在編號沒變時做。
                     with slot.output_lock:
                         same_turn = getattr(slot, "turn_epoch", 0) == epoch_at_extract
                         if picked_marker is not None:
@@ -3816,17 +3128,12 @@ class TelegramBridge(BridgeBase):
                         if commit_fallback_reset and same_turn:
                             self._end_marker_turn(slot)
                     if same_turn and not older_turn_reply:
-                        # 回覆真的出去了 → 關掉這個 epoch 的心跳
                         slot._hb_count = 0
                         slot._hb_next_ts = 0.0
                         slot._hb_interval = 0.0
                         slot._hb_last_hash = ""
                         slot._hb_last_sent_ts = 0.0
                 else:
-                    # 沒進去重集合＝下一次掃描還會重抽，不會永久蒸發。但要退避，
-                    # 免得 TG 掛掉時每 0.5s 重試變成打樁。429 就等到 flood-wait
-                    # 結束再重抽（不在 flush loop 裡 sleep 那麼久，見
-                    # _send_text_checked）。
                     back = max(30.0, retry_after + 1.0)
                     slot.marker_next_scan_ts = max(
                         slot.marker_next_scan_ts, time.time() + back)
@@ -3834,10 +3141,6 @@ class TelegramBridge(BridgeBase):
                         getattr(slot, "_fb_next_ts", 0.0), time.time() + back)
                     _blog(f"[flush] {sid} send FAILED → kept out of dedup, "
                           f"will re-extract\n")
-                    # M-4：警告本身要節流，而且**不能在 flush loop 裡等 HTTPS**。
-                    # 舊版對每個 target chat 直接 sendMessage、零節流——一旦撞上
-                    # 洗版或 TG 掛掉，警告會自己變成第二波洗版，而且把單執行緒的
-                    # flush loop 一起拖住（所有分頁的 TG 收送同時停擺）。
                     now_fail = time.time()
                     if now_fail >= slot._send_fail_warn_ts:
                         slot._send_fail_warn_ts = (
@@ -3851,8 +3154,6 @@ class TelegramBridge(BridgeBase):
                                       {"chat_id": chat_id, "text": warn}),
                                 kwargs={"timeout": 5}, daemon=True).start()
 
-            # Adaptive-cadence bookkeeping: grow the idle streak on fully-quiet
-            # ticks, reset the moment any slot needs attention.
             idle_streak = 0 if tick_busy else (idle_streak + 1)
 
     _MODEL_PICKER_HEADER_RE = re.compile(r'Select model', re.I)
@@ -3906,13 +3207,13 @@ class TelegramBridge(BridgeBase):
                         "chat_id": chat_id,
                         "text": f"「{slot.label}」正在跑回合中，等它結束再 /model。"})
                     return
-                slot.write_fn("\x15")          # 清輸入框殘字
+                slot.write_fn("\x15")
                 time.sleep(0.15)
                 slot.write_fn("/model")
                 time.sleep(0.3)
                 slot.write_fn("\r")
             menu = None
-            for _ in range(16):                 # 最多等 ~4.8s
+            for _ in range(16):
                 time.sleep(0.3)
                 try:
                     menu = self._parse_model_menu(self._slot_display(slot))
@@ -3952,16 +3253,10 @@ class TelegramBridge(BridgeBase):
             })
         threading.Thread(target=_run, daemon=True).start()
 
-    # ── /effort：調整 active 分頁的推理深度（claude + codex 統一）──────────
-    # claude 原生 `/effort <level>`（滑桿層級 low→ultracode，帶參數會跳
-    # Yes/No 確認）；codex 走 `/model`→Enter 保留模型→reasoning 編號選單。
-    # 兩邊 UX 不同，這裡收斂成一組 TG inline 按鈕。
     _EFFORT_CLAUDE = [
         ("low", "Low 最快"), ("medium", "Medium"), ("high", "High（預設）"),
         ("xhigh", "xHigh"), ("max", "Max 最深"), ("ultracode", "Ultracode（+workflows）"),
     ]
-    # codex reasoning 選單編號（實測 gpt-5.6）：1 Low / 2 Medium / 3 High /
-    # 4 Extra high / 5 More reasoning…(Max)
     _EFFORT_CODEX = [
         ("1", "Low 最快"), ("2", "Medium"), ("3", "High"),
         ("4", "Extra high"), ("5", "Max 最深"),
@@ -3988,7 +3283,6 @@ class TelegramBridge(BridgeBase):
                 "text": f"「{slot.label}」正在跑回合中，等它結束再 /effort。"})
             return
         levels = self._EFFORT_CLAUDE if kind == "claude" else self._EFFORT_CODEX
-        # 目前層級（盡力偵測）：狀態列的 ◈/◉ <level> 或 codex header 的 model 行
         cur = ""
         try:
             disp = "\n".join(self._slot_display(slot))
@@ -4016,21 +3310,17 @@ class TelegramBridge(BridgeBase):
     def _apply_effort_claude(self, slot, level: str):
         """claude：送 /effort <level>，若跳 Yes/No 確認就答 1。回確認字串或 ''。"""
         with slot.write_lock:
-            slot.write_fn("\x15")            # 清輸入框
+            slot.write_fn("\x15")
             time.sleep(0.15)
             slot.write_fn(f"/effort {level}")
             time.sleep(0.3)
             slot.write_fn("\r")
-        # 等畫面：可能直接生效，或跳「Change effort level? 1. Yes …」確認。
-        # 讀 _live_tail（濾空列取尾端）而非 display[-N:]——pyte 螢幕固定 50 列，
-        # 實際終端較矮時尾端切片全是空白列，確認字串永遠讀不到（使用者
-        # 2026-07-27：ultracode 明明套用成功卻回「沒在畫面看到確認」）。
         for _ in range(14):
             time.sleep(0.4)
             tail = self._live_tail(slot, rows=14)
             if re.search(r"Change effort level\?", tail, re.I):
                 with slot.write_lock:
-                    slot.write_fn("1\r")     # Yes, switch
+                    slot.write_fn("1\r")
                 continue
             m = re.search(r'(?:effort level (?:as|to)|thinking with)\s+(\w+)', tail, re.I)
             if m:
@@ -4045,7 +3335,6 @@ class TelegramBridge(BridgeBase):
             slot.write_fn("/model")
             time.sleep(0.3)
             slot.write_fn("\r")
-        # 等 model picker，Enter 保留目前模型 → 進 reasoning 步驟
         got_reasoning = False
         for _ in range(14):
             time.sleep(0.4)
@@ -4055,7 +3344,7 @@ class TelegramBridge(BridgeBase):
                 break
             if re.search(r"Select Model and Effort|Select Model", tail, re.I):
                 with slot.write_lock:
-                    slot.write_fn("\r")      # 保留目前模型，進 effort 步驟
+                    slot.write_fn("\r")
         if not got_reasoning:
             return ""
         with slot.write_lock:
@@ -4099,11 +3388,9 @@ class TelegramBridge(BridgeBase):
             "chat_id": chat_id,
             "text": text,
             "reply_markup": {"inline_keyboard": keyboard},
-        }))   # a choice counts once; a newer question retires this one
+        }))
 
-    # ── File detection & sending ──
 
-    # File extensions worth sending to TG
     _SENDABLE_EXTS = {
         '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp',
         '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
@@ -4114,10 +3401,10 @@ class TelegramBridge(BridgeBase):
     }
 
     _FILE_PATH_RE = re.compile(
-        r'(?:^|\s|`)'                        # preceded by whitespace or backtick
-        r'((?:/[\w.\-]+)+(?:\.\w{1,10})?'    # absolute path: /foo/bar/baz.ext
-        r'|~(?:/[\w.\-]+)+(?:\.\w{1,10})?)'  # or ~/foo/bar.ext
-        r'(?=\s|`|$|[)\]},;:])'              # followed by whitespace, backtick, or end
+        r'(?:^|\s|`)'
+        r'((?:/[\w.\-]+)+(?:\.\w{1,10})?'
+        r'|~(?:/[\w.\-]+)+(?:\.\w{1,10})?)'
+        r'(?=\s|`|$|[)\]},;:])'
     )
 
     def _extract_file_paths(self, text: str) -> list:
@@ -4135,7 +3422,6 @@ class TelegramBridge(BridgeBase):
             ext = _Path(expanded).suffix.lower()
             if ext not in self._SENDABLE_EXTS:
                 continue
-            # Skip very large files (>50MB TG limit)
             try:
                 if _os.path.getsize(expanded) > 50 * 1024 * 1024:
                     continue
@@ -4152,12 +3438,10 @@ class TelegramBridge(BridgeBase):
             mime = mimetypes.guess_type(file_path)[0] or 'application/octet-stream'
             ext = _Path(file_path).suffix.lower()
 
-            # Use sendPhoto for images, sendDocument for everything else
             is_image = ext in ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp')
             method = "sendPhoto" if is_image else "sendDocument"
             field = "photo" if is_image else "document"
 
-            # Multipart upload
             import uuid
             boundary = uuid.uuid4().hex
             with open(file_path, 'rb') as f:
@@ -4178,15 +3462,10 @@ class TelegramBridge(BridgeBase):
                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
             )
             with urllib.request.urlopen(req, timeout=60) as resp:
-                return json.loads(resp.read().decode("utf-8", "replace"))      # Telegram's answer: the caller registers its message
+                return json.loads(resp.read().decode("utf-8", "replace"))
         except Exception as e:
             _blog(f"_send_tg_file error: {file_path} -> {e}\n")
 
-    # ── TG Polling ──
-    # Persistent state — survives full app restarts.
-    # Holds: the getUpdates offset (so /restart doesn't re-process itself) AND
-    # per-user active-session routing (_user_active) so TG users return to the
-    # same session after restart instead of defaulting to _slot_order[0].
     _OFFSET_FILE = _sf_config.config_dir() / "tg_offset.json"
 
     @classmethod
@@ -4200,15 +3479,8 @@ class TelegramBridge(BridgeBase):
     def _load_offset(cls) -> int:
         return int(cls._load_persisted().get("offset", 0) or 0)
 
-    # P0-7：_poll_loop 在 enqueue **之前**就存了 offset（為了防「重啟重複處理
-    # 同一則」）。代價是 reload/restart 時還躺在 _update_queue 裡、還沒被
-    # _dispatch_loop 取走的訊息，永遠不會再被 getUpdates 取回 → 永久遺失，
-    # 而且一行 log 都沒有。改動 offset 時序會把重啟迴圈的舊病帶回來，所以改用
-    # 「停止時把殘留佇列落盤、下次啟動重播」——純加法、不動既有 offset 語義。
     _PENDING_FILE = _sf_config.config_dir() / "tg_pending.json"
     _PENDING_MAX = 20
-    # 重播時一律濾掉自我重啟指令，避免「重啟 → 重播 /restart → 再重啟」迴圈
-    # （這正是 offset 先存的原始理由）。
     _PENDING_SKIP_CMDS = ("/restart", "/reload", "/update_now", "/update")
 
     def _persist_pending_updates(self):
@@ -4221,12 +3493,6 @@ class TelegramBridge(BridgeBase):
         except Exception:
             pass
         if not left:
-            # ⚠ 這裡**不能**刪檔（2026-08-17 實機驗證抓到）：佇列空只代表「這一輪
-            # 沒有待處理訊息」，不代表磁碟上那份是垃圾。檔案只會由
-            # _replay_pending_updates() 讀完後刪除，所以它存在＝上一輪存了、還沒
-            # 有人重播過。在這裡刪掉，等於兩次快速 reload（第二次的 poll loop
-            # 還沒跑到 replay 就又被 stop）就把上一輪的訊息永久丟掉——正是 P0-7
-            # 要修的那個病。
             return
         try:
             self._PENDING_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -4253,9 +3519,6 @@ class TelegramBridge(BridgeBase):
             if not isinstance(upd, dict):
                 continue
             text = ((upd.get("message") or {}).get("text") or "").strip().lower()
-            # M-5：必須跟指令派發端（_handle_update）用同一種剝法——群組裡
-            # Telegram 客戶端送出的是 `/restart@YourBot`，只切空白會漏掉 →
-            # 重播 /restart → 再重啟，正是這個過濾器要防的迴圈。
             cmd = text.split()[0].split("@")[0] if text else ""
             if cmd in self._PENDING_SKIP_CMDS:
                 _blog(f"[poll] replay: skipping self-restart cmd {cmd}\n")
@@ -4274,9 +3537,6 @@ class TelegramBridge(BridgeBase):
     def _save_state(self):
         try:
             self._OFFSET_FILE.parent.mkdir(parents=True, exist_ok=True)
-            # int keys need str conversion for JSON
-            # 重啟後分頁還沒註冊前的存檔不能把使用者原本的選擇洗掉：還在
-            # pending 的也一併寫回（正式的 _user_active 優先）。
             ua = {str(uid): sid for uid, sid in
                   (getattr(self, "_pending_user_active", None) or {}).items()}
             ua.update({str(uid): sid for uid, sid in self._user_active.items()})
@@ -4317,10 +3577,6 @@ class TelegramBridge(BridgeBase):
             _blog(f"[restore] slots={slot_keys} saved_user_active={saved} "
                   f"saved_chat={saved_chat} saved_default={saved_default!r}\n")
             restored = {}
-            # v0.36.1 起 bridge 由 Python 先起、UI 之後才把分頁註冊進來，所以這裡
-            # 常常 slots=[]：使用者原本選的分頁當下還原不了，get_active_sid 就退到
-            # 第一個分頁，整串 TG 訊息都送錯分頁（「整個脫鉤」）。還原不了的先
-            # 暫存，等那個分頁 register_session 時由 _apply_pending_routing 補上。
             pending = {}
             for uid_str, sid in saved.items():
                 try:
@@ -4333,10 +3589,6 @@ class TelegramBridge(BridgeBase):
                 elif sid and uid not in self._user_active:
                     pending[uid] = sid
             self._pending_user_active = pending
-            # Restore user_chat independently — TG typing indicator + flush
-            # forwarding both need uid → chat_id mapping available before the
-            # user sends their first post-restart message (otherwise typing is
-            # silently no-op'd while the AI still mid-reply on a long task).
             for uid_str, cid in saved_chat.items():
                 try:
                     uid = int(uid_str)
@@ -4348,8 +3600,6 @@ class TelegramBridge(BridgeBase):
                 self._default_active_sid = saved_default
             elif saved_default and not getattr(self, '_default_active_sid', None):
                 self._pending_default_sid = saved_default
-            # Sessions that are gone drop out here, so the map cannot grow
-            # without bound across restarts.
             self._load_rate_limit_seen()
             _blog(f"[restore] applied restored={restored} user_chat={dict(self._user_chat)} "
                   f"default={getattr(self, '_default_active_sid', None)!r} "
@@ -4358,22 +3608,13 @@ class TelegramBridge(BridgeBase):
             _blog(f"[restore] FAILED: {e}\n")
 
     def _poll_loop(self):
-        # Restore offset from disk on first run (handles full app restart)
         if self._offset == 0:
             self._offset = self._load_offset()
-        # Restore per-user active-session routing from disk. Without this call
-        # full restarts fall through to _slot_order[0] and TG users always end
-        # up on the first session regardless of where they were.
         self._restore_user_routing()
-        # P0-7：把上一輪 reload/restart 時卡在佇列裡的訊息接回來（offset 已經
-        # 存過，getUpdates 不會再給我們一次）。
         self._replay_pending_updates()
         first_batch = True
         self._last_poll_tick = time.time()
         conflict_warned = False
-        # Exponential backoff on exception path so the bridge recovers
-        # quickly from transient wifi blips / TLS resets / sleep-wake events
-        # instead of always waiting fixed 5s.
         backoff = 1.0
         BACKOFF_MAX = 15.0
         consecutive_errors = 0
@@ -4386,13 +3627,10 @@ class TelegramBridge(BridgeBase):
                 })
                 if self._stop_event.is_set() or not self.active:
                     break
-                # Mark liveness regardless of ok — we at least got a network round-trip
                 self._last_poll_tick = time.time()
                 if not result.get("ok"):
                     desc = str(result.get("description", ""))
-                    # HTTP 409: another getUpdates poller is running — same bot
                     # token on another machine. Surface it loudly so the user
-                    # knows their messages are being eaten by the other poller.
                     if "409" in desc or "Conflict" in desc:
                         if not conflict_warned:
                             _blog(f"[poll] 409 Conflict — another poller has the bot: {desc}\n")
@@ -4401,8 +3639,6 @@ class TelegramBridge(BridgeBase):
                                 "message": "Another process is polling this bot. Stop the other shellframe/bot instance or use a different token.",
                                 "conflict": True,
                             })
-                            # Notify allowed users via TG (best-effort — may be
-                            # intercepted by the other instance, but try anyway)
                             for uid in (self.config.allowed_users or []):
                                 try:
                                     tg_api(self.config.bot_token, "sendMessage", {
@@ -4417,23 +3653,13 @@ class TelegramBridge(BridgeBase):
                     time.sleep(5)
                     continue
                 if conflict_warned:
-                    # Recovered — other poller stopped
                     _blog("[poll] conflict cleared\n")
                     self._emit_status({"state": "connected", "bot": self.bot_info.get("username", "")})
                     conflict_warned = False
                 updates = result.get("result", [])
                 for update in updates:
                     self._offset = update["update_id"] + 1
-                    # Save BEFORE handling so a mid-update restart can't
-                    # re-process the same message. We save AGAIN after
-                    # handling so any /N switch / auto-track of _user_active
-                    # is flushed to disk promptly (previously it only
-                    # persisted on the NEXT poll iteration → up to 30s of
-                    # stale state if the user restarted right after switching).
                     self._save_offset()
-                    # Safety net: on the very first poll batch after startup,
-                    # skip self-restart commands. Prevents infinite restart loops
-                    # when the previous instance died before saving the offset.
                     if first_batch:
                         msg = update.get("message", {})
                         text = (msg.get("text") or "").strip().lower()
@@ -4442,26 +3668,15 @@ class TelegramBridge(BridgeBase):
                             _blog(f"  startup safety: skipping {cmd}\n")
                             continue
                     # Hand off to the dispatch worker — NEVER handle inline.
-                    # Inline handling froze getUpdates during slow work (STT/
-                    # downloads) → watchdog self-reload ate the in-flight
-                    # message. See _dispatch_loop.
                     self._update_queue.put(update)
-                    # Save AGAIN post-enqueue so /N switches, auto-track, and
-                    # first-message routing land on disk immediately instead
-                    # of waiting up to 30s for the next getUpdates cycle.
                     self._save_offset()
                 first_batch = False
-                # Successful round-trip — reset backoff if we'd been failing.
                 if consecutive_errors:
                     _blog(f"[poll] recovered after {consecutive_errors} consecutive errors\n")
                     consecutive_errors = 0
                     backoff = 1.0
             except Exception as e:
                 consecutive_errors += 1
-                # Log every failure (was silent before — reported
-                # "feels unstable" with no log evidence to investigate).
-                # Coalesce noisy repeats: log first 3 verbosely, then every
-                # 10th, to avoid drowning the log if the network's truly down.
                 if consecutive_errors <= 3 or consecutive_errors % 10 == 0:
                     _blog(f"[poll] exception #{consecutive_errors} "
                           f"({type(e).__name__}): {e} — sleeping {backoff:.1f}s\n")
@@ -4501,7 +3716,7 @@ class TelegramBridge(BridgeBase):
         network round-trip), the poll thread is wedged — trigger a hot-reload to
         reset it so /reload and /restart from TG keep working even after a bad
         network blip or system sleep."""
-        STALL_THRESHOLD = 60.0  # halved from 120s so /reload recovers within ~1 min of poll wedge
+        STALL_THRESHOLD = 60.0
         while self.active and not self._stop_event.is_set():
             # Check every 30s — cheap, never itself hangs
             for _ in range(30):
@@ -4513,42 +3728,14 @@ class TelegramBridge(BridgeBase):
                 if age > STALL_THRESHOLD:
                     _blog(f"[watchdog] poll stalled {age:.0f}s — triggering self-reload\n")
                     if self._on_reload:
-                        # Run in a new thread so watchdog doesn't block
                         threading.Thread(target=self._on_reload, daemon=True).start()
-                        # After triggering reload, stop this watchdog — the new
-                        # bridge instance spawns its own watchdog.
                         return
             except Exception as e:
                 _blog(f"[watchdog] exception: {e}\n")
 
-    # ── STT (Speech-to-Text) ──
-    # Pluggable provider chain. Two built-in backends:
-    #
-    #   1. Local: whisper.cpp via `whisper-cli` binary + ggml model
-    #   2. Remote HTTP: any whisper-compatible server (see provider schema below)
-    #
-    # Providers come from config.bridge.stt_providers — a list of dicts. Each
-    # provider entry describes how to talk to one HTTP endpoint:
-    #
-    #   {
-    #     "name":   "label for logs / UI",            (required)
-    #     "url":    "http://host:port/transcribe",    (required)
-    #     "health": "http://host:port/health",        (optional, default = url root)
-    #     "field":  "audio" | "file",                 (multipart field name; default "audio")
-    #     "query":  {"language": "zh"},               (optional URL params)
-    #     "result_keys": ["text", "transcript"],      (optional response keys to try)
-    #   }
-    #
-    # The repo ships ZERO providers — users add their own via Settings UI
-    # (or via config.json directly). For a plugin-style integration, drop a
-    # python module at ~/.config/shellframe/stt_plugin.py exporting
-    # `transcribe(audio_path: str) -> str`; it's tried before the HTTP chain.
     LOCAL_MODEL_DIR = _Path.home() / ".local" / "share" / "shellframe" / "whisper-models"
-    LOCAL_MODEL_NAME = "ggml-base.bin"  # ~150MB, decent quality, fast on Apple Silicon
+    LOCAL_MODEL_NAME = "ggml-base.bin"
     LOCAL_MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"
-    # Secondary search paths. Users who've already set up whisper.cpp for other
-    # tools (yt-notion, manual transcribing) usually keep the model under
-    # ~/.cache/whisper-models — reuse it instead of forcing a second download.
     LOCAL_MODEL_FALLBACKS = (
         _Path.home() / ".cache" / "whisper-models" / "ggml-base.bin",
         _Path("/opt/homebrew/share/whisper-cpp/ggml-base.bin"),
@@ -4609,7 +3796,6 @@ class TelegramBridge(BridgeBase):
         plugin_ok = cls.PLUGIN_FILE.exists()
 
         providers = cls._stt_providers_from_config()
-        # Allow overriding provider chain with a single URL (legacy / quick test)
         if remote_url:
             providers = [{
                 "name": "custom",
@@ -4667,7 +3853,6 @@ class TelegramBridge(BridgeBase):
             _blog(f"  local STT skipped: binary={binary!r} model={model!r}\n")
             return ""
         try:
-            # Convert ogg/opus to 16kHz mono WAV via ffmpeg (whisper.cpp wants WAV)
             ffmpeg = shutil.which("ffmpeg")
             if not ffmpeg:
                 _blog(f"  local STT: ffmpeg not found\n")
@@ -4681,20 +3866,16 @@ class TelegramBridge(BridgeBase):
                 _blog(f"  ffmpeg convert failed: {r.stderr[:200]}\n")
                 return ""
 
-            # Run whisper-cli — output plain text to stdout
             r = subprocess.run(
                 [binary, "-m", model, "-f", wav_path, "-l", "auto",
                  "-nt", "-np", "--output-txt", "false"],
                 capture_output=True, text=True, timeout=180,
             )
-            # whisper-cli prints transcription lines mixed with status — strip
-            # to just the recognized text. Lines starting with '[' are timestamps.
             lines = []
             for line in r.stdout.splitlines():
                 line = line.strip()
                 if not line or line.startswith("whisper_") or line.startswith("system_info"):
                     continue
-                # Lines like "[00:00:00.000 --> 00:00:02.500]   Hello world"
                 if line.startswith("["):
                     parts = line.split("]", 1)
                     if len(parts) == 2:
@@ -4738,7 +3919,6 @@ class TelegramBridge(BridgeBase):
     def _transcribe_remote(self, audio_path: str, url: str = "") -> str:
         """Try the configured remote provider chain in order.
         Returns transcribed text, or '' if all providers fail."""
-        # Provider chain: config first, optionally prepended with a quick override URL
         chain = self._stt_providers_from_config()
         if url:
             chain = [{
@@ -4783,7 +3963,6 @@ class TelegramBridge(BridgeBase):
                 )
                 with urllib.request.urlopen(req, timeout=180) as resp:
                     result = json.loads(resp.read().decode("utf-8"))
-                # Try the provider's preferred result keys
                 text = ""
                 for k in ep.get("result_keys", ["text", "transcript"]):
                     if result.get(k):
@@ -4821,8 +4000,6 @@ class TelegramBridge(BridgeBase):
         if backend == "remote":
             return self._transcribe_remote(audio_path)
         if backend == "remote_first":
-            # Prefer the (stronger) remote provider, fall back to on-device
-            # local whisper if the remote chain is unreachable/empty.
             text = self._transcribe_plugin(audio_path)
             if text:
                 return text
@@ -4830,7 +4007,6 @@ class TelegramBridge(BridgeBase):
             if text:
                 return text
             return self._transcribe_local(audio_path)
-        # auto: plugin → local → remote
         text = self._transcribe_plugin(audio_path)
         if text:
             return text
@@ -4839,13 +4015,6 @@ class TelegramBridge(BridgeBase):
             return text
         return self._transcribe_remote(audio_path)
 
-    # ── Voice transcript refinement (Typeless-style) ──
-    # Raw STT output is spoken-language: filler words (嗯/那個/就是/這樣子),
-    # repetitions, missing punctuation, and recognition errors. Instead of
-    # forwarding that verbatim, run it through a local LLM that rewrites it into
-    # the clean text the user *meant* — same intent, no summarizing, no answers.
-    # Defaults to the LM Studio / Ollama OpenAI-compatible endpoint on :1234 so
-    # it's zero-cost and stays on-device; falls back to the raw transcript on
     # any failure so a refine outage never drops the message.
     _REFINE_DEFAULT_URL = "http://127.0.0.1:1234/v1/chat/completions"
     _REFINE_SYS_CLEAN = (
@@ -4883,8 +4052,6 @@ class TelegramBridge(BridgeBase):
             for m in data.get("data", []):
                 mid = m.get("id", "")
                 low = mid.lower()
-                # Skip non-chat models: embeddings, OCR, and vision-only ids
-                # (e.g. deepseek-ocr) which can't do text refinement.
                 if mid and not any(x in low for x in ("embed", "ocr", "vision", "-vl", "rerank")):
                     return mid
         except Exception:
@@ -4915,13 +4082,9 @@ class TelegramBridge(BridgeBase):
             req = urllib.request.Request(
                 cfg["url"], data=payload,
                 headers={"Content-Type": "application/json"})
-            # 45s: a reasoning model (e.g. gpt-oss) cold-starts slowly on the
-            # first call; the voice flow already showed「轉錄整理中…」so the
-            # user is waiting. A timeout just falls back to the raw transcript.
             with urllib.request.urlopen(req, timeout=45) as resp:
                 data = json.loads(resp.read().decode())
             refined = (data.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
-            # Some local models echo a stray code fence or quotes — peel them.
             refined = re.sub(r'^```[\w]*\n?|\n?```$', '', refined).strip().strip('"').strip()
             if refined:
                 _blog(f"  refine ok: {len(text)}→{len(refined)} chars via {model}\n")
@@ -4930,8 +4093,6 @@ class TelegramBridge(BridgeBase):
             _blog(f"  refine failed ({model}): {e}\n")
         return text
 
-    # Telegram Bot API getFile 只能下載 ≤20MB 的檔案；超過會回 error，
-    # 影片檔常超過 → 舊版靜默丟棄（回報 2026-07-11「影片檔也掉」）。
     _TG_GETFILE_MAX = 20 * 1024 * 1024
 
     def _fetch_media(self, media: dict, default_ext: str, chat_id, label: str) -> str:
@@ -4972,7 +4133,6 @@ class TelegramBridge(BridgeBase):
             file_path = result["result"].get("file_path", "")
             if not file_path:
                 return ""
-            # Determine extension from TG file path if not provided
             if not ext:
                 ext = _Path(file_path).suffix or ".bin"
             elif not ext.startswith("."):
@@ -5013,7 +4173,6 @@ class TelegramBridge(BridgeBase):
 
         _blog(f"_handle_callback_query: data={data!r} user={user_id}\n")
 
-        # Whitelist check
         if self.config.allowed_users and user_id not in self.config.allowed_users:
             tg_api(self.config.bot_token, "answerCallbackQuery", {
                 "callback_query_id": cq_id, "text": "Access denied"})
@@ -5022,11 +4181,10 @@ class TelegramBridge(BridgeBase):
         if (bridge_home.on_choice(self, data, chat_id, message_id, cq_id) or bridge_home.on_list_button(self, data, chat_id, cq_id)
                 or tg_reply_route.on_callback(self, data, chat_id, message_id, cq_id)):
             return
-        # Always ack the callback so TG stops the spinner
         tg_api(self.config.bot_token, "answerCallbackQuery", {"callback_query_id": cq_id})
-        if bridge_queue.on_callback(self, data, chat_id, message_id):   # ⚡ go in now
+        if bridge_queue.on_callback(self, data, chat_id, message_id):
             return
-        bridge_home.person_tapped(self, data)      # an answer from the person: the tab's A2A chain starts over
+        bridge_home.person_tapped(self, data)
 
         if data.startswith("new:"):
             choice = data[4:]
@@ -5036,7 +4194,6 @@ class TelegramBridge(BridgeBase):
                     "text": "✕ 已取消",
                 })
                 return
-            # Look up preset by name
             presets = self._load_presets()
             preset = next((p for p in presets if p.get("name") == choice), None)
             if not preset:
@@ -5052,9 +4209,7 @@ class TelegramBridge(BridgeBase):
                     "text": f"❌ Preset has no cmd",
                 })
                 return
-            # Track chat (callback message has chat too)
             self._user_chat[user_id] = chat_id
-            # Create the session
             def _do_create():
                 new_sid = ""
                 err = ""
@@ -5080,9 +4235,6 @@ class TelegramBridge(BridgeBase):
                                  f"{preset.get('name')} 已建立{idx}\n"
                                  "已切到這個分頁（/list 可看全部）"),
                     })
-                    # 新分頁很常停在信任對話框（游標預設在 No, exit）。等它畫
-                    # 出來，若真的卡住就把選項帶回手機——不然使用者只會看到
-                    # 「已建立」，然後丟進去的第一則訊息把分頁按掉。
                     if self._on_input_blocked:
                         for _ in range(16):
                             time.sleep(0.5)
@@ -5218,20 +4370,17 @@ class TelegramBridge(BridgeBase):
                 "chat_id": chat_id, "message_id": message_id,
                 "text": f"✅ 已送出：{preview}",
             })
-            # Reuse the full forward pipeline (preamble wrap, menu detect, _send
-            # + delivery verify) by replaying the parked text as a normal message.
             synthetic = {"message": {
                 "text": pending["text"],
                 "from": {"id": pending["user_id"]},
                 "chat": {"id": pending["chat_id"]},
-                "reply_to_message": pending.get("reply_to"),      # still a reply to that push
+                "reply_to_message": pending.get("reply_to"),
             }}
             threading.Thread(
                 target=self._handle_update, args=(synthetic,), daemon=True).start()
             return
 
         if data.startswith("mchoice:"):
-            # /model picker：數字鍵＝立即選定並存為預設（實測），不送 \r
             parts = data.split(":", 2)
             if len(parts) < 3:
                 return
@@ -5257,13 +4406,8 @@ class TelegramBridge(BridgeBase):
                 "chat_id": chat_id, "message_id": message_id,
                 "text": f"✅ 已選 {choice}，確認中…"})
 
-            # v0.29.9：確認改為主動掃 live screen。picker 的確認行是
-            # 「⎿ Set model to …」——⎿ 開頭在 _extract_new_text 被過濾，
-            # 永遠不會經 flush loop 轉回 TG。舊版設 awaiting_response 乾等，
-            # TG 停在「等分頁回確認…」→ 使用者誤判「選了沒成功」（實測
-            # s70 模型其實切換成功、確認只是沒送回手機）。
             def _confirm(slot=slot, chat_id=chat_id, message_id=message_id, choice=choice):
-                for _ in range(12):                     # 最多等 ~6s
+                for _ in range(12):
                     time.sleep(0.5)
                     try:
                         tail = self._live_tail(slot, rows=12)
@@ -5291,7 +4435,7 @@ class TelegramBridge(BridgeBase):
                 slot.pending_menu = False
                 slot.pending_menu_options = []
                 try:
-                    slot.write_fn("\x1b")   # Esc 關閉 picker
+                    slot.write_fn("\x1b")
                 except Exception:
                     pass
             tg_api(self.config.bot_token, "editMessageText", {
@@ -5358,9 +4502,6 @@ class TelegramBridge(BridgeBase):
             return
 
         if data.startswith("rlchoice:"):
-            # Rate-limit interactive menu: "1" = wait, "2" = usage credits.
-            # The /rate-limit-options menu is confirmed with Enter, so we send
-            # the digit immediately followed by \r.
             parts = data.split(":", 2)
             if len(parts) < 3:
                 return
@@ -5377,7 +4518,6 @@ class TelegramBridge(BridgeBase):
             label_text = label_map.get(choice, choice)
             try:
                 slot.write_fn(f"{choice}\r")
-                # Forget the episode so if the same limit reappears we
                 # don't stay silent (shouldn't happen, but cheap insurance).
                 self._rate_limit_seen.pop(sid, None)
                 self._save_state()
@@ -5407,18 +4547,18 @@ class TelegramBridge(BridgeBase):
             self._user_chat[user_id] = chat_id
             self._user_active[user_id] = sid
             self._default_active_sid = sid
-            on_screen = bool(slot.pending_menu or slot.pending_menu_options)   # else a [[SF:RED]] question's
+            on_screen = bool(slot.pending_menu or slot.pending_menu_options)
             slot.pending_menu = False
             slot.pending_menu_options = []
             try:
                 api = bridge_home._api(self)
-                if api is not None:     # a menu takes the number, and Enter only while it is still up
+                if api is not None:
                     import tab_delivery
                     tab_delivery.answer_choice(api, sid, choice, "menu" if on_screen else "red", write=slot.write_fn)
                 else:
                     slot.write_fn(f"{choice}\r")
                 with slot.output_lock:
-                    slot.turn_epoch += 1   # 舊回合還在送出中的 commit 不得清掉這個
+                    slot.turn_epoch += 1
                     slot.has_user_msg = True
                     slot.awaiting_response = True
                     slot.last_write_ts = time.time()
@@ -5475,7 +4615,6 @@ class TelegramBridge(BridgeBase):
         threading.Thread(target=_do, daemon=True).start()
 
     def _handle_update(self, update: dict):
-        # Inline keyboard button taps come as callback_query, not message
         cq = update.get("callback_query")
         if cq:
             self._handle_callback_query(cq)
@@ -5491,28 +4630,22 @@ class TelegramBridge(BridgeBase):
         text = msg.get("text", "")
         caption = msg.get("caption", "")
 
-        # Track chat
         self._user_chat[user_id] = chat_id
 
-        # ── Handle photo / document / video / voice / file messages ──
-        file_paths = list(msg.get("_sf_files") or [])      # a message held or woken for (tg_reply_route) brings its files
+        file_paths = list(msg.get("_sf_files") or [])
         has_photo = bool(msg.get("photo"))
         has_doc = bool(msg.get("document"))
-        has_voice = bool(msg.get("voice"))       # TG voice note (ogg/opus)
-        has_audio = bool(msg.get("audio"))       # TG audio file
-        # video（壓縮影片）/ video_note（圓形短片）/ animation（GIF/無聲 mp4）
-        # 舊版完全沒處理 → 傳影片直接靜默丟棄（回報 2026-07-11）。
+        has_voice = bool(msg.get("voice"))
+        has_audio = bool(msg.get("audio"))
         has_video = bool(msg.get("video"))
         has_video_note = bool(msg.get("video_note"))
         has_animation = bool(msg.get("animation"))
-        # 是否帶了任何媒體：用來在下載全失敗且無文字時「明講」而非靜默 return。
         media_present = any((has_photo, has_doc, has_voice, has_audio,
                              has_video, has_video_note, has_animation))
         _blog(f"_handle_update: text={text!r} caption={caption!r} photo={has_photo} "
               f"doc={has_doc} voice={has_voice} audio={has_audio} video={has_video} "
               f"video_note={has_video_note} animation={has_animation}\n")
         if has_photo:
-            # TG sends multiple sizes; pick the largest (last)
             path = self._fetch_media(msg["photo"][-1], ".png", chat_id, "圖片")
             if path:
                 file_paths.append(path)
@@ -5533,17 +4666,12 @@ class TelegramBridge(BridgeBase):
             if path:
                 file_paths.append(path)
 
-        # ── Voice / audio → transcribe via local STT ──
         if has_voice or has_audio:
             media = msg.get("voice") or msg.get("audio")
             ext = ".oga" if has_voice else (_Path(media.get("file_name", "")).suffix or ".mp3")
             audio_path = self._download_tg_file(media["file_id"], ext)
             _blog(f"  voice download: path={audio_path!r}\n")
             if not audio_path:
-                # P0-5：舊版這裡完全沒有 else——語音檔下載失敗（TG getFile 逾時、
-                # 檔案過期、磁碟寫不進去）就直接往下走，最後被
-                # 「not text and not file_paths」那條 return 靜默吃掉，使用者
-                # 只看到「傳了沒反應」。
                 tg_api(self.config.bot_token, "sendMessage", {
                     "chat_id": chat_id,
                     "text": "⚠ 語音檔下載失敗（Telegram getFile 沒拿到檔案），"
@@ -5551,7 +4679,6 @@ class TelegramBridge(BridgeBase):
                 }, timeout=10)
                 return
             if audio_path:
-                # Acknowledge receipt immediately so user knows we're processing
                 refine_on = self._refine_settings()["enabled"]
                 tg_api(self.config.bot_token, "sendMessage", {
                     "chat_id": chat_id,
@@ -5559,25 +4686,15 @@ class TelegramBridge(BridgeBase):
                 })
                 transcribed = self._transcribe_voice(audio_path)
                 if transcribed:
-                    # Typeless-style: rewrite the raw STT into the clean text the
-                    # user meant before forwarding. Falls back to raw on failure.
                     refined = self._refine_transcript(transcribed)
-                    # Use refined text as the message text, append 🎙 prefix
                     if text:
                         fwd_text = text + " " + refined
                     else:
                         fwd_text = f"🎙 {refined}"
                     if not voice_apply_gate():
-                        # Apply-gate OFF（回報 2026-08-08：語音每次都要按 Apply
-                        # 很煩）：轉錄完直接把文字當成一般訊息往下走正常轉發路徑
-                        # 自動送進 session，不再跳 ✅ Apply。
                         text = fwd_text
                         _blog(f"  voice auto-submit (gate off): {fwd_text[:60]!r}\n")
-                        # fall through to the normal forward path below
                     else:
-                        # Apply-gate ON（預設）：STT 有誤差，不自動送出。先泊住
-                        # 轉錄文字＋顯示 inline Apply/Cancel，使用者點 ✅ Apply 才
-                        # 送進 session（送出時才解析目標分頁，中途切分頁也 OK）。
                         self._voice_seq += 1
                         token = str(self._voice_seq)
                         self._pending_voice[token] = {
@@ -5599,7 +4716,6 @@ class TelegramBridge(BridgeBase):
                         })
                         return
                 else:
-                    # Build a helpful diagnostic so the user knows WHY it failed
                     status = self.stt_status()
                     backend = getattr(self.config, "stt_backend", "auto") or "auto"
                     plugin_ok = status.get("plugin", {}).get("ready", False)
@@ -5625,16 +4741,11 @@ class TelegramBridge(BridgeBase):
                     })
                     return
 
-        # If message has only files (no text), we still need to proceed.
-        # 媒體有帶但全部下載失敗、又沒文字/caption：不能靜默 return（那正是
-        # 「傳了沒反應」的來源）。_fetch_media 失敗時已各自通知過，但若連
-        # caption 都沒有就再補一則兜底，確保使用者一定知道這則沒送進去。
         if not text and not file_paths:
             if media_present and not caption:
                 _blog("  media-only message: all downloads failed, nothing forwarded\n")
             return
 
-        # Whitelist check (a live pairing code binds its sender first)
         if bridge_home.try_pair(self, user_id, chat_id, text):
             return
         if self.config.allowed_users and user_id not in self.config.allowed_users:
@@ -5644,30 +4755,20 @@ class TelegramBridge(BridgeBase):
             })
             return
 
-        # Auto-resume on message
         if self.paused and self.config.auto_resume_on_message:
             self.paused = False
             self._emit_status({"state": "connected", "bot": self.bot_info.get("username", ""), "auto_resumed": True})
 
-        # Use caption as text if no text but has caption (photo/doc with caption)
         if not text and caption:
             text = caption
 
-        # `//` 逃逸前綴：`//new` ＝「我要的是分頁裡那個 /new，不是 bridge 的
-        # /new」。剝掉一個斜線後**跳過 bridge 指令攔截**，讓它照一般 CLI
-        # 指令原文送進分頁。沒有這個出口時，凡是撞名的指令（/new /model
-        # /status /help…）永遠會被 bridge 吃掉，分頁那邊根本收不到。
         escaped_slash = bool(text) and text.startswith("//") and len(text) > 2
         if escaped_slash:
             text = text[1:]
 
-        # ── Slash commands (text-only, no files) ──
         if text and text.startswith("/") and not file_paths and not escaped_slash:
             cmd = text.split()[0][1:].split("@")[0].lower()
-            # Bridge-own commands
             if cmd in ('list', 'status', 'pause', 'resume', 'start', 'help', 'reload', 'close', 'new', 'restart', 'update', 'update_now', 'fetch', 'usage', '水位', 'model', 'effort', '推理', 'rename', '改名', 'break', 'stop', 'esc', 'interrupt', '中斷', '打斷', 'voice', '語音', 'quiet', '安靜', 'delay', 'link', 'relaunch', 'group', 'groups', 'home') or cmd.isdigit():
-                # Instant visual ACK — react with 👀 so user sees the bot
-                # received the command even before any sendMessage goes out.
                 # Non-blocking: reaction failures don't block command dispatch.
                 message_id = msg.get("message_id")
                 if message_id:
@@ -5681,15 +4782,11 @@ class TelegramBridge(BridgeBase):
                     ).start()
                 self._handle_command(cmd, user_id, chat_id, text)
                 return
-            # Everything else: forward as CLI slash command (e.g., /model, /skills, /compact)
             # Don't add prefix — send the raw slash command to the CLI
 
-        # Skip if paused
         if self.paused:
             return
 
-        # ── Forward message to active session ──
-        # A reply to a push goes to whoever made it (tg_reply_route); the selected tab stays as it is.
         route = tg_reply_route.intercept(self, update, msg, user_id, chat_id, text, file_paths)
         if route is tg_reply_route.STOP:
             return
@@ -5700,12 +4797,11 @@ class TelegramBridge(BridgeBase):
         active_sid = self.get_active_sid(user_id)
         # Ensure user is tracked in _user_active (so flush/typing can find them)
         # ——但重啟後使用者原本選的分頁還沒註冊（pending）時不要把「第一格」
-        # 寫成他的選擇，不然等那個分頁註冊進來也補不回去，錯的落點會黏住。
         if (active_sid and not route and user_id not in self._user_active
                 and user_id not in (getattr(self, "_pending_user_active", None) or {})):
             self._user_active[user_id] = active_sid
         if route:
-            active_sid = route["sid"]          # this message only: the selected tab stays as it is
+            active_sid = route["sid"]
         if not active_sid or active_sid not in self.slots:
             tg_api(self.config.bot_token, "sendMessage", {
                 "chat_id": chat_id,
@@ -5716,14 +4812,10 @@ class TelegramBridge(BridgeBase):
         slot = self.slots[active_sid]
         username = user.get("username") or user.get("first_name", "user")
 
-        # Build the message to forward
-        # Append file paths so the CLI tool can read them
         parts = []
         wrap_with_preamble = False
         if text:
             is_cli_cmd = text.startswith("/")
-            # If session has a pending menu and user replied with just a digit,
-            # send raw without prefix so the CLI selects the option
             is_menu_choice = (
                 slot.pending_menu
                 and text.strip().isdigit()
@@ -5747,7 +4839,6 @@ class TelegramBridge(BridgeBase):
         if not forwarded.strip():
             return
 
-        # Confirm file receipt to TG user
         if file_paths:
             count = len(file_paths)
             names = ", ".join(_Path(p).name for p in file_paths)
@@ -5756,29 +4847,15 @@ class TelegramBridge(BridgeBase):
                 "text": f"📎 {count} file{'s' if count > 1 else ''} received: {names}",
             })
 
-        # 這一回合的狀態（has_user_msg、markers、回聲過濾清單、心跳…）不在這裡
-        # 逐項設定，而是收集好後由 _begin_turn() 在 output_lock 內一次套用，
-        # 見下方 _send() 之前。逐項設定時，flush 執行緒可能在中途看到半套狀態，
-        # 或用上一回合的 commit 把新回合清掉。
         track = []
-        # ── T0 送達回執：已收下、準備注入 ──
-        # 補掉現在「注入成功到 8s 排隊通知之間完全靜默」的空窗。覆蓋式記錄，
-        # _send() 之後用它把狀態推到 T1/T2。
         origin_msg_id = msg.get("message_id")
-        # Receipts are opt-in. They were added to fill the silence between
-        # injection and the reply, but they mark up the user's own messages in
-        # their chat history, and the delivery warning below already covers the
-        # case they existed for. settings.tg_reactions turns them back on.
         if self._reactions_enabled():
             self._react_async(chat_id, origin_msg_id, self.REACTION_SEEN)
-        # Track what we send so we can filter echo from output
         track.append(forwarded)
 
         if wrap_with_preamble:
             preamble = get_tg_prompt()
             if preamble:
-                # Record preamble in sent_texts so echo-filter + prefix-strip
-                # continue to work normally on the real `forwarded` text.
                 track.append(preamble)
                 payload = preamble + "\n\n" + forwarded
             else:
@@ -5794,13 +4871,7 @@ class TelegramBridge(BridgeBase):
                 f"最終要回 Telegram 的文字請放在 {start_marker} 和 {end_marker} 之間。"
                 "標記外可以思考或操作，但手機只會收到標記內文字。"
             )
-            # line-oriented agent 會**逐階段**輸出（先回一則「正在檢查…」再做
-            # 事、最後才給結果），而每個 marker 區塊 bridge 都會照 v0.29.21 的
-            # follow-up 語意各轉發一次 → 使用者端就是「跳針」（2026-08-31 pi
-            # s93 實案：先收到「正在檢查…」再收到最終回覆）。Claude Code 只在
-            # 收尾包一次 marker，所以不會踩到。這裡對這類 agent 明講 marker 的
             # 語意：進度不要包。follow-up 能力本身保留——背景任務真的完成時
-            # 再包一次仍會送出。
             if is_line_oriented(slot.cmd or ""):
                 marker_prompt += (
                     "（重要）標記只用在**最終回覆**：進度、「正在檢查…」、"
@@ -5813,9 +4884,6 @@ class TelegramBridge(BridgeBase):
         else:
             marker = None
 
-        # Write text first, then Enter after a brief delay.
-        # When show_tg_wrapper is on, prefix with a visible tag so the
-        # local terminal operator can see that a wrapper was injected.
         show_wrapper = show_tg_wrapper()
         visible_payload = payload
         if wrap_with_preamble and show_wrapper and payload != forwarded:
@@ -5825,8 +4893,6 @@ class TelegramBridge(BridgeBase):
         elif wrap_with_preamble and not show_wrapper:
             visible_payload = payload
 
-        # See wants_system_directive(): give line-oriented agents an explicit
-        # instruction/message split instead of one indistinguishable blob.
         if wants_system_directive(slot.cmd) and visible_payload != forwarded:
             framed = frame_system_directive(visible_payload, forwarded)
             if framed != visible_payload:
@@ -5837,63 +4903,38 @@ class TelegramBridge(BridgeBase):
         self._begin_turn(slot, marker, track)
 
         def _send():
-            # Serialize all PTY writes for this slot. Without this, a paste
-            # that Telegram splits into several messages — or two rapid
-            # messages — spawn concurrent _send threads whose write+Enter
-            # interleave into one mangled buffer (malformed input / tool calls).
             notify_failed = False
             defer_unconfirmed = False
-            write_error = ""            # P0-6：write_fn 拋例外
+            write_error = ""
             with slot.write_lock:
-                # Ready the pane first: a session left in tmux copy-mode
-                # (scrolled-back terminal) swallows pasted bytes entirely —
-                # the exact "TG 敲了訊息但沒真的送進來" silent drop. The
-                # output stall-watchdog can't catch it either, because TUI
-                # spinner/clock redraws keep output flowing. prepare_fn
-                # (installed by main.py) exits copy-mode when detected.
                 if slot.prepare_fn:
                     try:
                         slot.prepare_fn()
                     except Exception:
                         pass
-                # Ready gate（只擋這個分頁的第一次注入，見 _wait_session_ready）：
-                # CLI 還停在啟動對話框時，Ctrl-U＋整段文字＋Enter 等於幫使用者
-                # 選了一個選項，而 Claude Code 信任對話框第 2 項是 No, exit。
                 if (not slot.ready_confirmed
                         and _detect_ai(getattr(slot, "cmd", "") or "")):
                     blocked = self._wait_input_safe(slot)
                     if not blocked:
                         slot.ready_confirmed = True
                     else:
-                        # 沒寫進去＝清掉 👀，並講清楚為什麼、怎麼補送。通知走
-                        # 背景 thread：這裡還握著 write_lock，tg_api 可能卡 35s。
                         _blog(f"[ready] {slot.sid} 未就緒，這則不注入\n")
                         self._react_async(chat_id, origin_msg_id, None)
                         threading.Thread(
                             target=self._notify_input_blocked,
                             args=(slot, chat_id, blocked), daemon=True).start()
                         return False
-                # Busy guard: writing + Enter mid-turn aborts the turn ("[Request interrupted]").
-                # Wait while it is busy, up to 30 min; ⚡ on the phone cuts in (bridge_queue).
                 if bridge_queue.wait_turn(self, slot, chat_id) == "expired":
-                    bridge_queue.abandon(self, slot, marker)   # else A2A reads the tab as busy with us
+                    bridge_queue.abandon(self, slot, marker)
                     self._react_async(chat_id, origin_msg_id, None)
                     return False
 
                 def _inject():
-                    # P0-6：write_fn 沒有例外保護時，pane 已經死掉／tmux session
-                    # 不見了的 OSError 會直接逸散到這條 daemon thread —— traceback
-                    # 只會噴到 stderr，log 一行都沒有，使用者端則是完全靜默。
                     nonlocal write_error
                     try:
-                        # Clear residue left in the input box (aborted turn,
-                        # dismissed rating prompt, half-typed text) so the payload
-                        # isn't appended to stale content.
-                        slot.write_fn("\x15")  # Ctrl-U: kill input line
+                        slot.write_fn("\x15")
                         time.sleep(0.05)
-                        # Bracketed paste: ingest the (often multi-line) payload
                         # atomically so embedded newlines don't prematurely submit
-                        # partial input.
                         slot.write_fn("\x1b[200~" + visible_payload + "\x1b[201~")
                         self._wait_paste_drain(slot, len(visible_payload))
                         _blog(f"[send] {slot.sid} submit CR len={len(visible_payload)}\n")
@@ -5904,10 +4945,6 @@ class TelegramBridge(BridgeBase):
                         return False
                     time.sleep(0.6)
                     after = self._live_tail(slot)
-                    # Codex can occasionally keep focus on its pasted-content
-                    # chip after the first CR. If the chip is still visible and
-                    # the CLI did not start a turn, send LF as a conservative
-                    # fallback.
                     if (
                         re.search(r'\[Pasted (?:Content|text)[^\]]*\]', after or "", re.I)
                         and not _TURN_BUSY_RE.search(after or "")
@@ -5921,40 +4958,21 @@ class TelegramBridge(BridgeBase):
                     return True
 
                 inject_t0 = time.time()
-                delivered = None       # None = 非 AI 分頁／沒驗證
+                delivered = None
                 injected = _inject()
-                # ── Delivery verification + one retry (fallback 機制) ──
-                # AI CLI tabs only: shells ECHO their input, so a slow quiet
-                # command (make/ssh) leaves the payload text visible on
-                # screen and would false-flag as "not delivered" → retry
-                # would paste into the running process's stdin. AI CLIs
-                # have a composer + turn footer, where the signals hold.
-                # Positive confirmation only: a turn-start footer or an
-                # extracted reply. If neither shows AND the payload tail is
-                # still sitting on screen (composer residue), the submit
-                # didn't land — recover the pane and retry once. Still stuck
-                # → tell the TG user instead of dropping silently.
                 _slot_cmd = getattr(slot, "cmd", "") or ""
                 if injected and is_line_oriented(_slot_cmd):
-                    # REPL 型 agent：送出即視為送達。它沒有 composer／turn
-                    # footer，驗證的兩個強訊號都不存在，硬驗只會得到假陰性，
-                    # 然後補一個沒人要的裸 Enter 再吵一則「無回應」。
                     _blog(f"[send] {slot.sid} line-oriented agent → "
                           f"skip delivery verification\n")
                 elif injected and _detect_ai(_slot_cmd):
                     delivered, residue = self._verify_injection(
                         slot, visible_payload, inject_t0)
                     if not delivered and residue:
-                        # 典型卡法（Windows/ConPTY 的 codex 最常見）：payload 已
-                        # 完整躺在 composer，只是提交的 CR 被貼上偵測（burst）
-                        # 當成換行吞掉——字都在，只差一個 Enter。先補裸 Enter：
-                        # 已送出時 composer 是空的，多的 Enter 是 no-op；比直接
                         # 全量重貼安全（Ctrl-U 對多行 composer 可能只清一行，
-                        # 重貼會疊字）。
                         _blog(f"[send] {slot.sid} residue → bare Enter nudge\n")
                         try:
                             slot.write_fn("\r")
-                        except Exception as e:      # P0-6
+                        except Exception as e:
                             write_error = f"{type(e).__name__}: {e}"
                             _blog(f"[send] {slot.sid} nudge write failed: {write_error}\n")
                         delivered, residue = self._verify_injection(
@@ -5975,22 +4993,9 @@ class TelegramBridge(BridgeBase):
                             notify_failed = True
                     elif not delivered:
                         # 無殘留可安全重試（重試有重複送出風險），但也不能
-                        # 再靜默——這正是「prompt 沒反應、/fetch 也沒變化」
-                        # 的無聲掉訊窗口（對話框吃掉輸入、畫面被捲走等）。
-                        # 不過**不立刻吵**：快回合會在 0.5s poll 間隙就結束、
-                        # extraction 又要等 marker（fallback 最長 30s），8s 窗
-                        # 內兩個強訊號都抓不到 → 假警報「無法確認」之後回覆
-                        # 才到（回報 2026-07-24 截圖）。改交給背景延遲判定，
-                        # 再觀察 45s 有訊號就靜默收工。
                         _blog(f"[send] {slot.sid} delivery UNCONFIRMED (no residue) → deferred verdict\n")
                         defer_unconfirmed = True
-            # Notify OUTSIDE write_lock — tg_api can block up to 35s and
-            # holding the slot's write lock that long queues every
-            # subsequent message for this tab behind a dead HTTPS call.
-            # （reaction 也一律在鎖外，同一個理由。）
             if write_error:
-                # P0-6：PTY 寫入本身炸了——訊息 100% 沒送進去，reaction 清空
-                # 並明講，不能走「無法確認」那種模稜兩可的話術。
                 self._react_async(chat_id, origin_msg_id, None)
                 try:
                     tg_api(self.config.bot_token, "sendMessage", {
@@ -6002,7 +5007,7 @@ class TelegramBridge(BridgeBase):
                 except Exception:
                     pass
             elif notify_failed:
-                self._react_async(chat_id, origin_msg_id, None)   # T2：清空回執
+                self._react_async(chat_id, origin_msg_id, None)
                 try:
                     tg_api(self.config.bot_token, "sendMessage", {
                         "chat_id": chat_id,
@@ -6018,14 +5023,9 @@ class TelegramBridge(BridgeBase):
                     args=(slot, chat_id, inject_t0, 45.0, origin_msg_id),
                     daemon=True).start()
             elif delivered or delivered is None:
-                # T1：確認送進去了（非 AI 分頁沒有驗證訊號，但寫入沒出錯，
-                # 對使用者來說一樣是「進去了」）。
                 self._react_async(chat_id, origin_msg_id, self.REACTION_DELIVERED)
 
         def _send_tracked():
-            # /fetch 據 inject_pending 回報「訊息排隊中、尚未送入」——
-            # 沒有這個旗標，排隊期間 fetch 只會看到上一則回覆，使用者
-            # 會誤判成訊息沒傳到。
             slot.inject_pending = True
             try:
                 _send()
@@ -6048,7 +5048,7 @@ class TelegramBridge(BridgeBase):
         cap 保底、按 payload 長度放大。"""
         QUIET = 0.25
         t0 = time.time()
-        floor = t0 + 0.3                # 維持既有下限，行為不倒退
+        floor = t0 + 0.3
         cap = t0 + (3.0 if _IS_WIN else 1.0) + min(3.0, nchars / 4000.0)
         while True:
             now = time.time()
@@ -6181,10 +5181,6 @@ class TelegramBridge(BridgeBase):
                     _blog(f"[send] {slot.sid} deferred verdict: turn running → OK\n")
                     self._react_async(chat_id, origin_msg_id, self.REACTION_DELIVERED)
                     return
-                # Screen scraping alone produced false alarms: a CLI that does
-                # not print "esc to interrupt" (or prints it off the captured
-                # tail) looked silent even while it was working. The agent hooks
-                # report the turn directly, so ask them before crying wolf.
                 if self._hook_says_working(slot, injected_at):
                     _blog(f"[send] {slot.sid} deferred verdict: hook says working → OK\n")
                     self._react_async(chat_id, origin_msg_id, self.REACTION_DELIVERED)
@@ -6194,7 +5190,7 @@ class TelegramBridge(BridgeBase):
             time.sleep(1.0)
         _blog(f"[send] {slot.sid} deferred verdict: still silent after "
               f"{extra_wait:.0f}s → notify\n")
-        self._react_async(chat_id, origin_msg_id, None)   # T2：清空回執
+        self._react_async(chat_id, origin_msg_id, None)
         try:
             tg_api(self.config.bot_token, "sendMessage", {
                 "chat_id": chat_id,
@@ -6219,11 +5215,10 @@ class TelegramBridge(BridgeBase):
             if not res:
                 return False
             if age is not None and age > 30:
-                return False              # stale reading proves nothing
+                return False
             if (res.get("state") or "").lower() not in ("working", "busy", "running"):
                 return False
             since = res.get("since") or res.get("ts") or 0
-            # Working since before we injected is someone else's turn.
             return (not since) or float(since) >= injected_at - 2.0
         except Exception:
             return False
@@ -6258,12 +5253,9 @@ class TelegramBridge(BridgeBase):
                 return True, False
             if getattr(slot, "last_extraction_ts", 0.0) > injected_at:
                 return True, False
-            # hook 的 UserPromptSubmit：agent 自己說收到了，不看畫面，最準。
             if bridge_delivery.prompt_accepted(getattr(self, "_on_agent_status", None), getattr(slot, "sid", ""), injected_at):
                 return True, False
             time.sleep(0.5)
-        # 只看輸入框：送出去的訊息會回顯在對話區，整個畫面比對會把每則成功的
-        # 訊息都當成「卡在輸入框」，補 Enter、再重貼一次——第二份變成排隊的重複訊息。
         return False, bridge_delivery.residue_in_composer(
             self._INJECT_ANSI_RE.sub('', recent or ""), tail)
 
@@ -6280,11 +5272,10 @@ class TelegramBridge(BridgeBase):
 
     def _handle_command(self, cmd: str, user_id: int, chat_id: int, text: str = ""):
         """Handle slash commands. `text` is the full message text (for argv parsing)."""
-        if bridge_home.handle_command(self, cmd, user_id, chat_id):   # /home, /0
+        if bridge_home.handle_command(self, cmd, user_id, chat_id):
             return
 
         if cmd in ("list", "status"):
-            # /status is folded into /list — show bridge state header + sessions.
             self._prune_stale_slots(force=True)
             state = "paused ⏸" if self.paused else "connected ●"
             bot = self.bot_info.get("username", "?")
@@ -6297,27 +5288,21 @@ class TelegramBridge(BridgeBase):
                 model = self._slot_model_suffix(slot).lstrip(" ·").strip()
                 model_tag = f"  〔{model}〕" if model else ""
                 lines.append(f"\n/{slot.index}  {slot.label}{bridge_home.kind_note(self, sid)}{model_tag}{marker}")
-                lines.append(bridge_home.list_snippet(self._peek_last_response(slot)))   # one plain line, no [[A2A…]] header
+                lines.append(bridge_home.list_snippet(self._peek_last_response(slot)))
             if not slots_snapshot:
                 lines.append("  (no sessions)")
             tg_api(self.config.bot_token, "sendMessage", {
                 "chat_id": chat_id, "text": "\n".join(lines),
             })
-            bridge_home.after_list(self, chat_id)      # plan A: bots asleep (Wake), temporary ones (Keep)
+            bridge_home.after_list(self, chat_id)
 
         elif cmd == "model":
-            # 原生 /model 互動化：轉傳給分頁開 picker → 解析選項 → TG inline
-            # 按鈕選擇（實測：picker 按數字＝立即選定並存為新 session 預設）。
             self._handle_model_command(user_id, chat_id)
 
         elif cmd in ("effort", "推理"):
-            # 推理深度：claude /effort 滑桿層級 + codex /model reasoning 步驟，
-            # 收斂成 TG inline 按鈕（見 _handle_effort_command）。
             self._handle_effort_command(user_id, chat_id)
 
         elif cmd in ("usage", "水位"):
-            # Per-tab AI usage water-level. Resolve the active session, then
-            # query main.py in a background thread (the codex/claude probe can
             # take several seconds) so the poll loop never blocks. Result goes
             # back to the TG user, never into the agent's conversation.
             active_sid = self.get_active_sid(user_id)
@@ -6338,9 +5323,6 @@ class TelegramBridge(BridgeBase):
             threading.Thread(target=_do_usage, daemon=True).start()
 
         elif cmd in ("quiet", "安靜"):
-            # A4.5：對當前 active 分頁的「這一個 epoch」停發心跳。下一則使用者
-            # 訊息自動復原——比叫使用者去設定頁關掉整個功能好，也讓「我知道它
-            # 在跑、別吵我」有一個一秒鐘就能按的出口。
             active_sid = self.get_active_sid(user_id)
             slot = self.slots.get(active_sid) if active_sid else None
             if not slot:
@@ -6372,14 +5354,13 @@ class TelegramBridge(BridgeBase):
             switch_msg = None
             switch_slot = None
             switch_head = ""
-            out_of_range = 0     # 0=沒事，否則＝目前分頁數（含 0 個）
+            out_of_range = 0
             with self._slots_lock:
                 if 1 <= idx <= len(self._slot_order):
                     sid = self._slot_order[idx - 1]
                     self._user_active[user_id] = sid
                     slot = self.slots[sid]
                     switch_slot = slot
-                    # Peek at last AI response before sending switch msg
                     last_resp = self._peek_last_response(slot)
                     switch_head = f"Switched to {slot.label} (/{slot.index})"
                     switch_msg = ""
@@ -6388,25 +5369,16 @@ class TelegramBridge(BridgeBase):
                         switch_msg = f"\n\n💬 Last AI response:\n{preview}"
                 else:
                     out_of_range = -1
-            # 模型偵測要在鎖外：它會去讀 transcript（活躍分頁的檔可以到十幾
-            # MB），扣著 _slots_lock 等於把整座 bridge 卡在磁碟上。
             if switch_slot is not None:
                 switch_msg = (switch_head
                               + self._slot_model_suffix(switch_slot)
                               + switch_msg)
-            # 送出一律在鎖外：_slot_menu_text 自己要拿 _slots_lock（非
-            # reentrant），而 tg_api 可能卡到 35s，不能扣著 slot 鎖等 HTTPS。
             if switch_msg:
                 tg_api(self.config.bot_token, "sendMessage", {
                     "chat_id": chat_id,
                     "text": switch_msg,
                 })
             if out_of_range:
-                # 死巷子的錯誤訊息（「Invalid session number. Use /list」）在
-                # 手機上等於要再敲一次指令才知道能選什麼——而且編號會漂：
-                # 分頁關掉／死掉後，後面的全部往前遞補，聊天室裡舊的 /list
-                # 就過期了（日常使用中回報：照舊清單敲 /10，第 10 個分頁
-                # 早就沒了）。直接把現在的編號表附上，一則訊息就能改點。
                 n = len(self._slot_order)
                 head = (f"⚠ 沒有 /{idx} —— 目前 {n} 個分頁（/1–/{n}）。"
                         if n else "⚠ 目前沒有任何分頁。")
@@ -6417,8 +5389,6 @@ class TelegramBridge(BridgeBase):
                 })
 
         elif cmd == "relaunch":
-            # /relaunch → 重啟當前 active 分頁的 CLI 行程、套用 claude/codex 更新，
-            # 並用 --resume 接回原對話。常駐行程不會自己換版，這是套用更新的出口。
             active_sid = self.get_active_sid(user_id)
             slot = self.slots.get(active_sid) if active_sid else None
             if not active_sid or not slot:
@@ -6434,9 +5404,7 @@ class TelegramBridge(BridgeBase):
             threading.Thread(target=_do_relaunch, daemon=True).start()
 
         elif cmd == "delay":
-            # /delay 30m <prompt> → 排程晚點把 prompt 送進當前 active 分頁。
-            # /delay list｜/delay cancel <id>。主要用途：用量不夠時排到重置後再送。
-            argv = (text or "").split(maxsplit=2)[1:]   # 去掉 "/delay"
+            argv = (text or "").split(maxsplit=2)[1:]
             sub = (argv[0].lower() if argv else "list")
 
             if sub == "list" or not argv:
@@ -6455,7 +5423,6 @@ class TelegramBridge(BridgeBase):
                     "chat_id": chat_id, "text": res.get("message") or "取消失敗"})
                 return
 
-            # 排程：/delay <duration> <prompt>
             delay_sec = _parse_duration(argv[0])
             prompt = argv[1] if len(argv) > 1 else ""
             if delay_sec is None or not prompt.strip():
@@ -6477,11 +5444,6 @@ class TelegramBridge(BridgeBase):
                 "chat_id": chat_id, "text": res.get("message") or "排程失敗"})
 
         elif cmd in ("group", "groups"):
-            # TG compatibility for groups. A group fans out to several tabs, and
-            # each tab's reply already comes back through the bridge labelled
-            # with its own tab name -- so the replies arrive as separate
-            # messages, each attributed, which is the readable shape on a phone.
-            # Nothing about the existing per-tab routing changes.
             argv = (text or "").split(None, 2)[1:]
             def _do_group(argv=argv, chat_id=chat_id):
                 if not argv:
@@ -6519,11 +5481,6 @@ class TelegramBridge(BridgeBase):
             threading.Thread(target=_do_group, daemon=True).start()
 
         elif cmd == "link":
-            # Frame Link（跨機配對）遠端操作：人在外面用 TG 就能把兩台接起來。
-            #   /link                → 狀態（listener + peers 可達性）
-            #   /link pair           → 產生短效一次性配對碼
-            #   /link join <host[:port]> <code> → 用配對碼加入另一台
-            #   /link unpair <name>  → 斷開 peer
             argv = (text or "").split()[1:]
             sub = (argv[0].lower() if argv else "status")
 
@@ -6531,8 +5488,6 @@ class TelegramBridge(BridgeBase):
                 if sub == "pair":
                     result = self._sfctl_call("link_pair", {}, timeout=15.0)
                 elif sub == "join" and len(argv) >= 2 and argv[1].startswith("shellframe://"):
-                    # 配對 QR 的深連結（另一台的 /link pair 回覆裡那串）：位址、port、
-                    # 碼、relay 都在裡面，貼過來就好。
                     result = self._sfctl_call("link_join", {"url": argv[1]}, timeout=45.0)
                 elif sub == "join":
                     if len(argv) < 3:
@@ -6570,7 +5525,6 @@ class TelegramBridge(BridgeBase):
                     "chat_id": chat_id,
                     "text": "🔄 Hot-reloading bridge module...",
                 })
-                # Run reload in a thread (it stops/restarts the bridge)
                 def _do_reload():
                     try:
                         result = self._on_reload()
@@ -6607,7 +5561,6 @@ class TelegramBridge(BridgeBase):
                     "chat_id": chat_id, "text": "Can't close the last session.",
                 })
                 return
-            # Confirm first — close is destructive (kills the PTY + tmux session).
             tg_api(self.config.bot_token, "sendMessage", {
                 "chat_id": chat_id,
                 "text": f"Close {label} ({active_sid})?\nThis kills the session — any unsaved CLI state is lost.",
@@ -6618,14 +5571,11 @@ class TelegramBridge(BridgeBase):
             })
 
         elif cmd == "new":
-            # Parse args from message text
             parts = text.split(maxsplit=1) if text else []
             if len(parts) <= 1:
-                # No args → show preset picker as inline keyboard
                 presets = self._load_presets()
                 if presets:
                     keyboard = []
-                    # 2 columns of preset buttons
                     row = []
                     for i, p in enumerate(presets):
                         icon = p.get("icon", "▶")
@@ -6646,14 +5596,12 @@ class TelegramBridge(BridgeBase):
                         "reply_markup": {"inline_keyboard": keyboard},
                     })
                     return
-                # Fallback: no presets configured, default to claude
                 preset_cmd = "claude"
             else:
                 preset_cmd = parts[1]
             def _do_new():
                 new_sid = ""
                 err = ""
-                # Direct callback (same-process) is more reliable than file IPC
                 if self._on_new_session:
                     try:
                         new_sid = self._on_new_session(preset_cmd)
@@ -6666,7 +5614,6 @@ class TelegramBridge(BridgeBase):
                     else:
                         err = result.get("message", "")
                 if new_sid:
-                    # Auto-switch user to new session
                     self._user_active[user_id] = new_sid
                     self._default_active_sid = new_sid
                     tg_api(self.config.bot_token, "sendMessage", {
@@ -6700,15 +5647,12 @@ class TelegramBridge(BridgeBase):
             threading.Thread(target=_do_restart, daemon=True).start()
 
         elif cmd in ("update", "update_now"):
-            # /update_now is kept as a back-compat alias — it still goes straight
-            # to the pull+apply path without the confirm step.
             if not self._on_check_update:
                 tg_api(self.config.bot_token, "sendMessage", {
                     "chat_id": chat_id, "text": "Update check not available.",
                 })
                 return
             if cmd == "update_now":
-                # Skip the check step — go straight to apply (old behaviour)
                 self._apply_update(chat_id)
                 return
             tg_api(self.config.bot_token, "sendMessage", {
@@ -6741,9 +5685,6 @@ class TelegramBridge(BridgeBase):
             threading.Thread(target=_do_update, daemon=True).start()
 
         elif cmd in ("voice", "語音"):
-            # Voice refine control: show/switch the Typeless-style STT cleanup
-            # model. `/voice` shows status + available models at the endpoint;
-            # `/voice on|off` toggles; `/voice <model>` switches model.
             parts = (text or "").split(maxsplit=1)
             arg = parts[1].strip() if len(parts) > 1 else ""
             cfg = self._refine_settings()
@@ -6758,12 +5699,10 @@ class TelegramBridge(BridgeBase):
                     "chat_id": chat_id, "text": "🎙 語音整理：已關閉（送原始逐字稿）"})
                 return
             if arg:
-                # Treat any other arg as a model id to switch to
                 _update_settings({"voice_refine_model": arg})
                 tg_api(self.config.bot_token, "sendMessage", {
                     "chat_id": chat_id, "text": f"🎙 語音整理模型 → {arg}"})
                 return
-            # No arg: show current config + list models at the endpoint
             def _do_voice_status(cfg=cfg, chat_id=chat_id):
                 models = []
                 try:
@@ -6795,11 +5734,6 @@ class TelegramBridge(BridgeBase):
             threading.Thread(target=_do_voice_status, daemon=True).start()
 
         elif cmd in ("break", "stop", "esc", "interrupt", "中斷", "打斷"):
-            # Remote interrupt — press ESC in the active tab to abort the AI's
-            # current turn. Claude Code / Codex both interrupt on ESC.
-            # prepare_fn first (exit copy-mode) so the ESC lands in the CLI,
-            # not on tmux's copy-mode. Single ESC only: a second ESC in Claude
-            # opens history navigation instead of interrupting.
             active_sid = self.get_active_sid(user_id)
             if not active_sid or active_sid not in self.slots:
                 tg_api(self.config.bot_token, "sendMessage", {
@@ -6836,10 +5770,6 @@ class TelegramBridge(BridgeBase):
                 })
                 return
             slot = self.slots[active_sid]
-            # 狀態感知（v0.29.8，回報：「等不及去 fetch 結果拿到舊回覆，
-            # 會以為訊息沒傳到」）：fetch 讀的是即時畫面，但內容是「上一則
-            # 完整回覆」——若新訊息還在排隊或回合進行中，先講清楚，別讓
-            # 舊回覆被誤讀成「沒收到新訊息」。
             status = ""
             if getattr(slot, "inject_pending", False):
                 status = "📨 你的訊息還在排隊（分頁回合進行中，尚未送入）\n"
@@ -6852,23 +5782,16 @@ class TelegramBridge(BridgeBase):
                     "text": (status or "") + "No AI reply found in current session.",
                 })
                 return
-            # Truncate if needed (TG max message = 4096 chars)
             if len(reply_text) > 4000:
                 reply_text = reply_text[:4000] + "\n…(truncated)"
             header = f"📌 {slot.label} (/{slot.index})\n{status}" if status else f"📌 {slot.label} (/{slot.index})"
             msg_text = f"{header}\n\n{reply_text}"
             # Don't pin (v0.11.58: the pinned banner in chat is noisy
-            # and rarely useful — the message itself is enough; user scrolls
-            # if they need to find it).
             tg_reply_route.note_tab(self, active_sid, chat_id, msg_text, tg_api(self.config.bot_token, "sendMessage", {
                 "chat_id": chat_id, "text": msg_text,
             }))
 
         elif cmd in ("rename", "改名"):
-            # /rename <新名稱> — 改 active 分頁；/rename <編號> <新名稱> — 改指定
-            # 分頁（編號同 /N 切換）。走 sfctl IPC 的 rename → main.py
-            # rename_session：bridge slot label、webview tab、config 持久化
-            # 一次到位（v0.29.2 的即時推送修正也吃得到）。
             parts = (text or "").split(maxsplit=2)
             args = parts[1:]
             target_slot = None
@@ -6944,7 +5867,6 @@ class TelegramBridge(BridgeBase):
                 "text": f"Unknown command /{cmd}. Use /list to see sessions.",
             })
 
-    # ── Status ──
 
     def get_primary_active_sid(self) -> str:
         """Return the active session sid for the primary (first) TG user."""
@@ -6961,14 +5883,11 @@ class TelegramBridge(BridgeBase):
         if sid not in self.slots:
             return
         slot = self.slots[sid]
-        # Store default active session (used when no user has interacted yet)
         self._default_active_sid = sid
         for uid in list(self._user_active):
             self._user_active[uid] = sid
-        # Also set for users with no explicit selection
         for uid in self._user_chat:
             self._user_active[uid] = sid
-        # Notify TG
         last_resp = self._peek_last_response(slot)
         switch_msg = f"Switched to {slot.label} (/{slot.index})"
         if last_resp:

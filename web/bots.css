@@ -42,7 +42,6 @@
   --sfb-size-card: 54px;
 }
 
-/* ── the dot becomes the avatar's box ── */
 body.sfb-on .busy-dot,
 body.sfb-on .busy-dot.on,
 body.sfb-on .busy-dot.on.attention,
@@ -57,12 +56,9 @@ body.sfb-on .busy-dot.sig-stuck {
 body.sfb-on #sidebar-sessions .busy-dot { --sfb-size: var(--sfb-size-row); }
 body.sfb-on .busy-dot::after { inset: -2px; border-radius: 30%; }
 
-/* ── atom: the face ── */
 .sfb { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .sfb .body { fill: var(--c, #8b90a0); }
 .sfb .body-round { fill: var(--c, #8b90a0); stroke: var(--c, #8b90a0); stroke-linejoin: round; }
-/* A near-black bot would vanish on the dark sidebar: a soft light rim instead of
-   a stroke (a stroke would hollow out the shapes whose corners are rounded by one). */
 .sfb.ink { filter: drop-shadow(0 0 1.2px rgba(255,255,255,.55)); }
 .sfb .eye { fill: var(--sfb-eye); transform-box: fill-box; transform-origin: center; }
 .sfb .happy, .sfb .shut {
@@ -84,7 +80,6 @@ body.sfb-on .busy-dot::after { inset: -2px; border-radius: 30%; }
 .sfb .badge circle { fill: var(--sfb-badge); stroke: var(--sfb-ring); stroke-width: 4; }
 .sfb .badge path { fill: #fff; }
 
-/* The loop runs on the svg (see the top): origin (50,60) of the 100×100 face, lengths in % of it. */
 .sfb {
   transform-origin: 50% 60%;
   animation-delay: var(--t, 0s);
@@ -92,13 +87,11 @@ body.sfb-on .busy-dot::after { inset: -2px; border-radius: 30%; }
   animation-timing-function: ease-in-out;
 }
 
-/* working：上下跳、眼睛往下看 */
 .busy-dot.sig-working .sfb,
 .busy-dot.on:not(.attention) .sfb { animation-name: sfb-bob; animation-duration: .64s; }
 .busy-dot.sig-working .sfb .eyes,
 .busy-dot.on:not(.attention) .sfb .eyes { transform: translate(0, 4px); }
 
-/* decision：拋出問號、歪頭、眼睛往上看問號 */
 .busy-dot.sig-decision .sfb .q,
 .busy-dot.on.attention .sfb .q { opacity: 1; }
 .busy-dot.sig-decision .sfb,
@@ -106,13 +99,11 @@ body.sfb-on .busy-dot::after { inset: -2px; border-radius: 30%; }
 .busy-dot.sig-decision .sfb .eyes,
 .busy-dot.on.attention .sfb .eyes { transform: translate(3px, -4px); }
 
-/* stuck：冒汗、眼睛壓扁、偶爾抖一下 */
 .busy-dot.sig-stuck .sfb .sweat { opacity: 1; }
 .busy-dot.sig-stuck .sfb { animation-name: sfb-shake; animation-duration: 2.8s; }
 .busy-dot.sig-stuck .sfb .eyes { transform: translate(-2px, 2px); }
 .busy-dot.sig-stuck .sfb .eye { transform: scaleY(.6); }
 
-/* done：瞇眼笑 */
 .busy-dot.sig-done .sfb .eye { opacity: 0; }
 .busy-dot.sig-done .sfb .happy { opacity: 1; }
 
@@ -131,10 +122,8 @@ body.sfb-on .busy-dot::after { inset: -2px; border-radius: 30%; }
                          83% { transform: rotate(5deg); } 89% { transform: rotate(-3deg); } 95% { transform: rotate(2deg); } }
 
 @media (prefers-reduced-motion: reduce) { .sfb, .sfb * { animation: none !important; } }
-/* the window hidden, in the background or untouched (web/quiet.js): every face at rest */
 body.sfb-hidden .sfb, body.sf-still .sfb { animation: none !important; }
 
-/* ── sidebar rows: name + latest line, like a chat list ── */
 body.sfb-on #sidebar-sessions .sb-item[data-section="local"],
 body.sfb-on #sidebar-sessions .sfb-sleeper { padding-top: 6px; padding-bottom: 6px; gap: 9px; }
 .sfb-two { display: flex; flex-direction: column; min-width: 0; gap: 1px; line-height: 1.25; }
@@ -146,7 +135,6 @@ body.sfb-on #sidebar-sessions .sfb-sleeper { padding-top: 6px; padding-bottom: 6
   font-size: 9px; font-weight: 500; line-height: 1.5; color: #bb9af7; border: 1px solid #bb9af766;
 }
 .sfb-two .sfb-sub .sfb-temp { color: #8a90ad; font-weight: 600; }
-/* Another machine's primary bot in the Frame Link zone (bots.js markPeerRows): the badge colour, outside the name */
 .sb-remote .sfb-peer-primary { flex: none; margin-left: 0; white-space: nowrap; color: var(--sfb-badge); border-color: #ff9e6466; }
 .sb-remote.sfb-peer-is-primary .sb-label { color: #c0caf5; }
 .sfb-keep { flex: none; align-self: center; margin-left: 5px; padding: 0 6px; border-radius: 9px; vertical-align: 1px; cursor: pointer;
@@ -181,7 +169,6 @@ body.sfb-dragging, body.sfb-dragging * { -webkit-user-select: none !important; u
 .sfb-top .sfb-name { flex: 1; min-width: 0; white-space: nowrap; }
 .sfb-ago { flex: none; font-size: 10px; font-weight: 400; color: #565f89; }
 
-/* ── sidebar tools: search, idle only, newest first ── */
 #sfb-tools { display: none; padding: 2px 10px 6px; }
 body.sfb-on #sfb-tools:not([hidden]) { display: block; }
 #sfb-tools input {
@@ -200,7 +187,6 @@ body.sfb-on #sfb-tools:not([hidden]) { display: block; }
 #sidebar-sessions .sfb-hide { display: none !important; }
 .sfb-empty { padding: 14px 12px; font-size: 11px; color: #565f89; text-align: center; }
 
-/* ── organism: the primary bot card at the top of the sidebar ── */
 #sfb-primary { display: none; padding: 10px 10px 4px; }
 body.sfb-on #sfb-primary { display: block; }
 .sfb-card {
@@ -218,7 +204,6 @@ body.sfb-on #sfb-primary { display: block; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sfb-card.empty { border-style: dashed; background: none; color: #565f89; font-size: 11px; }
 .sfb-card.empty:hover { color: #7aa2f7; border-color: #7aa2f7; }
-/* drag a bot onto a card / a card back into the list */
 .sfb-card { cursor: grab; }
 .sfb-drop-on { border: 1.5px dashed #7aa2f7 !important; background: #1f2a44 !important; }
 .sfb-card.sfb-drop-on::after { content: attr(data-drop-label); font-size: 10px; color: #7aa2f7; }
@@ -229,7 +214,6 @@ body.sfb-on #sfb-primary { display: block; }
 .sfb-pair > .sfb-card, .sfb-pair > .sfb-slot2 { flex: 0 1 132px; min-width: 0; max-width: 132px; margin: 0; box-sizing: border-box; }
 .sfb-pair .sfb-card .sfb-card-name, .sfb-pair .sfb-card .sfb-card-sub { max-width: 100%; }
 .sfb-pair .sfb-card .sfb-avatar { max-width: 100%; }
-/* the free space beside the only card: where a bot dropped becomes the second one (shown while dragging) */
 .sfb-slot2 { display: none; align-items: center; justify-content: center; text-align: center; padding: 10px 6px;
   border-radius: 14px; border: 1.5px dashed #3b4261; color: #565f89; font-size: 10px; }
 #sfb-primary.sfb-adding .sfb-slot2 { display: flex; }
@@ -242,7 +226,6 @@ body.sfb-on #sfb-primary { display: block; }
   box-shadow: 0 8px 20px rgba(0,0,0,.4); font-size: 12px; color: #c0caf5; }
 .sfb-ghost .sfb-avatar { width: 22px; height: 22px; }
 
-/* ── popovers & dialogs ── */
 .sfb-pop {
   position: fixed; z-index: 500; width: 268px; padding: 12px; border-radius: 10px;
   background: #1f2335; border: 1px solid #3b4261; box-shadow: 0 12px 32px rgba(0,0,0,.45);
@@ -285,7 +268,7 @@ body.sfb-on #sfb-primary { display: block; }
 .sfb-modal .modal:has(#sfb-ed-name) { width: min(720px, calc(100vw - 96px)); max-height: min(84vh, 860px);
   overflow: auto; padding: 22px 26px 18px; box-sizing: border-box; }
 .sfb-modal .modal:has(#sfb-ed-name) h2 { font-size: 15px; margin-bottom: 14px; }
-.sfb-modal .modal:has(#sfb-ed-name) .sfb-grid { grid-template-columns: repeat(auto-fill, 40px); gap: 6px; }   /* faces stay face-sized */
+.sfb-modal .modal:has(#sfb-ed-name) .sfb-grid { grid-template-columns: repeat(auto-fill, 40px); gap: 6px; }
 .sfb-modal .modal:has(#sfb-ed-name) .sfb-form { grid-template-columns: 84px 1fr; gap: 10px 14px; }
 .sfb-modal .modal:has(#sfb-ed-name) .sfb-form label { font-size: 12px; }
 .sfb-modal .modal:has(#sfb-ed-name) .sfb-form input[type=text],
@@ -299,7 +282,6 @@ body.sfb-on #sfb-primary { display: block; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sfb-modal h2 .sfb-avatar { width: 34px; height: 34px; }
 .sfb-sub { font-size: 11px; color: #787c99; margin: 0 0 5px; }
-/* a bot's own skills, in the editor's Skills cell */
 .sfb-own { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .sfb-own-list { border: 1px solid #292e42; border-radius: 6px; background: #1a1b26; max-height: 176px; overflow: auto; }
 .sfb-own-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 1px solid #24283b; }
@@ -326,7 +308,6 @@ body.sfb-on #sfb-primary { display: block; }
 .sfb-list .item .who span { display: block; font-size: 10px; color: #6b7089;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ── a conversation's own settings: its face at the top of the conversation's gutter ── */
 #sfb-convo {
   position: absolute; top: 6px; left: -1px; z-index: 62; width: 19px; height: 19px; padding: 0;
   border: 0; background: none; cursor: pointer; border-radius: 6px;
@@ -344,7 +325,6 @@ body:not(.sfb-on) #sfb-convo { display: none; }
 .sfb-botbox .sfb-row { margin-top: 6px; }
 .sfb-chip { display: inline-flex; align-items: center; font-size: 11px; color: #e0af68; padding: 0 6px; }
 
-/* ── the primary bot on Telegram ── */
 .sfb-card { position: relative; }
 .sfb-card-tg { position: absolute; top: 4px; right: 4px; border: none; background: none; cursor: pointer;
   font-size: 13px; opacity: .55; padding: 2px; line-height: 1; }
@@ -359,16 +339,11 @@ body:not(.sfb-on) #sfb-convo { display: none; }
 .sfb-tg input[type=password] { background: #24283b; border: 1px solid #3b4261; border-radius: 4px; color: #c0caf5; padding: 4px 6px; }
 .sfb-tg .sfb-chip a { color: #f7768e; text-decoration: none; }
 
-/* ── Edit: on every bot's row, on the primary card, and in Settings → Bots ── */
-/* a small ✎ that shows on the row under the pointer and on the current tab's row, as the row's ✕ does:
-   always there, it crowded the time and the chips */
 .sfb-edit { flex: none; align-self: center; margin-left: 4px; padding: 0 3px; border-radius: 4px; cursor: pointer;
   font-size: 12px; line-height: 1.3; color: #8a90ad; background: none; border: none; visibility: hidden; }
 .sb-item:hover .sfb-edit, .sb-item.active .sfb-edit, .sfb-sleeper:hover .sfb-edit, .sfb-edit:focus-visible { visibility: visible; }
 .sfb-edit:hover, .sfb-edit:focus-visible { color: #7aa2f7; background: #7aa2f71a; outline: none; }
-.sfb-sleeper .sfb-edit { margin: 0; }          /* on the first line of a sleeping bot's row, so its second line keeps its job */
-/* on an awake bot's row Edit sits at the end of the second line: the latest line gives way (it is cut with "…"
-   anyway), the name and the chips on the first line stay whole */
+.sfb-sleeper .sfb-edit { margin: 0; }
 .sfb-two.has-edit { position: relative; }
 .sfb-two.has-edit .sfb-sub { padding-right: 18px; }
 .sfb-two.has-edit .sfb-edit { position: absolute; right: 0; bottom: 0; margin: 0; }
@@ -386,7 +361,6 @@ body:not(.sfb-on) #sfb-convo { display: none; }
 .sfb-warn-mark { color: #e0af68; cursor: help; }
 .sfb-where { margin: 10px 0 8px; padding: 6px 8px; border-radius: 6px; background: #1a1b26; border: 1px solid #292e42; }
 
-/* ── the editor's model: a list for the CLI, "Other (custom)" last ── */
 .sfb-model { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .sfb-model select:disabled { opacity: .5; cursor: not-allowed; }
 .sfb-model input[hidden] { display: none; }
@@ -397,7 +371,6 @@ body:not(.sfb-on) #sfb-convo { display: none; }
 .sfb-model-note.warn { color: #e0af68; }
 .sfb-model-note a { color: #7aa2f7; }
 
-/* ── Settings → Bots: every bot with its CLI and model, and Edit ── */
 #sfb-settings-list { margin-top: 14px; }
 .sfb-bl-head { font-size: 11px; color: #565f89; letter-spacing: .3px; margin-bottom: 6px; }
 .sfb-bl-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; background: #24283b; margin-bottom: 5px; }
@@ -410,16 +383,13 @@ body:not(.sfb-on) #sfb-convo { display: none; }
 .sfb-bl-edit { flex: none; font-size: 11px; padding: 2px 12px; border: 1px solid #3b4261; }
 .sfb-bl-edit:hover { border-color: #7aa2f7; }
 .sfb-bl-empty { font-size: 11px; color: #565f89; padding: 8px 0; }
-/* The primary bot's row: it is on the card above the list (bots.js applyView). */
 .sfb-primary-dup { display: none !important; }
 
-/* the bot editor's labels sit at the top of rows that are taller than one line (Skills, Face, Model), not in the middle of them */
 .sfb-modal .modal:has(#sfb-ed-name) .sfb-form > label:has(+ div > .sfb-sub),
 .sfb-modal .modal:has(#sfb-ed-name) .sfb-form > label:has(+ div > .sfb-grid),
 .sfb-modal .modal:has(#sfb-ed-name) .sfb-form > label:has(+ .sfb-model),
 .sfb-modal .modal:has(#sfb-ed-name) .sfb-form > label:has(+ textarea) { align-self: start; padding-top: 7px; }
 
-/* icons (web/icons.js) */
 .sfb-add .sfi { width: 11px; height: 11px; vertical-align: -1px; }
 .sfb-card .sfi-lead { width: 12px; height: 12px; vertical-align: -2px; }
 .sfb-chip .sfi, .sfb-warn-mark .sfi, .sfb-bl-warn .sfi { width: .95em; height: .95em; vertical-align: -.14em; }

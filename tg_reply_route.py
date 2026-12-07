@@ -31,7 +31,7 @@ import sf_config
 import sf_lang
 import tg_origins
 
-STOP = object()                  # the message was handled here (held, woken, refused): nothing more to do
+STOP = object()
 HELD_TTL_S = 600.0
 GUEST_TTL_S = 3600.0
 QUOTE_LEN = 300
@@ -43,7 +43,7 @@ PUSH_CALL_S = 8.0
 _lock = threading.Lock()
 _held = {}                       # token -> {"update", "user_id", "chat_id", "options", "at"}
 _seq = [0]
-_guests = {}                     # sid -> {chat_id: expires}
+_guests = {}
 
 
 def reset():
@@ -64,8 +64,6 @@ def _log(msg):
     except Exception:
         pass
 
-
-# ── recording, and waking a bot for a reply ───────────────────────────────
 
 def note_tab(bridge, sid, chat_id, text, resp):
     """A message a tab caused went to a chat: a reply to it goes back to that tab (tg_origins).
@@ -91,8 +89,6 @@ def wake_and_replay(bridge, role, label, chat_id, update):
                      name="tg-wake-reply").start()
 
 
-# ── guests: where a routed tab's answer goes ──────────────────────────────
-
 def add_guest(sid, chat_id):
     with _lock:
         _guests.setdefault(sid, {})[chat_id] = time.time() + GUEST_TTL_S
@@ -112,8 +108,6 @@ def guest_chats(sid) -> set:
             _guests.pop(sid, None)
     return set(live)
 
-
-# ── who the replied-to message belongs to ─────────────────────────────────
 
 def _from_bot(bridge, reply: dict) -> bool:
     """The replied-to message was sent by this bot (not by the person)."""
@@ -190,7 +184,7 @@ def _resolve(bridge, chat_id, reply: dict):
         sid, bot = origin.get("sid", ""), origin.get("bot", "")
         if sid in bridge.slots and (not bot or _bh().role_of(bridge, sid) == bot):
             return origin, {"sid": sid}, head
-        return origin, (_named_target(bridge, api, bot) if bot else None), head      # closed, or the id was reused: its bot, if it still is one
+        return origin, (_named_target(bridge, api, bot) if bot else None), head
     if kind == "schedule":
         head = sf_lang.pick(f"a reply to schedule {origin.get('id')}'s push", f"這是對排程 {origin.get('id')} 推播的回覆")
         owner = owner_of(origin.get("id", ""))
@@ -214,8 +208,6 @@ def _named_target(bridge, api, name: str):
     sid = res.get("sid") or ""
     return {"sid": sid} if sid in bridge.slots else None
 
-
-# ── delivery ──────────────────────────────────────────────────────────────
 
 def _ack(name: str, waking: bool = False) -> str:
     return sf_lang.pick(f"→ Handed to {name}" + (" (waking it; it goes in once it is up)" if waking else ""),
@@ -265,8 +257,7 @@ def _arrive(bridge, route: dict, user_id, chat_id) -> dict:
     """The message goes into route["sid"]: its answers reach this chat too, though the tab
     is not the person's selected one. The selected tab is not touched."""
     if chat_id not in bridge._target_chats_for(route["sid"]) - guest_chats(route["sid"]):
-        add_guest(route["sid"], chat_id)                # not already one of its recipients: its answers come here for a while
-    # One line per routed reply, so what was decided can be read from the bridge log (only failures were logged).
+        add_guest(route["sid"], chat_id)
     # Ids and names only, never the message.
     _log(f"[reply-route] → {_name_of(bridge, {'sid': route['sid']})} sid={route['sid']} by={route.get('by') or '?'}\n")
     return route
@@ -307,7 +298,7 @@ def _intercept(bridge, update, msg, user_id, chat_id, text, file_paths):
     if target is None:
         return _ask(bridge, msg, user_id, chat_id, text, file_paths, kind, head, quote, active)
     if target.get("sid") and target["sid"] == active and kind == "tab":
-        return None                                    # a reply to the tab it is already going to
+        return None
     by = "owner" if kind == "schedule" else (origin or {}).get("via", "registry")
     route = _route(target, kind, head, quote, by)
     name = _name_of(bridge, target)
@@ -323,7 +314,7 @@ def _intercept(bridge, update, msg, user_id, chat_id, text, file_paths):
 def _ask(bridge, msg, user_id, chat_id, text, file_paths, kind, head, quote, active):
     """Nobody is known: hold the message and ask whom it is for."""
     bots = _roster(bridge)[:BUTTONS_MAX]
-    if not bots:                                       # nobody to choose among: the current tab, with the context
+    if not bots:
         if not active:
             return None
         route = _route({"sid": active}, kind, head, quote, "current")
@@ -396,8 +387,6 @@ def on_callback(bridge, data: str, chat_id, message_id, cq_id) -> bool:
     return True
 
 
-# ── sfctl tg-push, the app's side ─────────────────────────────────────────
-
 def tg_push(api, text: str, schedule: str, chat: str = "", preview: bool = False) -> dict:
     """Send a script's message to the person's chat and register it as that schedule's. No
     rate limit and no quiet hours (that is `tg-send`'s, for agents): the script is the person's own."""
@@ -427,7 +416,7 @@ def tg_push(api, text: str, schedule: str, chat: str = "", preview: bool = False
                 break
             body = {"chat_id": chat_id, "text": part}
             if not preview:
-                body["disable_web_page_preview"] = True          # as the scripts this replaces sent it; `--preview` allows one
+                body["disable_web_page_preview"] = True
             r = bh._tg(bridge, "sendMessage", body, timeout=PUSH_CALL_S) or {}
             if not r.get("ok"):
                 break

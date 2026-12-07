@@ -48,7 +48,7 @@ HEAD_LEN = 40
 LOCK_WAIT_S = 3.0
 RULES_MAX = 200
 
-_TLOCK = threading.Lock()          # threads of this process; the lock file covers the others
+_TLOCK = threading.Lock()
 
 
 def path() -> Path:
@@ -70,12 +70,10 @@ def schedule_origin(schedule_id: str) -> dict:
     return {"kind": "schedule", "id": str(schedule_id)}
 
 
-# ── the file ──────────────────────────────────────────────────────────────
-
 def _lock_fd(fh):
     try:
         import fcntl
-    except ImportError:            # Windows
+    except ImportError:
         import msvcrt
         fh.seek(0)
         msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
@@ -105,7 +103,7 @@ def _locked(wait: float = LOCK_WAIT_S):
         d.mkdir(parents=True, exist_ok=True)
         fh = open(d / LOCK_NAME, "a+b")
         if fh.seek(0, os.SEEK_END) == 0:
-            fh.write(b"\0")        # msvcrt locks a byte that has to exist
+            fh.write(b"\0")
             fh.flush()
         while True:
             try:
@@ -187,8 +185,6 @@ def lookup(chat_id, message_id):
     return {k: v for k, v in e.items() if k in ("kind", "sid", "bot", "id", "at", "head")}
 
 
-# ── recording from the bridge: off the reply thread ───────────────────────
-
 _Q = queue.Queue()
 _writer = {"thread": None}
 
@@ -242,8 +238,6 @@ def flush():
     _Q.join()
 
 
-# ── rules for pushes nobody registered ────────────────────────────────────
-
 def read_rules() -> list:
     """[{"prefix", "schedule"} | {"prefix", "bot"}] from tg_reply_rules.json; anything
     malformed is skipped, a missing file is no rules."""
@@ -275,8 +269,6 @@ def match_rule(text: str):
             return schedule_origin(r["schedule"]) if "schedule" in r else {"kind": "bot", "bot": r["bot"]}
     return None
 
-
-# ── Telegram's 4096-character cap ─────────────────────────────────────────
 
 def split_for_telegram(text: str, limit: int = 3900) -> list:
     """Split text into <=limit-char chunks at line boundaries so long replies

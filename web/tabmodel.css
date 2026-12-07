@@ -1,4 +1,3 @@
-/* The model chip on an AI tab and its pop-up (web/tabmodel.js, docs/tab-model.md). */
 .tm-chip {
   flex: none; display: inline-flex; align-items: center; gap: .35em; max-width: 15em; padding: .22em .65em; margin: 0 .3em;
   border-radius: 999px; border: 1px solid #3b4261; background: #24283b; color: #a9b1d6; font: inherit; font-size: .82em; line-height: 1.3; cursor: pointer;
@@ -62,9 +61,8 @@
 #tm-pop .tm-job.tm-bad, #tm-pop .tm-card.tm-bad { border-color: #f7768e; }
 #tm-pop .tm-ask span { display: flex; gap: 4px; flex: none; }
 @media (max-width: 560px) { .tm-chip { max-width: 8em; } }
-body.sf-chat-shown #tm-slot { display: none; }   /* the chat view's header has the chip */
+body.sf-chat-shown #tm-slot { display: none; }
 
-/* icons (web/icons.js) */
 .tm-chip .sfi { width: 1em; height: 1em; vertical-align: -.15em; }
 .tm-chip i .sfi { width: .85em; height: .85em; vertical-align: -.1em; }
 .tm-opt .sfi { width: 1em; height: 1em; vertical-align: -.15em; margin-left: 2px; }

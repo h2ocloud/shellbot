@@ -38,8 +38,8 @@ def norm(record):
         text = agent_status._content_text(content)
         return [{"kind": "user_msg", "ts": ts, "text": text}] if text else []
     if role != "assistant":
-        return []                                   # toolResult: the call already shows
-    if m.get("errorMessage"):                       # the model call failed; pi retries and writes each
+        return []
+    if m.get("errorMessage"):
         return [{"kind": "error", "ts": ts, "text": agent_status.redact(m["errorMessage"], 160)}]
     out = []
     for c in content if isinstance(content, list) else []:
@@ -69,7 +69,7 @@ def turns(worker, limit=120):
         return []
     lines = data.splitlines()
     if size > TAIL_BYTES and lines:
-        lines = lines[1:]                           # the first line was cut by the window
+        lines = lines[1:]
     out = []
     for line in lines:
         try:
@@ -78,13 +78,6 @@ def turns(worker, limit=120):
             continue
     return out[-max(1, int(limit)):]
 
-
-# ── a relaunched tab keeps its model ────────────────────────────────────────────
-# pi writes a `model_change` when a conversation starts (the model it started on) and one each time
-# `/model` switches; taking a conversation back up with --session writes none, and a `--model` on the
-# command line beats the one the conversation was on. A launcher that pins a model (exec pi --provider
-# x --model y "$@") so put every relaunched conversation back on its default. The last model_change is
-# the model the conversation was last put on; the first, the one its launcher gave it.
 
 def session_models(path):
     """(first, last) `model_change` of a pi session file, each {"provider", "model"}; (None, None)
@@ -181,8 +174,6 @@ def keep_model(cmd, path):
     if not last["provider"] or last["provider"] == first["provider"]:
         had = _flag(tokens, "--provider") and last["provider"]
         if last["provider"] and not had and any(c[2] for c in agent_model.pi_resolve(_flag_value(tokens, "--model"))):
-            # the pin was a `provider/id` (the picker's key: it replaced the command's --provider): keep it
-            # qualified, or an id two providers have would be left to pi to place on one of them
             extra = ["--model", agent_model.pi_key(last["provider"], last["model"])]
         else:
             extra = (["--provider", last["provider"]] if had else []) + ["--model", last["model"]]

@@ -46,17 +46,10 @@ MIN_GAP_S = 30 * 60
 BACKOFF_S = (15 * 60, 60 * 60)
 MAX_AGE_S = 3 * 3600
 MAX_BODY = 4 << 20
-# In this order; "partlycloudy" is asked before "cloudy" because it contains it.
 KINDS = (("fog", "fog"), ("sleet", "sleet"), ("snow", "snow"), ("rain", "rain"), ("partlycloudy", "partly"),
          ("fair", "partly"), ("cloudy", "cloudy"), ("clearsky", "clear"))
 
-# MET Norway's certificate (api.met.no: GEANT TLS RSA 1) chains to this public root. Windows keeps a trimmed root store
-# and downloads a missing root only when its own verifier needs it; Python reads the store as it is, so on a Windows
 # machine that never visited such a site every request failed with CERTIFICATE_VERIFY_FAILED and the windows had no
-# weather. This root is in the Microsoft, Apple and Mozilla programs; adding it to THIS request's context (on top of
-# the system roots, verification and hostname check unchanged) fixes that. If MET Norway moves to another CA, the
-# system roots still apply as before. HARICA TLS RSA Root CA 2021, valid until 2045-02-13,
-# SHA-256 D95D0E8EDA79525BF9BEB11B14D2100D3294985F0C62D9FABD9CD999ECCB7B1D.
 MET_ROOT_PEM = """\
 -----BEGIN CERTIFICATE-----
 MIIFpDCCA4ygAwIBAgIQOcqTHO9D88aOk8f0ZIk4fjANBgkqhkiG9w0BAQsFADBs
@@ -96,10 +89,8 @@ MET_ROOT_SHA256 = "D95D0E8EDA79525BF9BEB11B14D2100D3294985F0C62D9FABD9CD999ECCB7
 
 _LOCK = threading.Lock()
 _S = {"loaded": False, "tz": "", "cache": None, "thread": None, "fails": 0, "next_ok": 0.0}
-# cache: {"key": "lat,lon", "at": epoch it was confirmed, "lm": Last-Modified text, "expires": epoch, "series": [[t, symbol, cloud]]}
 
 
-# ── the symbol ───────────────────────────────────────────────────────────────
 def classify(symbol) -> dict:
     s = str(symbol or "").lower()
     for suffix in ("_polartwilight", "_night", "_day"):
@@ -110,7 +101,6 @@ def classify(symbol) -> dict:
             "showers": "showers" in s}
 
 
-# ── the place ────────────────────────────────────────────────────────────────
 def _detect_tz() -> str:
     try:
         real = os.path.realpath("/etc/localtime")
@@ -133,7 +123,6 @@ def _url(place) -> str:
     return f"{API}?lat={_trunc(place[0])}&lon={_trunc(place[1])}"
 
 
-# ── what is kept ─────────────────────────────────────────────────────────────
 def _file() -> Path:
     return sf_config.state_dir() / "office_sky.json"
 
@@ -155,7 +144,6 @@ def _load():
     if isinstance(c, dict) and isinstance(c.get("key"), str) and isinstance(c.get("series"), list):
         _S["cache"] = c
         _S["next_ok"] = float(c.get("expires") or 0)
-    # a restart does not reset the 30 min rule: the file's `at` is the last time MET Norway was asked
     if _S["cache"]:
         _S["next_ok"] = max(_S["next_ok"], float(_S["cache"].get("at") or 0) + MIN_GAP_S)
 
@@ -186,7 +174,6 @@ def _reset():
         _S.update(loaded=False, tz="", cache=None, thread=None, fails=0, next_ok=0.0)
 
 
-# ── MET Norway ───────────────────────────────────────────────────────────────
 def _epoch(iso) -> float:
     return timegm(datetime.fromisoformat(str(iso).replace("Z", "+00:00")).utctimetuple())
 
@@ -284,7 +271,7 @@ def _kick(place, now, fetch):
     """Start the one worker thread unless one runs or it is too soon (next_ok: Expires, 30 min, back-off). _LOCK held."""
     t = _S["thread"]
     c = _S["cache"]
-    moved = bool(c) and c.get("key") != _key(place) and _S["fails"] == 0   # another place is another request: its own 30 min
+    moved = bool(c) and c.get("key") != _key(place) and _S["fails"] == 0
     if (t is not None and t.is_alive()) or (now < _S["next_ok"] and not moved):
         return
     _S["thread"] = threading.Thread(target=_fetch_now, args=(place, fetch or _http, now), daemon=True, name="office-sky")
@@ -310,7 +297,6 @@ def _reading(place, now):
     return {k: out[k] for k in ("kind", "thunder", "heavy", "light", "showers", "cloud", "symbol", "at")}
 
 
-# ── the answer ───────────────────────────────────────────────────────────────
 def answer(cfg, tz="", want_weather=True, now=None, fetch=None) -> dict:
     now = time.time() if now is None else float(now)
     on = ((cfg or {}).get("settings") or {}).get("office_weather", True) is not False
