@@ -375,6 +375,13 @@ body:not(.sfb-on) #sfb-convo { display: none; }
 .sfb-card-edit { position: absolute; top: 4px; left: 4px; border: none; background: none; cursor: pointer;
   font-size: 13px; opacity: .55; padding: 2px 3px; line-height: 1; color: #a9b1d6; }
 .sfb-card-edit:hover, .sfb-card-edit:focus-visible { opacity: 1; color: #7aa2f7; outline: none; }
+/* Close on the card: beside the face on the right, under the phone and clear of the name and the line below, so a long
+   name or a narrow card never hides it. Shown as the row's close button is: on hover, on the active card, on keyboard focus. */
+.sfb-card-close { position: absolute; top: 28px; right: 2px; border: none; background: none; cursor: pointer;
+  padding: 2px; line-height: 1; border-radius: 4px; color: #8a90ad; visibility: hidden; }
+.sfb-card:hover .sfb-card-close, .sfb-card.active .sfb-card-close, .sfb-card:focus-within .sfb-card-close, .sfb-card-close:focus-visible { visibility: visible; }
+.sfb-card-close:hover, .sfb-card-close:focus-visible { color: #f7768e; background: #292e42; outline: none; }
+.sfb-card-close .sfi { width: 12px; height: 12px; vertical-align: -2px; }
 .sfb-botbox .sfb-runs { color: #787c99; font-size: 10.5px; }
 .sfb-warn-mark { color: #e0af68; cursor: help; }
 .sfb-where { margin: 10px 0 8px; padding: 6px 8px; border-radius: 6px; background: #1a1b26; border: 1px solid #292e42; }

@@ -80,7 +80,8 @@ Everything creating a bot asks for (name, face, job, CLI, model, skills) is chan
 
 1. **The card and the face.** The primary card has an **✎**, and a right-click on it opens the editor (with the bot's
    tab open, the conversation's settings instead). A click on the card itself still opens the bot's conversation and wakes
-   it: that is the card's own work. The conversation's settings also open from the face at the top of the conversation (the
+   it: that is the card's own work. An awake bot's card also has a **✕** (on hover) that closes it the way its tab's ✕
+   does, memory first; the card stays primary and goes back to asleep. The conversation's settings also open from the face at the top of the conversation (the
    chat view's header, or the small one at the top of the terminal's gutter) and from a right-click on any bot's face;
    **Edit bot…** is at the top of them.
 2. **Edit on the bot's row in the sidebar.** An awake bot's row ends its second line with it, a sleeping bot's row has it
