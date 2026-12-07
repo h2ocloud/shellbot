@@ -79,10 +79,11 @@ window.pywebview = { api: new Proxy({}, { get: (t, prop) => {
       case 'read_output': case 'plugin_sidebar_badges': return R('');
       case 'list_plugin_panels': return R([]);
       case 'bots_state': return R(window.__bots);
-      case 'get_saved_bridge': case 'get_saved_line_bridge': return R('null');
-      case 'get_bridge_status': return R({exists: false});
+      case 'get_saved_bridge': return R(window.__tgSaved || 'null');
+      case 'get_saved_line_bridge': return R('null');
+      case 'get_bridge_status': return R(window.__tgStatus || {exists: false});
       case 'get_line_bridge_status': return R(window.__lineStatus);
-      case 'stt_status': return R({backend: 'auto', local: {ready: false}, plugin: {ready: false, path: '~/.config/shellframe/stt_plugin.py'},
+      case 'stt_status': return R(window.__sttStatus || {backend: 'auto', local: {ready: false}, plugin: {ready: false, path: '~/.config/shellframe/stt_plugin.py'},
                                    remote: {ready: false, endpoints: []}});
       case 'stt_get_providers': return R([]);
       case 'get_api_server_info': return R(API_INFO(false));
@@ -309,6 +310,8 @@ def run(browser, engine):
     open_settings(page, "advanced")
     page.click("#settings-line-prefix")
     open_settings(page, "line")
+    page.fill("#settings-line-token", "demo-line-token-not-real")       # Direct (the default with nothing saved) needs both
+    page.fill("#settings-line-secret", "demo-line-secret-not-real")
     page.click("#btn-settings-line-connect")
     page.wait_for_timeout(400)
     sl = calls(page, "start_line_bridge")
@@ -325,6 +328,104 @@ def run(browser, engine):
     page.wait_for_timeout(400)
     check("connected → the folded fields are open", page.evaluate("document.getElementById('settings-line-details').open") is True
           and page.locator("#settings-line-port").is_visible())
+    page.close()
+
+    print(f"[{engine}] 7b. Telegram and LINE say what to do first, in the order the form reads them; the steps go once it is connected")
+    src = (HERE / "web" / "index.html").read_text(encoding="utf-8")
+    check("both step lists start hidden (no flash for someone already connected): shown only once 'not connected' is known",
+          '<ol class="sx-how" id="settings-bridge-how" hidden>' in src and '<ol class="sx-how" id="settings-line-how" hidden>' in src)
+    page, errors = open_page(browser)
+    open_settings(page, "bridge")
+    how = page.locator("#settings-bridge-how")
+    lis = how.locator("li").all_inner_texts()
+    check("Telegram, not connected: three steps; Users is filled before Connect is pressed (step 2), Connect is the last step",
+          how.is_visible() and len(lis) == 3 and "@BotFather" in lis[0] and "「Bot Token」" in lis[1] and "「使用者」" in lis[1]
+          and "「連線」" in lis[2] and "任何找到這個 bot 的人" in lis[2], lis)
+    check("no open-allowlist warning while not connected", not page.locator("#settings-bridge-open-warn").is_visible())
+    page.locator("#modal-settings .modal").screenshot(path=str(SHOTS / "ux-telegram-howto-zh.png"))
+    open_settings(page, "line")
+    how = page.locator("#settings-line-how")
+    lis = how.locator("li").all_inner_texts()
+    check("LINE, not connected: four steps that lead to Direct (channel → paste both and own userId → Direct + public URL → Webhook URL, connect)",
+          how.is_visible() and len(lis) == 4 and "Messaging API" in lis[0] and "LINE userId" in lis[1] and "Basic settings" in lis[1]
+          and "「直連 LINE Messaging API」" in lis[2] and "Webhook URL" in lis[3] and "「連線 LINE」" in lis[3], lis)
+    check("nothing saved → Reply mode is Direct (the steps' mode), not Forward + poll",
+          page.eval_on_selector("#settings-line-mode", "e => e.value") == "push")
+    page.evaluate("document.getElementById('settings-line-details').open = true")   # step 3: open Connection details
+    page.select_option("#settings-line-mode", "poll")
+    page.evaluate("document.activeElement && document.activeElement.blur()")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(400)
+    open_settings(page, "line")
+    page.wait_for_timeout(400)
+    check("a picked Forward + poll stays picked when Settings opens again (Direct is only the first default)",
+          page.eval_on_selector("#settings-line-mode", "e => e.value") == "poll")
+    page.select_option("#settings-line-mode", "push")
+    page.evaluate("document.getElementById('settings-line-details').open = false")
+    ids = page.locator('label[for="settings-line-users"]').inner_text()
+    direct = page.eval_on_selector('#settings-line-mode option[value="push"]', "e => e.textContent.trim()")
+    go = page.locator("#btn-settings-line-connect").inner_text()
+    check("the step words name the controls as the page shows them (zh)",
+          ids and direct and go and f"「{ids}」" in lis[1] and f"「{direct}」" in lis[2] and f"「{go}」" in lis[3], (ids, direct, go, lis))
+    page.locator("#modal-settings .modal").screenshot(path=str(SHOTS / "ux-line-howto-zh.png"))
+    page.set_viewport_size({"width": 900, "height": 640})
+    page.wait_for_timeout(300)
+    box, panel = how.bounding_box(), page.locator("#settings-panel-line").bounding_box()
+    check("900px window: the LINE steps fit the panel (no sideways overflow)",
+          box and panel and box["x"] >= panel["x"] - 1 and box["x"] + box["width"] <= panel["x"] + panel["width"] + 1
+          and page.eval_on_selector("#settings-panel-line", "e => e.scrollWidth <= e.clientWidth + 1"), (box, panel))
+    page.close()
+    page, errors = open_page(browser, lang="en")
+    open_settings(page, "bridge")
+    check("English words for the Telegram steps", "Press Connect." in page.locator("#settings-bridge-how").inner_text())
+    page.close()
+    page, errors = open_page(browser, lang="ja")
+    open_settings(page, "bridge")
+    lis = page.locator("#settings-bridge-how li").all_inner_texts()
+    tok, usr, con = (page.locator('label[for="settings-bridge-token"]').inner_text(), page.locator('label[for="settings-bridge-users"]').inner_text(),
+                     page.locator("#btn-settings-bridge-connect").inner_text())
+    check("Japanese: the Telegram steps name the controls as the Japanese page shows them",
+          all((tok, usr, con)) and len(lis) == 3 and f"「{tok}」" in lis[1] and f"「{usr}」" in lis[1] and f"「{con}」" in lis[2], (tok, usr, con, lis))
+    open_settings(page, "line")
+    lis = page.locator("#settings-line-how li").all_inner_texts()
+    words = (page.locator('label[for="settings-line-users"]').inner_text(), page.eval_on_selector('#settings-line-mode option[value="push"]', "e => e.textContent.trim()"),
+             page.eval_on_selector('#settings-line-mode option[value="poll"]', "e => e.textContent.trim()"), page.locator("#btn-settings-line-connect").inner_text())
+    check("Japanese: the LINE steps name the controls as the Japanese page shows them",
+          all(words) and len(lis) == 4 and f"「{words[0]}」" in lis[1] and f"「{words[1]}」" in lis[2] and f"「{words[2]}」" in lis[2] and f"「{words[3]}」" in lis[3], (words, lis))
+    check("no page errors (ja)", not errors, errors)
+    page.close()
+    page, errors = open_page(browser)
+    page.evaluate("window.__tgStatus = {exists: true, active: true, bot: 'demo_bot'}")
+    open_settings(page, "bridge")
+    page.wait_for_timeout(400)
+    warn = page.locator("#settings-bridge-open-warn")
+    check("Telegram connected with an empty Users → the steps are gone, a warning stays that says how to close it (bind the phone)",
+          not page.locator("#settings-bridge-how").is_visible() and warn.is_visible() and "綁定手機" in warn.inner_text(), warn.inner_text())
+    page.locator("#modal-settings .modal").screenshot(path=str(SHOTS / "ux-telegram-open-allowlist-zh.png"))
+    page.fill("#settings-bridge-users", "123456789")              # typed while connected: not in force until a reconnect
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(400)
+    open_settings(page, "bridge")
+    page.wait_for_timeout(400)
+    check("typing in Users while connected does not hide the warning (the bridge still lets anyone in)", warn.is_visible())
+    page.evaluate("window.__tgSaved = {bot_token: '000000:demo-token-not-real', allowed_users: [123456789], prefix_enabled: true}")
+    page.evaluate("window.__lineStatus = {exists: true, active: true, delivery_mode: 'push'}")
+    page.evaluate("""window.__sttStatus = {backend: 'auto', local: {ready: false}, plugin: {ready: false, path: '<b id=x1>p</b>'},
+                      remote: {ready: false, endpoints: [{name: '<b id=x2>n</b>', ready: false, error: '<img id=x3 src=x>'}]}}""")
+    page.keyboard.press("Escape")                                   # Settings reads the bridges' status when it opens
+    page.wait_for_timeout(400)
+    open_settings(page, "bridge")
+    page.wait_for_timeout(400)
+    check("Telegram connected with a saved allowlist (a bound phone lands there) → no steps, no warning",
+          not page.locator("#settings-bridge-how").is_visible() and not warn.is_visible())
+    page.wait_for_function("document.getElementById('stt-detail').textContent.includes('img id=x3')", timeout=5000)
+    check("STT status: a path, a name or an error with markup in it shows as text, not as elements",
+          page.locator("#stt-detail #x1, #stt-detail #x2, #stt-detail #x3").count() == 0
+          and "<b id=x2>n</b>" in page.locator("#stt-detail").inner_text(), page.locator("#stt-detail").inner_text())
+    open_settings(page, "line")
+    page.wait_for_timeout(400)
+    check("LINE connected → its steps are gone", not page.locator("#settings-line-how").is_visible())
+    check("no page errors", not errors, errors)
     page.close()
 
     print(f"[{engine}] 8. a screenshot of each tab (demo data)")

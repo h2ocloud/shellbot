@@ -485,6 +485,15 @@
     return `<div class="cn-msg ${tone(r.tone || (st && st.tone))}" data-code="${esc(r.code || '')}"><span class="cn-dot ${tone(r.tone || (st && st.tone))}"></span>` +
       `<span>${esc(text)}${hint ? `<small>${esc(hint)}</small>` : ''}</span>${c ? btn('check', t('Check again', '再檢查一次'), 'ghost small') : ''}</div>`;
   }
+  // The step's check as a tone ('ok' | 'bad' | 'warn'), or '' while it has not run.
+  function checkTone(step) {
+    const got = step.check && step.check.code !== undefined && !step.check.on ? step.check : null;
+    const r = step.result || got;
+    if (!r) return '';
+    const def = stepDef(step.id), c = (def && def.check) || (got ? null : step.check);
+    const st = c && c.states && c.states[r.code];
+    return tone(r.tone || (st && st.tone));
+  }
   function actionsBox(step) {
     if (!(step.actions || []).length && !(step.options || []).length) return '';
     const shown = o => {                                  // a tick box "cli_<id>" is for an AI program: not offered when it is not installed here
@@ -498,7 +507,8 @@
     const field = (step.actions || []).filter(a => a.input).map(a => `<label class="cn-field"><span>${esc(pick(a.input.label))}</span>` +
       `<input type="password" autocomplete="off" spellcheck="false" data-secret="${esc(a.id)}" placeholder="${esc(a.input.placeholder ? pick(a.input.placeholder) : '')}"` +
       `${S.busy ? ' disabled' : ''}></label>`).join('');
-    const acts = (step.actions || []).map(a => btn('do', S.busy === 'act:' + a.id ? t('Working…', '處理中…') : pick(a.label), 'primary', ` data-id="${esc(a.id)}"`)).join('');
+    const lead = checkTone(step) === 'ok' ? 'ghost' : 'primary';    // done (the check is green): "I did it" leads instead
+    const acts = (step.actions || []).map(a => btn('do', S.busy === 'act:' + a.id ? t('Working…', '處理中…') : pick(a.label), lead, ` data-id="${esc(a.id)}"`)).join('');
     return `<div class="cn-acts">${opts}${field}<div class="cn-acts-row">${acts}</div></div>`;
   }
   // The AI programs ShellBot cannot set up itself (it only shows what to enter): the ones the person left ticked and has installed.
@@ -758,9 +768,13 @@
     const step = vstep();
     if (!step) return `<div class="cn-foot-l"></div><div class="cn-foot-r">${btn('close', t('Close', '關閉'), 'ghost')}</div>`;
     if (isTest(step)) return testFoot(step);
-    const open = httpsOnly(step.url) ? btn('open', (step.in_browser ? t('Open it again', '再打開一次') : t('Open page', '打開頁面')) + ' ↗', 'ghost', ` data-url="${esc(step.url)}"`) : '';
+    // One blue button per step: while the step's own button (save the token, sign in) is still to be pressed, or its
+    // check says it is not right yet, "I did it" steps back; with a page to fix it on, that page's button leads.
+    const ct = checkTone(step), own = (step.actions || []).length > 0, url = httpsOnly(step.url);
+    const didLeads = own ? ct === 'ok' : ct !== 'bad' || !url;
+    const open = url ? btn('open', (step.in_browser ? t('Open it again', '再打開一次') : t('Open page', '打開頁面')) + ' ↗', !own && !didLeads ? 'primary' : 'ghost', ` data-url="${esc(step.url)}"`) : '';
     const did = step.done_label ? pick(step.done_label) : step.in_browser ? t('Done, test it', '連好了，測試') : t('I did it', '我做好了');
-    return `<div class="cn-foot-l">${open}</div><div class="cn-foot-r">${S.stuck ? '' : btn('stuck', t("I'm stuck", '卡住了'), 'warn')}${btn('did', did, 'primary')}</div>`;
+    return `<div class="cn-foot-l">${open}</div><div class="cn-foot-r">${S.stuck ? '' : btn('stuck', t("I'm stuck", '卡住了'), 'warn')}${btn('did', did, didLeads ? 'primary' : 'ghost')}</div>`;
   }
 
   const keyOf = el => [el.dataset.act, el.dataset.id, el.dataset.route].join('|');

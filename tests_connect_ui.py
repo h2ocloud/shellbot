@@ -288,12 +288,18 @@ def run(browser):
     check("the options start where the descriptor says (one ticked, one not)",
           page.locator("#cn-card .cn-opt.on").count() == 1 and page.locator("#cn-card .cn-opt").count() == 2)
     page.locator("#cn-card .cn-opt", has_text="每一個都先問我").click()
+    blue = page.locator("#cn-card .cn-btn.primary")
+    check("one blue button while the step is not done: its own button (「我做好了」 is plain)",
+          blue.count() == 1 and blue.first.get_attribute("data-act") == "do", [blue.nth(i).inner_text() for i in range(blue.count())])
     page.locator('#cn-card [data-act="do"]').click()
     page.wait_for_selector("#cn-card .cn-msg.ok", timeout=5000)
     act = op_calls(page, "act")
     check("the button sends the action and the ticked options (connect_step act), then checks again",
           len(act) == 1 and json.loads(act[0][2]) == {"action": "add", "options": {"all": True, "ask": True}} and len(op_calls(page, "check")) == 2, act)
     check("…and the check now says it is found", "在你的工具裡找到了" in page.locator("#cn-card .cn-msg").inner_text())
+    blue = page.locator("#cn-card .cn-btn.primary")
+    check("one blue button once the step is done: 「我做好了」 (the step's own button steps back)",
+          blue.count() == 1 and blue.first.get_attribute("data-act") == "did", [blue.nth(i).inner_text() for i in range(blue.count())])
     page.click('#cn-card [data-act="open"]')
     check("Open page opens the step's https link through the app", page.evaluate("window.__opened") == "https://example.com/demo-setup")
     shot(page, "connect-step-zh-webkit.png", "#cn-card")

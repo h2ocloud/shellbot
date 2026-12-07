@@ -1872,5 +1872,13 @@ window.SF_JA = {
   "Dozing": "うたた寝中",
   "{}: {}. Open the office at its desk": "{}：{}。オフィスを開いて、その席を見る",
   "A small office in the terminal's corner": "ターミナル右下のミニオフィス",
-  "While the office is on, the bottom-right corner of the terminal shows this tab's bot at its desk: typing while it works, a red question mark when it waits on you, a tick when it is done. Click it to open the office at that bot. Tabs that are plain terminals show nothing.": "オフィスがオンの間、ターミナルの右下に、このタブのボットが席に座っている小さな画面を表示します。作業中はタイピングし、あなたの判断待ちのときは赤い「？」、完了したらチェックが出ます。クリックすると、そのボットのところでオフィスが開きます。ふつうのターミナルのタブには表示されません。"
+  "While the office is on, the bottom-right corner of the terminal shows this tab's bot at its desk: typing while it works, a red question mark when it waits on you, a tick when it is done. Click it to open the office at that bot. Tabs that are plain terminals show nothing.": "オフィスがオンの間、ターミナルの右下に、このタブのボットが席に座っている小さな画面を表示します。作業中はタイピングし、あなたの判断待ちのときは赤い「？」、完了したらチェックが出ます。クリックすると、そのボットのところでオフィスが開きます。ふつうのターミナルのタブには表示されません。",
+  "In Telegram, find @BotFather, send /newbot and follow it. At the end you get a long token.": "Telegramで @BotFather を探し、/newbot を送って案内に従います。最後に長いトークンが表示されます。",
+  "Paste the token in Bot Token. In Users, put your own numeric Telegram ID; if you do not know it, leave it empty and bind your phone right after connecting.": "トークンを「ボットトークン」に貼り付けます。「ユーザー」には自分の数字のTelegram IDを入力します。わからなければ空欄のまま接続し、すぐにスマートフォンを紐付けます。",
+  "Press Connect. While Users is empty and no phone is bound, anyone who finds the bot can send commands to this computer.": "「接続」を押します。「ユーザー」が空欄でスマートフォンも紐付けていない間は、ボットを見つけた誰でもこのコンピュータに指示を送れます。",
+  "Users is empty: anyone who finds this bot can send commands to this computer. Bind your phone with the phone icon on the primary bot card in the sidebar; after that, only bound people can.": "「ユーザー」が空欄です：ボットを見つけた誰でもこのコンピュータに指示を送れます。サイドバーのメインボットのカードにある電話アイコンからスマートフォンを紐付けてください。紐付け後は、紐付けた人だけが使えます。",
+  "In LINE Developers, create a Messaging API channel and copy its channel access token (long-lived) and channel secret.": "LINE Developersで Messaging API チャネルを作成し、チャネルアクセストークン（長期）とチャネルシークレットをコピーします。",
+  "Paste both below. In Allowed IDs, put your own LINE userId (Basic settings, at the bottom); left empty, anyone who adds the bot can send commands to this computer.": "両方を下に貼り付けます。「許可するID」には自分のLINE userId（Basic settings の一番下）を入力します。空欄のままだと、ボットを友だち追加した誰でもこのコンピュータに指示を送れます。",
+  "Open Connection details. Keep Reply mode on Direct LINE Messaging API (Forward + poll outbox is only for a company webhook), and in Public URL put the https address that forwards to this computer.": "「接続の詳細」を開きます。「返信モード」は「LINE Messaging APIに直接接続」のままにし（「転送＋ポーリングで返信を取得」は社内Webhook用です）、「公開URL」にはこのコンピュータに転送される https のアドレスを入力します。",
+  "In LINE Developers, set Webhook URL to that address and turn on Use webhook. Then press Connect LINE.": "LINE Developersで Webhook URL に同じアドレスを設定し、Use webhook をオンにしてから「LINEに接続」を押します。"
 };

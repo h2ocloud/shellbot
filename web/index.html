@@ -1112,6 +1112,12 @@
     <!-- Telegram -->
     <div class="settings-tab-panel" id="settings-panel-bridge">
       <div class="sx-h"><span data-i18n="settingsTelegram">Telegram Bridge</span><span id="settings-bridge-status" class="sx-pill"></span></div>
+      <ol class="sx-how" id="settings-bridge-how" hidden>
+        <li data-i18n="tgHow1">In Telegram, find @BotFather, send /newbot and follow it. At the end you get a long token.</li>
+        <li data-i18n="tgHow2">Paste the token in Bot Token. In Users, put your own numeric Telegram ID; if you do not know it, leave it empty and bind your phone right after connecting.</li>
+        <li data-i18n="tgHow3">Press Connect. While Users is empty and no phone is bound, anyone who finds the bot can send commands to this computer.</li>
+      </ol>
+      <p class="sx-how sx-how-warn" id="settings-bridge-open-warn" data-i18n="tgOpenWarn" hidden>Users is empty: anyone who finds this bot can send commands to this computer. Bind your phone with the phone icon on the primary bot card in the sidebar; after that, only bound people can.</p>
       <div class="sx-card">
         <div class="sx-row sx-field">
           <div class="sx-txt"><label class="sx-label" for="settings-bridge-token" data-i18n="tgBotToken">Bot Token</label></div>
@@ -1178,6 +1184,12 @@
     <!-- LINE -->
     <div class="settings-tab-panel" id="settings-panel-line">
       <div class="sx-h"><span data-i18n="lineBridgePlugin">LINE Bridge Plugin</span><span id="settings-line-status" class="sx-pill"></span></div>
+      <ol class="sx-how" id="settings-line-how" hidden>
+        <li data-i18n="lineHow1">In LINE Developers, create a Messaging API channel and copy its channel access token (long-lived) and channel secret.</li>
+        <li data-i18n="lineHow2">Paste both below. In Allowed IDs, put your own LINE userId (Basic settings, at the bottom); left empty, anyone who adds the bot can send commands to this computer.</li>
+        <li data-i18n="lineHow3">Open Connection details. Keep Reply mode on Direct LINE Messaging API (Forward + poll outbox is only for a company webhook), and in Public URL put the https address that forwards to this computer.</li>
+        <li data-i18n="lineHow4">In LINE Developers, set Webhook URL to that address and turn on Use webhook. Then press Connect LINE.</li>
+      </ol>
       <div class="sx-card">
         <div class="sx-row sx-field">
           <div class="sx-txt"><label class="sx-label" for="settings-line-token" data-i18n="lineAccessToken">Access token</label></div>
@@ -1199,7 +1211,7 @@
             <div class="sx-ctl">
               <select id="settings-line-mode" class="sx-input">
                 <option value="poll" data-i18n="lineModePoll">Forward + poll outbox</option>
-                <option value="push" data-i18n="lineModePush">Direct LINE Messaging API</option>
+                <option value="push" data-i18n="lineModePush" selected>Direct LINE Messaging API</option>
               </select>
             </div>
           </div>
@@ -1659,6 +1671,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       linkSend: 'Send',
       tgBotToken: 'Bot Token',
       tgUsers: 'Users',
+      tgHow1: 'In Telegram, find @BotFather, send /newbot and follow it. At the end you get a long token.',
+      tgHow2: 'Paste the token in Bot Token. In Users, put your own numeric Telegram ID; if you do not know it, leave it empty and bind your phone right after connecting.',
+      tgHow3: 'Press Connect. While Users is empty and no phone is bound, anyone who finds the bot can send commands to this computer.',
+      tgOpenWarn: 'Users is empty: anyone who finds this bot can send commands to this computer. Bind your phone with the phone icon on the primary bot card in the sidebar; after that, only bound people can.',
+      lineHow1: 'In LINE Developers, create a Messaging API channel and copy its channel access token (long-lived) and channel secret.',
+      lineHow2: 'Paste both below. In Allowed IDs, put your own LINE userId (Basic settings, at the bottom); left empty, anyone who adds the bot can send commands to this computer.',
+      lineHow3: 'Open Connection details. Keep Reply mode on Direct LINE Messaging API (Forward + poll outbox is only for a company webhook), and in Public URL put the https address that forwards to this computer.',
+      lineHow4: 'In LINE Developers, set Webhook URL to that address and turn on Use webhook. Then press Connect LINE.',
       tgUsersPlaceholder: 'User IDs (comma separated), empty = all',
       tgAllowedUsers: 'Allowed Users',
       tgAllowedUsersPlaceholder: 'User IDs (comma separated), empty = allow all',
@@ -1823,6 +1843,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       linkSend: '送出',
       tgBotToken: 'Bot Token',
       tgUsers: '使用者',
+      tgHow1: '在 Telegram 找 @BotFather，傳 /newbot 照著做，最後會拿到一串 token。',
+      tgHow2: '把 token 貼在「Bot Token」。「使用者」填你自己的 Telegram 數字 ID；不知道的話先留空，連上後馬上綁定手機。',
+      tgHow3: '按「連線」。「使用者」是空的、也還沒綁手機時，任何找到這個 bot 的人都能對這台電腦下指令。',
+      tgOpenWarn: '「使用者」是空的：任何找到這個 bot 的人都能對這台電腦下指令。請用側欄主要 Bot 卡片上的手機圖示綁定手機；綁定後就只剩綁定的人可以用。',
+      lineHow1: '到 LINE Developers 建立 Messaging API channel，複製它的 channel access token（長期）和 channel secret。',
+      lineHow2: '兩個都貼在下面。「允許的 ID」填你自己的 LINE userId（在 Basic settings 最下面）；留空代表任何加這個 bot 的人都能對這台電腦下指令。',
+      lineHow3: '打開「連線細節」。「回覆模式」維持「直連 LINE Messaging API」（Forward + poll outbox 只給公司 webhook 用），「公開 URL」填轉到這台電腦的 https 網址。',
+      lineHow4: '回 LINE Developers，把 Webhook URL 設成同一個網址並打開 Use webhook，再按「連線 LINE」。',
       tgUsersPlaceholder: 'User ID（逗號分隔）；留空代表全部允許',
       tgAllowedUsers: '允許的使用者',
       tgAllowedUsersPlaceholder: 'User ID（逗號分隔）；留空代表全部允許',
@@ -7646,6 +7674,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         statusEl.style.color = result.paused ? '#e0af68' : '#9ece6a';
         connectBtn.style.display = 'none';
         disconnectBtn.style.display = 'inline-block';
+        document.getElementById('settings-line-how').hidden = true;        // connected: the steps are done
         renderTabs();
       } else {
         lineBridgeState = null;
@@ -7653,6 +7682,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         statusEl.style.color = '#565f89';
         connectBtn.style.display = 'inline-block';
         disconnectBtn.style.display = 'none';
+        document.getElementById('settings-line-how').hidden = false;
         renderTabs();
       }
     } catch(e) {
@@ -7670,9 +7700,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     const disconnectBtn = document.getElementById('btn-settings-bridge-disconnect');
 
     // Restore saved bridge config into form fields
+    let inForce = [];                    // the saved allowlist: what the running bridge uses (binding a phone adds to it)
     try {
       const saved = JSON.parse(await pywebview.api.get_saved_bridge());
       if (saved) {
+        inForce = saved.allowed_users || [];
         const tokenEl = document.getElementById('settings-bridge-token');
         const usersEl = document.getElementById('settings-bridge-users');
         const prefixEl = document.getElementById('settings-bridge-prefix');
@@ -7690,11 +7722,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         statusEl.style.color = result.paused ? '#e0af68' : '#9ece6a';
         connectBtn.style.display = 'none';
         disconnectBtn.style.display = 'inline-block';
+        document.getElementById('settings-bridge-how').hidden = true;      // connected: the steps are done
+        document.getElementById('settings-bridge-open-warn').hidden = inForce.length > 0;   // not the field: an edit there needs a reconnect
       } else {
         statusEl.textContent = t('notConnected');
         statusEl.style.color = '#565f89';
         connectBtn.style.display = 'inline-block';
         disconnectBtn.style.display = 'none';
+        document.getElementById('settings-bridge-how').hidden = false;
+        document.getElementById('settings-bridge-open-warn').hidden = true;
       }
     } catch(e) {
       statusEl.textContent = '';
@@ -7747,8 +7783,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
       // Detail rows
       const lines = [];
-      lines.push(`<div>Plugin: ${pluginOk ? '✓ ' + plugin.path : '✗ (no ' + plugin.path + ')'}</div>`);
-      lines.push(`<div>Local: ${localOk ? '✓ ' + (local.binary ? local.binary.split('/').pop() : '') : '✗ not installed'}</div>`);
+      lines.push(`<div>Plugin: ${pluginOk ? '✓ ' + esc(String(plugin.path)) : '✗ (no ' + esc(String(plugin.path)) + ')'}</div>`);   // path, name, error: from config or a remote reply
+      lines.push(`<div>Local: ${localOk ? '✓ ' + (local.binary ? esc(local.binary.split('/').pop()) : '') : '✗ not installed'}</div>`);
       if (local.binary && !local.model) {
         lines.push(`<div style="color:#e0af68">${t('sttModelMissing')}</div>`);
       }
@@ -7758,8 +7794,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       } else {
         for (const ep of eps) {
           const dot = ep.ready ? '✓' : '✗';
-          const err = ep.error ? ` <span style="color:#f7768e">(${ep.error.substring(0, 40)})</span>` : '';
-          lines.push(`<div>  ${dot} ${ep.name}${err}</div>`);
+          const err = ep.error ? ` <span style="color:#f7768e">(${esc(String(ep.error).substring(0, 40))})</span>` : '';
+          lines.push(`<div>  ${dot} ${esc(String(ep.name))}${err}</div>`);
         }
       }
       detail.innerHTML = lines.join('');

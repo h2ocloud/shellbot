@@ -133,6 +133,12 @@ def run(browser):
     print("1. paste the token")
     field = page.locator('#cn-card input[data-secret="save"]')
     check("the paste step has a password field", field.count() == 1 and field.get_attribute("type") == "password" and field.get_attribute("autocomplete") == "off")
+    blue = page.locator("#cn-card .cn-btn.primary")
+    check("one blue button on the paste step: 儲存 token (「我做好了」 steps back until it is saved)",
+          blue.count() == 1 and blue.first.get_attribute("data-act") == "do"
+          and "primary" not in (page.locator('#cn-card [data-act="did"]').get_attribute("class") or ""),
+          [blue.nth(i).inner_text() for i in range(blue.count())])
+    page.screenshot(path=str(SHOTS / "ux-connect-one-primary-zh.png"), clip=page.locator("#cn-card").bounding_box())
     page.click('#cn-card [data-act="do"]')
     page.wait_for_timeout(300)
     check("an empty press is refused on the page: no call went to the app, the card says to paste it first",
