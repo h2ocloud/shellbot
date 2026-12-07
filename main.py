@@ -61,6 +61,7 @@ import agent_cursor
 import agent_grok
 import account_manager
 import app_bundle
+import restart_wait
 import bot_names
 import bots
 import guide
@@ -5292,6 +5293,7 @@ def _ensure_single_instance():
     if sys.platform == "win32":
         _ensure_single_instance_windows()
         return
+    restart_from = restart_wait.restart_from()   # set by a restart's marker (sf_trail.start); not for the tabs
     old_pid = 0
     if _PID_FILE.exists():
         try:
@@ -5314,6 +5316,18 @@ def _ensure_single_instance():
     if not alive:
         _claim_pid_file()
         return
+    if restart_from == old_pid:
+        # Started by a restart: the old instance is still closing its tabs. Wait for it
+        # (stepping aside would leave nothing running once it exits), then take its place.
+        gone, waited = restart_wait.wait_for_exit(old_pid)
+        if gone:
+            _dlog("instance", f"restart: old pid={old_pid} exited after {waited:.1f}s; taking over")
+            _claim_pid_file()
+            return
+        _dlog("instance", f"restart: old pid={old_pid} still running after {waited:.1f}s; "
+                          f"giving up (the relaunch helper tries again)")
+        sf_trail.exiting(f"restart: old instance (pid={old_pid}) still running after {waited:.0f}s")
+        os._exit(1)
     print(f"[shellframe] another instance (pid={old_pid}) already running — "
           f"signalling it to come forward and exiting this one",
           file=sys.stderr)
