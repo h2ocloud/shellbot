@@ -50,14 +50,14 @@ window.__G = {role: '', name: 'Grok Bot', url: false, key: false, on: false, tok
 window.__mode = 'ok';
 const R = v => Promise.resolve(typeof v === 'string' ? v : JSON.stringify(v));
 const TS = %(ts)s, TOKEN = %(token)s;
-function snap() {
-  const G = window.__G;
+function snap(lang) {
+  const G = window.__G, zh = lang === 'zh';
   return {ok: true, bots_on: true, a2a_on: G.a2a, role: G.role, name: G.name,
     webhook: {set: G.url, key_set: G.key, mask: G.url ? 'https://api.example.com/***' : ''},
     reply: {on: G.on, has_token: G.token, port: 18791, state: G.on ? 'listening' : 'off', dns: true, ip: true, waiting: 0},
     device: G.dev === 'online' ? {state: 'online', host: 'grokbot-demo-1'} : G.dev === 'absent' ? {state: 'absent', host: ''} : {state: G.dev, host: 'grokbot-demo-1'},
     last_reply_at: G.lastReply, last_test: G.lastTest,
-    acl: '// Paste into "acls" in the Tailscale policy file (admin console → Access controls).\\n// Lets only the Grok Bot device reach this computer, on this one port.\\n{"action": "accept",\\n "src": ["tag:REPLACE-WITH-THE-GROK-DEVICE-TAG-OR-HOSTNAME"],\\n "dst": ["' + TS + ':18791"]}',
+    acl: (zh ? '// 貼到 Tailscale 政策檔（管理頁 → Access controls）的 "acls" 裡。\\n// 只讓 Grok Bot 的裝置連到這台電腦、而且只開這一個埠。\\n{"action": "accept",\\n "src": ["tag:換成-GROK-裝置的-TAG-或主機名稱"],\\n "dst": ["' : '// Paste into "acls" in the Tailscale policy file (admin console → Access controls).\\n// Lets only the Grok Bot device reach this computer, on this one port.\\n{"action": "accept",\\n "src": ["tag:REPLACE-WITH-THE-GROK-DEVICE-TAG-OR-HOSTNAME"],\\n "dst": ["') + TS + ':18791"]}',
     clipboard: true, test: G.test, soon: [{id: 'dot', name: 'Dot', maker: 'OpenAI'}, {id: 'muse', name: 'Muse', maker: 'Meta'}]};
 }
 function runTest() {
@@ -68,7 +68,7 @@ function runTest() {
     if (window.__mode === 'hold') return;
     if (window.__mode === 'ok') { G.test = {state: 'ok', phase: 'waiting', leg: '', detail: '', elapsed: 12, timeout: 300}; G.lastReply = Math.floor(Date.now() / 1000) - 5; G.lastTest = {ok: true, at: G.lastReply, leg: ''}; }
     else { const [leg, detail] = window.__mode.split('/'); G.test = {state: 'failed', phase: 'waiting', leg, detail, elapsed: leg === 'reply' ? 300 : 1, timeout: 300}; }
-  }, 1500);
+  }, 3500);
 }
 window.pywebview = { api: new Proxy({}, { get: (t, prop) => {
   if (prop === 'then') return undefined;
@@ -92,7 +92,7 @@ window.pywebview = { api: new Proxy({}, { get: (t, prop) => {
       case 'connect_list': return R({success: true, services: [], clis: []});
       case 'marketplace_list': return R({plugins: []});
       case 'even_panel_state': return R({on: false});
-      case 'grok_link_state': return R(snap());
+      case 'grok_link_state': return R(snap(args[1]));
       case 'grok_link_pool': return R(window.__pool || {ok: true, pct: 14, reset: '12-10 08:35', stale: false});
       case 'grok_link_save': {
         const [name, url, key] = args;
@@ -250,7 +250,7 @@ def run(browser, engine, lang, shots):
           [c[1] for c in calls(page) if c[0] == "grok_link_set_return"] == [[True]] and page.evaluate("document.getElementById('gl-switch').classList.contains('on')")
           and W("回覆位址在聽", "Reply address listening") in page.inner_text("#gl-status"))
     check("the ACL rule is shown: one rule, this computer's address and port, a placeholder source",
-          TS_IP + ":18791" in page.inner_text("#gl-acl") and "REPLACE" in page.inner_text("#gl-acl"))
+          TS_IP + ":18791" in page.inner_text("#gl-acl") and W("換成", "REPLACE") in page.inner_text("#gl-acl"))
     page.click('[data-act="copy-acl"]')
     page.wait_for_timeout(250)
     check("Copy the rule goes to Python and a toast says so", count(page, "grok_link_copy_acl") == 1 and toast(page) != "")
@@ -281,7 +281,7 @@ def run(browser, engine, lang, shots):
     page.wait_for_function("document.querySelector('#gl-test') && /1:23/.test(document.querySelector('#gl-test').innerText)", timeout=6000)
     txt = page.inner_text("#gl-test")
     check("progress while it waits: the clock against five minutes", ("1:23" in txt and "5:00" in txt), txt)
-    page.wait_for_selector(".gl-legs li.ok", timeout=8000)
+    page.wait_for_selector(".gl-testmsg.ok", timeout=9000)
     page.wait_for_timeout(300)
     check("it turns green: all four legs ticked and the message says it works",
           page.locator(".gl-legs li.ok").count() == 4 and W("通了", "It works") in page.inner_text("#gl-test") and page.locator(".gl-testmsg.ok").count() == 1, page.inner_text("#gl-test"))

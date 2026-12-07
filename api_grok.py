@@ -81,8 +81,8 @@ class GrokLinkApiMixin:
             _swallow("grok_link:shutdown")
 
     # ── the card (js_api; see the module docstring) ──
-    def grok_link_state(self, force=False) -> str:
-        return _json(lambda: self._grok_card().snapshot(force is True))
+    def grok_link_state(self, force=False, lang="") -> str:
+        return _json(lambda: self._grok_card().snapshot(force is True, str(lang or "")))
 
     def grok_link_pool(self) -> str:
         return _json(lambda: self._grok_card().pool())

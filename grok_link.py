@@ -254,7 +254,7 @@ class Card:
             pass
 
     # ── what the page draws ──
-    def snapshot(self, force=False) -> dict:
+    def snapshot(self, force=False, lang=None) -> dict:
         cfg = self.cfg()
         role = self.role(cfg)
         entry = (cfg.get("agent_roster") or {}).get(role) or {}
@@ -276,7 +276,7 @@ class Card:
             "device": device_state(facts),
             "last_reply_at": int(saved.get("last_reply_at") or 0),
             "last_test": saved.get("last_test") or None,
-            "acl": acl_snippet(facts.get("ts_ip"), port),
+            "acl": acl_snippet(facts.get("ts_ip"), port, lang or None),
             "clipboard": bool(self.clipboard_ok()),
             "test": self.test.snapshot() if self.test else None,
             "soon": [{"id": k, "name": v["name"], "maker": v["maker"]} for k, v in SOON.items()],
