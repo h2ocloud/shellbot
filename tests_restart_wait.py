@@ -21,6 +21,12 @@ and the pid file and marker are in a temp folder.
 
 Run: .venv/bin/python tests_restart_wait.py
 """
+import sys
+
+if sys.platform == "win32":      # the relaunch helper is a POSIX shell script; Windows restarts through win_instance (tests_win_restart*.py)
+    print("SKIP: macOS / Linux only")
+    sys.exit(0)
+
 import ast
 import errno
 import importlib
