@@ -2363,15 +2363,25 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         reused here rather than reimplemented: a CLI still on its startup screen
         turns a paste plus Enter into an answer to whatever dialog is up. Polls
         rather than watches output because a TUI redraws constantly, so "output
-        stopped" says nothing about readiness."""
+        stopped" says nothing about readiness.
+
+        Also not ready while the person has text in the input box: the paste would land
+        on their draft and go out joined to it. It waits for the box to be empty again,
+        inside the same timeout (a selector they opened, say /model, is already "not
+        ready": is_session_ready_for_bridge)."""
         deadline = time.monotonic() + max(1.0, timeout)
+        why = ""
         while time.monotonic() < deadline:
             s = self.sessions.get(sid)
             if not s or not getattr(s, "alive", False):
                 return False
             if self.is_session_ready_for_bridge(sid) and not self.startup_dialog_blocking(sid):
-                return True
+                if not tab_delivery.draft_of(self, sid):
+                    return True
+                why = "a draft in the input box"
             time.sleep(0.4)
+        if why:
+            _dlog("ready", f"{sid}: gave up waiting, {why}")
         return False
 
     def delegate_task(self, role: str, task: str, from_sid: str = "") -> dict:
@@ -4236,6 +4246,11 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     parts.append(r.stdout)
             except Exception:
                 _swallow("Api.is_session_ready_for_bridge:3154")
+        screen = tab_delivery.capture(self, sid)
+        if tab_delivery.selector_open(screen):
+            # A picker (pi's /model, /resume, …) draws a `> ` search line that _AI_READY_RE reads as an
+            # input prompt; what is pasted then goes into its search field (measured: a brief in /model).
+            return False
         clean = self._ANSI_RE.sub('', "\n".join(parts)) if parts else ""
         if self._AI_READY_RE.search(clean):
             return True
@@ -4243,7 +4258,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         # input box (`❯ Try "how does <filepath> work?"`), never an empty `❯` line, so a
         # delegate to a role with no open tab waited 45 s and gave up. Read the box with
         # its colours: empty or only a dim suggestion is ready to type into.
-        return tab_delivery.composer_state(tab_delivery.capture(self, sid))[0] in ("empty", "suggestion")
+        return tab_delivery.composer_state(screen)[0] in ("empty", "suggestion")
 
     _STARTUP_EXIT_OPTION_RE = _re.compile(
         r'^\s*(?:[❯>›]\s*)?2[.)]\s*No,?\s*exit', _re.MULTILINE | _re.IGNORECASE)
