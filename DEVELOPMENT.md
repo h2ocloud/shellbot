@@ -8,10 +8,12 @@
 | 改到的檔 | 生效方式 |
 |---|---|
 | `bridge_telegram.py` / `filters.json` | `sfctl reload`（hot-reload） |
-| `main.py` / `api_*.py` / `web/index.html` / `sfctl.py` / 新模組（如 `agent_link.py`） | **`sfctl restart`（必須）** |
+| `main.py` / `api_*.py` / `web/index.html` / 新模組（如 `agent_link.py`） | **`sfctl restart`（必須）** |
+| `sfctl.py` 本身 | App 不用重啟：PATH 上的 `sfctl` 每次都用新程序跑 `sfctl.py`，App 不 import 它。但新增或改了指令的**處理端**（`api_remote._execute_sfctl_cmd`）就要 `restart`；眼鏡端點（`even_live`）會 import `sfctl`，它的程序要重開 |
 
 - `sfctl reload` → `hot_reload_bridge()`：`importlib.reload(bridge_telegram)` + **重建 `TelegramBridge` instance**，保留 PTY sessions、polling offset、per-slot 狀態（`sent_texts` / `sent_responses` / pending_menu）。
 - ⚠️ 改了 `main.py` / `web` / 新 import 的模組卻只 `reload`，**不會生效**——一定要 `restart`。`restart` 時 tmux sessions 會留著。
+- ⚠️ `reload` 只重載 `bridge_telegram` 這一個模組。它旁邊的 `bridge_home.py`、`bridge_queue.py`、`bridge_menu.py`、`bridge_delivery.py`、`bridge_base.py`、`tg_*.py`、`tab_delivery.py` 都只在啟動時 import 一次，改了它們也要 `restart`。
 - 排查「改了沒生效」時，先確認用對 reload/restart。
 
 ## 跑測試
@@ -26,13 +28,14 @@
   `SHELLFRAME_TESTS=1`，或直接跑 `tests_*.py`）每個行程給一個暫存資料夾，子行程沿用；
   `run_tests.sh` 跑完整批刪掉。要讀寫 config.json 的程式一律走 `sf_config.config_file()`，
   不要自己拼 `~/.config/shellframe/config.json`（`tests_config_isolation.py` 會擋）。
+- **測試與探測腳本裡的 tmux 一律帶 `-L <名字>`**（自己的 socket）。在 ShellBot 分頁裡跑時 `$TMUX` 指向正在用的那台 tmux 伺服器，只設 `TMUX_TMPDIR` **不算隔離**（`$TMUX` 還在，沒帶 `-L` 的 tmux 指令照樣打到真的伺服器）。沒帶 `-L` 絕對不要下 `kill-server`／`kill-session`：會把所有分頁和裡面的 agent 一起砍掉。
 
 ## 版本與發布
 
 - 任何 **user-visible** 變更 → bump `version.json` + 寫 `CHANGELOG.md`。
   **格式與語言規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)**（英文先、中文後；不寫人名、不貼原始對話；症狀／根因／修法／驗證四件事）。
   由 `tests_changelog_format.py` 強制檢查，`./run_tests.sh` 會跑——格式不符是紅燈。version 用 semver；新功能進 minor（如 0.13.x → 0.14.0）。
-- **多台同步**：維護者多台機器都會在線推版。改動前先 `git fetch` / 確認 `origin/main`，**別自己 bump 撞到別台的版號**；改完就 `commit` + `push origin main`（SF 慣例直推 main、靠推版同步多台）。
+- **多台同步（維護者的流程；外部貢獻者請走 PR，見 [`CONTRIBUTING.md`](CONTRIBUTING.md)）**：維護者多台機器都會在線推版。改動前先 `git fetch` / 確認 `origin/main`，**別自己 bump 撞到別台的版號**；改完就 `commit` + `push origin main`（SF 慣例直推 main、靠推版同步多台）。
 - WIP 不要混進無關 commit：working tree 可能同時有別的開發中改動，commit 時只 `git add` 自己要發的檔，別 `git add .` 把半成品一起推。
 
 ## 一行安裝程式（install.sh / install.ps1）
@@ -73,27 +76,29 @@
 - `shellframe_jsapi.log`：頁面呼叫 Python 的每一次進出，只記方法名和 tab id，不記內容。最後一行只有 `>`、沒有對應 `<` 的，就是消失時還在跑的那個呼叫。
 - `~/.shellframe-crash.log`：`main()` 丟出例外時寫的。
 
-**Windows 的 App 內重啟**是用 `shellframe.bat` 開新程序，跑的是 `python.exe`，會掛在一個新的主控台視窗上。那個視窗被關掉，App 就沒了，而且什麼都不會留下，只有啟動那一行的 `console=yes` 和主控台事件可以看出來。從桌面捷徑或 `shellframe.vbs` 啟動的是 `pythonw.exe`，沒有主控台。
+**Windows 的 App 內重啟**：`win_instance.relaunch` 依序用 venv 的 `pythonw.exe`、`shellframe.vbs`（經 `wscript`）、沒有主控台視窗的 `python.exe` 開新程序。v0.41.1 曾用 `shellframe.bat`（`cmd /c start`），跑在新的主控台視窗，那個視窗被關掉或按 Ctrl+C，App 就沒了、什麼都不留——現在已不走那條路。若 debug log 的啟動行仍是 `console=yes`，代表這次是從主控台直接啟動（`python.exe main.py`），不是 App 內重啟。
 
 ## TG Bridge — reply 遺漏（v0.13.9 修）
 
 - reply 靠 PTY 螢幕 scrape + marker 配對（`[[TG_REPLY_xxx]]` … `[[/TG_REPLY_xxx]]`）。
-- **tail guard**（`_extract_marked_mobile_reply`）：end marker 閉合後，**只在 tail 還含另一組 start marker 時才放棄抓取**；後續 tool 輸出 / 操作 / 雜訊不再擋住 reply。
+- **tail guard**：end marker 閉合後，**只在 tail 還含另一組 start marker 時才放棄抓取**；後續 tool 輸出 / 操作 / 雜訊不再擋住 reply。（0.13.9 當時的函式 `_extract_marked_mobile_reply` 已不存在；現行的抓取在 `bridge_telegram.py` 的 `_try_marker_extract` / `_pick_marker_reply` / `_marker_spans`，規則沿用，細節以程式與 `tests_tg_marker_*.py` 為準。）
   - 舊版（< 0.13.9）：marker 後只要有任何非雜訊內容就 `return ""`、要等 30s force-extract，turn 太快結束就**遺漏回覆**。常見觸發：reply 後在同一 turn 緊接 Bash/Read 等 tool（含 background 啟動回顯）。
 - **行為慣例**：reply 盡量放在 turn 最後；少在 reply 之後同 turn 接大量 tool 回顯。
 
 ## Prompt 注入順序
 
 - 桌面打字（`main.py.write_input`）原樣送進分頁，前面不加任何東西。首則訊息的 INIT_PROMPT 與總控每輪提醒已在設定整理時移除。
-- TG / LINE / delegate 的包裝提示一律排在使用者內容**之前**（`bridge_telegram` 的 `get_tg_prompt` 與回覆 marker、`bridge_line` 的 `line_prompt`、`_send_text_to_session` tmux paste-buffer）。
+- TG / LINE / delegate 的包裝提示一律排在使用者內容**之前**（`bridge_telegram` 的 `get_tg_prompt` 與回覆 marker、`bridge_line` 的 `get_line_prompt`（設定 `line_prompt`）、`_send_text_to_session` tmux paste-buffer）。
 - TG 貼文字污染（變 preamble / malformed）：靠 write 序列化 + bracketed paste + busy 守門解（v0.13.5–0.13.7）。
 
-## 手機 App（`ios/`）與 relay
+## 手機 App（獨立 repo）與 relay
 
-- 手機／iPad／Watch App 在 `ios/`：`xcodegen generate` 產專案（`brew install xcodegen`），
-  SwiftTerm 走 SPM（第一次要 `xcodebuild -downloadComponent MetalToolchain`），
-  xcodebuild 加 `-skipPackagePluginValidation -skipMacroValidation`。設計與協定見
-  [`docs/mobile-link.md`](docs/mobile-link.md)。
+- 手機／iPad／Watch App 的原始碼**不在這個 repo**（`ios/` 已移出，現在是獨立的 repo，不公開）。
+  這個 repo 只有電腦端：`frame_link.py`、`link_*.py`、`sf_push.py` 與 `web/office_app_host.js`。
+  設計與協定見 [`docs/mobile-link.md`](docs/mobile-link.md)（該文件裡提到 `ios/` 與 Xcode 的段落是移出前寫的，
+  建置步驟以那個 repo 為準）。以下兩條 xcodegen／模擬器的 gotcha 是在那個 repo 做的，留在這裡備查：
+  `brew install xcodegen`；SwiftTerm 走 SPM（第一次要 `xcodebuild -downloadComponent MetalToolchain`）；
+  xcodebuild 加 `-skipPackagePluginValidation -skipMacroValidation`。
 - **模擬器 build 不能加 `CODE_SIGNING_ALLOWED=NO`**：沒簽章就沒 keychain entitlement，
   Keychain 回 -34018，配對金鑰存不進去（現在有檔案 fallback，但別依賴它）。
 - 配對／串流／resize 的 UI 驗收：`ShellFrameMobileUITests`（XCUITest，會真的打字進
@@ -107,5 +112,5 @@
 
 ## 持久化 / state
 
-- json 持久化仿 `_persist`（main.py ~1157）+ soft-session 機制；state 放 `~/.local/state/shellframe/`。
-- agent signal marker `[[SF:WORKING|GREEN|RED|YELLOW]]` 由 `_SIGNAL_RE` 偵測（line-anchored，wrapper 內文提到不會誤觸）；新增 harness marker（如 `[[SF:TO:...]]`）照這個 pattern 寫。
+- json 持久化仿 `Api._persist_session_manifest`（`main.py`）+ soft-session 機制；state 資料夾由 `sf_config.state_dir()` 給（預設 `~/.local/state/shellframe/`，測試時是暫存資料夾）。
+- agent signal marker `[[SF:WORKING|GREEN|RED|YELLOW]]` 由 `bridge_telegram.TelegramBridge._SIGNAL_RE` 偵測（紅色問題另有 `bridge_home._RED_LINE`；line-anchored，wrapper 內文提到不會誤觸）；新增 harness marker（如 `[[SF:TO:...]]`）照這個 pattern 寫。

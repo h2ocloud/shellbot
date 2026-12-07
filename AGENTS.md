@@ -6,6 +6,7 @@ PTY or tmux session.
 
 - **Map first:** [`docs/architecture.md`](docs/architecture.md) says which module owns
   what and where new code goes. [`DEVELOPMENT.md`](DEVELOPMENT.md) has the gotchas.
+- **Setup, PR flow, public-repo rules for people:** [`CONTRIBUTING.md`](CONTRIBUTING.md).
 - **Tests:** `./run_tests.sh` (all `tests_*.py` and `tests_*.js`). It must stay green.
   `tests_architecture.py` enforces the module boundaries and size budgets.
 - **Apply a change locally:** `sfctl reload` for `bridge_telegram.py` only;
