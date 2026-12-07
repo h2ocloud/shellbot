@@ -14,12 +14,6 @@
 (function () {
   'use strict';
 
-  const host = () => window.__sfHost || null;
-  const isZh = () => {
-    const h = host();
-    const l = (h && h.lang && h.lang()) || navigator.language || '';
-    return /^zh/i.test(l);
-  };
   const t = (en, zh) => SFJa.pair(en, zh);
   const pick = (o) => SFJa.pairPick(o);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,

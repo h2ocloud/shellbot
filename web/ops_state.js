@@ -12,7 +12,6 @@
 
   const host = () => root.__sfHost || null;
   const api = () => (root.pywebview && root.pywebview.api) || null;
-  const isZh = () => /^zh/i.test((host() && host().lang && host().lang()) || navigator.language || '');
   const t = (en, zh) => SFJa.pair(en, zh);
   const cfg = () => (host() && host().cfg ? host().cfg() : null);
   const enabled = () => { const c = cfg(); return !!(c && c.settings && c.settings.experimental_ops === true); };

@@ -24,7 +24,7 @@
   // The rules (language, a question and its options, tool summaries, the timeline, preview, safe Markdown) are in
   // web/chat_rules.js (SFChatRules), so a page without this screen can use them; this file re-exports them.
   const RULES = (root && root.SFChatRules) || require('./chat_rules.js');
-  const { isZh, CHAT_PROVIDERS, mapDecision, toolSummary, plainDoing, guessProvider, commandNamed, plainName, pastedLabel, buildTimeline, pendingCall, sameWords, sentIn, escHtml, inline, md, askContext } = RULES;
+  const { isZh, CHAT_PROVIDERS, mapDecision, toolSummary, plainDoing, guessProvider, commandNamed, plainName, pastedLabel, buildTimeline, pendingCall, sentIn, escHtml, md, askContext } = RULES;
   if (typeof module === 'object' && module.exports) module.exports = RULES;
   if (typeof document === 'undefined' || !root) return;
 

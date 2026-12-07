@@ -35,7 +35,6 @@
                   mailbox: { w: .6, d: .5, h: 34 }, generic: { w: .9, d: .7, h: 36 } };
   const WALL_X0 = 6.25, GAP = .2, WALL_X1 = 13.2;        // the lobby's back wall right of the calendar; the secretary's desk starts at 9.4 in front of it
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const num = n => Number(n || 0).toLocaleString('en-US');
 
   function hullOf(pts) {                                     // convex hull (monotone chain) of screen points
     const p = pts.slice().sort((a, b) => a.x - b.x || a.y - b.y), cr = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);

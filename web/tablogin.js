@@ -4,8 +4,6 @@
  * to send the last message again. Words follow the page's language. */
 (function (root) {
   'use strict';
-  const host = () => root.__sfHost || null;
-  const isZh = () => /^zh/i.test(((host() && host().lang && host().lang()) || navigator.language || ''));
   const T = (en, zh) => SFJa.pair(en, zh);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const api = () => (root.pywebview && root.pywebview.api) || null;

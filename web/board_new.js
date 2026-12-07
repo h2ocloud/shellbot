@@ -23,7 +23,6 @@
   const p2 = n => String(n).padStart(2, '0');
   const ymd = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
   const hm = d => `${p2(d.getHours())}:${p2(d.getMinutes())}`;
-  const clock = d => `${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${hm(d)}`;
 
   // The quick picks for 預期交件, from `now` (a Date): the value is what `--due` takes. 今天下班前 is 18:00 today (while it is still before 18:00: after
   // that it would already be late, so that pick is left out); a date alone means the end of that day, as `--due 2026-11-20` does. 這週五 is the coming

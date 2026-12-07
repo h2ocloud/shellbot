@@ -18,7 +18,6 @@
   'use strict';
   const host = () => root.__sfHost || null;
   const api = () => (root.pywebview && root.pywebview.api) || null;
-  const isZh = () => /^zh/i.test((host() && host().lang && host().lang()) || navigator.language || '');
   const t = (en, zh) => SFJa.pair(en, zh);
   const isMac = () => /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
 

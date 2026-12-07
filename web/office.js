@@ -49,7 +49,7 @@
 
   // The mapping (build, track, tabState, peerState…) is pure and lives in web/office_core.js (SFOfficeCore); this file is the page.
   const pure = (root && root.SFOfficeCore) || require('./office_core.js');
-  const { build, track, tabState, peerState, cliName, avatar, chatShape, queueWords, CHAT_LIMIT, loopOf, boardOf, personKey, schedShape, whoOf } = pure;
+  const { build, track, chatShape, CHAT_LIMIT, boardOf, schedShape, whoOf } = pure;
   if (typeof module !== 'undefined' && module.exports) { module.exports = pure; return; }
 
   // ── the page: switch, button, overlay ────────────────────────────────────
