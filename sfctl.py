@@ -820,6 +820,10 @@ def _cmd_deliver(args) -> int:
         payload["ref"] = ref
     elif args.action == "show":
         payload["id"] = words[0] if words else ""
+    elif args.action == "judge":
+        payload["id"] = words[0] if words else ""
+        payload["verdict"] = words[1] if len(words) > 1 else ""
+        payload["reason"] = " ".join(words[2:])
     r = _rpc("deliver", payload, timeout=20)
     if args.json:
         print(json.dumps(r.get("details") or {}, ensure_ascii=False, indent=1))
@@ -943,9 +947,10 @@ def main():
     p_task.add_argument("--force", action="store_true", help="tidy: ask again within 30 minutes of the last request")
     p_task.add_argument("--json", action="store_true", help="Print the answer as JSON")
     p_dl = sub.add_parser("deliver", help="Hand the person a file or a link: add <path-or-url> --title \"…\" [--note \"…\"] [--task N] puts it on your desk; "
-                                           "list [--state new|kept|taken|candidate] [--owner NAME]; show N")
-    p_dl.add_argument("action", choices=["add", "list", "show"])
-    p_dl.add_argument("words", nargs="*", help="add: the file's path or the link; show: the number")
+                                           "list [--state new|kept|taken|candidate] [--owner NAME]; show N; "
+                                           "judge <id> keep|skip \"<reason>\" records your suggestion for a candidate (the person decides)")
+    p_dl.add_argument("action", choices=["add", "list", "show", "judge"])
+    p_dl.add_argument("words", nargs="*", help="add: the file's path or the link; show: the number; judge: the number, keep or skip, a short reason")
     p_dl.add_argument("--title", default=None, help="add: one line, what it is")
     p_dl.add_argument("--note", default=None, help="add: one line, what the person should know (masked before it is kept)")
     p_dl.add_argument("--task", type=int, default=None, help="add: the task it belongs to (sfctl task)")

@@ -32,6 +32,7 @@ from datetime import datetime
 from pathlib import Path
 
 import bots
+import deliv_judge
 import deliverables as dv
 import office_objects as oo
 import sf_lang
@@ -83,6 +84,8 @@ DECLARATION = {
         {"id": "accept", "label": {"en": "Take it onto the desk", "zh": "收下"}, "primary": True},
         {"id": "dismiss", "label": {"en": "Ignore", "zh": "忽略"}},
         {"id": "dismiss_all", "label": {"en": "Ignore all", "zh": "全部忽略"}},
+        {"id": "judge", "label": {"en": "Judge them all", "zh": "一鍵判讀"}},
+        {"id": "apply_suggestions", "label": {"en": "Follow the suggestions", "zh": "照建議處理"}},
         {"id": "ask_logged", "label": {"en": "(note on the task)", "zh": "（記在任務上）"}},     # never offered: the page's follow-up to ask_change
     ],
 }
@@ -103,6 +106,10 @@ def _(en, zh):
 
 
 # ── small words ──────────────────────────────────────────────────────────────
+def _suggest_label(verdict) -> str:
+    return _("Suggested: take", "建議收下") if verdict == "keep" else _("Suggested: ignore", "建議忽略")
+
+
 def size_text(n) -> str:
     n = int(n or 0)
     if n < 1024:
@@ -189,6 +196,7 @@ class Deliverables(oo.OfficeObject):
         except ValueError:
             task = None
         rows = dv.listing(states=states, query=query, task_id=task, limit=oo.LIST_MAX * 2, path=e["path"])
+        sug = dv.suggestions(e["path"]) if "candidate" in states else {}
         want_owner, want_type = filters.get("owner") or "", filters.get("type") or ""
         out, owners = [], {}
         checked = 0
@@ -203,7 +211,7 @@ class Deliverables(oo.OfficeObject):
             if r["kind"] == "file" and r["state"] != "taken" and checked < STAT_MAX:
                 checked += 1
                 gone = _gone(r)
-            out.append(self._row(ctx, r, gid, key, gone, e["now"]))
+            out.append(self._row(ctx, r, gid, key, gone, e["now"], sug.get(r["id"])))
         if sort == "title":
             out.sort(key=lambda x: x["title"].casefold())
         groups = []
@@ -235,7 +243,7 @@ class Deliverables(oo.OfficeObject):
                          f"已自動略過 {len(names)} 個看起來像金鑰或設定的檔案：{'、'.join(names[:4])}。這類檔不會列出，也不會預覽。")
         return {"groups": groups, "items": out[offset:offset + limit], "total": len(out), "note": note}
 
-    def _row(self, ctx, r, gid, key, gone, now) -> dict:
+    def _row(self, ctx, r, gid, key, gone, now, suggestion=None) -> dict:
         zh = ctx.lang == "zh"
         sub = [size_text(r["size"]) if r["kind"] == "file" and r["type"] != "folder" else "", when_text(r["created_at"], now, zh)]
         if r["state"] == "candidate":
@@ -255,6 +263,9 @@ class Deliverables(oo.OfficeObject):
             tags.append({"id": "kept", "label": _("Kept", "先放著"), "tone": "warn"})
         elif r["state"] == "candidate":
             tags.append({"id": "cand", "label": _("To take", "待收下"), "tone": "info"})
+            if suggestion:
+                tags.append({"id": "sug-" + suggestion["suggest"], "label": _suggest_label(suggestion["suggest"]),
+                             "tone": "ok" if suggestion["suggest"] == "keep" else "dim"})
         elif r["state"] == "taken":
             tags.append({"id": "taken", "label": _("Taken", "拿走過"), "tone": "dim"})
             tone = "dim"
@@ -298,6 +309,10 @@ class Deliverables(oo.OfficeObject):
         if r["state"] == "candidate":
             chips.append({"text": _("Maybe a deliverable", "可能是交付物"), "tone": "info"})
             meta.append([_("Status", "狀態"), _("not on the desk yet", "還沒放上桌")])
+            mine = dv.suggestions(e["path"]).get(r["id"])
+            if mine:
+                chips.append({"text": _suggest_label(mine["suggest"]), "tone": "ok" if mine["suggest"] == "keep" else "dim"})
+                md.append("> **" + _("Suggestion", "建議") + "**：" + _suggest_label(mine["suggest"]) + (" · " + mine["reason"] if mine["reason"] else "") + "\n")
         elif r["state"] == "new" and r["seen_at"] is not None:
             chips.append({"text": _("Seen", "看過"), "tone": "dim"})
         elif r["state"] == "kept":
@@ -340,6 +355,12 @@ class Deliverables(oo.OfficeObject):
             labels["open"] = _("Open in browser", "用瀏覽器打開")
         elif (r["type"] in ("zip", "folder") or r["type"] == "file") and "open" in acts:
             labels["open"] = _("Show in file manager", "在 Finder 顯示")
+        if r["state"] == "candidate":
+            ov = dv.overview(live, path=e["path"])
+            if ov["suggest_keep"] + ov["suggest_skip"]:
+                acts.append("apply_suggestions")
+                labels["apply_suggestions"] = _(f"Follow the suggestions (take {ov['suggest_keep']}, ignore {ov['suggest_skip']})",
+                                                f"照建議處理（收下 {ov['suggest_keep']}、忽略 {ov['suggest_skip']}）")
         return {"title": r["title"], "subtitle": f"{owner} / {short_path(shown_ref, e['home'])}", "markdown": text, "meta": meta,
                 "chips": chips, "links": links, "actions": acts, "action_labels": labels, "image": image,
                 "owner": owner, "owner_key": key, "refresh": fresh,
@@ -349,7 +370,7 @@ class Deliverables(oo.OfficeObject):
     def _actions(r, gone) -> list:
         st = r["state"]
         if st == "candidate":
-            return ["accept", "dismiss", "dismiss_all"]
+            return ["accept", "dismiss", "dismiss_all", "judge"]
         acts = [] if gone else ["open"]
         if st == "new":
             acts += ["keep"]
@@ -443,6 +464,10 @@ class Deliverables(oo.OfficeObject):
     def action(self, ctx, item_id, action_id, args) -> dict:
         _use(ctx)
         e, args = _env(ctx), args or {}
+        if action_id == "judge":                                            # the whole candidate group, not one entry
+            return self._judge(ctx, e)
+        if action_id == "apply_suggestions":
+            return self._apply(ctx, e)
         try:
             r = dv.get(int(str(item_id)), e["path"])
         except (ValueError, ss.NotFound):
@@ -470,6 +495,33 @@ class Deliverables(oo.OfficeObject):
         except ValueError:
             return {"ok": False, "refresh": True, "message": _("That is no longer possible for this entry.", "這一筆現在不能這樣做了。")}
         return {"ok": False}
+
+    # the candidate group's two buttons
+    def _judge(self, ctx, e) -> dict:
+        """一鍵判讀: the mechanical clean-up at once, then (the candidates with no suggestion yet) ONE question to the first
+        primary bot through `ctx.judge(rows)` (api_deliverables); no provider or no primary bot: the clean-up only, and the
+        answer says why. `data` is what the page words itself (it has Japanese too)."""
+        c = deliv_judge.cleanup(e["now"], e["path"])
+        have = dv.suggestions(e["path"])
+        todo = [r for r in c["left"] if r["id"] not in have]
+        res = {"code": "nothing", "to": "", "count": 0}
+        if todo:
+            res = ctx.judge(todo) or {"code": "no_primary", "to": "", "count": 0}
+        data = {"dup": c["dup"], "gone": c["gone"], "code": str(res.get("code") or ""), "to": str(res.get("to") or ""),
+                "count": int(res.get("count") or 0), "left": len(c["left"]), "have": len(c["left"]) - len(todo)}
+        return {"ok": True, "refresh": True, "message": judge_message(data), "data": data}
+
+    def _apply(self, ctx, e) -> dict:
+        """照建議處理: each suggestion is a row's own 收下 / 忽略 (the same code path), the person's hand; a row with no
+        suggestion is left alone."""
+        keep = drop = 0
+        for did, s in sorted(dv.suggestions(e["path"]).items()):
+            verdict = {"keep": "accept", "skip": "dismiss"}[s["suggest"]]
+            if self.action(ctx, did, verdict, {}).get("ok"):
+                keep += verdict == "accept"
+                drop += verdict == "dismiss"
+        data = {"accepted": keep, "dismissed": drop}
+        return {"ok": True, "refresh": True, "data": data, "message": _(f"Took {keep}, ignored {drop}.", f"已收下 {keep} 件、忽略 {drop} 件。")}
 
     @staticmethod
     def _open(r, args, e) -> dict:
@@ -503,6 +555,28 @@ class Deliverables(oo.OfficeObject):
         if r["task_id"]:
             tell["after"] = {"action": "ask_logged", "args": {"text": words}}
         return {"ok": True, "tell": tell}
+
+
+def judge_message(d) -> str:
+    """The result line of 一鍵判讀, in the page's language (the page words its own from `data`)."""
+    done = []
+    if d["dup"]:
+        done.append(_(f"{d['dup']} duplicate(s)", f"{d['dup']} 件重複"))
+    if d["gone"]:
+        done.append(_(f"{d['gone']} whose file is gone", f"{d['gone']} 件檔案已不在"))
+    head = (_("Ignored ", "已忽略 ") + _(", ", "、").join(done) + ". ") if done else _("Nothing to clean up. ", "沒有要清的。")
+    code, to = d["code"], d["to"]
+    tail = {
+        "sent": _(f"Asked {to} to judge {d['count']}.", f"已請 {to} 判讀 {d['count']} 件。"),
+        "queued": _(f"Asked {to} to judge {d['count']} (it is busy: it goes in when its turn ends).", f"已請 {to} 判讀 {d['count']} 件（它正在忙，做完手上的就會看到）。"),
+        "waking": _(f"Asked {to} to judge {d['count']}; it was resting, waking it now.", f"已請 {to} 判讀 {d['count']} 件；它在休息，正在叫醒。"),
+        "no_primary": _("No AI judgment: there is no primary bot (or bots are off).", "沒有 AI 判讀：還沒有主要 bot（或 bot 功能沒開）。"),
+        "recent": _(f"Already asked {to}; wait for its answer.", f"剛請 {to} 判讀過，先等它回。"),
+        "send_failed": _(f"Could not reach {to}, so no AI judgment.", f"送不進 {to} 的分頁，所以沒有 AI 判讀。"),
+        "nothing": _("Nothing left to judge." if not d["have"] else "The rest already have a suggestion.",
+                     "沒有剩下要判讀的。" if not d["have"] else "剩下的都已經有建議了。"),
+    }.get(code, "")
+    return (head + tail).strip()
 
 
 def _set_flag(did, flag, path) -> None:

@@ -24,6 +24,7 @@ api_deliverables.py. The security rules are in here and are hard rules (docs: th
 office_objects (masking), state_store, sf_config.
 """
 import fnmatch
+import json
 import os
 import re
 import sqlite3
@@ -356,8 +357,10 @@ _MOVES = {                               # action → (states it may start from,
 }
 
 
-def move(did, action, now=None, path=None) -> dict:
-    """keep / take / accept / dismiss: only from the states that action makes sense in (else ValueError)."""
+def move(did, action, now=None, path=None, *, siblings=True) -> dict:
+    """keep / take / accept / dismiss: only from the states that action makes sense in (else ValueError). Deciding a
+    candidate is deciding the file: the same file offered to somebody else too (`siblings`) is ignored with it, and the
+    suggestion kept for a candidate that leaves the candidate state is dropped."""
     if action not in _MOVES:
         raise ValueError(f"action: {action}")
     starts, end = _MOVES[action]
@@ -374,6 +377,15 @@ def move(did, action, now=None, path=None) -> dict:
             con.execute("UPDATE deliverables SET state=?, updated_at=?, taken_at=?, seen_at=? WHERE id=?",
                         (end, now, now if end == "taken" else None,
                          now if end in ("kept", "taken") and r["seen_at"] is None else r["seen_at"], int(did)))
+            gone = [int(did)]
+            if r["state"] == "candidate":
+                if siblings:
+                    twins = [x[0] for x in con.execute("SELECT id FROM deliverables WHERE state='candidate' AND ref=? AND id<>?",
+                                                       (r["ref"], int(did)))]
+                    for t in twins:
+                        con.execute("UPDATE deliverables SET state='dismissed', updated_at=? WHERE id=?", (now, t))
+                    gone += twins
+                _suggest_drop(con, gone)
             con.execute("COMMIT")
         except Exception:
             con.execute("ROLLBACK")
@@ -388,11 +400,97 @@ def dismiss_candidates(owner, now=None, path=None) -> int:
     now = time.time() if now is None else now
     con = ss._open(path)
     try:
+        ids = [x[0] for x in con.execute("SELECT id FROM deliverables WHERE state='candidate' AND owner_kind=? AND owner_key=?",
+                                         (owner[0], str(owner[1])))]
         cur = con.execute("UPDATE deliverables SET state='dismissed', updated_at=? WHERE state='candidate' AND owner_kind=?"
                           " AND owner_key=?", (now, owner[0], str(owner[1])))
+        _suggest_drop(con, ids)
         return cur.rowcount
     finally:
         con.close()
+
+
+# ── a bot's suggestion for a candidate (`sfctl deliver judge`): kept in the `meta` table, no schema change ──
+SUGGEST_KEY = "deliv_suggest"
+SUGGEST_REASON_MAX = 120
+VERDICTS = ("keep", "skip")
+
+
+def _suggest_load(con) -> dict:
+    r = con.execute("SELECT value FROM meta WHERE key=?", (SUGGEST_KEY,)).fetchone()
+    try:
+        d = json.loads(r[0]) if r else {}
+    except (ValueError, TypeError):
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+def _suggest_save(con, d) -> None:
+    if d:
+        con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)", (SUGGEST_KEY, json.dumps(d, ensure_ascii=False)))
+    else:
+        con.execute("DELETE FROM meta WHERE key=?", (SUGGEST_KEY,))
+
+
+def _suggest_drop(con, ids) -> None:
+    """Forget the suggestions of these ids (they are no longer candidates)."""
+    d = _suggest_load(con)
+    hit = [k for k in (str(i) for i in ids) if k in d]
+    if hit:
+        for k in hit:
+            del d[k]
+        _suggest_save(con, d)
+
+
+def suggest_set(did, verdict, reason="", by="", now=None, path=None) -> dict:
+    """Record what a bot suggests for a candidate: `keep` (hand it to the person) or `skip` (a working file, a log). Only a
+    candidate can have one (else ValueError; ss.NotFound for no such row); the reason is masked and cut to 120 characters.
+    A suggestion changes nothing by itself: the person's 收下 / 忽略 (or 照建議處理) does."""
+    if verdict not in VERDICTS:
+        raise ValueError("keep or skip")
+    now = time.time() if now is None else now
+    con = ss._open(path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            r = _row(con.execute("SELECT * FROM deliverables WHERE id=?", (int(did),)).fetchone())
+            if r is None:
+                raise ss.NotFound(did)
+            if r["state"] != "candidate":
+                raise ValueError(f"#{r['id']} is not a candidate: it is {r['state']}")
+            live = {str(x[0]) for x in con.execute("SELECT id FROM deliverables WHERE state='candidate'")}
+            d = {k: v for k, v in _suggest_load(con).items() if k in live}          # what left the candidates is forgotten here too
+            d[str(r["id"])] = {"suggest": verdict, "reason": mask_line(reason, SUGGEST_REASON_MAX, strict=False),
+                               "by": mask_line(by, 80, strict=False), "at": now}
+            _suggest_save(con, d)
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+    finally:
+        con.close()
+    return d[str(r["id"])]
+
+
+def suggestions(path=None) -> dict:
+    """{id: {suggest, reason, by, at}} for the candidates that have one (an entry of a row that is no longer a candidate
+    is not returned)."""
+    con = ss._open(path)
+    try:
+        d = _suggest_load(con)
+        if not d:
+            return {}
+        live = {x[0] for x in con.execute("SELECT id FROM deliverables WHERE state='candidate'")}
+    finally:
+        con.close()
+    out = {}
+    for k, v in d.items():
+        try:
+            if int(k) in live and isinstance(v, dict) and v.get("suggest") in VERDICTS:
+                out[int(k)] = v
+        except (ValueError, TypeError):
+            continue
+    return out
 
 
 def set_label(owner_kind, owner_key, label, path=None) -> None:
@@ -415,21 +513,29 @@ def owner_ref(row, live_tabs) -> str:
     return f"t:{sid}" if str((live_tabs or {}).get(sid, "")) == opened and opened else "x:" + row["owner_key"]
 
 
-def overview(live_tabs=None, *, rail=30, cand_rail=10, path=None) -> dict:
+def overview(live_tabs=None, *, rail=30, cand_rail=10, judge_ids=(), path=None) -> dict:
     """One small read for the page: the red number (new and never opened, everywhere, closed tabs too), per owner
     {count on the desk, new, the newest three types, label}, per task, and the rail's list (undecided ones, the
-    candidates). Never reads a file."""
+    candidates). Never reads a file. A file offered to more than one person (or twice) is one candidate here, the newest
+    (`candidates_total` counts it once); each candidate carries a bot's suggestion when there is one, `suggest_keep` /
+    `suggest_skip` count them all, and `judge_pending` is how many of `judge_ids` (a judgment asked for) still wait for one."""
     con = ss._open(path)
     try:
         rows = [_row(r) for r in con.execute(
             "SELECT * FROM deliverables WHERE state IN ('candidate','new','kept') ORDER BY created_at DESC, id DESC")]
     finally:
         con.close()
-    by_owner, by_task, items, cands, total_new = {}, {}, [], [], 0
+    sug = suggestions(path)
+    by_owner, by_task, items, cands, total_new, seen_refs = {}, {}, [], [], 0, set()
     for r in rows:
         key = owner_ref(r, live_tabs)
         if r["state"] == "candidate":
-            cands.append(dict({k: v for k, v in _public(r).items() if k != "source"}, owner=key))      # the sentence (it holds the path) is for the popup
+            if r["ref"] in seen_refs:
+                continue                                    # the same file offered again (to somebody else): shown once
+            seen_refs.add(r["ref"])
+            s = sug.get(r["id"]) or {}
+            cands.append(dict({k: v for k, v in _public(r).items() if k != "source"}, owner=key,
+                              suggest=s.get("suggest", ""), reason=s.get("reason", ""), by=s.get("by", "")))      # the sentence (it holds the path) is for the popup
             continue
         fresh = r["state"] == "new" and r["seen_at"] is None
         total_new += 1 if fresh else 0
@@ -443,8 +549,11 @@ def overview(live_tabs=None, *, rail=30, cand_rail=10, path=None) -> dict:
             by_task[str(r["task_id"])] = by_task.get(str(r["task_id"]), 0) + 1
         if r["state"] == "new":
             items.append(dict(_public(r), owner=key, fresh=fresh))
+    waiting = {int(i) for i in (judge_ids or ())}
     return {"new": total_new, "by_owner": by_owner, "by_task": by_task, "rail": items[:rail], "rail_more": max(0, len(items) - rail),
-            "candidates": cands[:cand_rail], "candidates_total": len(cands)}
+            "candidates": cands[:cand_rail], "candidates_total": len(cands), "candidates_more": max(0, len(cands) - cand_rail),
+            "suggest_keep": sum(1 for c in cands if c["suggest"] == "keep"), "suggest_skip": sum(1 for c in cands if c["suggest"] == "skip"),
+            "judge_pending": sum(1 for c in cands if c["id"] in waiting and not c["suggest"])}
 
 
 def _public(r) -> dict:

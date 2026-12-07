@@ -3,6 +3,7 @@
   sfctl deliver add <path-or-url> --title "…" [--note "…"] [--task N]   register what you hand the person
   sfctl deliver list [--state new|kept|taken|candidate] [--owner NAME] [--json]
   sfctl deliver show N
+  sfctl deliver judge <id> keep|skip "<one short reason>"   a bot's suggestion for a candidate (the person decides)
 
 Who registers is the calling tab (SF_SID), as `sfctl task` resolves it (api_tasks._tasks_actor): the bot the tab is,
 else the tab itself. A tab's desk is "sid + the time it was opened" (a tab id is used again by a later tab; the tab's
@@ -16,17 +17,25 @@ its own because the phone push returns early without phones) starts a daemon thr
 tail once, takes the last assistant text of the turn and looks for files it names (deliverables.find_candidates).
 No polling, no screen read, no model call: one transcript tail read and a few `stat`s per finished turn.
 
-js_api: `deliverables_act(deliverable_id, action, args_json, lang)` (the right-hand list's 打開 / 先放著 / 拿走 / 收下 / 忽略);
+一鍵判讀 (the candidate group's button, `judge` in deliverables_act and in the popup): office_deliverables cleans up (copies and gone
+files), then asks `_deliv_judge` for ONE message to the first primary bot through the board tidy's path (`_tidy_send`,
+`_tidy_wake_send`), listing what has no suggestion yet. The bot answers with `sfctl deliver judge`, which only records a suggestion
+(deliverables.suggest_set); 照建議處理 (`apply_suggestions`) is the person's, and goes through the rows' own accept / dismiss.
+
+js_api: `deliverables_act(deliverable_id, action, args_json, lang)` (the right-hand list's 打開 / 先放著 / 拿走 / 收下 / 忽略 / 一鍵判讀 /
+照建議處理);
 the counts and the list come with `tasks_overview` (api_tasks): one more small read in the same call.
 """
 import hashlib
 import json
 import os
 import threading
+import time
 
 import agent_status
 import bot_memory
 import bots
+import deliv_judge
 import deliverables as dv
 import office_deliverables
 import office_objects
@@ -38,6 +47,8 @@ from sf_log import _dlog, _swallow
 
 _ = sf_lang.ui
 TURN_MEMO_MAX = 400
+JUDGE_COOLDOWN_S = 120          # a second press while the first question still waits for answers is refused
+JUDGE_WAIT_S = 900             # the page says 「判讀中」 for at most this long after a question
 
 
 class DeliverablesApiMixin:
@@ -172,14 +183,72 @@ class DeliverablesApiMixin:
             r = dv.get(n)
             return {"success": True, "message": self._deliv_line(r),
                     "details": dict(dv._public(r), id=r["id"], ref=dv.mask_line(r["ref"], 300, strict=False))}
+        if action == "judge":
+            owner = self._deliv_owner(sid)
+            if owner is None:
+                raise ValueError(_("run it from a ShellBot tab", "要在 ShellBot 的分頁裡執行"))
+            try:
+                n = int(str(a.get("id") or "").lstrip("#"))
+            except ValueError:
+                raise ValueError(_("a number, e.g. 12", "要給編號，例如 12")) from None
+            verdict = str(a.get("verdict") or "").strip().lower()
+            if verdict not in dv.VERDICTS:
+                raise ValueError(_("keep or skip", "要寫 keep 或 skip"))
+            s = dv.suggest_set(n, verdict, str(a.get("reason") or ""), owner[2])
+            return {"success": True, "message": _(f"Recorded for #{n}: {verdict}. The person decides.", f"已記下 #{n}：{verdict}。由使用者決定。"),
+                    "details": {"id": n, "suggest": s["suggest"], "reason": s["reason"]}}
         raise ValueError(_(f"unknown action: {action}", f"不認得的動作：{action}"))
+
+    # ── 一鍵判讀: the question to the first primary bot ───────────────────
+    def _deliv_judge(self, rows, now=None) -> dict:
+        """`ctx.judge` of the candidate group's button: ONE message to the first primary bot (an awake one through the tidy's
+        `_tidy_send`, a resting one woken by `_tidy_wake_send`) listing `rows`. {code, to, count}: sent / queued / waking, or
+        no_primary / recent (the last question still waits for answers, under two minutes ago) / send_failed. Never raises."""
+        now = time.time() if now is None else now
+        try:
+            role, sid, label = self._bots_primary_tab()
+            if not role:
+                return {"code": "no_primary", "to": "", "count": 0}
+            last = getattr(self, "_deliv_judge_last", None)
+            ids = [r["id"] for r in rows]
+            if last and now - last["at"] < JUDGE_COOLDOWN_S and set(last["ids"]) & set(ids):
+                return {"code": "recent", "to": last["label"], "count": 0}
+            sent = rows[:deliv_judge.JUDGE_MAX]
+            text = deliv_judge.judge_text(rows)
+            mark = {"at": now, "role": role, "label": label, "ids": [r["id"] for r in sent]}
+            if not sid:                                          # resting: woken the way A2A wakes one
+                self._deliv_judge_last = mark
+                self._tidy_spawn(lambda: self._tidy_wake_send(role, label, text, mark, last="_deliv_judge_last", what="deliverables judgment"))
+                return {"code": "waking", "to": label, "count": len(sent)}
+            res = self._tidy_send(sid, label, text, what="deliverables judgment")
+            if not res.get("success"):
+                return {"code": "send_failed", "to": label, "count": 0}
+            self._deliv_judge_last = mark
+            return {"code": "queued" if res.get("queued") else "sent", "to": label, "count": len(sent)}
+        except Exception:
+            _swallow("deliv:judge")
+            return {"code": "send_failed", "to": "", "count": 0}
+
+    def _deliv_judge_state(self, ov: dict, now=None) -> dict:
+        """What the page shows about the last question: {active (answers still awaited), cool (the button waits), pending, to}."""
+        last = getattr(self, "_deliv_judge_last", None)
+        now = time.time() if now is None else now
+        pending = int(ov.get("judge_pending") or 0)
+        if not last or not pending:
+            return {"active": False, "cool": False, "pending": 0, "to": ""}
+        age = now - last["at"]
+        return {"active": age < JUDGE_WAIT_S, "cool": age < JUDGE_COOLDOWN_S, "pending": pending, "to": last["label"]}
 
     # ── the page ──────────────────────────────────────────────────────────
     def _deliv_overview(self):
         """Counts per person, the rail's list and the candidates, for tasks_overview (one more small read); None when the
         store cannot be used."""
         try:
-            return dv.overview(self._deliv_live_tabs())
+            last = getattr(self, "_deliv_judge_last", None)
+            ov = dv.overview(self._deliv_live_tabs(), judge_ids=(last or {}).get("ids") or ())
+            ov["judge"] = self._deliv_judge_state(ov)
+            ov.pop("judge_pending", None)
+            return ov
         except ss.Unavailable:
             return None
         except Exception:
@@ -190,13 +259,14 @@ class DeliverablesApiMixin:
         return office_objects.Ctx(
             lang, live_tabs=self._deliv_live_tabs, tab_labels=self._deliv_tab_labels,
             roster=lambda: (main.load_config().get("agent_roster") or {}) if self._bots_enabled() else {},
+            judge=self._deliv_judge,
             task_note=lambda tid, text: ss.note(int(tid), text, actor=ss.USER))
 
     def deliverables_act(self, deliverable_id, action: str, args_json: str = "{}", lang: str = "") -> str:
-        """The right-hand list's buttons (the person's own hand): open, keep, take, accept, dismiss, dismiss_all. JSON like
+        """The right-hand list's buttons (the person's own hand): open, keep, take, accept, dismiss, dismiss_all, judge, apply_suggestions. JSON like
         office_object_action's: {success, ok, message, confirm?}; the file or link is opened here, the page never gets the path."""
         lang = office_objects.lang_of(lang)
-        if action not in ("open", "keep", "take", "accept", "dismiss", "dismiss_all"):
+        if action not in ("open", "keep", "take", "accept", "dismiss", "dismiss_all", "judge", "apply_suggestions"):
             return json.dumps({"success": False, "message": office_objects.words("bad_action", lang)}, ensure_ascii=False)
         try:
             a = json.loads(args_json or "{}")
@@ -206,6 +276,8 @@ class DeliverablesApiMixin:
         try:
             res = office_deliverables.Deliverables().action(self._deliv_ctx(lang), str(deliverable_id), action, a)
             out = dict(office_objects.clean_action(res, trusted=True), success=True)
+            if isinstance(res.get("data"), dict):            # the counts and the code the page words itself (numbers and a short name only)
+                out["data"] = {str(k)[:20]: (v if isinstance(v, int) else str(v)[:80]) for k, v in res["data"].items()}
         except ss.Unavailable as e:
             return json.dumps({"success": False, "message": _(e.en, e.zh)}, ensure_ascii=False)
         except Exception:

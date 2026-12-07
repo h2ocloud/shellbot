@@ -87,7 +87,7 @@ class OfficeObjectsApiMixin:
             lang, roster=roster, bot_states=bot_states, open_tasks=open_tasks, schedules=schedules,
             groups=lambda: api_office.read_prefs().get("groups") or {},
             pi_hosts=office_personnel.pi_provider_hosts,
-            live_tabs=self._deliv_live_tabs, tab_labels=self._deliv_tab_labels,
+            live_tabs=self._deliv_live_tabs, tab_labels=self._deliv_tab_labels, judge=self._deliv_judge,
             task_note=lambda tid, text: ss.note(int(tid), text, actor=ss.USER))
 
     @staticmethod

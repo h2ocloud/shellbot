@@ -217,8 +217,8 @@ cl = O.list(ctx(), filters={"state": "candidate"})
 check("candidates have their own filter and are tagged 待收下", len(cl["items"]) == 1 and cl["items"][0]["tags"][0]["label"] == "待收下")
 cid = cl["items"][0]["id"]
 ci = O.item(ctx(), cid)
-check("a candidate shows the sentence and the reasons; it does not mark anything; only accept / ignore / ignore all",
-      "比較表整理好了" in ci["markdown"] and "為什麼猜" in ci["markdown"] and ci["actions"] == ["accept", "dismiss", "dismiss_all"])
+check("a candidate shows the sentence and the reasons; it does not mark anything; only accept / ignore / ignore all / judge all (no suggestions yet: no 照建議處理)",
+      "比較表整理好了" in ci["markdown"] and "為什麼猜" in ci["markdown"] and ci["actions"] == ["accept", "dismiss", "dismiss_all", "judge"])
 check("a candidate is not in the desk counts", "b:eng" in O.summary(ctx())["by_owner"] and dv.overview(LIVE, path=DB)["candidates_total"] == 1)
 O.action(ctx(), cid, "accept", {})
 check("收下: it is on the desk as new", dv.get(int(cid), DB)["state"] == "new" and dv.get(int(cid), DB)["seen_at"] is None)
