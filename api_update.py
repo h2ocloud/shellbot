@@ -475,6 +475,10 @@ class UpdateApiMixin:
                     except Exception:
                         main._swallow("restart_app._exit_soon:5043")
                     _dlog("restart", f"closed {n} tab(s) in {time.monotonic() - t0:.1f}s; this instance exits")
+                    try:
+                        main._release_pid_file()
+                    except Exception:
+                        pass
                     os._exit(0)
                 threading.Thread(target=_exit_soon, daemon=True).start()
             return json.dumps({"success": True})

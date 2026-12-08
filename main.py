@@ -4384,6 +4384,10 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
     def cleanup_and_exit(self):
         """Clean up and force exit — pywebview on macOS can hang after window close."""
         self.cleanup_all()
+        try:
+            _release_pid_file()
+        except Exception:
+            pass
         threading.Timer(1.5, lambda: os._exit(0)).start()
 
 
@@ -5013,6 +5017,10 @@ def _ensure_single_instance():
         _dlog("instance", f"restart: old pid={old_pid} still running after {waited:.1f}s; "
                           f"giving up (the relaunch helper tries again)")
         sf_trail.exiting(f"restart: old instance (pid={old_pid}) still running after {waited:.0f}s")
+        try:
+            _release_pid_file()
+        except Exception:
+            pass
         os._exit(1)
     print(f"[shellframe] another instance (pid={old_pid}) already running — "
           f"signalling it to come forward and exiting this one",
@@ -5022,6 +5030,10 @@ def _ensure_single_instance():
     except OSError:
         _swallow("_ensure_single_instance:6665")
     sf_trail.exiting(f"another instance (pid={old_pid}) is running")
+    try:
+        _release_pid_file()
+    except Exception:
+        pass
     os._exit(0)
 
 
@@ -5261,6 +5273,10 @@ def main():
         except Exception:
             pass
         api.cleanup_all()
+        try:
+            _release_pid_file()
+        except Exception:
+            pass
         os._exit(0)
 
     signal.signal(signal.SIGINT, _exit_on_signal)
@@ -5419,6 +5435,10 @@ def main():
 
     sf_trail.exiting("webview.start() returned: the window's loop ended")
     api.cleanup_all()
+    try:
+        _release_pid_file()
+    except Exception:
+        pass
     os._exit(0)
 
 
