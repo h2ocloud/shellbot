@@ -115,7 +115,7 @@ with sync_playwright() as pw:
     check("connected: steps 2 and 3, and the bot's name", vis("#sfb-tg-bind") and not vis("#sfb-tg-token")
           and "@demo_shellbot" in page.text_content("#sfb-tg-state"))
     check("…said once (no second 'connected' line under it)", "已連線" not in page.text_content("#sfb-tg-msg"))
-    check("an empty allowlist shows the red warning", "任何找到這個 bot 的人" in page.text_content("#sfb-tg-users"))
+    check("an empty allowlist shows the red warning", "還沒有人綁定" in page.text_content("#sfb-tg-users"))
 
     print("bind")
     page.click(".sfb-tg [data-act=pair]")
@@ -127,7 +127,7 @@ with sync_playwright() as pw:
                   "users_info: [{id: 555, label: '@ann_dev'}]})")
     page.wait_for_timeout(2600)                          # the panel refreshes every 2 s
     check("bound: the warning goes, the person is listed by @username", "@ann_dev" in page.text_content("#sfb-tg-users")
-          and "任何找到" not in page.text_content("#sfb-tg-users") and not page.is_visible(".sfb-tg .sfb-tg-qr"))
+          and "還沒有人綁定" not in page.text_content("#sfb-tg-users") and not page.is_visible(".sfb-tg .sfb-tg-qr"))
     page.locator(".sfb-tg .modal").screenshot(path=str(SHOTS / "bots-telegram-bound.png"))
 
     print("switches")
@@ -146,7 +146,7 @@ with sync_playwright() as pw:
     check("the test button reports back", "已送到" in page.text_content("#sfb-tg-msg"))
     page.click(".sfb-tg [data-act=unbind]")
     page.wait_for_timeout(400)
-    check("removing the person brings the warning back", "任何找到" in page.text_content("#sfb-tg-users"))
+    check("removing the person brings the warning back", "還沒有人綁定" in page.text_content("#sfb-tg-users"))
     check("no page errors", not errors, errors[:3])
 
     en = browser.new_page(viewport={"width": 1180, "height": 900}, device_scale_factor=2)

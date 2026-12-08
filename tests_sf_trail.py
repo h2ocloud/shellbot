@@ -234,12 +234,16 @@ body = src[src.index("def main():\n"):]
 check("sf_trail.start is main()'s first call", body.split("\n")[1].strip().startswith("sf_trail.start(_dlog, TMP_DIR)"))
 check("the window's events and the page's calls are watched",
       "window = webview.create_window(**create_kwargs)\n    sf_trail.watch_window(window)\n    sf_trail.trail_js_api(window)" in src)
+# Between the trail line and os._exit the app may only release its pid file.
+RELEASE = r"(?:\n    try:\n        _release_pid_file\(\)\n    except Exception:\n        pass)?"
 check("the loop ending is said before cleanup and os._exit",
-      "sf_trail.exiting(\"webview.start() returned: the window's loop ended\")\n    api.cleanup_all()\n    os._exit(0)" in src)
+      re.search(r"sf_trail\.exiting\(\"webview\.start\(\) returned: the window's loop ended\"\)\n"
+               r"    api\.cleanup_all\(\)" + RELEASE + r"\n    os\._exit\(0\)", src))
 check("faulthandler's file only after the single-instance guard, before the app is built",
       0 < body.find("    _ensure_single_instance()\n") < body.find("    sf_trail.keep_faults()") < body.find("    api = Api()\n"))
 check("the second instance that steps aside says so",
-      'sf_trail.exiting(f"another instance (pid={old_pid}) is running")\n    os._exit(0)' in src)
+      re.search(r'sf_trail\.exiting\(f"another instance \(pid=\{old_pid\}\) is running"\)'
+               + RELEASE + r"\n    os\._exit\(0\)", src))
 
 print(f"\n{passed} passed, {failed} failed")
 if failed:

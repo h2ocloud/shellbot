@@ -232,12 +232,23 @@ check("a long schedule id (up to 120 characters) is stored whole", code == 0 and
 
 print("is the app up?")
 import sfctl  # noqa: E402
-pidf = Path(tempfile.mkdtemp(prefix="sf-tgp-pid-")) / "shellframe.pid"
+pid_dir = Path(tempfile.mkdtemp(prefix="sf-tgp-pid-"))
+pidf = pid_dir / "shellframe.pid"
 sfctl.PID_FILE = str(pidf)
 real_tests = sfctl._tests_running
 sfctl._tests_running = lambda: False
-pidf.write_text(str(os.getpid()))
-check("a live process in the pid file: up", sfctl._app_running() is True)
+# The identity rule (restart_wait.is_app_pid) wants a process that started no later than the
+# pid file's mtime + 2 s and whose command line names the app. This test's own
+# `python tests_tg_push.py` is neither, so start a stand-in main.py and write its pid only
+# after it is running.
+(pid_dir / "main.py").write_text("import time\n\ntime.sleep(60)\n", encoding="utf-8")
+child = subprocess.Popen([sys.executable, str(pid_dir / "main.py")])
+pidf.write_text(str(child.pid))
+try:
+    check("a live process in the pid file: up", sfctl._app_running() is True)
+finally:
+    child.terminate()
+    child.wait()
 gone = subprocess.Popen([sys.executable, "-c", "pass"])
 gone.wait()
 pidf.write_text(str(gone.pid))
