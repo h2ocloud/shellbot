@@ -531,7 +531,7 @@ class Pusher:
         devs = cfg.get("devices") or {}
         if not devs or availability(cfg):
             return 0
-        if paired is not None:
+        if paired:                      # an empty list means "unknown", not "none paired"
             gone = [p for p in devs if p not in paired]
             if gone:
                 update(lambda c: [(c.get("devices") or {}).pop(p, None) for p in gone])
