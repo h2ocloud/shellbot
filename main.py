@@ -533,6 +533,38 @@ def update_config(mutator):
         return cfg
 
 
+_SID_DIGITS_RE = re.compile(r'^s(\d+)$')
+
+
+def _highest_saved_sid(cfg: dict) -> int:
+    """The largest tab id still named anywhere in a saved config (bots_sessions,
+    session_labels, accounts.sessions, session_order). Ids are not reused after a
+    restart: a new tab must not take the id of a closed one, or it inherits that
+    tab's bot binding. Keys that are not "s" + digits are ignored."""
+    best = 0
+    tables = [cfg.get("bots_sessions") or {}, cfg.get("session_labels") or {},
+              (cfg.get("accounts") or {}).get("sessions") or {}, cfg.get("session_order") or []]
+    for table in tables:
+        if isinstance(table, dict):
+            keys = table.keys()
+        elif isinstance(table, (list, tuple)):
+            keys = table
+        else:
+            continue
+        for key in keys:
+            m = _SID_DIGITS_RE.match(str(key))
+            if m:
+                best = max(best, int(m.group(1)))
+    return best
+
+
+def _drop_tab_binding(cfg: dict, sid: str):
+    """Remove one tab's bot binding from ``cfg``; return the old row or None. A
+    config without ``bots_sessions`` is fine."""
+    table = cfg.get("bots_sessions") or {}
+    return table.pop(sid, None)
+
+
 # presets、帳號、bot token、配對對象就全被洗掉。
 _LAST_GOOD_CONFIG_TEXT = None
 
@@ -2946,6 +2978,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 save_config(cfg)
         default_account_refs = ACCOUNT_MANAGER.session_refs(cfg)
         saved_labels = cfg.get("session_labels", {})
+        self._counter = max(self._counter, _highest_saved_sid(cfg))
         bridge_disabled = set(cfg.get("bridge_disabled_sessions", []))
         manifest = self._manifest_entries(cfg)
         manifest_by_sid = {str(e.get("sid")): e for e in manifest}
@@ -3269,6 +3302,11 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         }
         sid = self._next_sid()
         _dlog("lifecycle", f"new_session sid={sid} cmd={cmd!r} cols={cols} rows={rows} source={source!r}")
+        def _drop_stale_binding(current):
+            old = _drop_tab_binding(current, sid)
+            if old is not None:
+                _dlog("bots", f"new tab {sid}: dropped a stale bot binding to {old!r}")
+        update_config(_drop_stale_binding)
         session = Session(sid, cmd, cols, rows, on_data=self._output_event.set,
                           account_refs=account_refs)
         session._lifecycle_source = source or ""
@@ -3383,6 +3421,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     sessions.pop(sid, None)
                     accounts["sessions"] = sessions
                     current["accounts"] = accounts
+                _drop_tab_binding(current, sid)   # a closed tab's binding dies with it
             update_config(_drop_account_ref)
             self._persist_session_manifest()
         elif gone is not None:
