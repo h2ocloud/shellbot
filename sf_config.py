@@ -138,38 +138,6 @@ def tighten_once(path) -> None:
     tighten(key + ".1")
 
 
-def _win_append_fd(path):
-    """Windows only: a C fd for `path` opened with FILE_APPEND_DATA and no FILE_WRITE_DATA, so every
-    write is an atomic append at the end of the file and two processes appending to the same log
-    never tear a line. None on any error (ctypes or msvcrt missing, INVALID_HANDLE_VALUE, OSError),
-    after closing a handle it opened."""
-    try:
-        import ctypes
-        import msvcrt
-    except ImportError:
-        return None
-    try:
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.CreateFileW.restype = ctypes.c_void_p
-        kernel32.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_ulong,
-                                         ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_void_p]
-        kernel32.CloseHandle.restype = ctypes.c_bool
-        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-        handle = kernel32.CreateFileW(os.fspath(path),
-                                      0x0004 | 0x00100000,               # FILE_APPEND_DATA | SYNCHRONIZE
-                                      0x1 | 0x2 | 0x4,                   # FILE_SHARE_READ|WRITE|DELETE
-                                      None, 0x00000002, 0x00000080, None)  # OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL
-        if not handle or handle == ctypes.c_void_p(-1).value:
-            return None
-        try:
-            return msvcrt.open_osfhandle(handle, os.O_APPEND | os.O_WRONLY)
-        except Exception:
-            kernel32.CloseHandle(handle)
-            return None
-    except Exception:                   # ctypes raises AttributeError/TypeError too, not only OSError
-        return None
-
-
 def open_private(path, mode: str = "a", encoding: str = "utf-8"):
     """open() for a log or state file that is private: created 0600 (os.open, so it is never
     readable by others even for an instant), an older file tightened once. mode 'a' or 'w'.
@@ -181,13 +149,6 @@ def open_private(path, mode: str = "a", encoding: str = "utf-8"):
     Windows has no O_NOFOLLOW and no uid: it keeps the plain behaviour it had."""
     if mode not in ("a", "w"):
         raise ValueError(mode)
-    if sys.platform == "win32" and mode.startswith("a"):
-        fd = _win_append_fd(path)
-        if fd is not None:
-            try:
-                return open(fd, mode, encoding=encoding)
-            except Exception:
-                os.close(fd)            # then fall back to the ordinary open below
     flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if mode == "a" else os.O_TRUNC) | getattr(os, "O_BINARY", 0)
     if _posix():
         flags |= getattr(os, "O_NOFOLLOW", 0)
