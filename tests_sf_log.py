@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -274,6 +275,47 @@ try:
 except BaseException:
     ok = False
 check("_dlog never raises, even when the path is a directory", ok)
+
+# 11b. A fork while another thread holds _log_lock (pty.fork when a tab opens): the child must get a
+# free lock and its own file handle, or its first _dlog waits for a lock that is held forever.
+if not hasattr(os, "fork"):
+    print("  [SKIP] fork test: no os.fork")
+else:
+    fl = TMP / "fork.log"
+    use(fl)
+    held = threading.Event()
+    release = threading.Event()
+
+    def hold_lock():
+        with sf_log._log_lock:
+            held.set()
+            release.wait(10)
+
+    th = threading.Thread(target=hold_lock, daemon=True)
+    th.start()
+    held.wait(10)
+    pid = os.fork()
+    if pid == 0:
+        try:
+            sf_log._dlog("test", "child line")
+            os._exit(0)
+        except BaseException:
+            os._exit(1)
+    deadline = time.monotonic() + 10
+    status = None
+    while time.monotonic() < deadline:
+        done, st = os.waitpid(pid, os.WNOHANG)
+        if done:
+            status = st
+            break
+        time.sleep(0.05)
+    if status is None:                     # the child deadlocked on the inherited lock
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
+    release.set()
+    th.join(10)
+    check("a fork while _log_lock is held: the child exits by itself with status 0", status == 0, status)
+    check("…and its line is in the log", fl.exists() and "child line" in fl.read_text(encoding="utf-8"))
 
 # 12. Nothing above touched the app's own log.
 check("no test line was opened at the app's /tmp log", REAL not in opened, opened[:3])

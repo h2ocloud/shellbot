@@ -136,6 +136,20 @@ _handler = None
 _handler_path = None
 
 
+def _reset_after_fork():
+    """Runs in the child after fork: a lock held by another thread at the fork moment stays held
+    forever there (pty.fork when a tab opens), so the child's first _dlog would wait for it. The
+    parent's handler and the lock inside it are not safe to reuse either. Start over."""
+    global _log_lock, _handler, _handler_path
+    _log_lock = threading.RLock()
+    _handler = None
+    _handler_path = None
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_after_fork)
+
+
 def _handler_for(path: str):
     """The one handler for `path`: a changed DEBUG_LOG (a test points it at its own folder, after
     importing this module) closes the old file and opens the new one. Call with _log_lock held."""

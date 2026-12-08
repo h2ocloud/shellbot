@@ -116,9 +116,15 @@ class AccountsApiMixin:
     def account_switch_global(self, provider: str, ref: str) -> str:
         """Change only the account inherited by future sessions."""
         try:
-            cfg = self._account_config()
-            main.ACCOUNT_MANAGER.set_global(cfg, provider, ref)
-            main.save_config(cfg)
+            # One read-modify-write under the config lock: a concurrent writer
+            # (update_config) saving in between must not be lost.
+            am = main.ACCOUNT_MANAGER
+
+            def _mut(cfg):
+                am.ensure(cfg)
+                am.set_global(cfg, provider, ref)
+                return cfg
+            main.update_config(_mut)
             return json.dumps({"success": True, "scope": "global",
                                "state": self._account_state()[1]}, ensure_ascii=False)
         except Exception as e:
@@ -304,18 +310,25 @@ class AccountsApiMixin:
     def account_switch_session(self, sid: str, provider: str, ref: str) -> str:
         """Switch/relaunch one tab; all other running tabs stay untouched."""
         try:
-            cfg = self._account_config()
             if provider not in main.account_manager.PROVIDERS:
                 raise ValueError("unknown provider")
-            main.ACCOUNT_MANAGER.set_session_ref(cfg, sid, provider, ref)
             session = self.sessions.get(sid)
             if not session:
                 raise ValueError(_lang("This tab does not exist or is closed", "此 tab 不存在或已關閉"))
             refs = dict(session.account_refs)
             refs[provider] = ref
-            cfg.setdefault("accounts", main.account_manager._empty_accounts()) \
-                .setdefault("sessions", {})[sid] = refs
-            main.save_config(cfg)
+
+            # One read-modify-write under the config lock: a concurrent writer
+            # (update_config) saving in between must not be lost.
+            am = main.ACCOUNT_MANAGER
+
+            def _mut(cfg):
+                am.ensure(cfg)
+                am.set_session_ref(cfg, sid, provider, ref)
+                cfg.setdefault("accounts", main.account_manager._empty_accounts()) \
+                    .setdefault("sessions", {})[sid] = refs
+                return cfg
+            main.update_config(_mut)
             self._restart_session_for_account(sid, refs)
             return json.dumps({"success": True, "scope": "session", "sid": sid,
                                "state": self._account_state(sid)[1]}, ensure_ascii=False)
@@ -391,8 +404,11 @@ class AccountsApiMixin:
         profile 就用錯 token → 「兩個帳號都顯示同一個人的用量」。抓取前先驗證
         兩邊一致，對不上就擋下、不寫入，並告訴使用者去重新登入選對帳號。"""
         try:
-            cfg = self._account_config()
-            discovered = main.ACCOUNT_MANAGER.discover(provider)
+            # The slow part (discover: keychain + CLI files) runs OUTSIDE the
+            # config lock; the read-modify-write that applies it runs inside
+            # update_config, so a concurrent writer's save is not lost.
+            am = main.ACCOUNT_MANAGER
+            discovered = am.discover(provider)
             if not discovered:
                 raise ValueError(_lang("No signed-in account detected", "尚未偵測到已登入帳號"))
             mm = discovered.get("mismatch") if isinstance(discovered, dict) else None
@@ -415,11 +431,17 @@ class AccountsApiMixin:
                         f"這通常是切帳號殘留造成的：請在該分頁重新 /login、"
                         f"確認登入到正確帳號後，再按一次「重新整理已登入」。"),
                 }, ensure_ascii=False)
-            ref = main.ACCOUNT_MANAGER.sync_current(cfg, provider, discovered)
-            if not ref:
-                raise ValueError(_lang("No signed-in account detected", "尚未偵測到已登入帳號"))
-            main.save_config(cfg)
-            captured = main.ACCOUNT_MANAGER.profile(cfg, provider, ref) or {}
+            captured_ref = {}
+
+            def _mut(cfg):
+                am.ensure(cfg)
+                captured_ref["ref"] = am.sync_current(cfg, provider, discovered)
+                if not captured_ref["ref"]:
+                    raise ValueError(_lang("No signed-in account detected", "尚未偵測到已登入帳號"))
+                return cfg
+            cfg = main.update_config(_mut)
+            ref = captured_ref["ref"]
+            captured = am.profile(cfg, provider, ref) or {}
             who = captured.get("email") or captured.get("label") or ref
             return json.dumps({"success": True, "ref": ref,
                                "message": _lang(f"Saved account: {who}", f"已存下帳號：{who}"),
