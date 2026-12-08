@@ -22,6 +22,12 @@ Now, in three parts:
 A marker older than MARKER_FRESH_S is ignored, and so is one naming a pid other than the
 one in the pid file (main._ensure_single_instance compares them).
 
+Before any signal, `is_app_pid` verifies the pid really is the app: the process started no
+later than the pid file's mtime + IDENTITY_GRACE_S (a reused pid is not ours), and its
+command line names the app (`main.py`, `ShellFrame` or `ShellBot`). The relaunch helper
+can only re-check the pid's `lstart` before SIGKILL; sfctl and the helper never signal a
+pid that fails the check.
+
 Leaf module: stdlib only, no `import main`.
 """
 
@@ -43,6 +49,8 @@ VERIFY_S = 20.0               # after `open -n`: how long it waits for the new i
 OPEN_ATTEMPTS = 3             # `open -n` runs at most this many times (a failed open, or no instance showed up)
 RESTART_WAIT_S = 45.0         # a new instance started by a restart waits this long for the old one
 POLL_S = 0.1
+IDENTITY_GRACE_S = 2.0        # a process that started after the pid file's mtime + this is not ours
+PS_TIMEOUT_S = 5.0            # `ps -p <pid> -o lstart=,command=` gets this long before "unknown"
 
 
 def marker_path(pid_file) -> str:
@@ -119,6 +127,71 @@ def pid_alive(pid) -> bool:
         return False
 
 
+def ps_line(pid, timeout_s=PS_TIMEOUT_S):
+    """The `ps -p <pid> -o lstart=,command=` line for pid, or ("", why) when ps itself
+could not be read (missing, timeout, or ps failed). A pid that is gone makes ps exit
+non-zero with no output: ("", "")."""
+    try:
+        r = subprocess.run(["ps", "-p", str(int(pid)), "-o", "lstart=", "-o", "command="],
+                           capture_output=True, text=True, timeout=timeout_s)
+    except FileNotFoundError:
+        return "", "ps not found"
+    except subprocess.TimeoutExpired:
+        return "", "ps timed out"
+    except (OSError, ValueError):
+        return "", "ps failed"
+    if r.returncode != 0:
+        return "", ""
+    return r.stdout.strip(), ""
+
+
+def is_app_pid(pid, pid_file, *, grace_s=IDENTITY_GRACE_S, timeout_s=PS_TIMEOUT_S):
+    """Is the pid in the pid file really the ShellBot app? One rule, used before any signal:
+
+    (a) the process started no later than the pid file's mtime + grace_s — a pid reused by
+        a process that started after the pid file was written is not ours (the primary,
+        platform-independent check);
+    (b) its command line contains `main.py`, or `ShellFrame`/`ShellBot` (case-insensitive)
+        — covers `.venv/bin/ShellFrame main.py`, a Python launcher and an app bundle.
+
+    Returns (ok, why): ok is True, False (not the app), or None (unknown — ps could not be
+    read; do not signal). `why` is a short reason for the log: the pid and which check
+    failed, basenames only, never a full command line.
+    """
+    line, err = ps_line(pid, timeout_s=timeout_s)
+    if err:
+        return None, f"pid {int(pid)}: cannot read ps ({err})"
+    if not line:
+        return False, f"pid {int(pid)}: the process is gone"
+    fields = line.split(None, 5)
+    if len(fields) < 6:
+        return None, f"pid {int(pid)}: ps output unreadable"
+    try:
+        started = time.mktime(time.strptime(" ".join(fields[:5]), "%a %b %d %H:%M:%S %Y"))
+    except ValueError:
+        return None, f"pid {int(pid)}: start time unreadable"
+    try:
+        mtime = os.path.getmtime(str(pid_file))
+    except OSError:
+        return None, f"pid {int(pid)}: pid file unreadable"
+    if started > mtime + grace_s:
+        return False, f"pid {int(pid)}: started after the pid file was written (pid reused)"
+    low = fields[5].lower()
+    if "main.py" not in low and "shellframe" not in low and "shellbot" not in low:
+        name = os.path.basename(fields[5].split()[0])
+        return False, f"pid {int(pid)}: {name} is not ShellBot"
+    return True, ""
+
+
+def log_restart(log_path, msg):
+    """One `[restart]` line in the debug log, the same shape the relaunch helper writes."""
+    try:
+        with open(str(log_path), "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%H:%M:%S')} [restart] {msg}\n")
+    except OSError:
+        pass
+
+
 def wait_for_exit(pid, wait_s=None, poll_s=0.25, alive=pid_alive,
                   now=time.monotonic, sleep=time.sleep):
     """(gone, seconds waited): poll until `pid` has exited or wait_s (RESTART_WAIT_S) has passed."""
@@ -150,16 +223,23 @@ def relaunch_script(old_pid, app_path, log_path, pid_file, *, open_cmd="/usr/bin
         f"pid={int(old_pid)}; app={q(str(app_path))}; log={q(str(log_path))}; pidfile={q(str(pid_file))}",
         f"open={q(str(open_cmd))}",
         'say() { echo "$(date +%H:%M:%S) [restart] $1" >> "$log" 2>/dev/null; }',
+        # 0. when the old pid started: a pid reused by a later process is not the old app
+        'old_lstart=$(ps -p "$pid" -o lstart= 2>/dev/null)',
         # 1. wait for the old instance to go
         "n=0",
         f'while kill -0 "$pid" 2>/dev/null && [ $n -lt {_ticks(wait_s, poll_s)} ]; do n=$((n+1)); sleep {poll}; done',
         'if kill -0 "$pid" 2>/dev/null; then',
-        f'  say "old pid=$pid still running after {wait_s:g}s; sending SIGKILL to that pid (the tabs live in tmux)"',
-        '  kill -KILL "$pid" 2>/dev/null',
-        "  k=0",
-        f'  while kill -0 "$pid" 2>/dev/null && [ $k -lt {_ticks(grace_s, poll_s)} ]; do k=$((k+1)); sleep {poll}; done',
-        '  if kill -0 "$pid" 2>/dev/null; then say "old pid=$pid is still there after SIGKILL; opening the app anyway"',
-        '  else say "old pid=$pid gone after SIGKILL"; fi',
+        '  cur_lstart=$(ps -p "$pid" -o lstart= 2>/dev/null)',
+        '  if [ -z "$cur_lstart" ] || [ "$cur_lstart" != "$old_lstart" ]; then',
+        '    say "old pid=$pid is gone or the pid was reused; the old app has exited"',
+        "  else",
+        f'    say "old pid=$pid still running after {wait_s:g}s; sending SIGKILL to that pid (the tabs live in tmux)"',
+        '    kill -KILL "$pid" 2>/dev/null',
+        "    k=0",
+        f'    while kill -0 "$pid" 2>/dev/null && [ $k -lt {_ticks(grace_s, poll_s)} ]; do k=$((k+1)); sleep {poll}; done',
+        '    if kill -0 "$pid" 2>/dev/null; then say "old pid=$pid is still there after SIGKILL; opening the app anyway"',
+        '    else say "old pid=$pid gone after SIGKILL"; fi',
+        "  fi",
         "else",
         f'  say "old pid=$pid exited after $n polls of {poll}s"',
         "fi",
