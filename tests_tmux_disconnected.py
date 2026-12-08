@@ -397,7 +397,7 @@ try:
     for sid in ("s7", "s8"):                                         # s1 and s2 stay disconnected, unhandled
         tmux("new-session", "-d", "-s", f"sf_{sid}", "sleep 600")
         api.sessions[sid] = FakeSession(sid, CLAUDE, 120, 30, tmux_name=f"sf_{sid}")
-        api._status_cache[sid] = {"result": {"state": "working"}}     # killed while working = an incident
+        api._last_states()[sid] = "working"                            # killed while working = an incident
     tick(); tick()
     check("two more tabs, alive: no notice", len(notices) == 2 and not api._tab_disconnected("s7"), notices)
     tmux("kill-session", "-t", "sf_s7")
@@ -410,6 +410,7 @@ try:
 
     print("5. a tab that ended normally never comes back as a ghost")
     kill_isolated_server()
+    tmux("new-session", "-d", "-s", "keeper", "sleep 600")             # another session keeps the server up
     tmux("new-session", "-d", "-s", "sf_s1", "sleep 600")
     write_manifest(["s1", "s2"])
     api4 = make_api()
@@ -419,7 +420,8 @@ try:
           and "s2" in api4._disconnected_entries(), (sorted(api4.sessions), api4._disconnected))
     s1 = api4.sessions["s1"]
     s1.alive = False                                                  # the program exited; the reader ended
-    api4._status_cache["s1"] = {"result": {"state": "idle"}}          # the status before the session vanished
+    api4._last_states()["s1"] = "idle"                                # the state before the session vanished
+    api4._status_cache.pop("s1", None)                                # the display cache may be empty: not used
     clock[0] += tmux_watch.CHECK_EVERY_S + 0.1
     api4._tmux_watch_tick(clock[0])
     tmux("kill-session", "-t", "sf_s1")
@@ -448,6 +450,78 @@ try:
     api6._persist_session_manifest()
     check("a tab whose process ended but the watch did not classify stays in the manifest",
           [e["sid"] for e in manifest()] == ["s1"], [e["sid"] for e in manifest()])
+    kill_isolated_server()
+
+    print("6. the last state survives the display cache; no state = kept")
+    kill_isolated_server()
+    api7 = make_api()
+    tmux("new-session", "-d", "-s", "keeper", "sleep 600")             # the server stays up (other tabs)
+    for sid in ("s1", "s2", "s3"):
+        tmux("new-session", "-d", "-s", f"sf_{sid}", "sleep 600")
+        api7.sessions[sid] = FakeSession(sid, CLAUDE, 120, 30, tmux_name=f"sf_{sid}")
+    notices7 = []
+    api7._tmux_lost_notice = lambda sids, server_gone: notices7.append((sorted(sids), server_gone))
+    api7._status_cache["s1"] = {"result": {"state": "idle"}}
+    api7._on_agent_event({"sid": "s1", "event": "PreToolUse", "tool_name": "Bash"})   # a hook clears the cache
+    check("a hook empties the display cache but records the last state",
+          "s1" not in api7._status_cache and api7._last_states().get("s1") == "working",
+          (api7._status_cache.get("s1"), api7._last_states()))
+    api7._last_states()["s3"] = "idle"
+    persisted7 = []
+    real_persist7 = api7._persist_session_manifest
+    api7._persist_session_manifest = lambda *a, **k: persisted7.append(1) or real_persist7(*a, **k)
+    clock7 = [5000.0]
+
+    def tick7():
+        clock7[0] += tmux_watch.CHECK_EVERY_S + 0.1
+        api7._tmux_watch_tick(clock7[0])
+        time.sleep(0.05)
+
+    tick7()
+    for sid in ("s1", "s2", "s3"):
+        api7.sessions[sid].alive = False                              # each program died; the reader ended
+        tmux("kill-session", "-t", f"sf_{sid}")
+    tick7(); tick7(); tick7()
+    check("working (from the hook) -> disconnected, kept", api7._tab_disconnected("s1") and not getattr(api7.sessions["s1"], "_ended", False))
+    check("no state at all -> disconnected, kept (never dropped on a guess)",
+          api7._tab_disconnected("s2") and not getattr(api7.sessions["s2"], "_ended", False))
+    check("idle -> ended, not disconnected", getattr(api7.sessions["s3"], "_ended", False) and not api7._tab_disconnected("s3"))
+    check("one notice for the two kept tabs", notices7 == [(["s1", "s2"], False)], notices7)
+    check("the manifest keeps s1 and s2, drops s3", sorted(e["sid"] for e in manifest()) == ["s1", "s2"],
+          [e["sid"] for e in manifest()])
+    print("   an ended tab whose client still runs is not marked yet, and is judged again")
+    kill_isolated_server()
+    api8 = make_api()
+    tmux("new-session", "-d", "-s", "keeper", "sleep 600")
+    tmux("new-session", "-d", "-s", "sf_s1", "sleep 600")
+    api8.sessions["s1"] = FakeSession("s1", CLAUDE, 120, 30, tmux_name="sf_s1")
+    api8._last_states()["s1"] = "done"
+    clock8 = [9000.0]
+    clock8[0] += tmux_watch.CHECK_EVERY_S + 0.1; api8._tmux_watch_tick(clock8[0])
+    tmux("kill-session", "-t", "sf_s1")
+    clock8[0] += tmux_watch.CHECK_EVERY_S + 0.1; api8._tmux_watch_tick(clock8[0])
+    check("client alive: not marked ended", not getattr(api8.sessions["s1"], "_ended", False))
+    api8.sessions["s1"].alive = False
+    clock8[0] += tmux_watch.CHECK_EVERY_S + 0.1; api8._tmux_watch_tick(clock8[0])
+    check("next check, client gone: marked ended", getattr(api8.sessions["s1"], "_ended", False) is True)
+    print("   the last tab, idle, server gone: kept and flagged without a notice")
+    kill_isolated_server()
+    api9 = make_api()
+    tmux("new-session", "-d", "-s", "sf_s1", "sleep 600")
+    api9.sessions["s1"] = FakeSession("s1", CLAUDE, 120, 30, tmux_name="sf_s1")
+    api9._last_states()["s1"] = "idle"
+    notices9 = []
+    api9._tmux_lost_notice = lambda sids, server_gone: notices9.append(sids)
+    clock9 = [12000.0]
+    clock9[0] += tmux_watch.CHECK_EVERY_S + 0.1; api9._tmux_watch_tick(clock9[0])
+    kill_isolated_server()
+    api9.sessions["s1"].alive = False
+    for _ in range(3):
+        clock9[0] += tmux_watch.CHECK_EVERY_S + 0.1; api9._tmux_watch_tick(clock9[0]); time.sleep(0.05)
+    check("disconnected, not ended, no notice", api9._tab_disconnected("s1") and not getattr(api9.sessions["s1"], "_ended", False)
+          and not notices9, (notices9,))
+    api9._persist_session_manifest()
+    check("and still in the manifest", [e["sid"] for e in manifest()] == ["s1"], [e["sid"] for e in manifest()])
     kill_isolated_server()
 
     print("   the notice reaches the phones, the desktop and Telegram")

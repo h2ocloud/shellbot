@@ -145,6 +145,7 @@ class StatusApiMixin:
             "prompt_at": now if event == "UserPromptSubmit" else (prev or {}).get("prompt_at", 0.0),
         }
         self._status_cache.pop(sid, None)
+        self._last_states()[sid] = state     # what the tmux watch judges a vanished tab by
         main._dlog("hookstat", f"sid={sid} {event} -> {state}")
         return {"success": True, "message": f"{sid} -> {state}"}
 
@@ -440,6 +441,13 @@ class StatusApiMixin:
             return bool(getattr(s, "_tmux_gone", False))
         return sid in (getattr(self, "_disconnected", None) or {})
 
+    def _last_states(self) -> dict:
+        """sid -> the last state the app knew for that tab: the status monitor's verdict (hook overlay
+        included) and every hook event. Kept apart from `_status_cache`, which every hook event and
+        `refresh_agent_status` clear: the tmux watch judges a vanished tab by this, and an empty display
+        cache must never read as "it was idle"."""
+        return self.__dict__.setdefault("_last_state", {})
+
     def _tmux_watch_tick(self, now: float):
         """The status monitor's pass: every tmux_watch.CHECK_EVERY_S, one `list-sessions` for all tabs; a tab whose
         session is gone is marked disconnected (never killed, never closed), and the person is told once for each set of
@@ -449,10 +457,12 @@ class StatusApiMixin:
         self._tmux_watch_at = now
         try:
             tabs = {sid: s._tmux_name for sid, s in list(self.sessions.items()) if getattr(s, "_tmux_name", None)}
-            # the last status the monitor computed for each tab: a vanished tab's cache is never
-            # overwritten (the monitor skips tabs with _tmux_gone), so this is the status from before
-            # the session vanished. No entry (a tab the monitor never classified) = not working.
-            statuses = {sid: (self._status_cache.get(sid) or {}).get("result") for sid in tabs}
+            # the last state the app knew for each tab (status monitor + hooks, never cleared by a
+            # hook): no entry = unknown, and an unknown tab that vanishes is kept, never dropped.
+            last = self._last_states()
+            for stale in [k for k in list(last) if k not in self.sessions]:
+                last.pop(stale, None)
+            statuses = {sid: {"state": last.get(sid)} for sid in tabs}
             w = self.__dict__.setdefault("_tmux_watch", tmux_watch.Watch())
             status, names = tmux_watch.probe(self._tmux_watch_bin()) if tabs else (tmux_watch.UNKNOWN, set())
             newly, back, ended = w.observe(status, names, tabs, statuses)
@@ -460,18 +470,25 @@ class StatusApiMixin:
                 s = self.sessions.get(sid)
                 if s is not None:
                     s._tmux_gone = gone
+            marked = []
             for sid in ended:
                 s = self.sessions.get(sid)
                 if s is not None and not s.alive:
                     s._ended = True          # ended normally: the next persist drops it, never a ghost
+                    marked.append(sid)
+                else:
+                    w.forget_ended(sid)      # its client has not noticed yet: judge it again next check
             if newly or back:
-                sf_log._dlog("lifecycle", f"tmux sessions: lost {newly} back {back} ({status})")
+                sf_log._dlog("lifecycle", f"tmux sessions: lost {newly} back {back} ({status})"
+                                          f"{' quiet ' + str(sorted(w.quiet & set(newly))) if w.quiet & set(newly) else ''}")
                 getattr(self, "_notify_ui_sessions_changed", lambda: None)()
-            if ended:
-                sf_log._dlog("lifecycle", f"tmux sessions: ended {ended}")
+            if marked:
+                sf_log._dlog("lifecycle", f"tmux sessions: ended {marked} "
+                                          f"(last state {[statuses[x]['state'] for x in marked]})")
                 self._persist_session_manifest()
-            if newly:
-                threading.Thread(target=self._tmux_lost_notice, args=(newly, status == tmux_watch.GONE),
+            loud = [x for x in newly if x not in w.quiet]
+            if loud:
+                threading.Thread(target=self._tmux_lost_notice, args=(loud, status == tmux_watch.GONE),
                                  daemon=True, name="tmux-lost-notice").start()
         except Exception:
             sf_log._swallow("status:tmux_watch")
@@ -566,6 +583,7 @@ class StatusApiMixin:
                         try:
                             out_ts = getattr(s, "_last_output_activity_time", 0.0)
                             c = cache.get(sid)
+                            seen_live = True     # the verdict comes from a pane that was there to read
                             if c and (sid in tab_delivery.HOLD or self._status_reusable(c, out_ts, now)):
                                 result = dict(c["result"])
                                 result["elapsed"] = int(now - c["since_ts"])
@@ -588,6 +606,7 @@ class StatusApiMixin:
                                     except Exception:
                                         main._swallow("_start_status_monitor.monitor:2308")
                                 if not screen_tail:
+                                    seen_live = False   # pane unreadable: maybe its session just ended
                                     screen_tail = bytes(getattr(s, "_recent", b"")).decode(
                                         "utf-8", errors="replace")[-4000:]
                                 st = self._status_tracker.status_for(
@@ -612,6 +631,13 @@ class StatusApiMixin:
                             hk = self._hook_events.get(sid)
                             if hk and now - hk["ts"] <= self._HOOK_TTL:
                                 result = self._apply_hook_state(result, hk, now)
+                            # what the tmux watch judges a vanished tab by: only a verdict read from a live
+                            # pane. A tab whose session already went (client ended, pane unreadable, or the
+                            # watch counts it missing) keeps the state from before; a hook may still update it.
+                            if seen_live and getattr(s, "alive", True) \
+                                    and sid not in getattr(self.__dict__.get("_tmux_watch"), "_miss", {}) \
+                                    and result.get("state") not in (None, "", "unknown", "disconnected"):
+                                self._last_states()[sid] = result.get("state")
                             result["lifecycle_source"] = getattr(s, "_lifecycle_source", "")
                             if result.get("state") in ("", "idle", "done", "unknown"):
                                 result["blocked"] = self._blocked_reason_cached(

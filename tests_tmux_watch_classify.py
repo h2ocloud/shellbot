@@ -7,7 +7,9 @@ saw for it, not by how many tabs vanish in the same pass.
   - two idle tabs in one pass     -> two normal exits: no push, no ghost
   - one working + one idle        -> one disconnected + one ended, one push
   - server GONE, 3 tabs           -> all disconnected, one push
-  - server GONE, one idle tab      -> the last tab exited (tmux stops with its last session): ended
+  - server GONE, one idle tab      -> the last tab exited or the server was killed: kept, flagged quietly
+  - no known state / unknown / stuck -> kept and flagged (never dropped on a guess)
+  - a late SessionEnd (working, then done before the flag) -> ended, not a ghost
   - no statuses (old callers)      -> the old rule: a single exit is quiet, 2+ in one pass is an incident
 
 Run: .venv/bin/python tests_tmux_watch_classify.py
@@ -84,10 +86,12 @@ check("every tab is flagged on the second check", out[1] == (["a", "b", "c"], []
       out)
 check("none is treated as an ended tab", not w.ended, w.ended)
 
-print("6. server GONE with one idle tab: the last tab exited, ended")
+print("6. server GONE with one idle tab: kept, flagged without a notice")
 tabs = {"a": "sf_a"}
 w, (newly, _back, ended) = run(tabs, {"a": st("idle")}, missing=("a",), status=GONE)
-check("it ends, nothing is flagged", ended == ["a"] and not newly and not w.flagged, (newly, ended, w.flagged))
+check("it is flagged (banner, kept in the manifest), never ended", newly == ["a"] and not ended and not w.ended,
+      (newly, ended, w.ended))
+check("and it is quiet (no push)", w.quiet == {"a"}, w.quiet)
 print("   server GONE with one working tab: killed while working")
 w, (newly, _back, ended) = run(tabs, {"a": st("working")}, missing=("a",), status=GONE)
 check("it is flagged", newly == ["a"] and not ended, (newly, ended))
@@ -114,5 +118,37 @@ check("with a session again it is not ended any more", not w.ended, w.ended)
 w, (newly, _back, ended) = run(tabs, {"a": st("working")}, missing=("a",))
 check("and a working tab that then vanishes is an incident", newly == ["a"] and not ended, (newly, ended))
 
+print("9. no known state: kept and flagged, never ended")
+tabs = {"a": "sf_a"}
+for label, sts in (("no entry", {}), ("state None", {"a": {"state": None}}), ("state unknown", {"a": st("unknown")}),
+                   ("state stuck", {"a": st("stuck")})):
+    w, (newly, _back, ended) = run(tabs, sts, missing=("a",))
+    check(f"{label}: flagged with a notice, not ended", newly == ["a"] and not ended and not w.ended and not w.quiet,
+          (newly, ended, w.ended, w.quiet))
+print("10. idle-like states end normally: done and decision too")
+for state in ("done", "decision"):
+    w, (newly, _back, ended) = run(tabs, {"a": st(state)}, missing=("a",))
+    check(f"{state}: ended, never flagged", ended == ["a"] and not newly, (newly, ended))
+print("11. a late SessionEnd: working on the first miss, done before the flag")
+w = tmux_watch.Watch()
+w.observe(OK, {"sf_a"}, tabs, {"a": st("done")})
+first = w.observe(OK, set(), tabs, {"a": st("working")})        # /exit sent UserPromptSubmit
+second = w.observe(OK, set(), tabs, {"a": st("done")})          # then SessionEnd arrived
+third = w.observe(OK, set(), tabs, {"a": st("done")})
+check("first check: nothing yet", first == ([], [], []), first)
+check("second check: ended, not flagged (no ghost, no push)", second == ([], [], ["a"]) and not w.flagged, (second, w.flagged))
+check("third check: nothing more", third == ([], [], []), third)
+print("12. forget_ended: a tab the caller could not mark yet is judged again")
+w = tmux_watch.Watch()
+out1 = w.observe(OK, set(), tabs, {"a": st("idle")})
+w.forget_ended("a")
+out2 = w.observe(OK, set(), tabs, {"a": st("idle")})
+check("it is reported as ended again on the next check", out1[2] == ["a"] and out2[2] == ["a"], (out1, out2))
+print("13. once flagged, a later idle state does not end it (only before the flag)")
+w = tmux_watch.Watch()
+for _ in range(3):
+    w.observe(OK, set(), tabs, {"a": st("working")})
+out = w.observe(OK, set(), tabs, {"a": st("idle")})
+check("stays flagged", w.flagged == {"a"} and out == ([], [], []), (w.flagged, out))
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
