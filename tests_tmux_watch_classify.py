@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """The classifier in tmux_watch.Watch: a vanished tab is judged by the last status the status monitor
-saw for it, not by how many tabs vanish in the same pass.
+saw for it, and it ends normally only when it went alone, with the server answering throughout.
 
   - one tab, last status working  -> killed while working: disconnected + one push
   - one tab, last status idle     -> ended normally: no banner, no push
-  - two idle tabs in one pass     -> two normal exits: no push, no ghost
-  - one working + one idle        -> one disconnected + one ended, one push
+  - two idle tabs in one pass     -> kept, both disconnected, one push (the v0.75.0 rule: a kill takes many)
+  - one working + one idle        -> both disconnected, one push
   - server GONE, 3 tabs           -> all disconnected, one push
   - server GONE, one idle tab      -> the last tab exited or the server was killed: kept, flagged quietly
   - no known state / unknown / stuck -> kept and flagged (never dropped on a guess)
   - a late SessionEnd (working, then done before the flag) -> ended, not a ghost
   - no statuses (old callers)      -> the old rule: a single exit is quiet, 2+ in one pass is an incident
+  - 14: the review's scenarios A-F and C1 (server answering or GONE then a new server, idle tabs in a
+    row), and G (a tab that went missing beside another is never ended later)
 
 Run: .venv/bin/python tests_tmux_watch_classify.py
 """
@@ -66,17 +68,17 @@ w, (newly, _back, ended) = run(tabs, {"a": st("idle")}, missing=("a",))
 check("it ends, is never flagged and no notice is sent", ended == ["a"] and not newly and not w.flagged,
       (newly, ended, w.flagged))
 
-print("3. two idle tabs in the same pass: two normal exits")
+print("3. two idle tabs in the same pass: kept, one incident (a kill can take many idle tabs at once)")
 tabs = {"a": "sf_a", "b": "sf_b"}
 w, (newly, _back, ended) = run(tabs, {"a": st("idle"), "b": st("idle")}, missing=("a", "b"))
-check("both end quietly (the old '2+ in one pass = incident' rule is gone)",
-      sorted(ended) == ["a", "b"] and not newly and not w.flagged, (newly, ended, w.flagged))
+check("both are flagged together (one push), none ends",
+      sorted(newly) == ["a", "b"] and not ended and w.flagged == {"a", "b"} and not w.quiet, (newly, ended, w.flagged))
 
-print("4. one working + one idle in one pass: one incident, one normal exit")
+print("4. one working + one idle in one pass: one incident, both kept")
 tabs = {"a": "sf_a", "b": "sf_b"}
 w, (newly, _back, ended) = run(tabs, {"a": st("working"), "b": st("idle")}, missing=("a", "b"))
-check("the working one is flagged, the idle one ends", newly == ["a"] and ended == ["b"], (newly, ended))
-check("the incident is the flagged tab only (one push per incident)", w.flagged == {"a"}, w.flagged)
+check("both are flagged, the idle one does not end", sorted(newly) == ["a", "b"] and not ended, (newly, ended))
+check("one incident (flagged on the same check)", w.flagged == {"a", "b"}, w.flagged)
 
 print("5. server GONE with 3 tabs: all disconnected, one push")
 tabs = {"a": "sf_a", "b": "sf_b", "c": "sf_c"}
@@ -150,5 +152,66 @@ for _ in range(3):
     w.observe(OK, set(), tabs, {"a": st("working")})
 out = w.observe(OK, set(), tabs, {"a": st("idle")})
 check("stays flagged", w.flagged == {"a"} and out == ([], [], []), (w.flagged, out))
+
+print("14. the review's scenarios: what v0.75.0 kept must not be dropped")
+
+
+def steps(tabs, states, rounds):
+    """Each round: (status, session names present). Returns [(newly, ended, quiet)] per round."""
+    w, out = tmux_watch.Watch(), []
+    for status, names in rounds:
+        newly, _back, ended = w.observe(status, set(names), tabs, {x: st(states.get(x)) for x in tabs})
+        out.append((sorted(newly), sorted(ended), sorted(w.quiet)))
+    return w, out
+
+
+T3 = {"s1": "sf_s1", "s2": "sf_s2", "s3": "sf_s3"}
+T5 = {f"s{i}": f"sf_s{i}" for i in range(1, 6)}
+mixed = {"s1": "idle", "s2": "done", "s3": "working"}
+w, out = steps(T3, mixed, [(OK, ["other"])] * 3)
+check("A. idle, done, working vanish in one pass (server answers): all kept, one notice, none ends",
+      out == [([], [], []), (["s1", "s2", "s3"], [], []), ([], [], [])] and not w.ended, out)
+w, out = steps(T5, {f"s{i}": ("idle" if i % 2 else "done") for i in range(1, 6)}, [(OK, ["other"])] * 3)
+check("B. five idle tabs vanish in one pass: all five kept, one notice",
+      out[1] == ([f"s{i}" for i in range(1, 6)], [], []) and not any(o[1] for o in out) and not w.ended, out)
+w, out = steps(T3, mixed, [(GONE, []), (OK, ["newsess"]), (OK, ["newsess"])])
+check("C. server GONE, then a new server answers: all kept, one notice, none ends",
+      out == [([], [], []), (["s1", "s2", "s3"], [], []), ([], [], [])] and not w.ended, out)
+w, out = steps(T3, {"s1": "idle", "s2": "done", "s3": "idle"}, [(GONE, []), (OK, ["newsess"]), (OK, ["newsess"])])
+check("D. the same with idle tabs only: all kept, one notice",
+      out == [([], [], []), (["s1", "s2", "s3"], [], []), ([], [], [])] and not w.ended, out)
+w, out = steps({"s1": "sf_s1"}, {"s1": "idle"}, [(GONE, []), (OK, ["newsess"]), (OK, ["newsess"])])
+check("C1. the only tab, idle, server GONE then a new server: kept and flagged quietly (1-B), never ended",
+      out == [([], [], []), (["s1"], [], ["s1"]), ([], [], ["s1"])] and not w.ended and w.flagged == {"s1"}, out)
+w, out = steps(T3, mixed, [(OK, ["sf_s2", "sf_s3"])] * 3)
+check("E. one idle tab exits alone, the others stay: it ends (no banner, no push)",
+      out == [([], ["s1"], []), ([], [], []), ([], [], [])] and not w.flagged, out)
+w, out = steps(T3, mixed, [(OK, ["sf_s2", "sf_s3"]), (OK, ["sf_s3"]), (OK, ["sf_s3"])])
+check("F. two idle tabs exit one check apart: each ends",
+      out == [([], ["s1"], []), ([], ["s2"], []), ([], [], [])] and not w.flagged, out)
+w, out = steps(T3, {"s1": "working", "s2": "idle", "s3": "working"},
+               [(OK, ["sf_s2", "sf_s3"]), (OK, ["sf_s3"]), (OK, ["sf_s3"]), (OK, ["sf_s3"])])
+check("G. an idle tab that went missing beside an unflagged one is never ended later (kept, flagged)",
+      out == [([], [], []), (["s1"], [], []), (["s2"], [], []), ([], [], [])] and not w.ended, out)
+w = tmux_watch.Watch()
+w.observe(OK, {"sf_s1", "sf_s2", "sf_s3"}, T3, {x: st("working") for x in T3})
+o1 = w.observe(OK, {"sf_s3"}, T3, {"s1": st("working"), "s2": st("working"), "s3": st("working")})
+o2 = w.observe(OK, {"sf_s3"}, T3, {"s1": st("done"), "s2": st("working"), "s3": st("working")})
+check("a late normal state does not end a tab that went missing with another",
+      o1 == ([], [], []) and sorted(o2[0]) == ["s1", "s2"] and not o2[2] and not w.ended, (o1, o2))
+one = {"s1": "sf_s1"}
+w = tmux_watch.Watch()
+w.observe(GONE, set(), one, {"s1": st("working")})
+o2 = w.observe(OK, {"newsess"}, one, {"s1": st("done")})       # a new server, and a late normal state
+check("a late normal state after a GONE check does not end the tab (kept, flagged)",
+      o2 == (["s1"], [], []) and not w.ended, o2)
+w = tmux_watch.Watch()
+everyone = {x: st("idle") for x in T3}
+w.observe(OK, {"sf_s3"}, T3, everyone)                          # s1 and s2 go missing together
+w.observe(OK, {"sf_s1", "sf_s2", "sf_s3"}, T3, everyone)        # both come back before the flag
+o3 = w.observe(OK, {"sf_s2", "sf_s3"}, T3, everyone)            # later s1 exits alone
+check("a tab that came back is judged afresh: going missing beside another earlier does not count",
+      o3 == ([], [], ["s1"]) and not w.flagged, (o3, w.flagged))
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

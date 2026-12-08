@@ -477,6 +477,9 @@ try:
         api7._tmux_watch_tick(clock7[0])
         time.sleep(0.05)
 
+    tmux("new-session", "-d", "-s", "sf_s4", "sleep 600")
+    api7.sessions["s4"] = FakeSession("s4", CLAUDE, 120, 30, tmux_name="sf_s4")
+    api7._last_states()["s4"] = "idle"
     tick7()
     for sid in ("s1", "s2", "s3"):
         api7.sessions[sid].alive = False                              # each program died; the reader ended
@@ -485,9 +488,15 @@ try:
     check("working (from the hook) -> disconnected, kept", api7._tab_disconnected("s1") and not getattr(api7.sessions["s1"], "_ended", False))
     check("no state at all -> disconnected, kept (never dropped on a guess)",
           api7._tab_disconnected("s2") and not getattr(api7.sessions["s2"], "_ended", False))
-    check("idle -> ended, not disconnected", getattr(api7.sessions["s3"], "_ended", False) and not api7._tab_disconnected("s3"))
-    check("one notice for the two kept tabs", notices7 == [(["s1", "s2"], False)], notices7)
-    check("the manifest keeps s1 and s2, drops s3", sorted(e["sid"] for e in manifest()) == ["s1", "s2"],
+    check("idle, but gone in the same check as others -> disconnected, kept (a kill takes many at once)",
+          api7._tab_disconnected("s3") and not getattr(api7.sessions["s3"], "_ended", False))
+    check("one notice for the three kept tabs", notices7 == [(["s1", "s2", "s3"], False)], notices7)
+    api7.sessions["s4"].alive = False                                 # later, an idle tab exits alone
+    tmux("kill-session", "-t", "sf_s4")
+    tick7(); tick7()
+    check("idle and alone -> ended, not disconnected", getattr(api7.sessions["s4"], "_ended", False) and not api7._tab_disconnected("s4"))
+    check("no second notice", len(notices7) == 1, notices7)
+    check("the manifest keeps s1, s2 and s3, drops s4", sorted(e["sid"] for e in manifest()) == ["s1", "s2", "s3"],
           [e["sid"] for e in manifest()])
     print("   an ended tab whose client still runs is not marked yet, and is judged again")
     kill_isolated_server()
