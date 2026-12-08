@@ -795,17 +795,20 @@ def _cmd_deliver(args) -> int:
     return 0 if r.get("success") else 1
 
 
-def main():
-    if len(sys.argv) >= 2 and sys.argv[1] == "even":
-        # The Even Realities endpoint's connections and tokens: files and the Keychain, handled here and
-        # never sent to the app (so Telegram, A2A, the HTTP API and Frame Link cannot reach them).
-        _load_sf_notify()
-        import even_cli
-        return even_cli.main(sys.argv[2:])
-    if len(sys.argv) >= 2 and sys.argv[1] == "pi-sync":
-        _load_sf_notify()
-        import pi_sync
-        return pi_sync.main(sys.argv[2:])
+class _DeliverParser(argparse.ArgumentParser):
+    """The `deliver` parser: a token that starts with "-" but is no known option — a judge reason like
+    "-草稿" or "--wip" — is a positional argument, not an unknown option."""
+
+    def _parse_optional(self, arg_string):
+        result = super()._parse_optional(arg_string)
+        if not result:
+            return result
+        first = result[0] if isinstance(result, list) else result
+        return None if first[0] is None else result
+
+
+def build_parser():
+    """sfctl's argparse parser, built here so a test can parse with it without running a command."""
     parser = argparse.ArgumentParser(
         prog="sfctl",
         description="ShellBot (formerly ShellFrame) remote control — orchestrate sessions from inside a master session.",
@@ -918,8 +921,9 @@ def main():
     p_dl = sub.add_parser("deliver", help="Hand the person a file or a link: add <path-or-url> --title \"…\" [--note \"…\"] [--task N] puts it on your desk; "
                                            "list [--state new|kept|taken|candidate] [--owner NAME]; show N; "
                                            "judge <id> keep|skip \"<reason>\" records your suggestion for a candidate (the person decides)")
+    p_dl.__class__ = _DeliverParser  # a reason that starts with "-" is a positional, not an unknown option
     p_dl.add_argument("action", choices=["add", "list", "show", "judge"])
-    p_dl.add_argument("words", nargs="*", help="add: the file's path or the link; show: the number; judge: the number, keep or skip, a short reason")
+    p_dl.add_argument("words", nargs="*", help="add: the file's path or the link; show: the number; judge: the number, keep or skip, the reason (any words, even one that starts with -)")
     p_dl.add_argument("--title", default=None, help="add: one line, what it is")
     p_dl.add_argument("--note", default=None, help="add: one line, what the person should know (masked before it is kept)")
     p_dl.add_argument("--task", type=int, default=None, help="add: the task it belongs to (sfctl task)")
@@ -1136,6 +1140,21 @@ def main():
     p_perm.add_argument("--yes", action="store_true",
                         help="Skip confirmation prompts (still needs sudo/UAC)")
 
+    return parser
+
+
+def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "even":
+        # The Even Realities endpoint's connections and tokens: files and the Keychain, handled here and
+        # never sent to the app (so Telegram, A2A, the HTTP API and Frame Link cannot reach them).
+        _load_sf_notify()
+        import even_cli
+        return even_cli.main(sys.argv[2:])
+    if len(sys.argv) >= 2 and sys.argv[1] == "pi-sync":
+        _load_sf_notify()
+        import pi_sync
+        return pi_sync.main(sys.argv[2:])
+    parser = build_parser()
     if len(sys.argv) < 2:
         parser.print_help()
         sys.exit(0)

@@ -388,12 +388,18 @@ def dismiss_candidates(owner, now=None, path=None) -> int:
     now = time.time() if now is None else now
     con = ss._open(path)
     try:
-        ids = [x[0] for x in con.execute("SELECT id FROM deliverables WHERE state='candidate' AND owner_kind=? AND owner_key=?",
-                                         (owner[0], str(owner[1])))]
-        cur = con.execute("UPDATE deliverables SET state='dismissed', updated_at=? WHERE state='candidate' AND owner_kind=?"
-                          " AND owner_key=?", (now, owner[0], str(owner[1])))
-        _suggest_drop(con, ids)
-        return cur.rowcount
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            ids = [x[0] for x in con.execute("SELECT id FROM deliverables WHERE state='candidate' AND owner_kind=? AND owner_key=?",
+                                             (owner[0], str(owner[1])))]
+            cur = con.execute("UPDATE deliverables SET state='dismissed', updated_at=? WHERE state='candidate' AND owner_kind=?"
+                             " AND owner_key=?", (now, owner[0], str(owner[1])))
+            _suggest_drop(con, ids)
+            con.execute("COMMIT")
+            return cur.rowcount
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
     finally:
         con.close()
 

@@ -151,6 +151,7 @@
     const done = [];
     if (d.dup) done.push(t(`${d.dup} duplicate(s)`, `${d.dup} 件重複`));
     if (d.gone) done.push(t(`${d.gone} whose file is gone`, `${d.gone} 件檔案已不在`));
+    if (d.unreachable) done.push(t(`${d.unreachable} whose file is unreachable`, `${d.unreachable} 件檔案暫時讀不到`));
     const list = done.join(t(', ', '、'));
     const head = !done.length ? t('Nothing to clean up.', '沒有要清的。')
       : /^ja/i.test(lang()) && root.SFJa.lookup ? root.SFJa.lookup('Ignored {}.', [list]) : t(`Ignored ${list}.`, `已忽略 ${list}。`);
