@@ -336,6 +336,23 @@ def run_serve(name, lan_list, ts=TS_IP, fail=()):
     return sd, binds, state, live, stop, th
 
 
+def read_addr(sd, secs=5.0):
+    """The address file's lines, waiting for the file: under load the endpoint may not have written it yet.
+    Polls every 50 ms for up to `secs` until it exists and is non-empty, then reads it. [] on timeout."""
+    path = sd / "even_agent.addr"
+    end = time.time() + secs
+    while True:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        if text.strip():
+            return text.split()
+        if time.time() >= end:
+            return []
+        time.sleep(0.05)
+
+
 def until(cond, secs=6.0):
     end = time.time() + secs
     while time.time() < end:
@@ -350,7 +367,7 @@ EA.RETRY_S, EA.RECHECK_S, EA.TICK_S = 0.1, 5.0, 0.1                  # a long ad
 sd, binds, state, live, stop, th = run_serve("lan1", [LAN1, LOOP, LAN3, LINKLOCAL, PUBLIC, CGNAT_OTHER, ALL])
 up = lambda: [h for h, s in live.items() if s.up]
 check("switch off: only the Tailscale address is bound", until(lambda: up() == [TS_IP]) and binds == [(TS_IP, 18999)], binds)
-addr = (sd / "even_agent.addr").read_text().split()
+addr = read_addr(sd)
 check("…and the address file's first line is that address (the rest are extra)", addr == [f"{TS_IP}:18999"], addr)
 t0 = time.time()
 state["lan"] = True
