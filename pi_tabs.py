@@ -41,10 +41,15 @@ def note_tabs(owned: dict) -> None:
             _PI_TAB_IDS[str(name)] = str(sid).lower()
 
 
+def slug_of(path: str) -> str:
+    """pi's own rule for a session folder name: drop one leading / or \\, turn every /, \\ and : into -,
+    wrap in --. /Users/alice -> --Users-alice--; C:\\Users\\alice -> --C--Users-alice-- (Windows)."""
+    return "--" + re.sub(r"[/\\:]", "-", re.sub(r"^[/\\]", "", path)) + "--"
+
+
 def cwd_slug(cwd: str) -> str:
-    """pi 的 session 目錄名：cwd 的 / 換成 -，前後各包一層 -。"""
-    p = os.path.realpath(os.path.expanduser(cwd or "~"))
-    return "-" + p.replace("/", "-") + "--"
+    """pi 的 session 目錄名（slug_of），cwd 先展開 ~ 並取實際路徑。"""
+    return slug_of(os.path.realpath(os.path.expanduser(cwd or "~")))
 
 
 def file_epoch(name: str):

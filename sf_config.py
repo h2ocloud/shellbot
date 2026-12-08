@@ -189,7 +189,7 @@ def _replace_retrying(src, dst, sleep=time.sleep):
             delay = min(delay * 2, 0.2)
 
 
-def write_private_atomic(path, text: str, *, fsync: bool = True) -> None:
+def write_private_atomic(path, text: str, *, fsync: bool = True, newline=None) -> None:
     """Replace `path` with `text`, atomically and 0600: a unique temp file in the same folder
     (mkstemp creates it 0600 with O_EXCL, so two writers never share one name), flushed, then
     os.replace (retried on Windows; see _replace_retrying). The old file is untouched when anything
@@ -197,7 +197,7 @@ def write_private_atomic(path, text: str, *, fsync: bool = True) -> None:
     path = Path(path)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as f:   # newline="": no \\n -> \\r\\n on Windows
             f.write(text)
             f.flush()
             if fsync:

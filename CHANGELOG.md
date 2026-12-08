@@ -107,21 +107,28 @@
 
 - **Private files stay private, and a planted symlink no longer fools them.** The private-file helpers followed a
   symlink placed in the config folder, wrote config backups with the default mode (0644) so the first save left a
-  world-readable copy, and created the LINE bridge log readable while the Telegram one was already 0600; on Windows two
-  processes appending to one log tore lines, because the append open also asked for write access. Now a symlink is never
-  followed and a file that is not a regular file of ours is refused; a FIFO is never waited on; config backups are
-  written 0600 from the start and older 0644 backups are tightened at startup; the LINE bridge log is created 0600; and
-  on Windows an append-only private file is opened with `FILE_APPEND_DATA` only, so every write lands whole at the end
-  (any error falls back to the ordinary open). Tests: `tests_private_files.py`, `tests_config_backup_private.py`,
-  `tests_bridge_line_log.py`, `tests_win_append.py`.
+  world-readable copy, and created the LINE bridge log readable while the Telegram one was already 0600. Now a symlink is
+  never followed and a file that is not a regular file of ours is refused; a FIFO is never waited on; config backups
+  are written 0600 from the start, with the same bytes as `config.json`, and older 0644 backups are tightened at
+  startup; the LINE bridge log is created 0600. Two processes appending to one log on Windows can still tear a line,
+  as in v0.75.0: an append-only open was tried in this version and backed out, because on Windows it wrote at the start
+  of the file. Tests: `tests_private_files.py`, `tests_config_backup_private.py`, `tests_bridge_line_log.py`.
 
   **私人檔案保持私人，種在資料夾裡的 symlink 也騙不了它。** 私人檔案的輔助函式會跟著設定資料夾裡被種下的 symlink 走，設
   定備份用預設權限（0644）寫出，所以第一次存檔就留了一份所有人可讀的副本；LINE bridge 的 log 也是可讀的，而 Telegram 那
-  份早就是 0600；在 Windows 上兩個行程 append 同一個 log 時還會把行撕開，因為 append 的開啟方式也要求了寫入權。現在：
-  symlink 一律不跟，不是自己的普通檔就拒絕；FIFO 永遠不會讓它等；設定備份從一開始就用 0600 寫，舊的 0644 備份在啟動時收
-  緊；LINE bridge 的 log 用 0600 建立；Windows 上只 append 的私人檔案改用 `FILE_APPEND_DATA` 開啟，所以每次寫入都完整落
-  在檔案末端（任何錯誤都退回一般開法）。測試：`tests_private_files.py`、`tests_config_backup_private.py`、
-  `tests_bridge_line_log.py`、`tests_win_append.py`。
+  份早就是 0600。現在：symlink 一律不跟，不是自己的普通檔就拒絕；FIFO 永遠不會讓它等；設定備份從一開始就用 0600 寫、內容
+  和 `config.json` 逐位元組相同，舊的 0644 備份在啟動時收緊；LINE bridge 的 log 用 0600 建立。Windows 上兩個行程同時附加
+  寫同一個 log 仍可能把一行撕開，和 v0.75.0 一樣：這版試過只附加的開檔方式，但它在 Windows 上會從檔頭寫起，已撤回。測試：
+  `tests_private_files.py`、`tests_config_backup_private.py`、`tests_bridge_line_log.py`。
+
+- **Pi tabs on Windows find their conversation files.** ShellBot named a Pi tab's session folder by turning each `/` of
+  the working directory into `-`, but on Windows the path has `\` and a drive colon, which Pi also turns into `-`
+  (`C:\Users\name` is `--C--Users-name--`), so the folder ShellBot looked in never existed. The name now follows Pi's own
+  rule on every system. Tests: `tests_pi_tabs.py`.
+
+  **Windows 上的 Pi 分頁找得到自己的對話檔。** ShellBot 用「工作目錄的 `/` 換成 `-`」來算 Pi 分頁的 session 資料夾名，但
+  Windows 路徑用的是 `\` 和磁碟機冒號，Pi 也會把它們換成 `-`（`C:\Users\name` 是 `--C--Users-name--`），所以 ShellBot
+  找的資料夾根本不存在。現在資料夾名在每個系統上都照 Pi 自己的規則算。測試：`tests_pi_tabs.py`。
 
 - **A config replace on Windows is retried.** A replace that hit a `PermissionError` — another process holding the file
   for a moment — failed the whole save. It is retried a few times before it gives up. Tests: `tests_replace_retry.py`.

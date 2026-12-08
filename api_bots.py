@@ -991,7 +991,7 @@ class BotsApiMixin:
         if not apply or not add:
             return out
         backup = main.CONFIG_FILE.with_name(f"config.json.bak-{time.strftime('%Y%m%d-%H%M%S')}")
-        sf_config.write_private_atomic(backup, main.CONFIG_FILE.read_bytes().decode("utf-8"))
+        sf_config.write_private_atomic(backup, main.CONFIG_FILE.read_bytes().decode("utf-8"), newline="")  # the same bytes
 
         def _mut(c):
             table = c.setdefault("bots_sessions", {})

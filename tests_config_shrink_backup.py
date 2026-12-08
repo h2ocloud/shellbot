@@ -65,8 +65,9 @@ check("one backup exists after the roster is emptied", len(baks()) == 1, baks())
 kept = json.loads((CFG / baks()[0]).read_text(encoding="utf-8")) if baks() else {}
 check("…its content has the 2 roster entries", len(kept.get("agent_roster") or {}) == 2, kept)
 check("…the new config.json has 0", len(read_config().get("agent_roster") or {}) == 0, read_config())
-check("…the backup is 0600", os.stat(CFG / baks()[0]).st_mode & 0o777 == 0o600,
-      oct(os.stat(CFG / baks()[0]).st_mode & 0o777))
+if sys.platform != "win32":          # Windows has no 0600: chmod there only sets or clears read-only
+    check("…the backup is 0600", os.stat(CFG / baks()[0]).st_mode & 0o777 == 0o600,
+          oct(os.stat(CFG / baks()[0]).st_mode & 0o777))
 
 # a second save from an already-empty roster makes no new backup
 main.save_config(cfg_with(0, 1))

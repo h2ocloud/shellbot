@@ -167,6 +167,14 @@ def test_id_helpers():
 
 
 # ── 7. the spawn-time pinning ──
+def test_slug_is_pis_own_rule():
+    # pi: drop one leading / or \, every /, \ and : becomes -, wrapped in -- (checked against pi's
+    # own folders: a Windows home C:\Users\name is --C--Users-name--)
+    assert pi_tabs.slug_of("/Users/alice/proj") == "--Users-alice-proj--"
+    assert pi_tabs.slug_of("C:\\Users\\alice\\proj") == "--C--Users-alice-proj--", pi_tabs.slug_of("C:\\Users\\alice\\proj")
+    assert ":" not in pi_tabs.cwd_slug(os.getcwd()) and "\\" not in pi_tabs.cwd_slug(os.getcwd())
+
+
 def test_pin_at_spawn():
     cmd, sid = launch_cmd.pin_pi_session_id("pi")
     assert cmd == f"pi --session-id {sid}" and sid, cmd

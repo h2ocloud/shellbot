@@ -28,6 +28,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "scripts" / "release.sh"
 BASH = "/bin/bash"
+if sys.platform == "win32":          # release.sh is the maintainers' macOS script: there is no /bin/bash here
+    print("SKIP tests_release_sha.py: scripts/release.sh runs on macOS only")
+    sys.exit(0)
 passed = failed = 0
 
 

@@ -54,9 +54,10 @@ os.chmod(cfg, 0o600)
 bak = folder / "config.json.bak-20260101-000000"
 bak.write_text('{"token": "old"}', encoding="utf-8")
 os.chmod(bak, 0o644)
+bak_mode = mode(bak)                  # 0o666 on Windows: chmod there only sets or clears read-only
 main._tighten_config_backups(folder)
 if sys.platform == "win32":
-    check("startup tightening is a no-op on Windows", mode(bak) == 0o644, oct(mode(bak)))
+    check("startup tightening is a no-op on Windows", mode(bak) == bak_mode, oct(mode(bak)))
 else:
     check("startup tightening makes an old 0644 backup 0600", mode(bak) == 0o600, oct(mode(bak)))
     check("…and leaves config.json 0600", mode(cfg) == 0o600, oct(mode(cfg)))
@@ -79,7 +80,8 @@ out = api._bots_migrate(apply=True)
 new_bak = Path(out["backup"])
 check("the migration made a backup", new_bak.exists() and new_bak.parent == folder, out["backup"])
 if new_bak.exists():
-    check("the new backup is 0600", mode(new_bak) == 0o600, oct(mode(new_bak)))
+    if sys.platform != "win32":
+        check("the new backup is 0600", mode(new_bak) == 0o600, oct(mode(new_bak)))
     check("…with the same bytes as config.json before the change", new_bak.read_bytes() == before)
     check("…and no temp file is left beside it",
           sorted(p.name for p in folder.glob("config.json.*")) ==
