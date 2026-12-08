@@ -72,13 +72,6 @@
   每次讀改寫都拿同一把鎖，每次寫入用自己的暫存檔，訊息確定送出後才從清單移除（依 id 從重新讀到的清單移除）。測試：
   `tests_delay_queue.py`。
 
-- **On Windows the debug log no longer drops lines after it fills up.** When the log reached its size limit and another
-  process held it open, the rename to the rotated file failed and later lines were lost. A failed rollover now keeps
-  appending to the same file and tries again after 60 seconds. Tests: `tests_sf_log.py`.
-
-  **Windows 上 debug log 寫滿後不會再漏掉後面的內容。** log 到達大小上限時，如果有別的程序開著它，改名成輪替檔會失敗，之後的
-  內容就不見了。現在輪替失敗時會繼續寫在原檔，60 秒後再試。測試：`tests_sf_log.py`。
-
 - **The voice-transcription status in Settings is escaped.** A path, a model name or an error message from the
   transcription setup went into the page as HTML, so markup in one was drawn as page elements instead of shown as text.
   They are now escaped before they reach the page. Tests: `tests_settings_ui.py`.
@@ -114,13 +107,17 @@
   state were created with default permissions; they, the debug log and its rotated copy are now readable by you only. The
   sfctl command watcher listed its folder every 0.5 s all day and logged every command, so the read-only `list` that
   Telegram and paired computers send every few seconds filled the debug log; it now lists the folder only when it changed
-  (or after a safety interval) and no longer logs a read-only command that succeeded. Tests: `tests_private_files.py`,
-  `tests_cmd_poll.py`.
+  (or after a safety interval) and no longer logs a read-only command that succeeded. Past 1 MB the debug log now moves
+  to `shellframe_debug.log.1` and starts afresh, instead of being cut to its last half (on Windows, when another
+  process is writing it at that moment, it is still cut in place). Tests: `tests_private_files.py`,
+  `tests_cmd_poll.py`, `tests_sf_log.py`.
 
   **私人檔案改為 0600，指令監看也安靜了。** Even 的 log、Grok 回覆對照表和 Grok 卡片狀態原本用預設權限建立；現在這些檔案、
   debug log 和它的輪替檔都只有你自己讀得到。sfctl 指令監看以前整天每 0.5 秒列一次資料夾，每個指令都記 log，Telegram 和配對
   電腦每幾秒送一次的唯讀 `list` 把 debug log 塞滿；現在只有資料夾有變化（或過了安全間隔）才列，成功的唯讀指令也不再記 log。
-  測試：`tests_private_files.py`、`tests_cmd_poll.py`。
+  debug log 超過 1 MB 時，改成整份移到 `shellframe_debug.log.1` 再重新開始，不再砍成後半段（Windows 上若剛好有別的程序在寫，
+  仍是原地保留後半段）。
+  測試：`tests_private_files.py`、`tests_cmd_poll.py`、`tests_sf_log.py`。
 
 ### Added
 

@@ -52,6 +52,10 @@ class PrivateRotatingHandler(logging.handlers.RotatingFileHandler):
       the app runs (a cleaner, a second process that rotated it) gets a fresh file instead of
       lines written into an unlinked one. A log truncated in place needs nothing: the file is
       opened for append, and the rollover test seeks to the real end.
+    * On Windows the file is closed after each line, as before v0.75: Windows cannot rename a
+      file another process holds open, so two writers that both kept it open never rotated.
+      A rename that still fails there (the other process was writing) keeps the newer half in
+      place, as before v0.75, instead of waiting to try again.
     * A failure is never printed (logging would write a traceback to stderr for each line)."""
 
     def _open(self):
@@ -82,6 +86,18 @@ class PrivateRotatingHandler(logging.handlers.RotatingFileHandler):
             super().emit(record)
         except Exception:
             pass
+        finally:
+            if IS_WIN:
+                self._let_go()
+
+    def _let_go(self):
+        """Close the file until the next line (Windows; every connector gateway writes this log too)."""
+        if self.stream is not None:
+            try:
+                self.stream.close()
+            except Exception:
+                pass
+            self.stream = None
 
     _roll_retry_at = 0.0
 
@@ -94,7 +110,22 @@ class PrivateRotatingHandler(logging.handlers.RotatingFileHandler):
         try:
             super().doRollover()
         except OSError:
+            if IS_WIN and self._cut_in_place():
+                return
             self._roll_retry_at = time.monotonic() + _ROLL_RETRY_S
+
+    def _cut_in_place(self) -> bool:
+        """Windows, when the rename failed because another process had the file open: keep the
+        newer half in place, from a line start, as before v0.75, so the log stays under its limit."""
+        try:
+            with open(self.baseFilename, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+            cut = content.find("\n", len(content) // 2) + 1 or len(content) // 2
+            with sf_config.open_private(self.baseFilename, "w") as f:
+                f.write(content[cut:])
+            return True
+        except OSError:
+            return False
 
     def handleError(self, record):
         pass
