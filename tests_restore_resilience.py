@@ -160,9 +160,10 @@ orig_run = subprocess.run
 def _slow_env(args, *a, **k):
     if args[1] == "list-sessions":
         return subprocess.CompletedProcess(args, 0, "sf_s1\nsf_s2\nother\n", "")
-    if args[1] == "show-environment" and args[3] == "sf_s1":
+    target = args[3].removeprefix("=")              # the app asks for the exact session (-t =name)
+    if args[1] == "show-environment" and target == "sf_s1":
         raise subprocess.TimeoutExpired(args, 3)
-    return subprocess.CompletedProcess(args, 0, f"{args[4]}=v-{args[3]}\n", "")
+    return subprocess.CompletedProcess(args, 0, f"{args[4]}=v-{target}\n", "")
 
 
 subprocess.run = _slow_env
