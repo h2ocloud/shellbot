@@ -721,7 +721,7 @@ def test_wiring_source_checks():
     check("soft restore：grok 走自己的 uuid 與存在判斷",
           'elif _session_provider(cmd) == "grok":' in src and "agent_grok.session_exists(csid)" in src)
     check("soft restore：grok 不進 claude 的家目錄搬移",
-          'and _session_provider(cmd) != "grok":' in src)
+          'not in ("grok", "cursor", "pi")' in src)
     check("/usage：grok 走 usage_report（不用 probe 的「請確認已登入」）",
           "agent_grok.usage_report(self._worker_ctx(sid, s))" in src)
     check("web 與 sfctl 的 /usage 都走 usage_report",

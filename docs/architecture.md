@@ -108,6 +108,7 @@ Tables are grouped by domain. `*` after a test name means "and its `_ui` sibling
 | `agent_status.py` | Screen-based agent state detection per tab; hook events override it | [`auto-agent-status-detection.md`](auto-agent-status-detection.md); `tests_agent_status.py` |
 | `agent_detail.py` | What a card says of a tab's conversation (`detail`) and when the agent last spoke (`spoke_at`). Made in the status monitor; readers only read it. Leaf: `agent_link` only | `tests_msg_preview*.py`, `tests_spoke_at.py` |
 | `agent_grok.py`, `agent_cursor.py`, `agent_pi.py` | One CLI's session files each: which session a tab owns, turn status, transcript, model, usage (pi also `keep_model`) | [`adding-a-provider.md`](adding-a-provider.md); `tests_grok_*.py`, `tests_cursor_provider.py`, `tests_pi_*.py` |
+| `pi_tabs.py` | Which pi session file belongs to which tab: the `--session-id` a tab is pinned to, the `<ISO>_<id>.jsonl` it names, and the live-tab registry that keeps two pi tabs in one cwd from reading each other's conversation | `tests_pi_tabs.py` |
 | `usage_probe.py`, `usage_labels.py`, `account_manager.py` | Per-tab usage and quota probes and the provider registry (`PROVIDER_SPECS`); plan names and the one-line account label; profile directories and credential seeding | `tests_usage_*.py`, `tests_accounts.py` |
 | `cli_install.py` | The install command for an AI CLI on this platform (on Windows the CLI's own PowerShell installer, not a `curl | bash`) | `tests_cli_install.py` |
 | `sf_agent_hook.py` | Claude Code hook entry: status events, the `--mention-context` hook, the stop check | `tests_status_hooks_profiles.py` |
@@ -288,7 +289,7 @@ root; 153 modules at v0.74.0). Arrows point to what a layer may import. Nothing 
                                 │
   3  link and bridges    frame_link  link_*  a2a_host  bridge_telegram / bridge_line / bridge_home  api_server
                                 │
-  2  domain              agent_*  bots  state_store  board_*  deliverables  office_*  tab_delivery  connectors/  usage_probe
+  2  domain              agent_*  pi_tabs  bots  state_store  board_*  deliverables  office_*  tab_delivery  connectors/  usage_probe
                                 │
   1  leaves              sf_config  sf_log  sf_lang  launch_cmd  tg_origins  bridge_delivery  ops_rules
                                 │

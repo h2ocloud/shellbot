@@ -32,6 +32,7 @@ import agent_grok
 import agent_detail
 import chat_images
 import launch_cmd
+import pi_tabs
 import tmux_sessions
 import usage_probe
 
@@ -117,11 +118,11 @@ OPENCODE_MIDTURN_FINISH = {"tool-calls", "tool_calls"}
 _OPENCODE_SES_CACHE = {}     # tmux_name → (查詢時間, session_id)
 _OPENCODE_SES_TTL = 15.0
 
-# pi coding agent 的 session 檔：~/.pi/agent/sessions/<cwd-slug>/<ISO>_<uuid>.jsonl
-# slug＝cwd 的 / 換成 - 再前後各包一層 -（/Users/alice → --Users-alice--）。
-PI_SESSIONS = os.path.expanduser("~/.pi/agent/sessions")
-_PI_FILE_TS_RE = re.compile(
-    r"^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z_")
+# pi coding agent 的 session 檔：~/.pi/agent/sessions/<cwd-slug>/<ISO>_<uuid>.jsonl。
+# 哪一份檔屬於哪個分頁在 pi_tabs（靠啟動指令上 pin 的 --session-id 認）；這三個別名留給呼叫端。
+PI_SESSIONS = pi_tabs.PI_SESSIONS
+_pi_cwd_slug = pi_tabs.cwd_slug
+_pi_file_epoch = pi_tabs.file_epoch
 
 
 # ────────────────────────── tab → transcript 對應 ──────────────────────────
@@ -270,62 +271,11 @@ def _lsof_open_paths(pids, contains: str):
     return hits
 
 
-def _pi_cwd_slug(cwd: str) -> str:
-    p = os.path.realpath(os.path.expanduser(cwd or "~"))
-    return "-" + p.replace("/", "-") + "--"
-
-
-def _pi_file_epoch(name: str):
-    """pi session 檔名裡的建立時刻 → epoch，認不得回 None。"""
-    m = _PI_FILE_TS_RE.match(name or "")
-    if not m:
-        return None
-    return _parse_iso("%sT%s:%s:%s.%sZ" % m.groups())
-
-
 def _pi_session_file(worker: dict):
-    """tab → pi 的 session JSONL，或 None。
-
-    pi 不像 codex 一直握著檔案（append 完就關），所以 lsof 那條路沒有；macOS
-    也讀不到別的 process 的 PI_SESSION_FILE（SIP 擋住 `ps -E`）。可用的錨點是
-    檔名裡的建立時刻——pi 開 session 就用當下時間命名，對得上該 process 的啟動
-    時間。先只留「這個 pi process 起來之後才建立」的檔（session 中途重開會再
-    生一個，取其中最新寫入的），拿不到 process 起始時間才退回整個 slug 目錄
-    取最新。process 起來之後沒有建立也沒有寫過任何檔＝還沒開始對話，回 None，不拿
-    別的對話的檔。⚠️ 同一個 cwd 開兩個 pi 分頁、而且兩個都在寫時分不出來——那要 pi
-    自己吐 session id 才有解，目前它不吐。
-    """
-    named = launch_cmd.pi_session_of(worker.get("cmd"), worker.get("cwd"))    # started on `--session <file>`
-    files = glob.glob(os.path.join(
-        PI_SESSIONS, _pi_cwd_slug(worker.get("cwd")), "*.jsonl"))
-    if not files:
-        return named or None
-    pane = _tmux_pane_pid(worker.get("tmux_name"))
-    start = _proc_start_epoch(pane) if pane else None
-    pool = files
-    if start:
-        # 5 秒寬限：檔名時刻由 pi 自己蓋，與 process 起始差幾百 ms 是常態。
-        # 算這個 process 的：它起來之後才建立的檔，或它起來之後才寫過的檔（--resume
-        # 接著寫舊檔）。兩樣都沒有＝這個分頁還沒開始對話，回 None。以前這裡退回
-        # 「整個 slug 目錄最新的」，新開的 pi 分頁就顯示別的對話（回報：對話模式新增
-        # 一個 pi agent，帶進了其他對話的內容）。
-        def mine(f):
-            try:
-                written = os.path.getmtime(f)
-            except OSError:
-                return False
-            return (_pi_file_epoch(os.path.basename(f)) or 0) >= start - 5 or written >= start - 5
-        pool = [f for f in files if mine(f)]
-        if named:   # a file it created after starting (/new, /fork in the tab) wins; else the one it was started on
-            pool = [f for f in pool if f != named and (_pi_file_epoch(os.path.basename(f)) or 0) >= start - 5] or [named]
-        if not pool:
-            return None
-    elif named:
-        return named
-    try:
-        return max(pool, key=os.path.getmtime)
-    except (OSError, ValueError):
-        return None
+    """tab → pi 的 session JSONL，或 None。規則在 pi_tabs：pin 過的分頁認自己 id 的檔
+    （`/new`、`/fork` 之後才換檔），沒 pin 的走「這個 process 起來之後的檔」，並避開
+    別個活分頁認領的檔。"""
+    return pi_tabs.session_file(worker, PI_SESSIONS, _tmux_pane_pid, _proc_start_epoch)
 
 
 def _parse_pi_session_model(path):

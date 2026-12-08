@@ -1,8 +1,8 @@
 """Pi (pi-coding-agent): its session JSONL as conversation turns.
 
 The session file is the one agent_status already finds for a pi tab's model badge
-(`_pi_session_file`: the newest file in the tab's cwd slug, created after its process
-started). Records are `{"type": "message", "message": {"role", "content", "timestamp"}}`:
+(`_pi_session_file`, which asks pi_tabs which file the tab's own `--session-id` names).
+Records are `{"type": "message", "message": {"role", "content", "timestamp"}}`:
 a user's text, the assistant's text and toolCall blocks in order, and toolResult
 messages. Thinking blocks are left out, as they are for Claude. The turns have the
 shape every other CLI's do (agent_status): what sfctl `conversation` returns, so the

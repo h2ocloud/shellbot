@@ -133,7 +133,10 @@ real_start = main.Session._start
 main.Session._start = lambda self, cols, rows: None
 try:
     pi = main.Session("s1", "cd ~/.claude/notes && pi", 80, 24)
-    check("a pi tab under .claude/ keeps its command and has no session id", pi.cmd == "cd ~/.claude/notes && pi" and pi.session_id is None, (pi.cmd, pi.session_id))
+    check("a pi tab under .claude/ is not given Claude's session id", pi.session_id is None, pi.session_id)
+    check("…but it is pinned to a pi session id of its own (two pi tabs in one cwd are told apart by it)",
+          pi.cmd.startswith("cd ~/.claude/notes && pi --session-id ") and pi.pi_session_id,
+          (pi.cmd, pi.pi_session_id))
     cl = main.Session("s2", "claude --model x", 80, 24)
     check("a claude tab gets one", cl.session_id and cl.cmd.endswith(cl.session_id), (cl.cmd, cl.session_id))
 finally:
