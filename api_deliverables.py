@@ -20,7 +20,9 @@ No polling, no screen read, no model call: one transcript tail read and a few `s
 一鍵判讀 (the candidate group's button, `judge` in deliverables_act and in the popup): office_deliverables cleans up (copies and gone
 files), then asks `_deliv_judge` for ONE message to the first primary bot through the board tidy's path (`_tidy_send`,
 `_tidy_wake_send`), listing what has no suggestion yet. The bot answers with `sfctl deliver judge`, which only records a suggestion
-(deliverables.suggest_set); 照建議處理 (`apply_suggestions`) is the person's, and goes through the rows' own accept / dismiss.
+(deliverables.suggest_set); 照建議處理 (`apply_suggestions`) is the person's, and goes through the rows' own accept / dismiss. It applies only
+what the person saw: the page sends `{id: suggest}` of the rows on its screen, and a row is applied only when its stored suggestion is still that
+verdict and the row is one `overview()` shows (an older copy of the same file is left alone); a call with no list applies nothing.
 `judge` accepts only a primary bot's tab answering with an id of the batch that was actually sent (the batch, with its ids and
 sent time, is kept in the store's meta table, so a late answer after an app restart still counts; a newer triage replaces it).
 

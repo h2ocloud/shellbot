@@ -771,7 +771,8 @@ sfctl deliver judge 13 skip "an intermediate export used to build the report"
 works only on a candidate, runs from a primary bot's tab and only for the ids the question listed (anything else is refused: a
 non-primary tab, an id outside the batch, a batch older than the queue's max wait plus the answer wait). The person sees
 「建議收下」 / 「建議忽略」 on each row (with who suggested it) and applies them in one go with 「照建議處理」; there is no command for
-you to accept or ignore. Nothing needs reporting afterwards. Only the primary bot is asked, and not again within two minutes
+you to accept or ignore. 照建議處理 applies only what the person saw: the page sends the {id: verdict} of the rows on its screen, a row whose
+suggestion changed since is left alone, and a hidden older copy of the same file is not touched. Nothing needs reporting afterwards. Only the primary bot is asked, and not again within two minutes
 while answers are awaited.
 
 ## 4.12 The Even Realities glasses endpoint (`experimental_even_agent`; the person sets it up, nothing for you to drive)

@@ -350,15 +350,19 @@ class Deliverables(oo.OfficeObject):
             labels["open"] = _("Open in browser", "用瀏覽器打開")
         elif (r["type"] in ("zip", "folder") or r["type"] == "file") and "open" in acts:
             labels["open"] = _("Show in file manager", "在 Finder 顯示")
+        shown = {}
         if r["state"] == "candidate":
             ov = dv.overview(live, path=e["path"])
-            if ov["suggest_keep"] + ov["suggest_skip"]:
+            shown = {str(c["id"]): c["suggest"] for c in ov["candidates"] if c["suggest"]}   # what the person can see: 照建議處理 applies only this
+            if shown:                    # the counts are of the rows applied: the ones on screen
+                keep = sum(1 for v in shown.values() if v == "keep")
+                skip = len(shown) - keep
                 acts.append("apply_suggestions")
-                labels["apply_suggestions"] = _(f"Follow the suggestions (take {ov['suggest_keep']}, ignore {ov['suggest_skip']})",
-                                                f"照建議處理（收下 {ov['suggest_keep']}、忽略 {ov['suggest_skip']}）")
+                labels["apply_suggestions"] = _(f"Follow the suggestions (take {keep}, ignore {skip})",
+                                                f"照建議處理（收下 {keep}、忽略 {skip}）")
         return {"title": r["title"], "subtitle": f"{owner} / {short_path(shown_ref, e['home'])}", "markdown": text, "meta": meta,
                 "chips": chips, "links": links, "actions": acts, "action_labels": labels, "image": image,
-                "owner": owner, "owner_key": key, "refresh": fresh,
+                "owner": owner, "owner_key": key, "refresh": fresh, "suggestions": shown,
                 "action_hints": {"take": _("Clears it off the desk; the file is not deleted.", "從桌上清掉，原檔不刪。")}}
 
     @staticmethod
@@ -460,7 +464,7 @@ class Deliverables(oo.OfficeObject):
         if action_id == "judge":
             return self._judge(ctx, e)
         if action_id == "apply_suggestions":
-            return self._apply(ctx, e)
+            return self._apply(ctx, e, args)
         try:
             r = dv.get(int(str(item_id)), e["path"])
         except (ValueError, ss.NotFound):
@@ -503,17 +507,39 @@ class Deliverables(oo.OfficeObject):
                 "count": int(res.get("count") or 0), "left": len(c["left"]), "have": len(c["left"]) - len(todo)}
         return {"ok": True, "refresh": True, "message": judge_message(data), "data": data}
 
-    def _apply(self, ctx, e) -> dict:
-        """照建議處理: each suggestion is a row's own 收下 / 忽略 (the same code path), the person's hand; a row with no
-        suggestion is left alone."""
-        keep = drop = 0
-        for did, s in sorted(dv.suggestions(e["path"]).items()):
+    def _apply(self, ctx, e, args) -> dict:
+        """照建議處理: each suggestion is a row's own 收下 / 忽略 (the same code path), the person's hand. Only what the person
+        saw is applied: `args["suggestions"]` is the {id: verdict} the page read off its own screen, and a row is applied only
+        when its stored suggestion is still that verdict and the row is one `overview()` shows (an older copy of the same
+        file, hidden behind the newest one, is left alone). A row with no suggestion is left alone; a call that carries no
+        list at all applies nothing and says so."""
+        raw = args.get("suggestions") if isinstance(args, dict) else None
+        if not isinstance(raw, dict):
+            return {"ok": True, "refresh": True, "data": {"accepted": 0, "dismissed": 0, "stale": 0},
+                    "message": _("Nothing to apply: the call carried no list of suggestions.", "沒有建議清單：什麼都沒動。")}
+        want = {}
+        for k, v in raw.items():
+            try:
+                want[int(k)] = str(v)
+            except (TypeError, ValueError):
+                continue
+        have = dv.suggestions(e["path"])
+        shown = {c["id"] for c in dv.overview(ctx.live_tabs(), path=e["path"])["candidates"]}
+        keep = drop = stale = 0
+        for did in sorted(want):
+            s = have.get(did)
+            if did not in shown or not s or s.get("suggest") != want[did]:
+                stale += 1
+                continue
             verdict = {"keep": "accept", "skip": "dismiss"}[s["suggest"]]
             if self.action(ctx, did, verdict, {}).get("ok"):
                 keep += verdict == "accept"
                 drop += verdict == "dismiss"
-        data = {"accepted": keep, "dismissed": drop}
-        return {"ok": True, "refresh": True, "data": data, "message": _(f"Took {keep}, ignored {drop}.", f"已收下 {keep} 件、忽略 {drop} 件。")}
+        data = {"accepted": keep, "dismissed": drop, "stale": stale}
+        msg = _(f"Took {keep}, ignored {drop}.", f"已收下 {keep} 件、忽略 {drop} 件。")
+        if stale:
+            msg += _(f" {stale} changed or are not shown: left as they are.", f" 有 {stale} 件變了或沒列出來：沒有動。")
+        return {"ok": True, "refresh": True, "data": data, "message": msg}
 
     @staticmethod
     def _open(r, args, e) -> dict:

@@ -12,7 +12,9 @@
     cut to 120 characters and masked, refused for anything that is not a candidate, from a non-primary tab, from no tab, with a bad
     verdict, and for an id outside the batch the question was sent for (the gate itself: tests_deliver_judge_gate.py)
   - a suggestion is dropped when the candidate is accepted or ignored by hand (a row's button, 忽略全部, a twin's decision)
-  - 照建議處理 (`apply_suggestions`): the keeps are accepted and the skips ignored through the rows' own path; a row with no
+  - 照建議處理 (`apply_suggestions`): the keeps are accepted and the skips ignored through the rows' own path, but only what the
+    person saw: the page sends the {id: verdict} of the rows on its screen, a row whose stored suggestion changed since is left alone, a row
+    that is not on screen (an older copy of the same file) is untouched, and a call with no list applies nothing and says so; a row with no
     suggestion is left alone; the person's buttons only (no sfctl verb)
   - the button: clean-up first, then ONE message through the tidy's send (awake: sent / queued; resting: woken); a second press while
     answers are awaited is refused for two minutes; no primary bot: the clean-up only, and it says why
@@ -154,8 +156,8 @@ def ctx():
     return app._deliv_ctx("zh")
 
 
-def act(did, action):
-    return json.loads(app.deliverables_act(did, action, "{}", "zh"))
+def act(did, action, args=None):
+    return json.loads(app.deliverables_act(did, action, json.dumps(args or {}), "zh"))
 
 
 def judge_cmd(sid, n, verdict, reason=""):
@@ -387,19 +389,50 @@ p1, p2, p3, p4 = (cand(ENG, make(f"報告/套{n}.md")) for n in "ABCD")
 dv.suggest_set(p1, "keep", "週報", path=DB)
 dv.suggest_set(p2, "keep", "結果檔", path=DB)
 dv.suggest_set(p3, "skip", "紀錄", path=DB)
-r = act(0, "apply_suggestions")
+r = act(0, "apply_suggestions", {"suggestions": {p1: "keep", p2: "keep", p3: "skip"}})
 st = {i: dv.get(i, DB)["state"] for i in (p1, p2, p3, p4)}
 check("the keeps are accepted (on the desk as new), the skips ignored", st[p1] == st[p2] == "new" and st[p3] == "dismissed", st)
 check("a row with no suggestion is left as it is", st[p4] == "candidate")
-check("it answers with the counts", r["success"] and r["data"] == {"accepted": 2, "dismissed": 1} and "收下 2" in r["message"], r)
+check("it answers with the counts", r["success"] and r["data"] == {"accepted": 2, "dismissed": 1, "stale": 0} and "收下 2" in r["message"], r)
 check("every suggestion is gone with its candidate", not dv.suggestions(DB))
 check("accepted ones are not seen yet (the red number counts them, as a row's 收下 does)", dv.get(p1, DB)["seen_at"] is None and dv.overview({}, path=DB)["new"] == 2)
-check("applying again with nothing suggested changes nothing", act(0, "apply_suggestions")["data"] == {"accepted": 0, "dismissed": 0} and dv.get(p4, DB)["state"] == "candidate")
-twin_a, twin_b = cand(ENG, shared, "甲"), cand(RES, shared, "乙")
-dv.suggest_set(twin_a, "keep", "週報", path=DB)
+check("applying again with an empty list changes nothing", act(0, "apply_suggestions", {"suggestions": {}})["data"] == {"accepted": 0, "dismissed": 0, "stale": 0}
+      and dv.get(p4, DB)["state"] == "candidate")
+check("an old page that sends no list at all applies nothing, and says so",
+      (lambda x: x["success"] and x["data"] == {"accepted": 0, "dismissed": 0, "stale": 0} and "什麼都沒動" in x["message"])(act(0, "apply_suggestions")), act(0, "apply_suggestions"))
+
+print("apply_suggestions: only what the page showed")
+reset()
+q1, q2 = cand(ENG, make("報告/看得到一.md")), cand(ENG, make("報告/看得到二.md"))
+dv.suggest_set(q1, "keep", "週報", path=DB)
+dv.suggest_set(q2, "keep", "結果檔", path=DB)
+dv.suggest_set(q2, "skip", "看之後又改了", path=DB)                       # the bot changed its mind after the page was read
+r = act(0, "apply_suggestions", {"suggestions": {q1: "keep", q2: "keep"}})
+check("a suggestion that changed after the page loaded is not applied, the others are",
+      dv.get(q1, DB)["state"] == "new" and dv.get(q2, DB)["state"] == "candidate" and r["data"] == {"accepted": 1, "dismissed": 0, "stale": 1}, r)
+check("…and the line says one was left alone", "沒有動" in r["message"], r["message"])
+check("the changed one keeps its suggestion", dv.suggestions(DB)[q2]["suggest"] == "skip")
+
+reset()
+shared3 = make("報告/共用三.md")
+twin_a, twin_b = cand(ENG, shared3, "甲", at=NOW - 300), cand(RES, shared3, "乙", at=NOW - 100)   # twin_b is the newest: the one shown
+dv.suggest_set(twin_a, "skip", "紀錄", path=DB)
 dv.suggest_set(twin_b, "keep", "週報", path=DB)
-r = act(0, "apply_suggestions")
-check("two copies of one file with a suggestion each: it is accepted once, the twin is ignored", r["data"]["accepted"] == 1 and sorted(dv.get(i, DB)["state"] for i in (twin_a, twin_b)) == ["dismissed", "new"], r)
+r = act(0, "apply_suggestions", {"suggestions": {twin_a: "skip", twin_b: "keep"}})
+check("a hidden older sibling of the same file is not applied of its own: only the shown row is",
+      r["data"] == {"accepted": 1, "dismissed": 0, "stale": 1}, r)
+check("…the shown one is on the desk, and the older copy goes with it (the sibling rule), not as its own 忽略",
+      dv.get(twin_b, DB)["state"] == "new" and dv.get(twin_a, DB)["state"] == "dismissed")
+
+reset()
+for n in range(11):
+    cand(ENG, make(f"報告/多{n}.md"))
+far = 1                                                                        # the oldest of eleven: the rail shows ten
+ov = dv.overview({}, path=DB)
+check("the rail shows ten of the eleven", len(ov["candidates"]) == 10 and far not in [c["id"] for c in ov["candidates"]], len(ov["candidates"]))
+dv.suggest_set(far, "keep", "週報", path=DB)
+r = act(0, "apply_suggestions", {"suggestions": {far: "keep"}})
+check("an id that is not on screen is not applied", dv.get(far, DB)["state"] == "candidate" and r["data"] == {"accepted": 0, "dismissed": 0, "stale": 1}, r)
 check("the page's apply is reachable only through deliverables_act (js_api), with the other person-side actions", "apply_suggestions" in (HERE / "api_deliverables.py").read_text(encoding="utf-8") and "apply_suggestions" not in remote)
 
 # ── the button ────────────────────────────────────────────────────────────────
@@ -481,8 +514,9 @@ check("with suggestions: the entry says it (chip and reason) and 照建議處理
       and "apply_suggestions" in ci["actions"] and ci["action_labels"]["apply_suggestions"] == "照建議處理（收下 1、忽略 1）", ci)
 li = O.list(ctx(), filters={"state": "candidate"})
 check("the list tags each row with its suggestion", {x["id"]: [t["label"] for t in x["tags"]] for x in li["items"]}[str(g2)][-1] == "建議忽略")
-r = O.action(ctx(), g1, "apply_suggestions", {})
-check("照建議處理 from the popup: the same result", r["ok"] and r["data"] == {"accepted": 1, "dismissed": 1} and dv.get(g1, DB)["state"] == "new" and dv.get(g2, DB)["state"] == "dismissed", r)
+r = O.action(ctx(), g1, "apply_suggestions", {"suggestions": {g1: "keep", g2: "skip"}})
+check("照建議處理 from the popup: the same result", r["ok"] and r["data"] == {"accepted": 1, "dismissed": 1, "stale": 0} and dv.get(g1, DB)["state"] == "new" and dv.get(g2, DB)["state"] == "dismissed", r)
+check("…and the entry carries the list the page sends back", ci["suggestions"] == {str(g1): "keep", str(g2): "skip"}, ci.get("suggestions"))
 check("deliverables_act's allow-list has both new actions and no other", all(a in (HERE / "api_deliverables.py").read_text(encoding="utf-8") for a in ('"judge", "apply_suggestions"',)))
 
 print(f"\n{passed} passed, {failed} failed")
