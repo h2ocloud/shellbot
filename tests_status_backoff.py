@@ -75,7 +75,8 @@ _run = api_status.subprocess.run
 
 def run(args, **kw):
     if args[:2] == ["tmux", "capture-pane"]:
-        forks.append(args[-1] if args[-2] == "-t" else args[args.index("-t") + 1])
+        t = args[-1] if args[-2] == "-t" else args[args.index("-t") + 1]
+        forks.append(t.removeprefix("=").removesuffix(":"))
     return _run(args, **kw)
 
 

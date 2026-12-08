@@ -20,6 +20,7 @@ import sf_log
 import sf_notify
 import sf_lang
 import tab_delivery
+import tmux_sessions
 import tmux_watch
 from api_host import main
 
@@ -46,7 +47,7 @@ def capture_panes_tail(names, lines=20, timeout=3) -> dict:
         for i, n in enumerate(todo):
             if i:
                 args.append(";")
-            args += ["capture-pane", "-t", n, "-p", ";", "display-message", "-p", "-t", n, _PANE_END]
+            args += ["capture-pane", "-t", tmux_sessions.pane_target(n), "-p", ";", "display-message", "-p", "-t", tmux_sessions.pane_target(n), _PANE_END]
         try:
             r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
         except Exception:
@@ -568,7 +569,7 @@ class StatusApiMixin:
                                 elif tn:
                                     try:
                                         r = subprocess.run(
-                                            ["tmux", "capture-pane", "-t", tn, "-p"],
+                                            ["tmux", "capture-pane", "-t", tmux_sessions.pane_target(tn), "-p"],
                                             capture_output=True, text=True, timeout=2)
                                         if r.returncode == 0:
                                             screen_tail = "\n".join(

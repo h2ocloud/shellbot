@@ -25,6 +25,23 @@ from sf_log import _dlog
 
 PREFIX = "sf_"
 _SID_RE = re.compile(r"s(\d+)")
+
+
+def session_target(name: str) -> str:
+    """The `-t` argument of a SESSION command (has-session, kill-session,
+    attach-session, set/show-environment, rename-session, list-clients): `=name`
+    matches the session exactly. A bare name also matches the first session whose
+    name STARTS with it, so `sf_s2` would find `sf_s25` when `sf_s2` is gone."""
+    return f"={name}"
+
+
+def pane_target(name: str) -> str:
+    """The `-t` argument of a PANE/WINDOW command (capture-pane, send-keys,
+    resize-window, display-message, pipe-pane, respawn-pane, select-pane,
+    paste-buffer, list-panes, …): `=name:` is the session's window. Measured on
+    tmux 3.6a: a pane command rejects `=name` ("can't find pane"), and a bare
+    name matches the wrong session, so always use this for pane targets."""
+    return f"={name}:"
 _DETAIL_FMT = "\t".join([
     "#{session_name}", "#{session_attached}", "#{session_created}",
     "#{session_activity}", "#{pane_pid}", "#{pane_current_command}",
@@ -44,7 +61,7 @@ def _run(tmux: str | None, args: list[str], timeout: float = 3.0) -> str | None:
 
 
 def env_value(tmux: str | None, name: str, key: str, timeout: float = 3.0) -> str:
-    out = _run(tmux, ["show-environment", "-t", f"={name}", key], timeout) or ""
+    out = _run(tmux, ["show-environment", "-t", session_target(name), key], timeout) or ""
     return out.strip().split("=", 1)[1] if "=" in out else ""
 
 
@@ -79,7 +96,7 @@ def session_gone(tmux: str | None, name: str, timeout: float = 3.0) -> bool:
     if not tmux or not name:
         return False
     try:
-        r = subprocess.run([tmux, "has-session", "-t", f"={name}"], capture_output=True, timeout=timeout)
+        r = subprocess.run([tmux, "has-session", "-t", session_target(name)], capture_output=True, timeout=timeout)
     except (subprocess.TimeoutExpired, OSError):
         return False
     return r.returncode != 0
@@ -126,7 +143,7 @@ def refresh_client(tmux: str | None, name: str, client_pid: int | None) -> bool:
     `name` (the one whose pid is ours). Returns True when a client was found."""
     if not name or not client_pid:
         return False
-    out = _run(tmux, ["list-clients", "-t", name, "-F", "#{client_pid}\t#{client_name}"])
+    out = _run(tmux, ["list-clients", "-t", session_target(name), "-F", "#{client_pid}\t#{client_name}"])
     for line in (out or "").splitlines():
         pid, _, client = line.partition("\t")
         if pid.strip() == str(client_pid) and client:

@@ -65,7 +65,7 @@ def fake_tmux(args, **kw):
     cmds.append(cur)
     out = ""
     for c in cmds:
-        name = c[c.index("-t") + 1]
+        name = c[c.index("-t") + 1].removeprefix("=").removesuffix(":")
         if name in DEAD:
             return SimpleNamespace(returncode=1, stdout=out, stderr=f"can't find session: {name}")
         out += ("x\n" * 30 + f"screen of {name}\n" + "last line\n") if c[0] == "capture-pane" else c[-1] + "\n"

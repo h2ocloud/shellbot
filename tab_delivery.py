@@ -49,6 +49,7 @@ from pathlib import Path
 
 import agent_link
 import sf_lang
+import tmux_sessions
 from sf_log import _dlog
 
 QUEUE_MAX_WAIT = 1800.0
@@ -217,7 +218,7 @@ def screen_text(api, sid: str, lines: int = 60) -> str:
     if not name:
         return _CSI.sub("", bytes(getattr(s, "_recent", b"") or b"").decode("utf-8", "replace")) if s else ""
     try:
-        r = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", name, "-S", f"-{max(lines, 40)}"],
+        r = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", tmux_sessions.pane_target(name), "-S", f"-{max(lines, 40)}"],
                            capture_output=True, text=True, timeout=3)
         return r.stdout if r.returncode == 0 else ""
     except Exception:
@@ -232,7 +233,7 @@ def visible_text(api, sid: str) -> str:
     name = getattr(s, "_tmux_name", None) if s else None
     if name:
         try:
-            r = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", name],
+            r = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", tmux_sessions.pane_target(name)],
                                capture_output=True, text=True, timeout=3)
             return r.stdout if r.returncode == 0 else ""
         except Exception:
@@ -288,7 +289,7 @@ def capture(api, sid: str) -> str:
     if not name:
         return ""
     try:
-        r = subprocess.run(["tmux", "capture-pane", "-p", "-e", "-t", name, "-S", "-40"],
+        r = subprocess.run(["tmux", "capture-pane", "-p", "-e", "-t", tmux_sessions.pane_target(name), "-S", "-40"],
                            capture_output=True, text=True, timeout=3)
         return r.stdout if r.returncode == 0 else ""
     except Exception:

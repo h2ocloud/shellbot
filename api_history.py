@@ -16,6 +16,7 @@ import unicodedata
 from pathlib import Path
 
 import agent_status
+import tmux_sessions
 from sf_log import _swallow  # noqa: F401
 
 
@@ -350,7 +351,7 @@ class HistoryApiMixin:
         in_alt_screen = False
         try:
             r_alt = subprocess.run(
-                ["tmux", "display-message", "-p", "-t", s._tmux_name,
+                ["tmux", "display-message", "-p", "-t", tmux_sessions.pane_target(s._tmux_name),
                  "#{alternate_on}"],
                 capture_output=True, text=True, timeout=2,
             )
@@ -404,7 +405,7 @@ class HistoryApiMixin:
             except Exception:
                 _swallow(f"get_clean_history.transcript:{sid}")
         try:
-            cmd = ["tmux", "capture-pane", "-p", "-J", "-t", s._tmux_name,
+            cmd = ["tmux", "capture-pane", "-p", "-J", "-t", tmux_sessions.pane_target(s._tmux_name),
                    "-S", f"-{max_lines}"]
             if ansi:
                 cmd.append("-e")
@@ -1067,7 +1068,7 @@ class HistoryApiMixin:
         if getattr(s, "_tmux_name", None):
             try:
                 r_raw = subprocess.run(
-                    ["tmux", "capture-pane", "-p", "-J", "-t", s._tmux_name,
+                    ["tmux", "capture-pane", "-p", "-J", "-t", tmux_sessions.pane_target(s._tmux_name),
                      "-S", "-10000"],
                     capture_output=True, text=True, timeout=5,
                 )

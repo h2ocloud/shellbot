@@ -92,7 +92,7 @@ def _tmux_cursor(tmux: str, target: str) -> str:
     """CUP to where tmux has the pane's cursor (''; when it cannot say): a pasted screen must
     leave the cursor there, or what the CLI echoes next is drawn wherever the paste ended."""
     try:
-        cur = subprocess.run([tmux, "display-message", "-p", "-t", target, "#{cursor_x},#{cursor_y}"],
+        cur = subprocess.run([tmux, "display-message", "-p", "-t", tmux_sessions.pane_target(target), "#{cursor_x},#{cursor_y}"],
                              capture_output=True, text=True, timeout=2)
         cx, cy = cur.stdout.strip().split(",")
         return f"\x1b[{int(cy) + 1};{int(cx) + 1}H"
@@ -648,7 +648,7 @@ class RemoteApiMixin:
                 if tn:
                     tmux = main._tmux_bin() or "tmux"
                     out = subprocess.run(
-                        [tmux, "capture-pane", "-e", "-p", "-t", tn],
+                        [tmux, "capture-pane", "-e", "-p", "-t", tmux_sessions.pane_target(tn)],
                         capture_output=True, text=True, timeout=3)
                     if out.returncode == 0:
                         screen = out.stdout.rstrip("\n").replace("\n", "\r\n")
@@ -685,7 +685,7 @@ class RemoteApiMixin:
                 tmux_name = getattr(s, "_tmux_name", None)
                 if main.IS_WIN or not tmux_name or not shutil.which("tmux"):
                     return {"success": False, "message": "snapshot needs tmux"}
-                r = subprocess.run(["tmux", "capture-pane", "-e", "-p", "-t", tmux_name],
+                r = subprocess.run(["tmux", "capture-pane", "-e", "-p", "-t", tmux_sessions.pane_target(tmux_name)],
                                    capture_output=True, timeout=3)
                 if r.returncode != 0:
                     return {"success": False,
