@@ -3614,7 +3614,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         A2A chain here (agent_link.clear_chain)."""
         agent_link.clear_chain(s.sid)
         tn = getattr(s, "_tmux_name", None)
-        if not tn or IS_WIN or not shutil.which("tmux"):
+        if not tn or IS_WIN or not shutil.which("tmux") or getattr(s, "_tmux_gone", False) or not getattr(s, "alive", True):
             return False
         try:
             r = subprocess.run(
