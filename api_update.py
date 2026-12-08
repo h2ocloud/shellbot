@@ -68,6 +68,13 @@ def _running_snapshot():
 
 RUNNING_VERSION, RUNNING_SHA, RUNNING_STARTED_AT = _running_snapshot()
 
+# Two restarts racing each other: the second one must not start a second relaunch helper
+# while the first is still arranging its own. `_RESTARTING` is the flag, `_RESTART_LOCK`
+# the only thing that reads and clears it.
+_RESTARTING = 0.0                 # monotonic time a restart began; 0.0 = none in progress
+_RESTART_LOCK = threading.Lock()
+_RESTART_HOLD_S = 30.0            # a restart that reported success but never exited frees it after this
+
 
 def _running_fields() -> dict:
     """The three import-time fields, for check_update's reply."""
@@ -337,6 +344,34 @@ class UpdateApiMixin:
 
     def restart_app(self, confirm: bool = False) -> str:
         """Restart the app — spawns a new instance and exits the current one.
+
+        A second call while the first is still running returns "already restarting"
+        and starts nothing: two restarts in a row would otherwise spawn two helpers.
+        """
+        global _RESTARTING
+        with _RESTART_LOCK:
+            if _RESTARTING and time.monotonic() - _RESTARTING < _RESTART_HOLD_S:
+                return json.dumps({"success": False, "error": "already restarting",
+                                   "message": "already restarting"})
+            _RESTARTING = time.monotonic()
+        started = False
+        try:
+            out = self._restart_app(confirm)
+            try:
+                started = json.loads(out).get("success") is True
+            except (ValueError, AttributeError):
+                started = False
+            return out
+        finally:
+            # Success returns before the app exits (it exits ~0.8 s later on a thread), so the
+            # flag stays set then; a failure, or a request that still needs confirming, frees it.
+            if not started:
+                with _RESTART_LOCK:
+                    _RESTARTING = 0.0
+
+    def _restart_app(self, confirm: bool = False) -> str:
+        """The restart itself; `restart_app` guards re-entry around it.
+
         tmux-backed sessions persist; the new instance reattaches on startup.
 
         Strategies (tried in order):
@@ -438,8 +473,9 @@ class UpdateApiMixin:
                         err_msgs.append(f"open -n <path> failed: {e}")
 
                 if not spawned and app_path and platform.system() == "Darwin":
+                    marked = False
                     try:
-                        restart_wait.write_marker(_PID_FILE, os.getpid())
+                        marked = restart_wait.write_marker(_PID_FILE, os.getpid())
                         subprocess.Popen(
                             ["/usr/bin/open", "-n", "-a", str(app_path)],
                             stdout=subprocess.DEVNULL,
@@ -447,11 +483,14 @@ class UpdateApiMixin:
                         )
                         spawned = True
                     except Exception as e:
+                        if marked:
+                            restart_wait.drop_marker(_PID_FILE)   # nothing will read it
                         err_msgs.append(f"open -n -a failed: {e}")
 
                 if not spawned and platform.system() != "Darwin":
+                    marked = False
                     try:
-                        restart_wait.write_marker(_PID_FILE, os.getpid())
+                        marked = restart_wait.write_marker(_PID_FILE, os.getpid())
                         subprocess.Popen(
                             [sys.executable, str(main.APP_DIR / "main.py")],
                             cwd=str(main.APP_DIR),
@@ -461,6 +500,8 @@ class UpdateApiMixin:
                         )
                         spawned = True
                     except Exception as e:
+                        if marked:
+                            restart_wait.drop_marker(_PID_FILE)   # nothing will read it
                         err_msgs.append(f"python relaunch failed: {e}")
 
             if not spawned:

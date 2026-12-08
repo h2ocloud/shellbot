@@ -22,6 +22,13 @@ Now, in three parts:
 A marker older than MARKER_FRESH_S is ignored, and so is one naming a pid other than the
 one in the pid file (main._ensure_single_instance compares them).
 
+Two restarts racing each other are guarded three times over: the helper takes a `mkdir`
+lock beside the marker (`lock_path`, stale after LOCK_STALE_S) and a second one exits at
+once; before an `open -n` it checks whether the pid file already names a live new instance
+(the identity rule below); and the marker is claimed by `os.rename` before it is read, so
+only one of two starters takes it. api_update.restart_app has the same guard in front of
+it (a second call while one is in progress returns "already restarting").
+
 Before any signal, `is_app_pid` verifies the pid really is the app: the process started no
 later than the pid file's mtime + IDENTITY_GRACE_S (a reused pid is not ours), and its
 command line names the app (`main.py`, `ShellFrame` or `ShellBot`). The relaunch helper
@@ -43,6 +50,7 @@ from win_instance import RESTART_ENV
 
 MARKER_NAME = "shellframe.restart"
 MARKER_FRESH_S = 120.0        # a marker older than this is left over from a restart that never came
+LOCK_STALE_S = 120.0          # a helper's lock directory older than this is from a helper that died
 RELAUNCH_WAIT_S = 30.0        # the helper waits this long for the old pid before it sends SIGKILL
 KILL_GRACE_S = 5.0            # ... and this long after SIGKILL before it opens the app anyway
 VERIFY_S = 20.0               # after `open -n`: how long it waits for the new instance to claim the pid file
@@ -56,6 +64,20 @@ PS_TIMEOUT_S = 5.0            # `ps -p <pid> -o lstart=,command=` gets this long
 def marker_path(pid_file) -> str:
     """The marker sits beside the pid file, so it follows whatever folder the app uses."""
     return os.path.join(os.path.dirname(str(pid_file)), MARKER_NAME)
+
+
+def lock_path(pid_file) -> str:
+    """The helper's lock: a directory beside the marker (`mkdir` is atomic, `rmdir` frees it)."""
+    return marker_path(pid_file) + ".lock"
+
+
+def drop_marker(pid_file) -> bool:
+    """Remove the marker again (a restart that wrote it and then failed to launch)."""
+    try:
+        os.unlink(marker_path(pid_file))
+        return True
+    except OSError:
+        return False
 
 
 def write_marker(pid_file, old_pid, now=time.time) -> bool:
@@ -72,20 +94,28 @@ def write_marker(pid_file, old_pid, now=time.time) -> bool:
 
 
 def take_marker(pid_file, now=time.time, fresh_s=MARKER_FRESH_S) -> int:
-    """The old pid a fresh marker names, else 0. The marker is deleted either way: it
-    belongs to one start."""
+    """The old pid a fresh marker names, else 0. The marker belongs to one start: it is
+    claimed by `os.rename` to a per-process name before it is read, so two processes
+    racing on one marker leave exactly one with a pid. The claimed file is deleted either
+    way; a rename that fails means another process got there first → 0."""
     path = marker_path(pid_file)
+    claimed = f"{path}.{os.getpid()}"
     try:
-        with open(path, encoding="utf-8") as f:
+        os.rename(path, claimed)
+    except OSError:
+        return 0
+    try:
+        with open(claimed, encoding="utf-8") as f:
             data = json.load(f)
         pid = int(data.get("pid") or 0)
         ts = float(data.get("ts") or 0)
     except Exception:
         pid, ts = 0, 0.0
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
+    finally:
+        try:
+            os.unlink(claimed)
+        except OSError:
+            pass
     if pid <= 0 or now() - ts > fresh_s or ts - now() > fresh_s:
         return 0
     return pid
@@ -211,7 +241,12 @@ def _ticks(seconds, poll_s) -> int:
 def relaunch_script(old_pid, app_path, log_path, pid_file, *, open_cmd="/usr/bin/open",
                     wait_s=None, grace_s=None, verify_s=None, attempts=None, poll_s=None) -> str:
     """The /bin/sh text of the relaunch helper. `kill -KILL` goes to this one pid only:
-    never a match by name. Left out, the limits are the module's constants."""
+    never a match by name. Left out, the limits are the module's constants.
+
+    Two restarts can race: the helper takes a `mkdir` lock beside the marker and a second
+    one exits at once, and before every `open -n` it checks whether the pid file already
+    names a live new instance (the same identity rule) instead of opening another.
+    """
     wait_s = RELAUNCH_WAIT_S if wait_s is None else wait_s
     grace_s = KILL_GRACE_S if grace_s is None else grace_s
     verify_s = VERIFY_S if verify_s is None else verify_s
@@ -219,13 +254,28 @@ def relaunch_script(old_pid, app_path, log_path, pid_file, *, open_cmd="/usr/bin
     poll_s = POLL_S if poll_s is None else poll_s
     q = shlex.quote
     poll = f"{float(poll_s):g}"
+    lock_s = int(LOCK_STALE_S)
     return "\n".join([
         f"pid={int(old_pid)}; app={q(str(app_path))}; log={q(str(log_path))}; pidfile={q(str(pid_file))}",
-        f"open={q(str(open_cmd))}",
+        f"open={q(str(open_cmd))}; lock={q(lock_path(pid_file))}",
         'say() { echo "$(date +%H:%M:%S) [restart] $1" >> "$log" 2>/dev/null; }',
-        # 0. when the old pid started: a pid reused by a later process is not the old app
+        # 0. one helper at a time: a mkdir lock beside the marker, released on every exit
+        'lock_age() { m=$(stat -f %m "$lock" 2>/dev/null || stat -c %Y "$lock" 2>/dev/null); '
+        'if [ -n "$m" ]; then echo $(( $(date +%s) - m )); else echo 99999; fi; }',
+        'take_lock() { mkdir "$lock" 2>/dev/null || return 1; trap \'rmdir "$lock" 2>/dev/null\' EXIT; }',
+        "if take_lock; then",
+        "  :",
+        f'elif [ "$(lock_age)" -lt {lock_s} ]; then',
+        '  say "another relaunch helper holds the lock; exiting"',
+        "  exit 0",
+        "else",
+        '  say "taking over a stale lock ($(lock_age)s old)"',
+        '  rm -rf "$lock" 2>/dev/null',
+        '  if take_lock; then :; else say "another relaunch helper holds the lock; exiting"; exit 0; fi',
+        "fi",
+        # 1. when the old pid started: a pid reused by a later process is not the old app
         'old_lstart=$(ps -p "$pid" -o lstart= 2>/dev/null)',
-        # 1. wait for the old instance to go
+        # 2. wait for the old instance to go
         "n=0",
         f'while kill -0 "$pid" 2>/dev/null && [ $n -lt {_ticks(wait_s, poll_s)} ]; do n=$((n+1)); sleep {poll}; done',
         'if kill -0 "$pid" 2>/dev/null; then',
@@ -243,9 +293,23 @@ def relaunch_script(old_pid, app_path, log_path, pid_file, *, open_cmd="/usr/bin
         "else",
         f'  say "old pid=$pid exited after $n polls of {poll}s"',
         "fi",
-        # 2. open the app, and see that an instance took the pid file
+        # 3. a live new instance the pid file already names (identity rule: alive, not the
+        #    old pid, and its command line names the app) — then there is nothing to open
+        'new_instance_pid() {',
+        '  cur=$(cat "$pidfile" 2>/dev/null)',
+        '  [ -n "$cur" ] && [ "$cur" != "$pid" ] && kill -0 "$cur" 2>/dev/null || return 1',
+        '  line=$(ps -p "$cur" -o lstart= -o command= 2>/dev/null)',
+        '  [ -n "$line" ] || return 1',
+        '  case "$(echo "$line" | tr \'A-Z\' \'a-z\')" in',
+        '    *main.py*|*shellframe*|*shellbot*) echo "$cur"; return 0 ;;',
+        "  esac",
+        "  return 1",
+        "}",
+        # 4. open the app, and see that an instance took the pid file
         "a=1",
         f"while [ $a -le {int(attempts)} ]; do",
+        '  up=$(new_instance_pid)',
+        '  if [ -n "$up" ]; then say "new instance pid=$up is up; not opening again"; exit 0; fi',
         '  if "$open" -n "$app" >/dev/null 2>&1; then',
         '    say "opened $app (try $a)"',
         "    v=0",
@@ -269,7 +333,7 @@ def relaunch_script(old_pid, app_path, log_path, pid_file, *, open_cmd="/usr/bin
 
 def spawn_relaunch(old_pid, app_path, log_path, pid_file, **kw):
     """Mark the restart, then start the helper in a session of its own (it outlives the
-    process that spawns it)."""
+    process that spawns it). The helper takes the lock itself; a second one exits at once."""
     write_marker(pid_file, old_pid)
     return subprocess.Popen(
         ["/bin/sh", "-c", relaunch_script(old_pid, app_path, log_path, pid_file, **kw)],
