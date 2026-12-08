@@ -128,8 +128,8 @@ Everything tracked in git is read by strangers: code, comments, docstrings, test
 - Screenshots and test data use demo data (`qa-shots/` is public too).
 - A secret never goes in a file, a log line, an argument or an error message; the system key store through
   `connectors.secrets` is the only place, and `mask()` is the one door text goes through before it is shown.
-- Found a security problem? Do not put the details in a public issue. Open an issue that only asks for a private
-  contact (no steps, no affected version), and the maintainer will reach you there.
+- Found a security problem? Do not put the details in a public issue. Report it privately from the repository's
+  **Security** tab ("Report a vulnerability"); only the maintainers see it.
 
 ## 6. Where to ask
 
