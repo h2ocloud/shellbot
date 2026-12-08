@@ -243,6 +243,23 @@ ok, why = R.is_app_pid(reused.pid, pidfile)
 check("a pid reused by a later-started process is not the app",
       ok is False and "reused" in why, why)
 
+if sys.platform == "darwin":
+    zh = dict(os.environ, LC_ALL="zh_TW.UTF-8", LANG="zh_TW.UTF-8", LC_TIME="zh_TW.UTF-8")
+    raw = subprocess.run(["ps", "-p", str(genuine.pid), "-o", "lstart="], capture_output=True, text=True, env=zh).stdout.strip()
+    saved = dict(os.environ)
+    os.environ.update({"LC_ALL": "zh_TW.UTF-8", "LANG": "zh_TW.UTF-8", "LC_TIME": "zh_TW.UTF-8"})
+    try:
+        pidfile.write_text(str(genuine.pid))
+        ok, why = R.is_app_pid(genuine.pid, pidfile)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    check(f"under zh_TW (ps alone prints {raw!r}) the genuine app is still recognised", ok is True, why)
+script = R.relaunch_script(1, "/Applications/X.app", "/dev/null", str(pidfile)) if hasattr(R, "relaunch_script") else ""
+check("every ps in the helper script runs with LC_ALL=C",
+      script.count("ps -p") >= 3 and script.count("ps -p") == script.count("LC_ALL=C ps -p"),
+      (script.count("ps -p"), script.count("LC_ALL=C ps -p")))
+
 print("2. the marker")
 pf = ROOT / "marker" / "shellframe.pid"
 pf.parent.mkdir()

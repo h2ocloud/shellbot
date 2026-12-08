@@ -162,8 +162,11 @@ def ps_line(pid, timeout_s=PS_TIMEOUT_S):
 could not be read (missing, timeout, or ps failed). A pid that is gone makes ps exit
 non-zero with no output: ("", "")."""
     try:
+        # LC_ALL=C: under zh_TW / ja_JP ps prints lstart in that language ("三 12月/ 9 01:47:40 2026"),
+        # which the English parse below cannot read.
         r = subprocess.run(["ps", "-p", str(int(pid)), "-o", "lstart=", "-o", "command="],
-                           capture_output=True, text=True, timeout=timeout_s)
+                           capture_output=True, text=True, timeout=timeout_s,
+                           env=dict(os.environ, LC_ALL="C"))
     except FileNotFoundError:
         return "", "ps not found"
     except subprocess.TimeoutExpired:
@@ -274,12 +277,12 @@ def relaunch_script(old_pid, app_path, log_path, pid_file, *, open_cmd="/usr/bin
         '  if take_lock; then :; else say "another relaunch helper holds the lock; exiting"; exit 0; fi',
         "fi",
         # 1. when the old pid started: a pid reused by a later process is not the old app
-        'old_lstart=$(ps -p "$pid" -o lstart= 2>/dev/null)',
+        'old_lstart=$(LC_ALL=C ps -p "$pid" -o lstart= 2>/dev/null)',
         # 2. wait for the old instance to go
         "n=0",
         f'while kill -0 "$pid" 2>/dev/null && [ $n -lt {_ticks(wait_s, poll_s)} ]; do n=$((n+1)); sleep {poll}; done',
         'if kill -0 "$pid" 2>/dev/null; then',
-        '  cur_lstart=$(ps -p "$pid" -o lstart= 2>/dev/null)',
+        '  cur_lstart=$(LC_ALL=C ps -p "$pid" -o lstart= 2>/dev/null)',
         '  if [ -z "$cur_lstart" ] || [ "$cur_lstart" != "$old_lstart" ]; then',
         '    say "old pid=$pid is gone or the pid was reused; the old app has exited"',
         "  else",
@@ -298,7 +301,7 @@ def relaunch_script(old_pid, app_path, log_path, pid_file, *, open_cmd="/usr/bin
         'new_instance_pid() {',
         '  cur=$(cat "$pidfile" 2>/dev/null)',
         '  [ -n "$cur" ] && [ "$cur" != "$pid" ] && kill -0 "$cur" 2>/dev/null || return 1',
-        '  line=$(ps -p "$cur" -o lstart= -o command= 2>/dev/null)',
+        '  line=$(LC_ALL=C ps -p "$cur" -o lstart= -o command= 2>/dev/null)',
         '  [ -n "$line" ] || return 1',
         '  case "$(echo "$line" | tr \'A-Z\' \'a-z\')" in',
         '    *main.py*|*shellframe*|*shellbot*) echo "$cur"; return 0 ;;',
