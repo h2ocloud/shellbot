@@ -449,16 +449,27 @@ class StatusApiMixin:
         self._tmux_watch_at = now
         try:
             tabs = {sid: s._tmux_name for sid, s in list(self.sessions.items()) if getattr(s, "_tmux_name", None)}
+            # the last status the monitor computed for each tab: a vanished tab's cache is never
+            # overwritten (the monitor skips tabs with _tmux_gone), so this is the status from before
+            # the session vanished. No entry (a tab the monitor never classified) = not working.
+            statuses = {sid: (self._status_cache.get(sid) or {}).get("result") for sid in tabs}
             w = self.__dict__.setdefault("_tmux_watch", tmux_watch.Watch())
             status, names = tmux_watch.probe(self._tmux_watch_bin()) if tabs else (tmux_watch.UNKNOWN, set())
-            newly, back = w.observe(status, names, tabs)
+            newly, back, ended = w.observe(status, names, tabs, statuses)
             for sid, gone in [(x, True) for x in newly] + [(x, False) for x in back]:
                 s = self.sessions.get(sid)
                 if s is not None:
                     s._tmux_gone = gone
+            for sid in ended:
+                s = self.sessions.get(sid)
+                if s is not None and not s.alive:
+                    s._ended = True          # ended normally: the next persist drops it, never a ghost
             if newly or back:
                 sf_log._dlog("lifecycle", f"tmux sessions: lost {newly} back {back} ({status})")
                 getattr(self, "_notify_ui_sessions_changed", lambda: None)()
+            if ended:
+                sf_log._dlog("lifecycle", f"tmux sessions: ended {ended}")
+                self._persist_session_manifest()
             if newly:
                 threading.Thread(target=self._tmux_lost_notice, args=(newly, status == tmux_watch.GONE),
                                  daemon=True, name="tmux-lost-notice").start()

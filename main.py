@@ -1329,6 +1329,8 @@ class Session:
         self.child_pid = None
         self.win_proc = None
         self.alive = True
+        self._ended = False                    # the watch classified this tab as ended normally: the next
+                                               # manifest write drops it (never a ghost after a restart)
         now = time.time()
         self._spawn_ts = now
         self._last_activity_time = now
@@ -2054,6 +2056,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                                 labels[sid] = kept["label"]
                             manifest.append(kept)
                         continue
+                    if getattr(s, "_ended", False) and not s.alive:
+                        continue              # ended normally: not in the manifest, never a ghost
                     label = getattr(s, '_custom_label', None) or labels.get(sid)
                     bridge_enabled = getattr(s, '_bridge_enabled', True)
                     if not bridge_enabled:
@@ -3261,7 +3265,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         for sid in self._ordered_sids(include_disconnected=bool(gone)):
             s = self.sessions.get(sid)
             lost = s is not None and bool(getattr(s, "_tmux_gone", False))
-            if s is not None and (s.alive or lost):
+            ended = s is not None and getattr(s, "_ended", False) and not s.alive
+            if s is not None and (s.alive or lost) and not ended:
                 result.append({"sid": sid, "cmd": s.cmd, "alive": bool(s.alive),
                                "bridge_enabled": getattr(s, '_bridge_enabled', True),
                                "provider": _session_provider(s.cmd),
