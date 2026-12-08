@@ -66,6 +66,13 @@ from api_history import HistoryApiMixin
 from api_schedules import SchedulesApiMixin
 import api_host
 api_host.bind(globals())
+
+# Before the mixins: api_update snapshots these at import time to report what the
+# running process actually loaded.
+APP_DIR = Path(__file__).parent
+VERSION_FILE = APP_DIR / "version.json"
+REPO_URL = "https://raw.githubusercontent.com/h2ocloud/shellbot/main/version.json"
+
 from api_accounts import AccountsApiMixin
 from api_bridges import BridgesApiMixin
 from api_desktop import DesktopApiMixin
@@ -122,9 +129,6 @@ STARTUP_TRUST_AI_TOOLS = {"claude", "codex", "sf-codex"}
 MIC_STT_TAG = "🎙[語音輸入（STT 逐字稿）｜可能有辨識誤差，請先解析語意與意圖再執行]"
 TRUSTED_STARTUP_CWDS = {str(Path.home()), str(Path.home().resolve())}
 
-APP_DIR = Path(__file__).parent
-VERSION_FILE = APP_DIR / "version.json"
-REPO_URL = "https://raw.githubusercontent.com/h2ocloud/shellbot/main/version.json"
 CODEX_AUTONOMOUS_FLAGS = "--dangerously-bypass-approvals-and-sandbox --search --no-alt-screen"
 CODEX_LAUNCHER = "codex" if IS_WIN else "sf-codex"
 SHELLFRAME_CODEX_CMD = f"{CODEX_LAUNCHER} {CODEX_AUTONOMOUS_FLAGS}"
