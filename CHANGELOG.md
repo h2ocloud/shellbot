@@ -81,15 +81,23 @@
 
 - **A tab that ends normally never comes back as a ghost.** Every vanished tab was treated as a disconnected one, so a
   CLI that exited on its own left a Reconnect banner and a push notice. Each vanished tab is now classified on its own
-  by its last known status: `working` means it was killed while working (disconnected, banner, one push per incident);
-  anything else ended normally, is marked `ended` and dropped from the manifest and the tab list, with no banner and no
-  push. A tmux server gone with two or more tabs keeps the previous behaviour. Tests: `tests_tmux_watch_classify.py`,
+  by the last state the app saw while the tab was alive, kept apart from the display cache that hooks clear. `idle`,
+  `done` and `decision` mean it ended normally: it is marked `ended` and dropped from the manifest and the tab list,
+  with no banner and no push. `working`, `stuck`, `unknown` or no state at all (a tab just restored, or status detection
+  off with no hooks) mean it may have been killed: the tab is kept and marked disconnected, with a banner and one push
+  per incident. When the whole tmux server is gone no tab is dropped: with two or more tabs the previous behaviour
+  stays, and a single tab is kept as disconnected, without a push if its last state was a normal end. A tab whose own
+  terminal process is still running is checked again on the next pass instead of being dropped, and a normal-end state
+  that arrives late, before the tab is marked disconnected, still counts. Tests: `tests_tmux_watch_classify.py`,
   `tests_tmux_disconnected.py`.
 
   **正常結束的分頁不會再變回幽靈。** 以前每個消失的分頁都被當成斷線處理，所以自己結束的 CLI 也會留下「重新連線」的橫幅和
-  推送通知。現在每個消失的分頁都用它最後已知狀態單獨分類：`working` 代表是在工作中被砍掉（標成斷線、有橫幅、一次事件一則
-  通知）；其他狀態就是正常結束，標成 `ended` 並從 manifest 和分頁清單移除，沒有橫幅也沒有通知。tmux server 整個不見且有
-  兩個以上分頁時，維持原本的行為。測試：`tests_tmux_watch_classify.py`、`tests_tmux_disconnected.py`。
+  推送通知。現在每個消失的分頁都用「它還活著時 App 看到的最後狀態」單獨分類，這個狀態和畫面用的快取分開存（掛勾會清掉快
+  取）。`idle`、`done`、`decision` 代表正常結束：標成 `ended`，從 manifest 和分頁清單移除，沒有橫幅也沒有通知。`working`、
+  `stuck`、`unknown` 或完全沒有狀態（剛還原的分頁，或狀態偵測關閉又沒有掛勾）代表可能是被砍掉：分頁留著、標成斷線，有橫幅，
+  一次事件一則通知。整個 tmux server 不見時不移除任何分頁：兩個以上分頁時維持原本的行為；只剩一個分頁時標成斷線，最後狀態
+  是正常結束的就不發通知。分頁自己的終端機程序還在跑時不移除，下一輪再判斷；在標成斷線之前晚到的正常結束狀態仍然算數。測
+  試：`tests_tmux_watch_classify.py`、`tests_tmux_disconnected.py`。
 
 - **Two Pi tabs in one folder each show their own conversation (GitHub issue 22).** Pi writes one file per conversation
   into a folder per working directory and keeps no record of which tab wrote it, so ShellBot gave every Pi tab in the
@@ -143,15 +151,16 @@
   `restart_app` refuses a second call while a restart is under way (up to 30 s), and a fallback launch that raises
   removes the marker it wrote. Before any signal, the pid is verified to be the app: it started no later than the pid
   file's mtime plus a grace (a reused pid is not ours) and its command line names the app. The pid file is released
-  before every exit path, and only when it still holds this process's pid. Tests: `tests_restart_guards.py`,
+  before every exit path, and only when it still holds this process's pid. `ps` is run with `LC_ALL=C`, because under a
+  non-English locale it prints a start time the check could not read, so every pid was refused. Tests: `tests_restart_guards.py`,
   `tests_restart_wait.py`, `tests_pid_file_release.py`.
 
   **重開不會自己跟自己搶，而且只對確定是 App 的 pid 送訊號。** 兩次重開可以同時跑：重開輔助程式和「成功返回到退出之間」
   的第二次 `restart_app` 呼叫各起一個 App。現在重開輔助程式會在 marker 旁邊拿一把 `mkdir` 鎖（120 秒後視為過期、退出時釋
-  放），新的 App 起來後就停止重試；marker 用 rename 索取，所以只有一個行程讀得到它；重進行中時 `restart_app` 拒絕第二次
+  放），新的 App 起來後就停止重試；marker 用 rename 索取，所以只有一個行程讀得到它；重開進行中時 `restart_app` 拒絕第二次
   呼叫（最多 30 秒），而備援啟動拋錯時會把它寫下的 marker 移除。送任何訊號之前，都會先確認 pid 真的是 App：它的啟動時間
   不早於 pid 檔 mtime 加一段寬限（被重複使用的 pid 不是我們的），而且命令列寫的是 App。pid 檔在每條退出路徑上都釋放，而
-  且只在裡面還是自己這個 pid 時才釋放。測試：`tests_restart_guards.py`、`tests_restart_wait.py`、
+  且只在裡面還是自己這個 pid 時才釋放。`ps` 用 `LC_ALL=C` 執行：非英文語系下它印出的啟動時間讀不懂，每個 pid 都會被拒絕。測試：`tests_restart_guards.py`、`tests_restart_wait.py`、
   `tests_pid_file_release.py`。
 
 - **The triage question is answered by a primary bot, and only for the ids it was sent.** Any ShellBot tab could answer,
@@ -164,7 +173,7 @@
 
   **判讀問卷由主要 bot 回答，而且只認它被送出的那些編號。** 任何 ShellBot 分頁都能回答，而沒有送出去的編號也能被記錄。現
   在這批資料（編號、時間、批次 id）存在 store 的 meta 資料表，所以重開後才到的回答仍然算數；新的判讀會取代舊的，而舊問卷
-  在佇列最長等待時間加上回答等待時間之內都還可以回答。其他情況都會被拒絕并附上理由，建議列也會顯示是誰建議的。問卷開頭還
+  在佇列最長等待時間加上回答等待時間之內都還可以回答。其他情況都會被拒絕並附上理由，建議列也會顯示是誰建議的。問卷開頭還
   會先說明：引號裡的摘錄都是從別則回覆節錄的資料，並把檔名、擁有者和原文句子中性化，讓它們不會被讀成指令。測試：
   `tests_deliver_judge_gate.py`、`tests_deliverables_judge.py`。
 

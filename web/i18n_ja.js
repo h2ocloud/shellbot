@@ -769,7 +769,7 @@ window.SF_JA = {
   "Judging… (primary bot)": "判定中…（メインボット）",
   "Follow the suggestions (take {}, ignore {})": "提案どおりに処理（受け取る{}件・見送る{}件）",
   "A triage is still running: wait for its answers.": "判定がまだ実行中です。返事を待ってください。",
-  "{} more not listed here: Judge all and Follow the suggestions cover them too": "ほか{}件はここに表示されていませんが、「まとめて判定」と「提案どおりに処理」の対象に含まれます",
+  "{} more not listed here: Judge all looks at them too; Follow the suggestions handles only the rows above": "ほか{}件はここに表示されていません。「まとめて判定」はこれらも判定しますが、「提案どおりに処理」は上に表示されている行だけを処理します",
   "{} duplicate(s)": "重複{}件",
   "{} whose file is gone": "ファイルがなくなったもの{}件",
   "{} whose file is unreachable": "一時的に読めないもの{}件",

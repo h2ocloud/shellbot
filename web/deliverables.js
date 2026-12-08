@@ -140,7 +140,7 @@
           (ui.msg && ui.msgCand ? `<div class="sfd-msg${ui.bad ? ' bad' : ''}" role="status">${esc(ui.msg)}</div>` : '') +
           (nk + ns ? `<div class="sfd-judge"><button type="button" class="sfd-b" data-dact="apply"${ui.busy || judging ? ' disabled' : ''}${judging ? ` title="${esc(t('A triage is still running: wait for its answers.', '判讀還在進行中：先等它回。'))}"` : ''}>${esc(t(`Follow the suggestions (take ${nk}, ignore ${ns})`, `照建議處理（收下 ${nk}、忽略 ${ns}）`))}</button></div>` : '') +
           `<p class="sfd-hint">${esc(t('Guessed from replies: not on any desk and not counted until you accept.', '從回覆裡猜的：收下才上桌，沒收下不會算進數字。'))}</p>` + cands.map(rowHtml).join('') +
-          (cm ? `<div class="sfd-more">${esc(t(`${cm} more not listed here: Judge all and Follow the suggestions cover them too`, `還有 ${cm} 件沒列在這：一鍵判讀和照建議處理也會一起處理`))}</div>` : '');
+          (cm ? `<div class="sfd-more">${esc(t(`${cm} more not listed here: Judge all looks at them too; Follow the suggestions handles only the rows above`, `還有 ${cm} 件沒列在這：一鍵判讀會一起判讀，照建議處理只處理上面列出的`))}</div>` : '');
       }
       html += '</div>';
     }
