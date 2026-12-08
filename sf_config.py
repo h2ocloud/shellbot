@@ -14,6 +14,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import tmux_guard  # noqa: F401  (test mode: tmux cannot reach the app's server; no-op otherwise)
@@ -128,10 +129,29 @@ def open_private(path, mode: str = "a", encoding: str = "utf-8"):
     return f
 
 
+def _replace_retrying(src, dst, sleep=time.sleep):
+    """os.replace(src, dst), retried on Windows only: while another thread or process is reading
+    the target, os.replace raises PermissionError (WinError 5). Up to 10 tries with a short growing
+    sleep (20 ms, 40 ms, … capped at 200 ms); the last PermissionError is re-raised. Any other
+    exception, and every exception on other platforms, is raised at once."""
+    if sys.platform != "win32":
+        return os.replace(src, dst)
+    delay = 0.02
+    for attempt in range(10):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if attempt == 9:
+                raise
+            sleep(delay)
+            delay = min(delay * 2, 0.2)
+
+
 def write_private_atomic(path, text: str, *, fsync: bool = True) -> None:
     """Replace `path` with `text`, atomically and 0600: a unique temp file in the same folder
     (mkstemp creates it 0600 with O_EXCL, so two writers never share one name), flushed, then
-    os.replace. The old file is untouched when anything fails; the temp file is removed."""
+    os.replace (retried on Windows; see _replace_retrying). The old file is untouched when anything
+    fails; the temp file is removed."""
     path = Path(path)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
     try:
@@ -143,7 +163,7 @@ def write_private_atomic(path, text: str, *, fsync: bool = True) -> None:
                     os.fsync(f.fileno())
                 except OSError:
                     pass
-        os.replace(tmp, path)
+        _replace_retrying(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

@@ -70,6 +70,18 @@ if OUTER_TMUX:
     check("the $TMUX this run started under is protected",
           tmux_guard._is_protected(OUTER_TMUX.split(",")[0]))
 
+print("the private folder's parent")
+real_platform, real_isdir = sys.platform, os.path.isdir
+sys.platform = "win32"
+os.path.isdir = lambda p: True                    # the Windows trap: C:\tmp exists
+try:
+    win_parent = tmux_guard._private_parent()
+finally:
+    sys.platform, os.path.isdir = real_platform, real_isdir
+check("on Windows the private folder goes to the default temp dir, not /tmp", win_parent != "/tmp")
+if real_platform != "win32":
+    check("on macOS/Linux the parent is /tmp", tmux_guard._private_parent() == "/tmp")
+
 print("test mode: refused before anything runs")
 in_tab = {"PATH": os.environ.get("PATH", ""), "TMUX": f"{REAL_DEFAULT},4242,0",
           "TMUX_TMPDIR": PRIVATE}                     # the incident: private folder + a tab's $TMUX

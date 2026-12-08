@@ -27,6 +27,7 @@ sf_log.DEBUG_LOG = str(TMP / "shellframe_debug.log")
 import delay_queue as dq  # noqa: E402
 
 passed = failed = 0
+WIN = sys.platform == "win32"
 
 
 def check(name, ok, detail=""):
@@ -37,6 +38,12 @@ def check(name, ok, detail=""):
     else:
         failed += 1
         print(f"  [FAIL] {name}  {detail}")
+
+
+def check0600(name, ok, detail=""):
+    """The 0600 check: Windows chmod only toggles read-only, so the mode there is 0666."""
+    if not WIN:
+        check(name, ok, detail)
 
 
 def entry(did, due=0, sid="s1", text="go"):
@@ -52,7 +59,9 @@ NOW = 1_000_000.0
 # ── the file ──────────────────────────────────────────────────────────────
 f = TMP / "q1.json"
 check("add writes the entry", dq.add(f, entry("a", NOW + 10)) and ids(f) == ["a"])
-check("the file is 0600 and no temp is left", (os.stat(f).st_mode & 0o777) == 0o600 and [p.name for p in TMP.glob("q1.json*")] == ["q1.json"],
+if WIN:
+    print("  [SKIP] 0600 checks: no POSIX file modes on Windows")
+check0600("the file is 0600 and no temp is left", (os.stat(f).st_mode & 0o777) == 0o600 and [p.name for p in TMP.glob("q1.json*")] == ["q1.json"],
       [p.name for p in TMP.glob("q1.json*")])
 dq.add(f, entry("b", NOW + 5))
 check("listing is by due time", [x["id"] for x in dq.listing(f)] == ["b", "a"])
