@@ -224,8 +224,42 @@ check("counted: 2 copies, 1 gone; what is left is the two candidates", (res["dup
 check("the suggestions of the ignored ones are dropped", not set(dv.suggestions(DB)) & {x1, x3, gone1})
 check("a second pass finds nothing more", (lambda r: (r["dup"], r["gone"], len(r["left"])) == (0, 0, 2))(deliv_judge.cleanup(NOW, DB)))
 check("the copies are ignored, not deleted (the same file is not asked again unless it changed)", dv.get(x1, DB)["state"] == "dismissed")
+
 dv.record_candidates(*ENG, {"candidates": [{"ref": str(shared), "title": shared.name, "type": "md", "size": 1, "mtime": shared.stat().st_mtime, "source": ""}]}, now=NOW, home=HOME, path=DB)
 check("…so the same person mentioning it again does not bring it back", dv.get(x1, DB)["state"] == "dismissed")
+
+print("a row that changed state after the listing is skipped, not fatal")
+reset()
+shared2 = make("報告/共用二.md")
+w1 = cand(ENG, shared2, "甲。", at=NOW - 300)          # the older copy: decided by hand before the clean-up reaches it
+w2 = cand(RES, shared2, "乙。", at=NOW - 200)          # the newest copy: this one stays
+w3_path = make("報告/丙.md")
+w3 = cand(ENG, w3_path, at=NOW - 100)                   # its file goes away: still ignored
+w4 = cand(ENG, make("報告/丁.md"), at=NOW - 90)          # and its row is deleted: skipped
+w3_path.unlink()
+_real_move = dv.move
+
+
+def moved_after(did, action, now=None, path=None, **kw):
+    """dv.move with the row changed underneath it, the way a hand or another pass may have changed it in between."""
+    if did == w1:
+        _real_move(w1, "accept", now, path, siblings=False)
+    if did == w4:
+        con = ss._open(path)
+        con.execute("DELETE FROM deliverables WHERE id=?", (int(w4),))
+        con.close()
+    return _real_move(did, action, now, path, **kw)
+
+
+dv.move = moved_after
+try:
+    res = deliv_judge.cleanup(NOW, DB)
+finally:
+    dv.move = _real_move
+check("the rest of the clean-up goes on: the newest copy stays, the file that is gone is ignored",
+      (res["dup"], res["gone"], sorted(r["id"] for r in res["left"])) == (0, 1, sorted([w2, w4])), res)
+check("the skipped rows are not counted and the others are still ignored",
+      dv.get(w2, DB)["state"] == "candidate" and dv.get(w3, DB)["state"] == "dismissed")
 
 print("the rail's read shows a file once")
 reset()

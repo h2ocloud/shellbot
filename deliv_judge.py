@@ -12,7 +12,7 @@ Two steps, in this order (office_deliverables `judge` runs them; api_deliverable
      sentence is masked first.
 
 `apply` (the person's 照建議處理) is in office_deliverables: it goes through the same accept / dismiss as a row's buttons.
-Leaf: stdlib, deliverables, sf_lang (office_deliverables calls it).
+Leaf: stdlib, deliverables, state_store, sf_lang (office_deliverables calls it).
 """
 import os
 import re
@@ -22,6 +22,7 @@ from pathlib import Path
 
 import deliverables as dv
 import sf_lang
+import state_store as ss
 
 JUDGE_MAX = 40
 SENTENCE_MAX = 160
@@ -68,9 +69,20 @@ def source_line(row, home=None) -> str:
     return dv.mask_line(s, SENTENCE_MAX, strict=False)
 
 
+def _ignore(did, now, path) -> bool:
+    """Ignore one candidate. False when it is no longer a candidate by now (decided by hand, or gone): it is skipped and not
+    counted, and the rest of the clean-up goes on."""
+    try:
+        dv.move(did, "dismiss", now, path, siblings=False)
+    except (ValueError, ss.NotFound):
+        return False
+    return True
+
+
 def cleanup(now=None, path=None) -> dict:
     """Ignore the copies (the same ref: keep the newest) and the candidates whose file is gone. Returns
-    {"dup": n, "gone": m, "left": [rows]}: how many of each were ignored and the candidates that remain, newest first."""
+    {"dup": n, "gone": m, "left": [rows]}: how many of each were ignored and the candidates that remain, newest first. A row
+    that changed state after the listing is skipped, not counted."""
     now = time.time() if now is None else now
     rows = dv.listing(states=("candidate",), limit=5000, path=path)
     dup = gone = 0
@@ -78,16 +90,14 @@ def cleanup(now=None, path=None) -> dict:
     seen = set()
     for r in rows:
         if r["ref"] in seen:
-            dv.move(r["id"], "dismiss", now, path, siblings=False)
-            dup += 1
+            dup += _ignore(r["id"], now, path)
         else:
             seen.add(r["ref"])
             left.append(r)
     keep = []
     for r in left:
         if r["kind"] == "file" and not os.path.exists(r["ref"]):
-            dv.move(r["id"], "dismiss", now, path, siblings=False)
-            gone += 1
+            gone += _ignore(r["id"], now, path)
         else:
             keep.append(r)
     return {"dup": dup, "gone": gone, "left": keep}
