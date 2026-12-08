@@ -30,6 +30,7 @@
   },
   "no_guide": {},
   "added_without_guide": {
+    "0.75.1": "command-line only (sfctl config-history)",
     "0.74.0": "「一鍵判讀」 and 「照建議處理」 sit in the Maybe-deliverables group the deliverables entry points at, and that entry now describes them; the restart fix has nothing on screen.",
     "0.71.2": "The Tailscale install and connect guide sits at the top of the panel under the Even Realities switch, which the even-agent entry points at and now mentions.",
     "0.71.1": "The panel under the Even Realities switch (URLs to copy, tokens, the local-network switch) is part of the even-agent entry, which points at that switch and now describes the panel.",

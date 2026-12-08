@@ -6,6 +6,256 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.75.1 (2026-12-08)
+
+### Fixes
+
+- **Only the app process writes the real `config.json`.** A script, a stray helper or a leftover process could write the
+  app's own config file and quietly overwrite what the app had saved, and nothing checked who was writing. `sf_config`
+  now records which process is the app, and a write to the real `~/.config/shellframe/config.json` from any other
+  process is refused with a `PermissionError` that says what to do instead; a caller that chose its own folder with
+  `SHELLFRAME_CONFIG_DIR` (what the tests use) writes anywhere. Tests: `tests_config_write_guard.py`.
+
+  **只有 App 行程會寫真正的 `config.json`。** 腳本、殘留的輔助程式或沒關乾淨的行程都能寫 App 自己的設定檔，把 App 存好的
+  內容默默蓋掉，而以前沒有人檢查是誰在寫。現在 `sf_config` 會標記哪一個行程是 App，其他行程寫真正的
+  `~/.config/shellframe/config.json` 時會被拒絕，並附上一則說明該怎麼做的 `PermissionError`；自己用
+  `SHELLFRAME_CONFIG_DIR` 選了資料夾的呼叫端（測試就是這樣跑）寫哪裡都行。測試：`tests_config_write_guard.py`。
+
+- **A save that would empty the bot roster or the paired machines keeps the old file.** A save built from a config that
+  had lost its roster could write a `config.json` with no bots and no paired machines at all. `save_config` now compares
+  the two counts before writing: when a save takes the roster or the paired machines from some to none, the old text is
+  kept as `config.json.bak-shrink-<timestamp>` (five kept, older ones removed). The save never refuses — a person may
+  delete their last bot — and a failure to keep the copy is swallowed. Tests: `tests_config_shrink_backup.py`.
+
+  **會把 bot 清單或配對機器洗成空的存檔，會留下舊檔。** 從一份已經掉了清單的設定存檔，會寫出一份沒有 bot 也沒有配對機器
+  的`config.json`。現在 `save_config` 在寫入前先比對兩邊數目：只要這次存檔把 bot 清單或配對機器從「有」變成「沒有」，就
+  把舊內容存成 `config.json.bak-shrink-<時間戳>`（留五份，更舊的移除）。存檔本身永遠不會被拒絕——人本來就可能刪掉最後一個
+  bot——而留副本失敗時只吞掉錯誤。測試：`tests_config_shrink_backup.py`。
+
+- **An empty Telegram allowlist refuses everyone except the pairing message.** An empty list meant "no restriction", so
+  a bot answered every user who found it. The check now treats an empty list as "nobody yet": every user is refused
+  until someone pairs with `/start <code>`, and the bridge logs one line at start saying so. Tests:
+  `tests_bridge_home.py`.
+
+  **空的 Telegram 允許名單只放行配對訊息。** 空清單以前等於「不限制」，所以任何找到這個 bot 的人都能用。現在空清單等於
+  「還沒有人」：在有人用 `/start <code>` 配對之前，每個人都會被拒絕，而且 bridge 啟動時會寫一行說明這件事。測試：
+  `tests_bridge_home.py`。
+
+- **An empty paired-machine list no longer removes the phones' registrations.** The push pruner dropped a device that
+  was not in the paired list, and an empty list (nothing paired yet, or a config that had lost it) matched every device,
+  so the registrations disappeared. An empty list now means "unknown" and prunes nothing. Tests: `tests_push.py`.
+
+  **配對機器清單是空的，不會再把手機的註冊洗掉。** 推送的清理會把「不在配對清單裡」的裝置刪掉，而空清單（還沒配對，或設
+  定掉了這份清單）會比對到每一台，於是註冊全部消失。現在空清單代表「不知道」，什麼都不清。測試：`tests_push.py`。
+
+- **A closed tab's bot binding dies with it, and tab ids are not reused after a restart.** A new tab could take the id
+  of a closed one and inherit that tab's bot binding, so a bot was woken in the wrong tab. Closing a tab now clears its
+  row in `bots_sessions`, a new tab drops any stale binding for the id it is about to use, and the id counter starts
+  above the highest id still named anywhere in the saved config. Tests: `tests_sid_binding_reuse.py`.
+
+  **關掉的分頁，它的 bot 綁定也一起消失；重開後分頁編號不會重複使用。** 新分頁可能用到已關分頁的編號，繼承那個分頁的 bot
+  綁定，於是 bot 叫錯分頁。現在關分頁會清掉它在 `bots_sessions` 的那一列，新分頁會先丟掉它即將使用的編號上殘留的綁定，而
+  編號產生器會從存檔裡仍有記載的編號中取最大值再往上。測試：`tests_sid_binding_reuse.py`。
+
+- **Switching an account and capturing its output hold the config lock for the whole read-change-save.** Each step took
+  the lock on its own, so two changes could interleave and one overwrite the other. The whole read-modify-save now runs
+  under `sf_config.CONFIG_LOCK`. Tests: `tests_account_switch_rmw.py`.
+
+  **切換帳號與取用輸出時，整段讀改寫都在同一把設定鎖裡。** 每個步驟各自拿鎖，所以兩筆變更可以交錯進行、互相蓋掉。現在整
+  段讀改寫都在 `sf_config.CONFIG_LOCK` 之下完成。測試：`tests_account_switch_rmw.py`。
+
+- **A bot kept from a tab wakes again (GitHub issue 20).** The roster command still carried the `--session-id` ShellBot
+  had pinned to the bot's first tab, and Claude Code will not start a second conversation under an id already used, so
+  the bot did not come up. A command wrapped in a shell (`zsh -lc '… --session-id <uuid>'`) also ended the id with a
+  closing quote, which the strip did not match. `bots_open` now strips the pinned id (or `--resume`) before spawning,
+  the first config load tidies stored roster commands once, and the strip also removes an id followed by a closing
+  quote. Two wakes at the same moment still open one tab (GitHub issue 21, covered by the same test). Tests:
+  `tests_bots_open_unpinned.py`, `tests_launch_cmd_pinned.py`.
+
+  **從分頁留下來的 bot 又叫得回來了（GitHub 問題 20）。** 清冊命令還帶著 ShellBot 釘給這個 bot 第一個分頁的
+  `--session-id`，而 Claude Code 不會用已經用過的編號開第二段對話，所以 bot 起不來。被 shell 包起來的命令
+  （`zsh -lc '… --session-id <uuid>'`）還會讓編號結在一個引號上，而剝除時沒有考慮這種情況。現在 `bots_open` 在啟動前會先
+  剝掉釘住的編號（或 `--resume`），第一次載入設定時也會把存起來的清冊命令整理一次，而剝除同時會處理編號後面緊接閉引號的
+  情況。同時叫醒兩次仍然只開一個分頁（GitHub 問題 21，同一支測試涵蓋）。測試：`tests_bots_open_unpinned.py`、
+  `tests_launch_cmd_pinned.py`。
+
+- **A tab that ends normally never comes back as a ghost.** Every vanished tab was treated as a disconnected one, so a
+  CLI that exited on its own left a Reconnect banner and a push notice. Each vanished tab is now classified on its own
+  by its last known status: `working` means it was killed while working (disconnected, banner, one push per incident);
+  anything else ended normally, is marked `ended` and dropped from the manifest and the tab list, with no banner and no
+  push. A tmux server gone with two or more tabs keeps the previous behaviour. Tests: `tests_tmux_watch_classify.py`,
+  `tests_tmux_disconnected.py`.
+
+  **正常結束的分頁不會再變回幽靈。** 以前每個消失的分頁都被當成斷線處理，所以自己結束的 CLI 也會留下「重新連線」的橫幅和
+  推送通知。現在每個消失的分頁都用它最後已知狀態單獨分類：`working` 代表是在工作中被砍掉（標成斷線、有橫幅、一次事件一則
+  通知）；其他狀態就是正常結束，標成 `ended` 並從 manifest 和分頁清單移除，沒有橫幅也沒有通知。tmux server 整個不見且有
+  兩個以上分頁時，維持原本的行為。測試：`tests_tmux_watch_classify.py`、`tests_tmux_disconnected.py`。
+
+- **Two Pi tabs in one folder each show their own conversation (GitHub issue 22).** Pi writes one file per conversation
+  into a folder per working directory and keeps no record of which tab wrote it, so ShellBot gave every Pi tab in the
+  same folder the newest file there: two tabs showed, and reported the status of, the same conversation. Each Pi tab
+  ShellBot starts now gets its own `--session-id` (kept in the manifest, so a restored tab keeps it), and its file is
+  found by that id in the file name. A `/new` inside the tab moves it to the file written after its own, never one
+  another live tab owns; a tab started before this version keeps the old rule. The rule lives in the new `pi_tabs`
+  module. Tests: `tests_pi_tabs.py`.
+
+  **同一個資料夾裡的兩個 Pi 分頁，各自顯示自己的對話（GitHub 問題 22）。** Pi 每段對話寫一個檔，依工作目錄分資料夾放，但
+  不記是哪個分頁寫的，所以 ShellBot 把同一資料夾的每個 Pi 分頁都對到那裡最新的檔：兩個分頁顯示的、回報狀態的都是同一段對
+  話。現在 ShellBot 開的每個 Pi 分頁都帶自己的 `--session-id`（存在 manifest 裡，還原的分頁也留著），檔案用檔名裡的這個
+  編號找。分頁裡打 `/new` 會換到在它自己的檔之後寫出、且沒有別的活分頁在用的新檔；這版之前開的分頁仍照舊規則。這套規則放
+  在新的 `pi_tabs` 模組。測試：`tests_pi_tabs.py`。
+
+- **Private files stay private, and a planted symlink no longer fools them.** The private-file helpers followed a
+  symlink placed in the config folder, wrote config backups with the default mode (0644) so the first save left a
+  world-readable copy, and created the LINE bridge log readable while the Telegram one was already 0600; on Windows two
+  processes appending to one log tore lines, because the append open also asked for write access. Now a symlink is never
+  followed and a file that is not a regular file of ours is refused; a FIFO is never waited on; config backups are
+  written 0600 from the start and older 0644 backups are tightened at startup; the LINE bridge log is created 0600; and
+  on Windows an append-only private file is opened with `FILE_APPEND_DATA` only, so every write lands whole at the end
+  (any error falls back to the ordinary open). Tests: `tests_private_files.py`, `tests_config_backup_private.py`,
+  `tests_bridge_line_log.py`, `tests_win_append.py`.
+
+  **私人檔案保持私人，種在資料夾裡的 symlink 也騙不了它。** 私人檔案的輔助函式會跟著設定資料夾裡被種下的 symlink 走，設
+  定備份用預設權限（0644）寫出，所以第一次存檔就留了一份所有人可讀的副本；LINE bridge 的 log 也是可讀的，而 Telegram 那
+  份早就是 0600；在 Windows 上兩個行程 append 同一個 log 時還會把行撕開，因為 append 的開啟方式也要求了寫入權。現在：
+  symlink 一律不跟，不是自己的普通檔就拒絕；FIFO 永遠不會讓它等；設定備份從一開始就用 0600 寫，舊的 0644 備份在啟動時收
+  緊；LINE bridge 的 log 用 0600 建立；Windows 上只 append 的私人檔案改用 `FILE_APPEND_DATA` 開啟，所以每次寫入都完整落
+  在檔案末端（任何錯誤都退回一般開法）。測試：`tests_private_files.py`、`tests_config_backup_private.py`、
+  `tests_bridge_line_log.py`、`tests_win_append.py`。
+
+- **A config replace on Windows is retried.** A replace that hit a `PermissionError` — another process holding the file
+  for a moment — failed the whole save. It is retried a few times before it gives up. Tests: `tests_replace_retry.py`.
+
+  **Windows 上的設定檔取代會重試。** 撞到 `PermissionError`（另一個行程短暫占著檔案）時，整次存檔就失敗了。現在會重試幾
+  次才放棄。測試：`tests_replace_retry.py`。
+
+- **A restart no longer races itself, and signals only a pid known to be the app.** Two restarts could start at once:
+  the relaunch helper and a second `restart_app` call in the moment between a successful return and the exit each
+  started an instance. The relaunch helper takes a `mkdir` lock beside the marker (stale after 120 s, released on exit)
+  and stops retrying once a new instance is up; the marker is claimed by rename, so only one process reads it;
+  `restart_app` refuses a second call while a restart is under way (up to 30 s), and a fallback launch that raises
+  removes the marker it wrote. Before any signal, the pid is verified to be the app: it started no later than the pid
+  file's mtime plus a grace (a reused pid is not ours) and its command line names the app. The pid file is released
+  before every exit path, and only when it still holds this process's pid. Tests: `tests_restart_guards.py`,
+  `tests_restart_wait.py`, `tests_pid_file_release.py`.
+
+  **重開不會自己跟自己搶，而且只對確定是 App 的 pid 送訊號。** 兩次重開可以同時跑：重開輔助程式和「成功返回到退出之間」
+  的第二次 `restart_app` 呼叫各起一個 App。現在重開輔助程式會在 marker 旁邊拿一把 `mkdir` 鎖（120 秒後視為過期、退出時釋
+  放），新的 App 起來後就停止重試；marker 用 rename 索取，所以只有一個行程讀得到它；重進行中時 `restart_app` 拒絕第二次
+  呼叫（最多 30 秒），而備援啟動拋錯時會把它寫下的 marker 移除。送任何訊號之前，都會先確認 pid 真的是 App：它的啟動時間
+  不早於 pid 檔 mtime 加一段寬限（被重複使用的 pid 不是我們的），而且命令列寫的是 App。pid 檔在每條退出路徑上都釋放，而
+  且只在裡面還是自己這個 pid 時才釋放。測試：`tests_restart_guards.py`、`tests_restart_wait.py`、
+  `tests_pid_file_release.py`。
+
+- **The triage question is answered by a primary bot, and only for the ids it was sent.** Any ShellBot tab could answer,
+  and an answer for an id that was never sent was recorded. The batch (its ids, time and batch id) is kept in the
+  store's meta table, so a late answer after a restart still counts; a newer triage replaces it, and it stays answerable
+  for the queue's max wait plus the answer wait. Anything else is refused with a reason, and a suggested row shows who
+  suggested it. The question also says up front that every quoted excerpt is data copied from another reply, and
+  neutralises the file name, owner and source sentence so they cannot read as a command. Tests:
+  `tests_deliver_judge_gate.py`, `tests_deliverables_judge.py`.
+
+  **判讀問卷由主要 bot 回答，而且只認它被送出的那些編號。** 任何 ShellBot 分頁都能回答，而沒有送出去的編號也能被記錄。現
+  在這批資料（編號、時間、批次 id）存在 store 的 meta 資料表，所以重開後才到的回答仍然算數；新的判讀會取代舊的，而舊問卷
+  在佇列最長等待時間加上回答等待時間之內都還可以回答。其他情況都會被拒絕并附上理由，建議列也會顯示是誰建議的。問卷開頭還
+  會先說明：引號裡的摘錄都是從別則回覆節錄的資料，並把檔名、擁有者和原文句子中性化，讓它們不會被讀成指令。測試：
+  `tests_deliver_judge_gate.py`、`tests_deliverables_judge.py`。
+
+- **Clean-up and 「Follow the suggestions」touch only what the person saw.** The clean-up failed as a whole when one row
+  had been decided by hand after the listing, and it ignored a file that was merely unreachable (an unmounted disk) as
+  if it were gone. 「Follow the suggestions」applied every stored suggestion, including rows scrolled out of view and
+  hidden older copies of the same file. The clean-up now skips a row that changed state (counted as neither duplicate
+  nor gone), reports an unreachable file separately, and runs the ignore-all in one transaction; the button applies only
+  the rows the page shows, only while their stored suggestion is unchanged, and reports the rest as stale. Tests:
+  `tests_deliverables_judge.py`, `tests_deliverables_judge_ui.py`.
+
+  **清掉重複項和「照建議處理」只動人看得到的列。** 清掉重複時，只要有一列在列出之後被手動改過，整次清理就失敗；而只是讀
+  不到的檔案（磁碟沒掛上）會被當成「檔案已不在」忽略。「照建議處理」則會套用所有存起來的建議，包括已經捲到畫面外的列，和
+  同一個檔案被藏起來的舊副本。現在清理會跳過狀態變了的列（既不算重複也不算已不在），把「暫時讀不到」另外回報，而且全部忽
+  略會在同一個交易裡跑；按鈕只套用畫面上的列，而且只在那一列的建議沒有變動時才套，其餘的列回報為過期。測試：
+  `tests_deliverables_judge.py`、`tests_deliverables_judge_ui.py`。
+
+### Added
+
+- **`sfctl config-history` lists, shows and restores saved config versions.** A wiped or broken `config.json` could not
+  be brought back beyond the automatic backups. Every save now offers its text to a local SQLite history (
+  `config_history.db`, 0600) that keeps a version when it differs from the newest kept one and either enough time has
+  passed or the roster or paired machines changed; it is pruned to the newest 300 rows plus the newest row of each day
+  for 30 days, and a broken or unwritable database never stops a save. `sfctl config-history list`, `show` (a summary,
+  no secrets) and `restore` go through the app. Command-line only, so there is nothing new on screen. Tests:
+  `tests_config_history.py`, `tests_config_history_cli.py`.
+
+  **`sfctl config-history` 可以列出、檢視和還原存過的設定版本。** 被洗掉或壞掉的 `config.json`，除了自動備份之外救不回來。
+  現在每次存檔都會把內容交給本地的 SQLite 歷史資料庫（`config_history.db`，0600）：只要和最新留存的版本不同，而且距離上
+  次存檔夠久（或 bot 清單、配對機器變了），就留一份；資料庫只留最新 300 筆，加上近 30 天每天最新的一筆，而資料庫壞掉或唯
+  讀時永遠不會擋住存檔。`sfctl config-history` 的 `list`、`show`（只給摘要，不含密鑰）和 `restore` 都透過 App 執行。只有
+  命令列，所以畫面上沒有新東西。測試：`tests_config_history.py`、`tests_config_history_cli.py`。
+
+### Internal
+
+- **`release.sh --sha` tags a chosen commit; a dry run previews without tagging or pushing.** `--sha` refuses an unknown
+  commit, a commit whose `version.json` differs, and one that is not an ancestor of `HEAD`; `SHELLFRAME_RELEASE_DRY_RUN`
+  runs the whole release without tagging or pushing. Tests: `tests_release_sha.py` (temporary repos, a local bare
+  origin, a stub `gh`).
+
+  **`release.sh --sha` 可以標指定的 commit；試跑模式只演練、不標也不推。** `--sha` 會拒絕不存在的 commit、`version.json`
+  不同的 commit，以及不是 `HEAD` 祖先的 commit；`SHELLFRAME_RELEASE_DRY_RUN` 會跑完整個 release 流程但不標 tag、不推送。
+  測試：`tests_release_sha.py`（暫時 repo、本地空 repo 當 origin、假的 `gh`）。
+
+- **Every tmux target in the app is exact.** A bare tab name also matched a session whose name starts with it (`sf_s2`
+  found `sf_s25`), and `=name` is refused by `capture-pane` and `send-keys`. `tmux_sessions` gains `session_target` (
+  `=name`) and `pane_target` (`=name:`), and every `-t` in the app goes through them. Tests: `tests_tmux_safety.py`
+  (scans for inexact targets and checks the helpers on its own isolated tmux server).
+
+  **App 裡每個 tmux 目標都是完全比對。** 裸的分頁名稱也會比對到名稱以它開頭的 session（`sf_s2` 找到 `sf_s25`），而
+  `capture-pane` 和 `send-keys` 又不收 `=name`。`tmux_sessions` 新增 `session_target`（`=名稱`）和 `pane_target`
+  （`=名稱:`），App 裡每個 `-t` 都走這兩個函式。測試：`tests_tmux_safety.py`（掃描不精確的目標，並用它自己的隔離 tmux
+  server 檢查這兩個函式）。
+
+- **A forked child gets a fresh log lock and handler.** A lock held by another thread at the fork moment (opening a tab
+  forks) stayed held forever in the child, so its first log line waited for it. `sf_log` now recreates the lock and the
+  handler in the child. Tests: `tests_sf_log.py`.
+
+  **fork 出來的子行程會拿到新的 log 鎖和處理器。** fork 的瞬間如果另一個執行緒正持著 log 鎖（開分頁時會 fork），這把鎖在
+  子行程裡就永遠鎖著，它的第一行 log 會一直等。現在 `sf_log` 在子行程裡重建鎖和處理器。測試：`tests_sf_log.py`。
+
+- **`check_update` reports the running process's version, git sha and start time.** After an update and a restart nobody
+  can tell from the on-disk version whether the running process is the new code. The reply now carries these three,
+  captured once at import, so a stale process is visible. Tests: `tests_check_update_running.py`.
+
+  **`check_update` 會回報正在跑的行程的版本、git sha 和啟動時間。** 更新完並重開之後，光看磁碟上的版本分不出跑著的行程是
+  不是新程式。現在回應會多帶這三項（在 import 時取一次），舊行程就看得出來了。測試：`tests_check_update_running.py`。
+
+- **A long `provider/id` key `models.json` defines is accepted.** The model check capped the whole key at 80 characters,
+  so a key the picker offered was refused when the provider name was long. The limit is on the id (`pi_sync.ID_MAX`),
+  and a key `models.json` defines now passes on its own terms. Tests: `tests_pi_roster_model.py`.
+
+  **`models.json` 有定義的 `provider/id` 鍵，再長也收。** 模型檢查把整個鍵限制在 80 字元，所以 provider 名稱一長，選單明
+  明有提供的鍵反而被拒絕。長度限制是在 id 上（`pi_sync.ID_MAX`），現在 `models.json` 有定義的鍵依自己的規則通過。測試：
+  `tests_pi_roster_model.py`。
+
+- **`sf_trail.start` stays the first call in `main()`.** The app-process mark added this version was placed before it,
+  which moved the trail's first line; the mark now follows the trail start (and is also set at import). Tests:
+  `tests_sf_trail.py`.
+
+  **`main()` 裡 `sf_trail.start` 仍然是第一個呼叫。** 這一版新增的 App 行程標記原本放在它前面，把 trail 的第一行推開了；
+  現在標記改放在 trail 啟動之後（import 時也會設一次）。測試：`tests_sf_trail.py`。
+
+- **Windows and test follow-ups.** The private test folder of `tmux_guard` goes to the temp dir on Windows instead of
+  the drive root; POSIX-mode and `#!/bin/sh` launcher checks are skipped on Windows, and a timeout counts as
+  unreachable; the panel test waits for the address file. Tests: `tests_tmux_guard.py`, `tests_delay_queue.py`,
+  `tests_pi_sync.py`, `tests_private_files.py`, `tests_even_panel.py`, `tests_sf_trail.py`, `tests_tg_home_ui.py`,
+  `tests_tg_push.py`.
+
+  **Windows 與測試的後續調整。** `tmux_guard` 的私有測試資料夾在 Windows 上改放暫存目錄，而不是磁碟根目錄；POSIX 權限模
+  式和 `#!/bin/sh` 啟動程式的檢查在 Windows 上跳過，逾時算成「讀不到」；面板測試會等位址檔出現。測試：
+  `tests_tmux_guard.py`、`tests_delay_queue.py`、`tests_pi_sync.py`、`tests_private_files.py`、`tests_even_panel.py`、
+  `tests_sf_trail.py`、`tests_tg_home_ui.py`、`tests_tg_push.py`。
+
+- **CONTRIBUTING says a security problem is reported privately from the repository's Security tab.**
+
+  **CONTRIBUTING 說明安全性問題從 repo 的 Security 分頁私人回報。**
+
 ## v0.75.0 (2026-12-08)
 
 ### Fixes
