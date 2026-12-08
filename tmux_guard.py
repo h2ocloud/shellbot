@@ -225,6 +225,14 @@ def _cleanup(private: str) -> None:
     shutil.rmtree(private, ignore_errors=True)
 
 
+def _private_parent():
+    """Parent of the private test folder. On Windows the default temp dir (C:\\tmp is no
+    convention there); elsewhere /tmp when it exists."""
+    if sys.platform == "win32":
+        return None
+    return "/tmp" if os.path.isdir("/tmp") else None
+
+
 def install() -> bool:
     """Isolate this test process's tmux (see the module docstring). True when in test mode.
     Idempotent; does nothing outside test mode."""
@@ -241,7 +249,7 @@ def install() -> bool:
         if env.get("TMUX"):
             _protected.add(_real(env["TMUX"].split(",")[0]))
         _protected.add(_real(_socket_dir(env.get("TMUX_TMPDIR"))))
-        private = tempfile.mkdtemp(prefix="sf-test-tmux-", dir="/tmp" if os.path.isdir("/tmp") else None)
+        private = tempfile.mkdtemp(prefix="sf-test-tmux-", dir=_private_parent())
         atexit.register(_cleanup, private)
     _protected.add(_real(_socket_dir("/tmp")))
     for p in (env.get(_PROTECTED_ENV) or "").split(os.pathsep):
