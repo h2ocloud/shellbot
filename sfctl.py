@@ -9,6 +9,7 @@ Usage:
     sfctl status
     sfctl list
     sfctl roster
+    sfctl config-history list | show N | restore N
     sfctl delegate 時程信件 "送假單今明兩天居家"
     sfctl new claude [--label research-1]
     sfctl send s3 "研究這個主題"
@@ -840,6 +841,16 @@ def build_parser():
     p_state.add_argument("--json", action="store_true", help="Machine-readable")
     sub.add_parser("roster", help="List configured manual delegation roles")
 
+    p_chist = sub.add_parser(
+        "config-history",
+        help="Saved versions of config.json: list; show N (a summary, no secrets); "
+             "restore N (the current one is kept first)")
+    p_chist.add_argument("action", nargs="?", default="list", choices=["list", "show", "restore"])
+    p_chist.add_argument("id", nargs="?", type=int, default=None,
+                        help="Version id (show or restore)")
+    p_chist.add_argument("--limit", type=int, default=None,
+                        help="list: how many versions to show (default 30)")
+
     p_delegate = sub.add_parser("delegate", help="Delegate a task to a configured worker role")
     p_delegate.add_argument("role", help="Roster role or alias, e.g. 時程信件, Coding, 研究")
     p_delegate.add_argument("task", help="Task text to send with the worker wrapper prompt")
@@ -1188,6 +1199,11 @@ def main():
 
     elif args.cmd == "roster":
         _print_result(_rpc("roster"))
+    elif args.cmd == "config-history":
+        if args.action in ("show", "restore") and args.id is None:
+            parser.error(f"config-history {args.action} needs a version id")
+        _print_result(_rpc("config_history", {"action": args.action, "id": args.id,
+                                              "limit": args.limit}))
     elif args.cmd == "delegate":
         _print_result(_rpc("delegate", {
             "role": args.role,

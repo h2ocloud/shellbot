@@ -14,7 +14,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -30,6 +29,7 @@ import bots
 import bots_primary
 import bridge_home
 import grok_link
+import sf_config
 import sf_lang
 import launch_cmd
 import sf_notify
@@ -991,7 +991,7 @@ class BotsApiMixin:
         if not apply or not add:
             return out
         backup = main.CONFIG_FILE.with_name(f"config.json.bak-{time.strftime('%Y%m%d-%H%M%S')}")
-        shutil.copy2(main.CONFIG_FILE, backup)
+        sf_config.write_private_atomic(backup, main.CONFIG_FILE.read_bytes().decode("utf-8"))
 
         def _mut(c):
             table = c.setdefault("bots_sessions", {})

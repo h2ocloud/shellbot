@@ -60,7 +60,7 @@ def _llog(msg: str):
     try:
         if not msg.endswith("\n"):
             msg += "\n"
-        with open(_LOG_FILE, "a", encoding="utf-8") as f:
+        with sf_config.open_private(_LOG_FILE, "a") as f:
             f.write(msg)
     except Exception:
         pass

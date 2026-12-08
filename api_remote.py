@@ -28,6 +28,7 @@ import agent_model
 import bridge_home
 import tg_reply_route
 import sf_lang
+import sf_config_history
 # Compatibility marker for older source checks; all user-visible calls use sf_lang.ui.
 # sf_lang.pick("legacy English", "legacy Chinese")
 import link_usage
@@ -556,6 +557,9 @@ class RemoteApiMixin:
                 "message": f"{len(roles)} roles",
                 "details": {"roles": roles},
             }
+
+        elif cmd == "config_history":
+            return self._config_history(args)
 
         elif cmd == "delegate":
             try:
@@ -1350,3 +1354,56 @@ class RemoteApiMixin:
 
         else:
             return {"success": False, "message": f"Unknown command: {cmd}"}
+
+    def _config_history(self, args: dict) -> dict:
+        """`sfctl config-history`: list, inspect and restore saved versions of config.json. The
+        restore runs here because only the app may write the real config.json."""
+        action = str(args.get("action") or "list")
+        if action == "list":
+            limit = int(args.get("limit") or 30)
+            vs = sf_config_history.versions(limit)
+            return {"success": True, "message": f"{len(vs)} versions",
+                    "details": {"versions": vs}}
+        try:
+            vid = int(args.get("id"))
+        except (TypeError, ValueError):
+            return {"success": False, "message": "No version id given"}
+        rows = {v["id"]: v for v in sf_config_history.versions(limit=100000)}
+        row = rows.get(vid)
+        if row is None:
+            return {"success": False, "message": f"No version {vid}"}
+        text = sf_config_history.get(vid)
+        try:
+            cfg = json.loads(text) if text is not None else None
+        except ValueError:
+            cfg = None
+        if not isinstance(cfg, dict):
+            return {"success": False, "message": f"Version {vid} is not a JSON object"}
+        if action == "show":
+            # A summary only: the version's text holds tokens, so it never leaves the app.
+            peers = (cfg.get("frame_link") or {}).get("peers") or {}
+            return {"success": True, "message": f"Version {vid}",
+                    "details": {"summary": {
+                        "id": vid, "ts": row["ts"],
+                        "top_keys": sorted(cfg.keys()),
+                        "roster": sorted((cfg.get("agent_roster") or {}).keys()),
+                        "peers": [(p.get("name") or pid[:8]) for pid, p in peers.items()],
+                        "tabs": len(cfg.get("session_manifest") or []),
+                        "presets": [p.get("name", "") for p in cfg.get("presets") or []]}}}
+        if "agent_roster" not in cfg:
+            return {"success": False,
+                    "message": f"Version {vid} has no agent_roster; nothing to restore"}
+        cfg_file = main.CONFIG_FILE
+        with main._CONFIG_LOCK:
+            current = cfg_file.read_text(encoding="utf-8") if cfg_file.exists() else ""
+            if current:                                   # so the restore itself can be undone
+                sf_config_history.record(current, force=True)
+            main.save_config(cfg)
+        _dlog("config", f"restored config version {vid}")
+        roster = len(cfg.get("agent_roster") or {})
+        peers = len((cfg.get("frame_link") or {}).get("peers") or {})
+        tabs = len(cfg.get("session_manifest") or [])
+        return {"success": True,
+                "message": f"Restored version {vid} ({roster} roles, {peers} peers, {tabs} tabs)",
+                "details": {"id": vid, "roster": roster, "peers": peers, "tabs": tabs,
+                            "note": "The tabs list is rewritten by the app; a restart is not needed."}}

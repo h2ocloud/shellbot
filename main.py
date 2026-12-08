@@ -59,6 +59,9 @@ import bot_names
 import bots
 import guide
 import sf_config
+import sf_config_history
+if __name__ == "__main__":      # the app itself: it may write the real config.json, also from code that runs at import
+    sf_config.mark_app_process()
 import js_guard
 import output_pump
 import sf_trail
@@ -137,7 +140,18 @@ APP_DISPLAY_NAME = "ShellBot"
 CONFIG_DIR = sf_config.config_dir()
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_FILE = CONFIG_DIR / "config.json"
+
+
+def _tighten_config_backups(folder):
+    """config.json.bak-* backups written by older versions are 0644 and hold the same tokens:
+    tighten them once at startup. Never raises (tighten() skips a missing file and is a no-op
+    on Windows)."""
+    for p in glob.glob(os.path.join(str(folder), "config.json.bak-*")):
+        sf_config.tighten(p)
+
+
 sf_config.tighten(CONFIG_FILE)             # holds tokens and peer secrets: an older 0644 file becomes 0600 (a missing one is skipped)
+_tighten_config_backups(CONFIG_DIR)
 ACCOUNT_MANAGER = account_manager.AccountManager(
     root=CONFIG_DIR / "account-profiles"
 )
@@ -761,13 +775,52 @@ def save_config(cfg):
         return _save_config_locked(cfg)
 
 
+SHRINK_BAK_GLOB = "config.json.bak-shrink-*"
+SHRINK_BAK_KEEP = 5
+
+
+def _shrink_backup(new_cfg):
+    """Keep the old config.json when this save would empty the bot roster or the paired machines.
+    A save never refuses: a user may delete their last bot. The copy is only a safety net, so a
+    failure here is swallowed by the caller."""
+    old_text = CONFIG_FILE.read_text(encoding="utf-8")
+    old_cfg = json.loads(old_text)
+    if not isinstance(old_cfg, dict):
+        return
+    old_r = len(old_cfg.get("agent_roster") or {})
+    new_r = len(new_cfg.get("agent_roster") or {})
+    old_p = len((old_cfg.get("frame_link") or {}).get("peers") or {})
+    new_p = len((new_cfg.get("frame_link") or {}).get("peers") or {})
+    if not ((old_r > 0 and new_r == 0) or (old_p > 0 and new_p == 0)):
+        return
+    name = CONFIG_FILE.name + ".bak-shrink-" + time.strftime("%Y%m%d-%H%M%S")
+    sf_config.write_private_atomic(CONFIG_FILE.with_name(name), old_text)
+    _dlog("config", f"save empties the roster ({old_r}->{new_r}) or the peers ({old_p}->{new_p}): "
+                    f"kept the old file as {name}")
+    keep = sorted(p.name for p in CONFIG_FILE.parent.glob(SHRINK_BAK_GLOB))
+    for stale in keep[:-SHRINK_BAK_KEEP]:
+        (CONFIG_FILE.parent / stale).unlink()
+
+
 def _save_config_locked(cfg):
+    if not sf_config.may_write_config(CONFIG_FILE):
+        _dlog("config", "refused to write config.json: not the app process and no SHELLFRAME_CONFIG_DIR")
+        raise PermissionError("config.json is written only by the ShellBot app; "
+                             "set SHELLFRAME_CONFIG_DIR to write it from a script")
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        _shrink_backup(cfg)
+    except Exception:
+        _swallow("save_config shrink backup")
     data = json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"
     try:
         sf_config.write_private_atomic(CONFIG_FILE, data)
     finally:
         _cfg_forget()
+    try:
+        sf_config_history.record(data)
+    except Exception:
+        _swallow("config history")
 
 
 TMUX_PREFIX = "sf_"
@@ -5277,6 +5330,7 @@ def _win_app_identity() -> dict:
     return {"icon": ico} if takes_icon and os.path.isfile(ico) else {}
 
 def main():
+    sf_config.mark_app_process()
     sf_trail.start(_dlog, TMP_DIR)
     _self_heal_venv()
     _ensure_mic_usage_plist()
@@ -5489,6 +5543,7 @@ def _write_crash_log(exc: BaseException):
 
 
 if __name__ == "__main__":
+    sf_config.mark_app_process()
     try:
         main()
     except BaseException as e:
