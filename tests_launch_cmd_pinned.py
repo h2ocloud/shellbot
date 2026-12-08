@@ -41,6 +41,10 @@ check("…the id not last: the rest of the command stays",
       launch_cmd.without_session(f"zsh -lc 'claude --session-id {UUID} --model m'")
       == "zsh -lc 'claude --model m'",
       launch_cmd.without_session(f"zsh -lc 'claude --session-id {UUID} --model m'"))
+check("…the `--session-id=<uuid>` form (an equals, not a space)",
+      launch_cmd.without_session(f"zsh -lc 'claude --model m --session-id={UUID}'")
+      == "zsh -lc 'claude --model m'",
+      launch_cmd.without_session(f"zsh -lc 'claude --model m --session-id={UUID}'"))
 check("…--resume <uuid> wrapped",
       launch_cmd.without_session(f"zsh -lc 'cd ~/x && claude --resume {UUID}'")
       == "zsh -lc 'cd ~/x && claude'",

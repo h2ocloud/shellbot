@@ -664,6 +664,22 @@ def _load_config_pass(save):
                     save(cfg)
                 except Exception:
                     _swallow("load_config:465")
+        if not cfg.get("_roster_unpinned_v1"):
+            changed = False
+            raw = cfg.get("agent_roster")
+            for entry in (raw if isinstance(raw, dict) else {}).values():
+                if isinstance(entry, dict):
+                    cmd = entry.get("cmd") or ""
+                    stripped = launch_cmd.without_session(cmd)
+                    if stripped != cmd:
+                        entry["cmd"] = stripped
+                        changed = True
+            cfg["_roster_unpinned_v1"] = True
+            if changed:
+                try:
+                    save(cfg)
+                except Exception:
+                    _swallow("load_config:467")
         changed = False
         for p in cfg.get("presets", []) or []:
             upgraded = _canonical_cmd(p.get("cmd") or "")

@@ -1226,7 +1226,7 @@ class BotsApiMixin:
             _dlog("bots", f"open role={role!r}: its tab {sid} is gone (process or tmux session); closing it and opening a new one")
             self.close_session(sid, reason="bot-dead")
         roster = self._agent_roster_config(cfg)
-        cmd = (roster.get(role) or {}).get("cmd") or entry.get("cmd") or "claude"
+        cmd = launch_cmd.without_session((roster.get(role) or {}).get("cmd") or entry.get("cmd") or "claude") or "claude"
         pin = agent_model.pinned(str(entry.get("cmd") or ""), entry.get("model"))
         warn = "" if pin["ok"] else self._model_words(str(entry.get("cmd") or ""), pin["model"], pin)
         if warn:
