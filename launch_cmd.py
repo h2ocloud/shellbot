@@ -191,7 +191,7 @@ _CLAUDE_COMMANDS = {"config", "mcp", "doctor", "update", "install", "migrate-ins
 
 
 _UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-_PINNED = re.compile(rf"\s+(?:(?:--session-id|--resume|-r)(?:=|\s+){_UUID}|--continue)(?=\s|$)")
+_PINNED = re.compile(rf"\s+(?:(?:--session-id|--resume|-r)(?:=|\s+){_UUID}|--continue)(?=[\s'\"]|$)")
 
 
 def without_session(cmd: str) -> str:
