@@ -133,7 +133,18 @@ APP_DISPLAY_NAME = "ShellBot"
 CONFIG_DIR = sf_config.config_dir()
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_FILE = CONFIG_DIR / "config.json"
+
+
+def _tighten_config_backups(folder):
+    """config.json.bak-* backups written by older versions are 0644 and hold the same tokens:
+    tighten them once at startup. Never raises (tighten() skips a missing file and is a no-op
+    on Windows)."""
+    for p in glob.glob(os.path.join(str(folder), "config.json.bak-*")):
+        sf_config.tighten(p)
+
+
 sf_config.tighten(CONFIG_FILE)             # holds tokens and peer secrets: an older 0644 file becomes 0600 (a missing one is skipped)
+_tighten_config_backups(CONFIG_DIR)
 ACCOUNT_MANAGER = account_manager.AccountManager(
     root=CONFIG_DIR / "account-profiles"
 )
