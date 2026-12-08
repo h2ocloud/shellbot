@@ -2,7 +2,9 @@
 
 Every save_config that wrote a real config.json offers its text to record(): the version is kept
 when its sha256 differs from the newest kept version AND (at least 60 seconds passed since that
-version OR its roster/peers count differs from the newest kept version's). After inserting, the
+version OR its roster/peers count differs from the newest kept version's). record(..., force=True)
+skips the 60-second rule: the text is kept whenever its sha differs from the newest kept version's.
+After inserting, the
 table is pruned: the newest 300 rows plus the newest row of each calendar day (local time) for
 the last 30 days are kept, the rest deleted. The database lives in sf_config.state_dir()
 (config_history.db, 0600); a broken or unwritable one never stops a save — record() catches
@@ -85,9 +87,11 @@ def _prune(conn: sqlite3.Connection, now: float) -> None:
     conn.commit()
 
 
-def record(text: str, now=None) -> bool:
+def record(text: str, now=None, force=False) -> bool:
     """Keep `text` (the JSON just written) as a version when it differs from the newest kept
-    version and is worth a version (60 s or a roster/peers change). True when kept. Never raises."""
+    version and is worth a version (60 s or a roster/peers change). With force=True the 60-second
+    rule is skipped: the text is kept whenever its sha differs from the newest kept version's.
+    True when kept. Never raises."""
     try:
         stamp = time.time() if now is None else float(now)
         counts = _counts(text)
@@ -102,7 +106,7 @@ def record(text: str, now=None) -> bool:
                 if newest is not None:
                     if newest[0] == sha:
                         return False
-                    if (stamp - newest[1] < MIN_GAP_SECONDS
+                    if (not force and stamp - newest[1] < MIN_GAP_SECONDS
                             and (newest[2], newest[3]) == counts[:2]):
                         return False
                 conn.execute(
