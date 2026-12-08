@@ -29,6 +29,7 @@ import os
 import re
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 
 import office_objects as oo
@@ -485,6 +486,38 @@ def suggestions(path=None) -> dict:
         except (ValueError, TypeError):
             continue
     return out
+
+
+# ── the batch a triage question was sent for: `sfctl deliver judge` accepts only ids in it ──
+JUDGE_BATCH_KEY = "deliv_judge_batch"
+
+
+def judge_batch_set(ids, now=None, path=None) -> dict:
+    """Remember the batch a triage question was sent for: {"ids", "at", "batch"}. A newer triage replaces it, so the
+    old batch's ids are no longer accepted. Kept in the `meta` table (no schema change) so a late answer after an app
+    restart still counts."""
+    now = time.time() if now is None else now
+    batch = {"ids": [int(i) for i in (ids or ())], "at": now, "batch": uuid.uuid4().hex[:12]}
+    con = ss._open(path)
+    try:
+        con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)", (JUDGE_BATCH_KEY, json.dumps(batch)))
+    finally:
+        con.close()
+    return batch
+
+
+def judge_batch_get(path=None) -> dict:
+    """The batch the last triage question was sent for: {"ids", "at", "batch"}, or {} when there is none."""
+    con = ss._open(path)
+    try:
+        r = con.execute("SELECT value FROM meta WHERE key=?", (JUDGE_BATCH_KEY,)).fetchone()
+    finally:
+        con.close()
+    try:
+        d = json.loads(r[0]) if r else {}
+    except (ValueError, TypeError):
+        d = {}
+    return d if isinstance(d, dict) else {}
 
 
 def set_label(owner_kind, owner_key, label, path=None) -> None:

@@ -366,6 +366,7 @@
       if (!S || !S.item || S.busy || !host || !host.objects) return;
       const id = S.id, iid = S.sel, o = find(id), a = o.actions.find(x => x.id === aid), it = S.item;
       if (a && a.input && !args) { showAsk(aid, a, null); return; }
+      if (aid === 'apply_suggestions' && !args) args = { suggestions: (it && it.suggestions) || {} };   // only what this entry shows
       hideAsk();
       S.busy = true;
       let r = null;

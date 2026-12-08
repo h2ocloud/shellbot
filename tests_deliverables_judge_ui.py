@@ -6,7 +6,8 @@ expose_function); the primary bot is a stand-in that records the ONE message it 
   - the group has the button 「一鍵判讀」; a file offered to two people is one row before anything is pressed
   - pressing it: the result line says what was done for the person (duplicates, files gone), the button waits and the group says
     「判讀中…（主要 bot）」, ONE message went to the primary bot
-  - as the answers arrive (the rail's poll) each row gets a chip 「建議收下」 / 「建議忽略」 with its reason, and 「照建議處理（收下 N、忽略 M）」 shows
+  - as the answers arrive (the rail's poll) each row gets a chip 「建議收下」 / 「建議忽略」 with its reason, and 「照建議處理（收下 N、忽略 M）」 shows;
+    while the triage is still running that button waits and says why (its title), and it comes back once every answer is in
   - applying them: the keeps are accepted (the desk), the skips ignored, a row with no suggestion stays; the rows' own buttons stay
   - no primary bot: the clean-up only, and the line says why
   - English and Japanese words; nothing spills sideways; no console error; no demo secret reaches the page
@@ -136,6 +137,9 @@ class Host(api_deliverables.DeliverablesApiMixin, api_office_objects.OfficeObjec
     def _bots_primary_tab(self, cfg=None):
         return self.primary
 
+    def _bots_primary_tabs(self, cfg=None):
+        return [self.primary] if self.primary[0] else []
+
     def _bots_tab_gone(self, sid):
         return False
 
@@ -226,7 +230,7 @@ def new_page(browser, errors, lang="zh-TW", width=1500, height=900):
 def cands(page):
     return page.evaluate("""() => [...document.querySelectorAll('#pend-deliv .sfd-row.cand')].map(r => ({
       title: r.querySelector('.sfd-t b').textContent, chip: (r.querySelector('.sfd-st.sug') || {}).textContent || '', why: (r.querySelector('.sfd-why') || {}).textContent || '',
-      tip: (r.querySelector('.sfd-st.sug') || {}).title || ''}))""")
+      by: (r.querySelector('.sfd-by') || {}).textContent || '', tip: (r.querySelector('.sfd-st.sug') || {}).title || ''}))""")
 
 
 def head_n(page):
@@ -249,7 +253,7 @@ def spill(page):
 
 
 def shot(page, name):
-    el = page.query_selector("#pend-deliv .sfd-grp.cand")
+    el = page.query_selector("#pend-deliv .sfd-grp.cand") or page.query_selector("#pend-deliv")
     el.scroll_into_view_if_needed()
     page.wait_for_timeout(200)
     page.screenshot(path=str(SHOTS / name), clip=None)
@@ -298,23 +302,33 @@ def run(browser, base, engine):
     rows = {c["title"]: c for c in cands(page)}
     check("a kept one shows 建議收下 with its reason (title and short line)", rows["示範測試報告.pdf"]["chip"] == "建議收下" and "使用者要的成果" in rows["示範測試報告.pdf"]["why"] and "使用者要的成果" in rows["示範測試報告.pdf"]["tip"], rows.get("示範測試報告.pdf"))
     check("a skipped one shows 建議忽略", rows["中間轉檔.csv"]["chip"] == "建議忽略" and "中間產物" in rows["中間轉檔.csv"]["why"], rows.get("中間轉檔.csv"))
+    check("the row shows who suggested it (small muted line)", "建議者：示範秘書長" in rows["示範測試報告.pdf"]["by"] and "建議者：" in rows["中間轉檔.csv"]["by"],
+          (rows.get("示範測試報告.pdf"), rows.get("中間轉檔.csv")))
     check("a row with no answer has no chip", rows["示範競品整理.html"]["chip"] == "")
     apply = page.query_selector('#pend-deliv button[data-dact="apply"]')
     check("the group shows 「照建議處理（收下 3、忽略 3）」", apply is not None and apply.inner_text().strip() == "照建議處理（收下 3、忽略 3）", apply and apply.inner_text())
-    check("no longer judging once every one that is shown has an answer or the rest still wait", True)
+    check("while the triage is still running the button waits, and its title says a triage is running",
+          apply.is_disabled() and "判讀" in (apply.get_attribute("title") or ""), apply.get_attribute("title"))
     if shoot:
         shot(page, "deliv-judge-3-suggestions-zh.png")
 
+    print(f"{tag} the last answers arrive: 照建議處理 comes back")
+    HOST.bot_answers(["weekly_res"], ["none1", "none2", "none3"])
+    repoll(page)
+    apply = page.query_selector('#pend-deliv button[data-dact="apply"]')
+    check("nothing is awaited any more, so the button works and has no waiting title",
+          apply is not None and not apply.is_disabled() and not apply.get_attribute("title") and page.query_selector("#pend-deliv .sfd-judging") is None,
+          apply and apply.get_attribute("title"))
+
     print(f"{tag} 照建議處理")
     page.click('#pend-deliv button[data-dact="apply"]')
-    page.wait_for_function("document.querySelectorAll('#pend-deliv .sfd-row.cand').length === 4", timeout=8000)
+    page.wait_for_function("document.querySelectorAll('#pend-deliv .sfd-row.cand').length === 0", timeout=8000)
     page.wait_for_timeout(500)
-    line = text_of(page, "#pend-deliv .sfd-grp.cand .sfd-msg")
-    check("the line says what was taken and ignored", line == "已收下 3 件、忽略 3 件。", line)
-    left = [c["title"] for c in cands(page)]
-    check("the four with no suggestion are left as they are", sorted(left) == sorted(["示範週報.md", "示範競品整理.html", "示範匯出包.zip", "示範備忘.md"]), left)
+    line = text_of(page, "#pend-deliv .sfd-msg")
+    check("the line says what was taken and ignored", line == "已收下 4 件、忽略 6 件。", line)
+    check("every row that had a suggestion was applied: the group is empty", page.query_selector("#pend-deliv .sfd-grp.cand") is None)
     desk = page.evaluate("[...document.querySelectorAll('#pend-deliv .sfd-row:not(.cand) .sfd-t b')].map(b => b.textContent)")
-    check("the accepted ones are on the desk (the new papers in the rail), the ignored ones nowhere", all(n in desk for n in ("示範測試報告.pdf", "示範提案簡報.pptx", "示範市場數字.xlsx")) and "中間轉檔.csv" not in desk, desk)
+    check("the accepted ones are on the desk (the new papers in the rail), the ignored ones nowhere", all(n in desk for n in ("示範測試報告.pdf", "示範提案簡報.pptx", "示範市場數字.xlsx", "示範週報.md")) and "中間轉檔.csv" not in desk, desk)
     check("the button 照建議處理 is gone with the suggestions", page.query_selector('#pend-deliv button[data-dact="apply"]') is None)
     check("no suggestion is left in the store for what was decided", not dv.suggestions())
     if shoot:
@@ -367,6 +381,8 @@ def run(browser, base, engine):
     chips = sorted({c["chip"] for c in cands(page) if c["chip"]})
     check("chips and the apply button in English", chips == ["Suggest: ignore", "Suggest: take"]
           and page.query_selector('#pend-deliv button[data-dact="apply"]').inner_text().strip() == "Follow the suggestions (take 2, ignore 1)", chips)
+    check("the row shows who suggested it in English", all("Suggested by 示範秘書長" == c["by"] for c in cands(page) if c["by"]) and any(c["by"] for c in cands(page)),
+          [c["by"] for c in cands(page)])
     if shoot:
         shot(page, "deliv-judge-6-suggestions-en.png")
     check("no console error", not errors, errors[:5])
@@ -384,6 +400,7 @@ def run(browser, base, engine):
     HOST.bot_answers(["keep1"], ["skip1"])
     repoll(page)
     check("the apply button is Japanese", page.query_selector('#pend-deliv button[data-dact="apply"]').inner_text().strip() == "提案どおりに処理（受け取る1件・見送る1件）")
+    check("the row shows who suggested it in Japanese", any("が提案しました" in c["by"] for c in cands(page) if c["by"]), [c["by"] for c in cands(page)])
     check("no console error", not errors, errors[:5])
     page.close()
 

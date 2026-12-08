@@ -6,7 +6,7 @@
  * never reads Python except for the person's own buttons):
  *   - a paperclip with the number of new ones on the avatar of each bot / tab in the sidebar, on a tab in the top bar (grey and empty when
  *     only kept or seen ones are left on the desk; none when there is nothing). Candidates (what auto-pickup only guessed) never count.
- *   - the section: undecided ones by person with 打開 / 先放著 / 拿走, and the small 「可能是交付物」 group with 收下 / 忽略, a 「一鍵判讀」 button (the backend cleans up and asks the primary bot; each row then shows 建議收下 / 建議忽略) and 「照建議處理」 (SFDeliv.rail*).
+ *   - the section: undecided ones by person with 打開 / 先放著 / 拿走, and the small 「可能是交付物」 group with 收下 / 忽略, a 「一鍵判讀」 button (the backend cleans up and asks the primary bot; each row then shows 建議收下 / 建議忽略 and 建議者) and 「照建議處理」 (SFDeliv.rail*).
  * An action is the backend's `deliverables_act` (the file is opened by the app, this page never gets a path); afterwards the read is
  * asked again at once (SFBoard.poll). A file that looks like it holds secrets asks first (the backend answers `confirm`).
  * The same small drawings as the office's desks (web/deliv_draw.js) are the pictures.
@@ -85,6 +85,8 @@
   const pic = type => { const u = root.SFDelivDraw ? root.SFDelivDraw.thumb(type, 64) : ''; return u ? `<img src="${esc(u)}" alt="">` : ''; };
   const railItems = () => { const d = D(); return d && Array.isArray(d.rail) ? d.rail : []; };
   const railCands = () => { const d = D(); return d && Array.isArray(d.candidates) ? d.candidates : []; };
+  // 照建議處理 applies only what is on screen: the {id: suggest} of the candidate rows shown, sent with the call.
+  const shownSug = () => { const m = {}; for (const r of railCands()) if (r.suggest === 'keep' || r.suggest === 'skip') m[r.id] = r.suggest; return m; };
   const railCount = () => total();
   const hasRail = () => railItems().length > 0 || railCands().length > 0;
 
@@ -106,10 +108,11 @@
     }
     const sug = cand && r.suggest ? `<span class="sfd-st sug ${r.suggest === 'keep' ? 'keep' : 'skip'}" title="${esc(r.reason || '')}">${esc(r.suggest === 'keep' ? t('Suggest: take', '建議收下') : t('Suggest: ignore', '建議忽略'))}</span>` : '';
     const why = cand && r.suggest && r.reason ? `<small class="sfd-why">${esc(r.reason)}</small>` : '';
+    const who = cand && r.suggest && r.by ? `<small class="sfd-by">${esc(t(`Suggested by ${r.by}`, `建議者：${r.by}`))}</small>` : '';
     const flag = r.flag === 'secret' ? `<span class="sfd-st warn" title="${esc(t('Looks like it holds a key: not previewed, opening asks first', '看起來含金鑰：不預覽，打開前會再問'))}">${esc(t('key?', '金鑰?'))}</span>` : '';
     return `<div class="sfd-row${open ? ' open' : ''}${cand ? ' cand' : ''}" data-id="${r.id}">` +
       `<button type="button" class="sfd-h" data-dact="toggle" data-id="${r.id}" aria-expanded="${open}"${cand ? ' tabindex="-1"' : ''}><span class="sfd-pic" aria-hidden="true">${pic(r.type)}</span>` +
-      `<span class="sfd-t"><b>${esc(r.title)}</b><small>${esc(sub)}</small>${why}</span>${flag}${sug}${stat}</button>${body}</div>`;
+      `<span class="sfd-t"><b>${esc(r.title)}</b><small>${esc(sub)}</small>${why}${who}</span>${flag}${sug}${stat}</button>${body}</div>`;
   }
   function railHtml() {
     const items = railItems(), cands = railCands();
@@ -128,14 +131,14 @@
     const more = d.rail_more | 0;
     if (more) html += `<div class="sfd-more">${esc(t(`${more} more: open 「Deliverables」 in the office`, `還有 ${more} 件：到辦公室的「交付物」看`))}</div>`;
     if (cands.length) {
-      const j = d.judge || {}, nk = d.suggest_keep | 0, ns = d.suggest_skip | 0, cm = d.candidates_more | 0;
-      const judging = !!j.active;
+      const j = d.judge || {}, judging = !!j.active, cm = d.candidates_more | 0;
+      const nk = railCands().filter(r => r.suggest === 'keep').length, ns = railCands().filter(r => r.suggest === 'skip').length;
       html += `<div class="sfd-grp cand"><div class="sfd-gh"><button type="button" class="sfd-fold" data-dact="candfold" aria-expanded="${ui.candOpen}"><i aria-hidden="true">${ui.candOpen ? '▾' : '▸'}</i>${esc(t('Maybe deliverables', '可能是交付物'))}</button><b class="plain">${d.candidates_total || cands.length}</b></div>`;
       if (ui.candOpen) {
         html += `<div class="sfd-judge"><button type="button" class="sfd-b pri" data-dact="judge"${ui.busy || j.cool ? ' disabled' : ''} title="${esc(t('Clean up duplicates and missing files, then ask the primary bot which ones are real deliverables', '先清掉重複和已不在的檔案，再請主要 bot 判斷哪些是真的交付物'))}">${esc(t('Judge all', '一鍵判讀'))}</button>` +
           (judging ? `<span class="sfd-judging" role="status" title="${esc(j.to || '')}">${esc(t('Judging… (primary bot)', '判讀中…（主要 bot）'))}${j.pending ? ` ${j.pending}` : ''}</span>` : '') + '</div>' +
           (ui.msg && ui.msgCand ? `<div class="sfd-msg${ui.bad ? ' bad' : ''}" role="status">${esc(ui.msg)}</div>` : '') +
-          (nk + ns ? `<div class="sfd-judge"><button type="button" class="sfd-b" data-dact="apply"${ui.busy ? ' disabled' : ''}>${esc(t(`Follow the suggestions (take ${nk}, ignore ${ns})`, `照建議處理（收下 ${nk}、忽略 ${ns}）`))}</button></div>` : '') +
+          (nk + ns ? `<div class="sfd-judge"><button type="button" class="sfd-b" data-dact="apply"${ui.busy || judging ? ' disabled' : ''}${judging ? ` title="${esc(t('A triage is still running: wait for its answers.', '判讀還在進行中：先等它回。'))}"` : ''}>${esc(t(`Follow the suggestions (take ${nk}, ignore ${ns})`, `照建議處理（收下 ${nk}、忽略 ${ns}）`))}</button></div>` : '') +
           `<p class="sfd-hint">${esc(t('Guessed from replies: not on any desk and not counted until you accept.', '從回覆裡猜的：收下才上桌，沒收下不會算進數字。'))}</p>` + cands.map(rowHtml).join('') +
           (cm ? `<div class="sfd-more">${esc(t(`${cm} more not listed here: Judge all and Follow the suggestions cover them too`, `還有 ${cm} 件沒列在這：一鍵判讀和照建議處理也會一起處理`))}</div>` : '');
       }
@@ -170,7 +173,11 @@
   function actWords(action, r) {
     const d = r.data || null;
     if (action === 'judge' && d) return judgeWords(d);
-    if (action === 'apply_suggestions' && d) return t(`Took ${d.accepted | 0}, ignored ${d.dismissed | 0}.`, `已收下 ${d.accepted | 0} 件、忽略 ${d.dismissed | 0} 件。`);
+    if (action === 'apply_suggestions' && d) {
+      const base = t(`Took ${d.accepted | 0}, ignored ${d.dismissed | 0}.`, `已收下 ${d.accepted | 0} 件、忽略 ${d.dismissed | 0} 件。`);
+      const n = d.stale | 0;
+      return n ? base + t(` ${n} changed or are not shown: left as they are.`, ` 有 ${n} 件變了或沒列出來：沒有動。`) : base;
+    }
     return r.message || '';
   }
   async function act(id, action, args) {
@@ -197,7 +204,7 @@
     if (a === 'cancel') { ui.confirm = null; onChange(); return true; }
     if (a === 'confirm') { const c = ui.confirm; if (c) act(c.id, c.action, c.args); return true; }
     if (a === 'judge') { act(0, 'judge'); return true; }
-    if (a === 'apply') { act(0, 'apply_suggestions'); return true; }
+    if (a === 'apply') { act(0, 'apply_suggestions', { suggestions: shownSug() }); return true; }
     if (['open', 'keep', 'take', 'accept', 'dismiss'].indexOf(a) >= 0) { act(id, a); return true; }
     return false;
   }
