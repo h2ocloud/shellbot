@@ -59,6 +59,7 @@ import bot_names
 import bots
 import guide
 import sf_config
+import sf_config_history
 if __name__ == "__main__":      # the app itself: it may write the real config.json, also from code that runs at import
     sf_config.mark_app_process()
 import js_guard
@@ -780,6 +781,10 @@ def _save_config_locked(cfg):
         sf_config.write_private_atomic(CONFIG_FILE, data)
     finally:
         _cfg_forget()
+    try:
+        sf_config_history.record(data)
+    except Exception:
+        _swallow("config history")
 
 
 TMUX_PREFIX = "sf_"
