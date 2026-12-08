@@ -136,6 +136,9 @@ class Host(api_deliverables.DeliverablesApiMixin, api_office_objects.OfficeObjec
     def _bots_primary_tab(self, cfg=None):
         return self.primary
 
+    def _bots_primary_tabs(self, cfg=None):
+        return [self.primary] if self.primary[0] else []
+
     def _bots_tab_gone(self, sid):
         return False
 
@@ -226,7 +229,7 @@ def new_page(browser, errors, lang="zh-TW", width=1500, height=900):
 def cands(page):
     return page.evaluate("""() => [...document.querySelectorAll('#pend-deliv .sfd-row.cand')].map(r => ({
       title: r.querySelector('.sfd-t b').textContent, chip: (r.querySelector('.sfd-st.sug') || {}).textContent || '', why: (r.querySelector('.sfd-why') || {}).textContent || '',
-      tip: (r.querySelector('.sfd-st.sug') || {}).title || ''}))""")
+      by: (r.querySelector('.sfd-by') || {}).textContent || '', tip: (r.querySelector('.sfd-st.sug') || {}).title || ''}))""")
 
 
 def head_n(page):
@@ -298,6 +301,8 @@ def run(browser, base, engine):
     rows = {c["title"]: c for c in cands(page)}
     check("a kept one shows 建議收下 with its reason (title and short line)", rows["示範測試報告.pdf"]["chip"] == "建議收下" and "使用者要的成果" in rows["示範測試報告.pdf"]["why"] and "使用者要的成果" in rows["示範測試報告.pdf"]["tip"], rows.get("示範測試報告.pdf"))
     check("a skipped one shows 建議忽略", rows["中間轉檔.csv"]["chip"] == "建議忽略" and "中間產物" in rows["中間轉檔.csv"]["why"], rows.get("中間轉檔.csv"))
+    check("the row shows who suggested it (small muted line)", "建議者：示範秘書長" in rows["示範測試報告.pdf"]["by"] and "建議者：" in rows["中間轉檔.csv"]["by"],
+          (rows.get("示範測試報告.pdf"), rows.get("中間轉檔.csv")))
     check("a row with no answer has no chip", rows["示範競品整理.html"]["chip"] == "")
     apply = page.query_selector('#pend-deliv button[data-dact="apply"]')
     check("the group shows 「照建議處理（收下 3、忽略 3）」", apply is not None and apply.inner_text().strip() == "照建議處理（收下 3、忽略 3）", apply and apply.inner_text())
@@ -367,6 +372,8 @@ def run(browser, base, engine):
     chips = sorted({c["chip"] for c in cands(page) if c["chip"]})
     check("chips and the apply button in English", chips == ["Suggest: ignore", "Suggest: take"]
           and page.query_selector('#pend-deliv button[data-dact="apply"]').inner_text().strip() == "Follow the suggestions (take 2, ignore 1)", chips)
+    check("the row shows who suggested it in English", all("Suggested by 示範秘書長" == c["by"] for c in cands(page) if c["by"]) and any(c["by"] for c in cands(page)),
+          [c["by"] for c in cands(page)])
     if shoot:
         shot(page, "deliv-judge-6-suggestions-en.png")
     check("no console error", not errors, errors[:5])
@@ -384,6 +391,7 @@ def run(browser, base, engine):
     HOST.bot_answers(["keep1"], ["skip1"])
     repoll(page)
     check("the apply button is Japanese", page.query_selector('#pend-deliv button[data-dact="apply"]').inner_text().strip() == "提案どおりに処理（受け取る1件・見送る1件）")
+    check("the row shows who suggested it in Japanese", any("が提案しました" in c["by"] for c in cands(page) if c["by"]), [c["by"] for c in cands(page)])
     check("no console error", not errors, errors[:5])
     page.close()
 

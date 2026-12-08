@@ -21,6 +21,8 @@ No polling, no screen read, no model call: one transcript tail read and a few `s
 files), then asks `_deliv_judge` for ONE message to the first primary bot through the board tidy's path (`_tidy_send`,
 `_tidy_wake_send`), listing what has no suggestion yet. The bot answers with `sfctl deliver judge`, which only records a suggestion
 (deliverables.suggest_set); 照建議處理 (`apply_suggestions`) is the person's, and goes through the rows' own accept / dismiss.
+`judge` accepts only a primary bot's tab answering with an id of the batch that was actually sent (the batch, with its ids and
+sent time, is kept in the store's meta table, so a late answer after an app restart still counts; a newer triage replaces it).
 
 js_api: `deliverables_act(deliverable_id, action, args_json, lang)` (the right-hand list's 打開 / 先放著 / 拿走 / 收下 / 忽略 / 一鍵判讀 /
 照建議處理);
@@ -40,6 +42,7 @@ import office_deliverables
 import office_objects
 import sf_lang
 import state_store as ss
+import tab_delivery
 import tmux_sessions
 from api_host import main
 from sf_log import _dlog, _swallow
@@ -48,6 +51,9 @@ _ = sf_lang.ui
 TURN_MEMO_MAX = 400
 JUDGE_COOLDOWN_S = 120
 JUDGE_WAIT_S = 900
+# A batch stays answerable for at least as long as a message can wait in the delivery queue (QUEUE_MAX_WAIT) plus the
+# wait for answers (JUDGE_WAIT_S): a normal but late reply is never refused for being late.
+JUDGE_BATCH_TTL_S = tab_delivery.QUEUE_MAX_WAIT + JUDGE_WAIT_S
 
 
 class DeliverablesApiMixin:
@@ -181,9 +187,9 @@ class DeliverablesApiMixin:
             return {"success": True, "message": self._deliv_line(r),
                     "details": dict(dv._public(r), id=r["id"], ref=dv.mask_line(r["ref"], 300, strict=False))}
         if action == "judge":
-            owner = self._deliv_owner(sid)
-            if owner is None:
-                raise ValueError(_("run it from a ShellBot tab", "要在 ShellBot 的分頁裡執行"))
+            me = next((t for t in self._bots_primary_tabs() if t[1] and t[1] == sid), None) if sid else None
+            if me is None:
+                raise ValueError(_("only a primary bot's tab can judge", "只有主要 Bot 的分頁可以判讀"))
             try:
                 n = int(str(a.get("id") or "").lstrip("#"))
             except ValueError:
@@ -191,7 +197,14 @@ class DeliverablesApiMixin:
             verdict = str(a.get("verdict") or "").strip().lower()
             if verdict not in dv.VERDICTS:
                 raise ValueError(_("keep or skip", "要寫 keep 或 skip"))
-            s = dv.suggest_set(n, verdict, str(a.get("reason") or ""), owner[2])
+            batch = dv.judge_batch_get()
+            if not batch.get("ids"):
+                raise ValueError(_("nothing was sent for triage yet", "還沒有送出要判讀的清單"))
+            if time.time() - float(batch.get("at") or 0) > JUDGE_BATCH_TTL_S:
+                raise ValueError(_("the triage question is too old; ask again", "那則判讀問卷太舊了，請再問一次"))
+            if n not in {int(i) for i in batch["ids"]}:
+                raise ValueError(_(f"#{n} is not in the batch sent for triage", f"#{n} 不在這次送出的判讀清單裡"))
+            s = dv.suggest_set(n, verdict, str(a.get("reason") or ""), me[2])
             return {"success": True, "message": _(f"Recorded for #{n}: {verdict}. The person decides.", f"已記下 #{n}：{verdict}。由使用者決定。"),
                     "details": {"id": n, "suggest": s["suggest"], "reason": s["reason"]}}
         raise ValueError(_(f"unknown action: {action}", f"不認得的動作：{action}"))
@@ -214,12 +227,14 @@ class DeliverablesApiMixin:
             mark = {"at": now, "role": role, "label": label, "ids": [r["id"] for r in sent]}
             if not sid:
                 self._deliv_judge_last = mark
+                dv.judge_batch_set(mark["ids"], now)
                 self._tidy_spawn(lambda: self._tidy_wake_send(role, label, text, mark, last="_deliv_judge_last", what="deliverables judgment"))
                 return {"code": "waking", "to": label, "count": len(sent)}
             res = self._tidy_send(sid, label, text, what="deliverables judgment")
             if not res.get("success"):
                 return {"code": "send_failed", "to": label, "count": 0}
             self._deliv_judge_last = mark
+            dv.judge_batch_set(mark["ids"], now)
             return {"code": "queued" if res.get("queued") else "sent", "to": label, "count": len(sent)}
         except Exception:
             _swallow("deliv:judge")

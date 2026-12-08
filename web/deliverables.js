@@ -6,7 +6,7 @@
  * never reads Python except for the person's own buttons):
  *   - a paperclip with the number of new ones on the avatar of each bot / tab in the sidebar, on a tab in the top bar (grey and empty when
  *     only kept or seen ones are left on the desk; none when there is nothing). Candidates (what auto-pickup only guessed) never count.
- *   - the section: undecided ones by person with 打開 / 先放著 / 拿走, and the small 「可能是交付物」 group with 收下 / 忽略, a 「一鍵判讀」 button (the backend cleans up and asks the primary bot; each row then shows 建議收下 / 建議忽略) and 「照建議處理」 (SFDeliv.rail*).
+ *   - the section: undecided ones by person with 打開 / 先放著 / 拿走, and the small 「可能是交付物」 group with 收下 / 忽略, a 「一鍵判讀」 button (the backend cleans up and asks the primary bot; each row then shows 建議收下 / 建議忽略 and 建議者) and 「照建議處理」 (SFDeliv.rail*).
  * An action is the backend's `deliverables_act` (the file is opened by the app, this page never gets a path); afterwards the read is
  * asked again at once (SFBoard.poll). A file that looks like it holds secrets asks first (the backend answers `confirm`).
  * The same small drawings as the office's desks (web/deliv_draw.js) are the pictures.
@@ -106,10 +106,11 @@
     }
     const sug = cand && r.suggest ? `<span class="sfd-st sug ${r.suggest === 'keep' ? 'keep' : 'skip'}" title="${esc(r.reason || '')}">${esc(r.suggest === 'keep' ? t('Suggest: take', '建議收下') : t('Suggest: ignore', '建議忽略'))}</span>` : '';
     const why = cand && r.suggest && r.reason ? `<small class="sfd-why">${esc(r.reason)}</small>` : '';
+    const who = cand && r.suggest && r.by ? `<small class="sfd-by">${esc(t(`Suggested by ${r.by}`, `建議者：${r.by}`))}</small>` : '';
     const flag = r.flag === 'secret' ? `<span class="sfd-st warn" title="${esc(t('Looks like it holds a key: not previewed, opening asks first', '看起來含金鑰：不預覽，打開前會再問'))}">${esc(t('key?', '金鑰?'))}</span>` : '';
     return `<div class="sfd-row${open ? ' open' : ''}${cand ? ' cand' : ''}" data-id="${r.id}">` +
       `<button type="button" class="sfd-h" data-dact="toggle" data-id="${r.id}" aria-expanded="${open}"${cand ? ' tabindex="-1"' : ''}><span class="sfd-pic" aria-hidden="true">${pic(r.type)}</span>` +
-      `<span class="sfd-t"><b>${esc(r.title)}</b><small>${esc(sub)}</small>${why}</span>${flag}${sug}${stat}</button>${body}</div>`;
+      `<span class="sfd-t"><b>${esc(r.title)}</b><small>${esc(sub)}</small>${why}${who}</span>${flag}${sug}${stat}</button>${body}</div>`;
   }
   function railHtml() {
     const items = railItems(), cands = railCands();

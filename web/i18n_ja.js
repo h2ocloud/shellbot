@@ -763,6 +763,7 @@ window.SF_JA = {
   "Maybe deliverables": "成果物の候補",
   "Suggest: take": "受け取りを提案",
   "Suggest: ignore": "見送りを提案",
+  "Suggested by {}": "{}が提案しました",
   "Judge all": "まとめて判定",
   "Clean up duplicates and missing files, then ask the primary bot which ones are real deliverables": "重複とファイルがなくなった候補を整理してから、メインボットに本物の成果物かどうかを判定してもらいます",
   "Judging… (primary bot)": "判定中…（メインボット）",

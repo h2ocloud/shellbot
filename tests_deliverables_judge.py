@@ -7,7 +7,8 @@
   - the message to the primary bot: every id, the file name, whose, size and date, the masked sentence; a path outside the home
     folder is cut to the file name, one inside is `~/…`, a secret in a sentence is masked; at most 40; ONE message
   - `sfctl deliver judge` (through `_execute_sfctl`, like the other deliver commands): keep / skip on a candidate only, a reason
-    cut to 120 characters and masked, refused for anything that is not a candidate, from no tab, with a bad verdict
+    cut to 120 characters and masked, refused for anything that is not a candidate, from a non-primary tab, from no tab, with a bad
+    verdict, and for an id outside the batch the question was sent for (the gate itself: tests_deliver_judge_gate.py)
   - a suggestion is dropped when the candidate is accepted or ignored by hand (a row's button, 忽略全部, a twin's decision)
   - 照建議處理 (`apply_suggestions`): the keeps are accepted and the skips ignored through the rows' own path; a row with no
     suggestion is left alone; the person's buttons only (no sfctl verb)
@@ -117,6 +118,9 @@ class App(api_remote.RemoteApiMixin, api_deliverables.DeliverablesApiMixin, api_
 
     def _bots_primary_tab(self, cfg=None):
         return self.primary
+
+    def _bots_primary_tabs(self, cfg=None):
+        return [self.primary] if self.primary[0] else []
 
     def _bots_tab_gone(self, sid):
         return False
@@ -323,22 +327,25 @@ print("sfctl deliver judge (through _execute_sfctl)")
 reset()
 k1 = cand(ENG, make("報告/甲.md"))
 k2 = cand(ENG, make("報告/乙.md"))
-r = judge_cmd("s1", k1, "keep", "使用者要的 API_TOKEN=abc123xyz 週報")
-check("a bot's tab records keep for a candidate", r["success"] and r["details"]["suggest"] == "keep", r)
-check("…masked in what it answers and what is kept", "abc123xyz" not in json.dumps(r) and "abc123xyz" not in json.dumps(dv.suggestions(DB), ensure_ascii=False))
-check("…by whom: the bot's name", dv.suggestions(DB)[k1]["by"] == "示範工程師")
-r = judge_cmd("s1", k2, "skip", "短" * 500)
-check("skip with a very long reason: cut to 120", r["success"] and len(dv.suggestions(DB)[k2]["reason"]) <= 120)
-check("a plain tab may record too (it is a ShellBot tab)", judge_cmd("s9", k1, "skip", "改主意")["success"] and dv.suggestions(DB)[k1]["suggest"] == "skip")
 done = dv.add("bot", "demo-eng", "示範工程師", str(make("報告/已上桌.md")), path=DB)["id"]
-r = judge_cmd("s1", done, "keep", "x")
+dv.judge_batch_set([k1, k2, done], NOW, DB)
+r = judge_cmd("s5", k1, "keep", "使用者要的 API_TOKEN=abc123xyz 週報")
+check("a primary bot's tab records keep for a candidate", r["success"] and r["details"]["suggest"] == "keep", r)
+check("…masked in what it answers and what is kept", "abc123xyz" not in json.dumps(r) and "abc123xyz" not in json.dumps(dv.suggestions(DB), ensure_ascii=False))
+check("…by whom: the bot's name", dv.suggestions(DB)[k1]["by"] == "示範秘書長")
+r = judge_cmd("s5", k2, "skip", "短" * 500)
+check("skip with a very long reason: cut to 120", r["success"] and len(dv.suggestions(DB)[k2]["reason"]) <= 120)
+r = judge_cmd("s9", k1, "skip", "改主意")
+check("a plain tab is refused: only a primary bot's tab can judge", not r["success"] and "不接受" in r["message"] and "主要" in r["message"], r)
+check("…and nothing changed", dv.suggestions(DB)[k1]["suggest"] == "keep")
+r = judge_cmd("s5", done, "keep", "x")
 check("a deliverable that is not a candidate is refused, in words", not r["success"] and "candidate" in r["message"] + "候選" or "候選" in r["message"] or "candidate" in r["message"], r)
 check("…and nothing was recorded", done not in dv.suggestions(DB))
-check("an unknown id is refused", not judge_cmd("s1", 99999, "keep", "x")["success"])
-check("a bad verdict is refused", not judge_cmd("s1", k1, "maybe", "x")["success"] and not judge_cmd("s1", k1, "", "x")["success"])
-check("a text where the id should be is refused", not judge_cmd("s1", "abc", "keep", "x")["success"])
+check("an unknown id is refused", not judge_cmd("s5", 99999, "keep", "x")["success"])
+check("a bad verdict is refused", not judge_cmd("s5", k1, "maybe", "x")["success"] and not judge_cmd("s5", k1, "", "x")["success"])
+check("a text where the id should be is refused", not judge_cmd("s5", "abc", "keep", "x")["success"])
 check("a call from no tab is refused", not judge_cmd("", k1, "keep", "x")["success"] and not judge_cmd("s77", k1, "keep", "x")["success"])
-check("a candidate may be judged again: the last word stands", judge_cmd("s1", k1, "keep", "再看一次")["success"] and dv.suggestions(DB)[k1]["reason"] == "再看一次")
+check("a candidate may be judged again: the last word stands", judge_cmd("s5", k1, "keep", "再看一次")["success"] and dv.suggestions(DB)[k1]["reason"] == "再看一次")
 sf = (HERE / "sfctl.py").read_text(encoding="utf-8")
 remote = (HERE / "api_remote.py").read_text(encoding="utf-8")
 check("sfctl's parser has `deliver judge`", 'choices=["add", "list", "show", "judge"]' in sf and 'args.action == "judge"' in sf)

@@ -51,7 +51,7 @@
 @media (prefers-reduced-motion: reduce) { .sfd-judging::before { animation: none; } }
 .sfd-st.sug.keep { background: rgba(158, 206, 106, .18); border-color: rgba(158, 206, 106, .6); color: #9ece6a; }
 .sfd-st.sug.skip { background: transparent; border-color: #3b4261; color: #a9b1d6; }
-.sfd-t small.sfd-why { color: #a9b1d6; }
+.sfd-t small.sfd-why, .sfd-t small.sfd-by { color: #a9b1d6; }
 .sfd-hint { margin: .1em .1em .5em; font-size: .85em; color: #6b7394; }
 .sfd-more, .sfd-msg { margin: .3em .2em; font-size: .88em; color: #6b7394; }
 .sfd-msg { color: #9ece6a; } .sfd-msg.bad { color: #e0af68; }
