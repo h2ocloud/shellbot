@@ -5342,8 +5342,8 @@ def _win_app_identity() -> dict:
     return {"icon": ico} if takes_icon and os.path.isfile(ico) else {}
 
 def main():
-    sf_config.mark_app_process()
     sf_trail.start(_dlog, TMP_DIR)
+    sf_config.mark_app_process()
     _self_heal_venv()
     _ensure_mic_usage_plist()
     _ensure_single_instance()

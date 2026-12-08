@@ -11,6 +11,7 @@ directly (neither may import main.py). Re-entrant: save_config and the
 migrations inside load_config may run while it is held.
 """
 import os
+import stat
 import sys
 import tempfile
 import threading
@@ -89,12 +90,36 @@ _tightened = set()
 _tightened_lock = threading.Lock()
 
 
+class NotPrivate(OSError):
+    """The path names a file this user may not write: a symlink planted by someone else, a file
+    owned by another user, a FIFO or a directory. Every caller of open_private already treats an
+    OSError as "this log is not writable" and carries on."""
+
+
+def _posix() -> bool:
+    """POSIX has O_NOFOLLOW, an owner uid and file modes; Windows has none of the three."""
+    return sys.platform != "win32"
+
+
+def _euid() -> int:
+    return os.geteuid() if hasattr(os, "geteuid") else 0
+
+
+def _mine(st) -> bool:
+    """A regular file this user owns: not a symlink, a FIFO or a directory, and not someone else's."""
+    return stat.S_ISREG(st.st_mode) and st.st_uid == _euid()
+
+
 def tighten(path) -> bool:
-    """chmod 0600 an existing file; a missing file is skipped. Never raises. True when it is 0600 now."""
-    if sys.platform == "win32":
+    """chmod 0600 an existing file; a missing file is skipped. Never raises. True when it is 0600 now.
+    A symlink or a file of another user is left alone: the path is not ours to chmod."""
+    if not _posix():
         return False
     try:
-        if (os.stat(path).st_mode & 0o777) == PRIVATE_MODE:
+        st = os.lstat(path)                 # lstat: a symlink is never followed here
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != _euid():
+            return False
+        if (st.st_mode & 0o777) == PRIVATE_MODE:
             return True
         os.chmod(path, PRIVATE_MODE)
         return True
@@ -115,15 +140,32 @@ def tighten_once(path) -> None:
 
 def open_private(path, mode: str = "a", encoding: str = "utf-8"):
     """open() for a log or state file that is private: created 0600 (os.open, so it is never
-    readable by others even for an instant), an older file tightened once. mode 'a' or 'w'."""
+    readable by others even for an instant), an older file tightened once. mode 'a' or 'w'.
+
+    On POSIX a symlink planted at the path is not followed (O_NOFOLLOW) and the file behind it is
+    left as it is; after opening, fstat says whether the file is a regular file of ours, and a FIFO,
+    a directory or another user's file is refused with NotPrivate (an OSError) instead of being
+    written into. A file we own and looser than 0600 is tightened through the open descriptor.
+    Windows has no O_NOFOLLOW and no uid: it keeps the plain behaviour it had."""
     if mode not in ("a", "w"):
         raise ValueError(mode)
     flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if mode == "a" else os.O_TRUNC) | getattr(os, "O_BINARY", 0)
+    if _posix():
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)   # a FIFO at the path must be refused, not waited on
     fd = os.open(os.fspath(path), flags, PRIVATE_MODE)
     try:
+        st = os.fstat(fd) if _posix() else None
+        if st is not None and not _mine(st):
+            raise NotPrivate(f"{path} is not a regular file of ours")
+        if st is not None and (st.st_mode & 0o777) != PRIVATE_MODE:
+            os.fchmod(fd, PRIVATE_MODE)    # ours and looser than 0600: tighten what we just opened
         f = os.fdopen(fd, mode, encoding=encoding)
     except BaseException:
-        os.close(fd)
+        try:
+            os.close(fd)
+        except OSError:
+            pass
         raise
     tighten_once(path)
     return f

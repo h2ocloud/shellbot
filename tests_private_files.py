@@ -5,16 +5,19 @@ config.json holds bot tokens, the local API token and Frame Link peer secrets; t
 the app saw. The default umask left them 0644. Checked: save_config / update_config write a 0600
 file through a unique temp file (none left behind), an older 0644 config.json is tightened, the
 Telegram bridge's own config writer keeps it 0600, the bridge log and the js_api trail are created
-0600 and an older file is tightened, and tighten() skips a missing file.
+0600 and an older file is tightened, and tighten() skips a missing file. A file planted in /tmp is
+not followed: a symlink at the path is refused and its target left as it is, a file we own with
+0644 ends 0600, and a FIFO, a directory or another user's file is refused.
 
 Run: .venv/bin/python tests_private_files.py
 """
 import json
 import os
+import stat
 import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 HERE = Path(__file__).resolve().parent
 TMP = Path(tempfile.mkdtemp(prefix="sf-private-", dir=os.environ.get("SHELLFRAME_TEST_ROOT") or None))
@@ -73,6 +76,78 @@ check("…and the content is intact", json.loads(main.CONFIG_FILE.read_text())["
 os.chmod(main.CONFIG_FILE, 0o644)
 check0600("tighten() makes an existing 0644 file 0600", sf_config.tighten(main.CONFIG_FILE) and mode(main.CONFIG_FILE) == 0o600)
 check("tighten() skips a missing file and does not raise", sf_config.tighten(TMP / "nope.json") is False and not (TMP / "nope.json").exists())
+
+# ── a planted symlink, another user's file, a FIFO or a directory ────────────
+# /tmp is shared: a log there must not follow a symlink into someone else's file, and a file that
+# is not ours or not a regular file is refused instead of written into.
+if sys.platform == "win32":
+    print("  [SKIP] the symlink / owner / FIFO checks: Windows has no O_NOFOLLOW, no uid and no mkfifo")
+else:
+    tgt = TMP / "planted_target.log"
+    tgt.write_text("someone else's\n")
+    link = TMP / "planted.log"
+    link.symlink_to(tgt)
+    try:
+        with sf_config.open_private(link, "a") as f:
+            f.write("mine\n")
+        followed = True
+    except OSError:
+        followed = False
+    check("a symlink planted at the path is not followed", not followed)
+    check("…and the target's content is unchanged", tgt.read_text() == "someone else's\n", repr(tgt.read_text()))
+    check("…and the path is still a link", link.is_symlink())
+
+    loose = TMP / "loose.log"
+    loose.write_text("x\n")
+    os.chmod(loose, 0o644)
+    with sf_config.open_private(loose, "a") as f:
+        f.write("y\n")
+    check("a file we own with 0644 ends 0600 after open_private", mode(loose) == 0o600, oct(mode(loose)))
+    check("…and it is appended to, not truncated", loose.read_text() == "x\ny\n", repr(loose.read_text()))
+
+    fifo = TMP / "fifo.log"
+    try:
+        os.mkfifo(fifo)
+    except (OSError, AttributeError, NotImplementedError):
+        print("  [SKIP] no mkfifo here")
+    else:
+        try:
+            with sf_config.open_private(fifo, "a") as f:      # O_NONBLOCK: refused, not waited on
+                f.write("z\n")
+            refused_fifo = False
+        except OSError:
+            refused_fifo = True
+        check("a FIFO at the path is refused without hanging", refused_fifo)
+
+    a_dir = TMP / "a_dir"
+    a_dir.mkdir()
+    try:
+        with sf_config.open_private(a_dir, "a") as f:
+            pass
+        refused_dir = False
+    except OSError:
+        refused_dir = True
+    check("a directory at the path is refused", refused_dir)
+
+    # a file owned by another user cannot be created here: refuse it through a mocked fstat
+    real_fstat = os.fstat
+
+    def foreign(fd):
+        vals = list(real_fstat(fd))
+        vals[stat.ST_UID] = vals[stat.ST_UID] + 1
+        return os.stat_result(vals)
+
+    ours = TMP / "ours.log"
+    ours.write_text("keep\n")
+    with patch.object(os, "fstat", foreign):
+        try:
+            with sf_config.open_private(ours, "a") as f:
+                f.write("theirs\n")
+            refused_foreign = False
+        except OSError:
+            refused_foreign = True
+    check("a file owned by another user is refused", refused_foreign)
+    check("…and its content is untouched", ours.read_text() == "keep\n", repr(ours.read_text()))
 
 # the failed write leaves the old file and no temp
 real_replace = os.replace

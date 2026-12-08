@@ -88,7 +88,9 @@ _TABLE = {
 PROVIDERS = {name: (spec["flag"], [k for k, _ in spec["models"]]) for name, spec in _TABLE.items()}
 
 MODEL_MAX = 80
+KEY_MAX = 300                      # a pi `provider/id` key may outgrow MODEL_MAX: the id part is what is limited
 _SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+=,\[\]\-]*")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _program(cmd: str) -> str:
@@ -491,6 +493,13 @@ def suggest(provider: str, model: str) -> str:
     return low[close[0]] if close else ""
 
 
+def _pi_menu_key(model: str) -> bool:
+    """Whether *model* is a `provider/id` key the picker offers: exactly a pair models.json defines. Such a key
+    passes the length/shape check (the limit is on the id, which pi_models already applies; a provider name may
+    hold a character `_SHAPE` refuses), as long as it is one word and not absurd."""
+    return len(model) <= KEY_MAX and not _CONTROL.search(model) and any(c[2] for c in pi_resolve(model))
+
+
 def check(cmd: str, model: str, account_ref=None) -> dict:
     """Whether *model* can be pinned on *cmd*, without starting anything:
     {"ok", "code", "kind", "provider", "suggestion"}.
@@ -502,7 +511,9 @@ def check(cmd: str, model: str, account_ref=None) -> dict:
           as `provider/id` or as a bare id ("listed"; a bare id two providers have, on a command that
           names none, is ok too but carries `ambiguous`: their names); refused otherwise (`keys`: the
           `provider/id` it may take), since pi exits on one it cannot place. A provider models.json does
-          not define (pi's built-in ones) takes any id shape ("known").
+          not define (pi's built-in ones) takes any id shape ("known"). A `provider/id` key models.json
+          defines is accepted however long the pair is: the limit is on the id (pi_sync.ID_MAX), not on the
+          provider name, so a key the menu offers is never one this refuses.
       code "bad_model"     not one short word of letters, digits and . _ : / - [ ] (`suggestion` as below)
       code "unknown_model" a word the table does not know (`suggestion`: the likely one)
       codex: `hidden` true when Codex's own menu keeps that model off (models_cache.json): still ok,
@@ -516,7 +527,7 @@ def check(cmd: str, model: str, account_ref=None) -> dict:
         return out
     if not provider:
         return dict(out, ok=False, code="model_fixed", kind="")
-    if len(model) > MODEL_MAX or not _SHAPE.fullmatch(model):
+    if not (provider == "pi" and _pi_menu_key(model)) and (len(model) > MODEL_MAX or not _SHAPE.fullmatch(model)):
         return dict(out, ok=False, code="bad_model", kind="", suggestion=suggest(provider, model))
     if provider == "pi":
         prov, keys = pi_provider(cmd), _pi_keys(cmd)
