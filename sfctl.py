@@ -206,11 +206,23 @@ def _restart_macos_direct() -> dict:
 
     _load_sf_notify()
     import restart_wait
-    restart_wait.spawn_relaunch(pid, app_path, os.path.join(_TMP, "shellframe_debug.log"), PID_FILE)
-    os.kill(pid, signal.SIGTERM)
+    log = os.path.join(_TMP, "shellframe_debug.log")
+    ok, why = restart_wait.is_app_pid(pid, PID_FILE)
+    if ok:
+        restart_wait.spawn_relaunch(pid, app_path, log, PID_FILE)
+        os.kill(pid, signal.SIGTERM)
+        return {
+            "success": True,
+            "message": f"Restarting ShellBot via {app_path}" + (" (renamed from ShellFrame.app)" if renamed else ""),
+        }
+    # The pid is not the app (a stale pid file) or ps could not be read: do not signal it.
+    # A restart of a dead pid starts the app, so do the same, and say so.
+    restart_wait.log_restart(log, why + ("; not signalling" if ok is None else "; pid file is stale"))
+    restart_wait.spawn_relaunch(pid, app_path, log, PID_FILE)
     return {
         "success": True,
-        "message": f"Restarting ShellBot via {app_path}" + (" (renamed from ShellFrame.app)" if renamed else ""),
+        "message": (f"cannot verify pid {pid} ({why}); starting the app" if ok is None
+                    else f"pid file was stale ({why}); starting the app"),
     }
 
 
@@ -729,15 +741,16 @@ def _cmd_notify(args) -> int:
 
 
 def _app_running() -> bool:
-    """A ShellBot process is up (its pid file names a live process); no wait, unlike _rpc."""
+    """A ShellBot process is up (its pid file names a live process that is really the
+    app); no wait, unlike _rpc."""
     if _tests_running():
         return False
     try:
         with open(PID_FILE, encoding="utf-8") as f:
             pid = int(f.read().strip())
         if sys.platform != "win32":
-            os.kill(pid, 0)
-            return True
+            import restart_wait
+            return restart_wait.is_app_pid(pid, PID_FILE)[0] is True
         import ctypes
         handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
         if not handle:

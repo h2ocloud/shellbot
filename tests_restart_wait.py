@@ -69,12 +69,24 @@ def spawn(code):
     return p
 
 
+def spawn_named(folder, code):
+    """A child started through a symlink to python, so its command line carries no install
+    path: the identity rule then sees only what a real app's command line looks like."""
+    link = Path(folder) / "py"
+    if not link.exists():
+        os.symlink(sys.executable, link)
+    p = subprocess.Popen([str(link), "-c", code], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    KIDS.append(p)
+    threading.Thread(target=p.wait, daemon=True).start()
+    return p
+
+
 def stubborn(seconds):
     """Ignores SIGTERM for `seconds`, then exits by itself. Returns once the handler is in
     place: a SIGTERM that arrives while python is still starting would end it."""
     ready = ROOT / f"ready-{len(KIDS)}"
     p = spawn("import signal,time,pathlib; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-              f"pathlib.Path({str(ready)!r}).write_text('1'); time.sleep({seconds})")
+              f"pathlib.Path({str(ready)!r}).write_text('1'); time.sleep({seconds})  # main.py")
     end = time.time() + 10
     while not ready.exists() and time.time() < end:
         time.sleep(0.02)
@@ -178,8 +190,58 @@ script = R.relaunch_script(old.pid, f / "Stub.app", f / "debug.log", pidfile, op
 subprocess.run(["/bin/sh", "-c", script], timeout=30)
 check("a failing `open` is retried and logged",
       len((f / "n").read_text().splitlines()) == 2 and "open failed" in (f / "debug.log").read_text())
-check("the script never matches by name", "pkill" not in script and "killall" not in script
-      and "kill -KILL \"$pid\"" in script)
+check("the script never matches by name, and re-checks the pid's lstart before SIGKILL",
+      "pkill" not in script and "killall" not in script
+      and "kill -KILL \"$pid\"" in script and "lstart" in script)
+
+f = new_folder("reused-pid")
+old = stubborn(60)
+fakebin = f / "bin"
+fakebin.mkdir()
+counter = f / "ps.count"
+write_exec(fakebin / "ps", f'''#!/bin/sh
+n=$(cat "{counter}" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "{counter}"
+if [ "$n" -le 1 ]; then echo "Tue Dec  8 10:15:19 2026"; else echo "Tue Dec  8 11:00:00 2026"; fi
+''')
+opener, rec, pidfile = fake_open(f, True, old.pid)
+log = f / "debug.log"
+pidfile.write_text(str(old.pid))
+script = R.relaunch_script(old.pid, f / "Stub.app", log, pidfile, open_cmd=opener,
+                           wait_s=0.5, grace_s=1, verify_s=0.5, poll_s=0.05)
+env = dict(os.environ, PATH=f"{fakebin}:{os.environ['PATH']}")
+r = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, timeout=30, env=env)
+logtext = log.read_text() if log.exists() else ""
+check("a pid reused by a later-started process is not SIGKILLed",
+      "SIGKILL" not in logtext and "reused" in logtext, logtext)
+check("and the process that took the pid is left alone", R.pid_alive(old.pid))
+
+print("1b. the identity rule (is_app_pid)")
+d = new_folder("identity")
+pidfile = d / "shellframe.pid"
+
+genuine = spawn_named(d, "import time; time.sleep(60)  # main.py")
+pidfile.write_text(str(genuine.pid))
+time.sleep(0.05)
+ok, why = R.is_app_pid(genuine.pid, pidfile)
+check("a genuine app pid (main.py in its command line, started before the pid file) is signalled",
+      ok is True, why)
+
+stranger = spawn_named(d, "import time; time.sleep(60)")
+pidfile.write_text(str(stranger.pid))
+time.sleep(0.05)
+ok, why = R.is_app_pid(stranger.pid, pidfile)
+check("a process whose command is not ShellBot is not signalled",
+      ok is False and "not ShellBot" in why, why)
+
+reused = spawn_named(d, "import time; time.sleep(60)  # main.py")
+pidfile.write_text(str(reused.pid))
+past = time.time() - 10
+os.utime(pidfile, (past, past))
+ok, why = R.is_app_pid(reused.pid, pidfile)
+check("a pid reused by a later-started process is not the app",
+      ok is False and "reused" in why, why)
 
 print("2. the marker")
 pf = ROOT / "marker" / "shellframe.pid"
@@ -342,6 +404,45 @@ else:
             os.kill(int(new_pid), signal.SIGTERM)
         except OSError:
             pass
+
+print("4b. `sfctl restart` with a stale pid file")
+if sys.platform != "darwin":
+    print("  (skipped: sfctl restart's direct path is macOS only)")
+else:
+    d = new_folder("stale")
+    os.environ["SHELLFRAME_TESTS"] = "1"
+    sfctl = importlib.import_module("sfctl")
+    import app_bundle
+    stranger = spawn_named(d, "import time; time.sleep(60)")
+    pidfile = d / "shellframe.pid"
+    pidfile.write_text(str(stranger.pid))
+    log = d / "shellframe_debug.log"
+    opener, rec, _ = fake_open(d, True, stranger.pid)
+    stub_app = write_exec(d / "Stub.app", "#!/bin/sh\n")
+    saves = (sfctl.PID_FILE, sfctl._TMP, app_bundle.find, app_bundle.migrate, subprocess.Popen,
+             R.RELAUNCH_WAIT_S, R.KILL_GRACE_S, R.VERIFY_S, R.POLL_S)
+    real_popen = subprocess.Popen
+
+    def popen(argv, *a, **k):
+        if isinstance(argv, list) and argv[:2] == ["/bin/sh", "-c"]:
+            argv = ["/bin/sh", "-c", argv[2].replace("/usr/bin/open", opener)]
+        return real_popen(argv, *a, **k)
+
+    try:
+        sfctl.PID_FILE, sfctl._TMP = str(pidfile), str(d)
+        app_bundle.find, app_bundle.migrate = (lambda **kw: stub_app), (lambda: False)
+        R.RELAUNCH_WAIT_S, R.KILL_GRACE_S, R.VERIFY_S, R.POLL_S = 1.0, 1.0, 1.0, 0.05
+        subprocess.Popen = popen
+        res = sfctl._restart_macos_direct()
+    finally:
+        subprocess.Popen = real_popen
+        (sfctl.PID_FILE, sfctl._TMP, app_bundle.find, app_bundle.migrate, _p,
+         R.RELAUNCH_WAIT_S, R.KILL_GRACE_S, R.VERIFY_S, R.POLL_S) = saves
+    check("a stale pid file is reported as stale, and the app is started",
+          res.get("success") is True and "stale" in res.get("message", ""), str(res))
+    logtext = log.read_text() if log.exists() else ""
+    check("and the log says why, with the pid and the failed check",
+          "[restart]" in logtext and "not ShellBot" in logtext and str(stranger.pid) in logtext, logtext)
 
 print("5. the app's own restart uses the same helper")
 upd = (HERE / "api_update.py").read_text(encoding="utf-8")
