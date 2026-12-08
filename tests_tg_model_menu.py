@@ -40,7 +40,7 @@ FRAME = """❯ /model
 
 def _bridge(frame=None, writes=None, sent=None):
     br = object.__new__(_bt.TelegramBridge)
-    br.config = types.SimpleNamespace(bot_token="TEST", allowed_users=[])
+    br.config = types.SimpleNamespace(bot_token="TEST", allowed_users=[111])
     br._user_active = {111: "s99"}
     br._user_chat = {111: 222}
     br._default_active_sid = ""

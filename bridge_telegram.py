@@ -1149,6 +1149,9 @@ class TelegramBridge(BridgeBase):
 
         self._load_rate_limit_seen()
 
+        if not self.config.allowed_users:
+            _blog("allowed_users is empty: every Telegram user is refused until someone pairs with /start <code>")
+
         result = tg_api(self.config.bot_token, "getMe")
         if not result.get("ok"):
             self._emit_status({"state": "error", "message": f"Invalid bot token: {result.get('description', 'unknown')}"})
@@ -4173,7 +4176,7 @@ class TelegramBridge(BridgeBase):
 
         _blog(f"_handle_callback_query: data={data!r} user={user_id}\n")
 
-        if self.config.allowed_users and user_id not in self.config.allowed_users:
+        if user_id not in (self.config.allowed_users or []):
             tg_api(self.config.bot_token, "answerCallbackQuery", {
                 "callback_query_id": cq_id, "text": "Access denied"})
             return
@@ -4748,7 +4751,7 @@ class TelegramBridge(BridgeBase):
 
         if bridge_home.try_pair(self, user_id, chat_id, text):
             return
-        if self.config.allowed_users and user_id not in self.config.allowed_users:
+        if user_id not in (self.config.allowed_users or []):
             tg_api(self.config.bot_token, "sendMessage", {
                 "chat_id": chat_id,
                 "text": "Access denied.",

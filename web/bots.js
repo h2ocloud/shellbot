@@ -1375,8 +1375,8 @@
       } else { pair.innerHTML = ''; pair.dataset.code = ''; }
       const users = s.users || [];
       $('sfb-tg-users').innerHTML = s.allow_all
-        ? `<p class="sfb-warn">${t('The allowlist is empty: anyone who finds this bot can drive this computer. After the first phone is bound, only bound people can.',
-            '允許名單是空的：任何找到這個 bot 的人都能操作這台電腦。第一次綁定之後，就只剩綁定的人可以用。')}</p>`
+        ? `<p class="sfb-warn">${t('No one is bound yet: the bot answers no one until a phone is bound with the pairing code.',
+            '還沒有人綁定：用配對碼綁定手機之前，這個 bot 不回應任何人。')}</p>`
         : `<p class="sfb-note">${t('Bound', '已綁定')}${t(': ', '：')}${(s.users_info || users.map(u => ({ id: u, label: String(u) }))).map(u =>
             `<span class="sfb-chip">${esc(u.label)} <a href="#" data-act="unbind" data-id="${esc(u.id)}" title="${esc(t('Remove', '移除'))}" aria-label="${esc(t('Remove', '移除'))}">${SFIcons.html('close')}</a></span>`).join(' ')}</p>`;
       if (document.activeElement && ov.contains(document.activeElement) && document.activeElement.type === 'time') return;

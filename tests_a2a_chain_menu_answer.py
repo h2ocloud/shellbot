@@ -172,7 +172,7 @@ print("3. Telegram's buttons")
 
 
 def bridge_for(api, written):
-    b = bt.TelegramBridge("tg", bt.TelegramBridgeConfig(bot_token="x", allowed_users=[]))
+    b = bt.TelegramBridge("tg", bt.TelegramBridgeConfig(bot_token="x", allowed_users=[100]))
     b._prune_stale_slots = lambda force=False: None
     b.register_session("s1", "秘書", lambda text: written.append(text) or SCREEN.update(s1=""), cmd="claude")
     b.home_api = api

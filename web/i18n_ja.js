@@ -1132,7 +1132,7 @@ window.SF_JA = {
   "The AI in a tab does not need you to paste it: have it run <code>sfctl skill</code>. The output is the version actually installed on this machine, including which experimental features are enabled.": "タブ内のAIにはガイドを貼り付けずに、<code>sfctl skill</code> を実行するよう伝えてください。このコンピューターにインストールされているバージョンに対応したガイドと、有効な実験的機能が表示されます。",
   "The CLI's own default: nothing is pinned.": "モデルを固定せず、CLIの既定値を使います。",
   "The URL and key stay in this machine's config and are masked in the page and in logs.": "URLとキーはこのコンピューターの設定にのみ保存され、画面とログでは伏せ字で表示されます。",
-  "The allowlist is empty: anyone who finds this bot can drive this computer. After the first phone is bound, only bound people can.": "許可リストが空のため、このボットを見つけた人は誰でもこのコンピューターを操作できます。最初のスマートフォンを連携したあとは、連携済みのユーザーだけが操作できます。",
+  "No one is bound yet: the bot answers no one until a phone is bound with the pairing code.": "まだ誰も連携していません。ペアリングコードでスマートフォンを連携するまで、このボットは誰にも応答しません。",
   "The conversation could not be read. Try again later.": "会話を読み込めませんでした。しばらくしてからもう一度お試しください。",
   "The earlier conversation was compacted": "それまでの会話が要約されました。",
   "The editor could not be opened here.": "ここからは編集画面を開けませんでした。",

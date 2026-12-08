@@ -233,6 +233,15 @@ P.register("phone", {"token": TOKEN_A, "env": "sandbox", "prefs": {"done": "all"
 check("…or every bot when the phone asks for it", push.send("done", sid="s4", bot="b", frame_id=FRAME) == 1)
 check("a phone that is no longer paired loses its registration",
       push.send("info", sid="s5", bot="b", frame_id=FRAME, paired={"phone"}) == 1 and "ipad" not in P.devices())
+P.register("ipad", {"token": TOKEN_B, "env": "sandbox"})
+logs.clear()
+check("an empty paired list keeps every registration",
+      push.send("info", sid="s5", bot="b", frame_id=FRAME, paired=set()) == 2
+      and set(P.devices()) == {"phone", "ipad"} and not any("dropped" in m for m in logs), str(logs))
+check("…the same for an empty list", push.send("info", sid="s5", bot="b", frame_id=FRAME, paired=[]) == 2
+      and set(P.devices()) == {"phone", "ipad"})
+check("…and a non-empty list still drops the other one",
+      push.send("info", sid="s6", bot="b", frame_id=FRAME, paired={"phone"}) == 1 and "ipad" not in P.devices())
 
 print("Apple's answers")
 P.register("ipad", {"token": TOKEN_B, "env": "sandbox"})
