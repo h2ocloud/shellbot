@@ -2,7 +2,7 @@
 """一鍵判讀 for the 「可能是交付物」 list (deliv_judge.py, deliverables.py, office_deliverables.py, api_deliverables.py).
 
   - the clean-up (mechanical, no model): the same ref offered to more than one person or twice stays one candidate, the newest; a
-    candidate whose file is gone is ignored; what was ignored is counted; the suggestions of the ignored are dropped
+    candidate whose file is gone is ignored; a file that is only unreachable (its parent folder missing) stays; what was ignored is counted; the suggestions of the ignored are dropped
   - the display: the rail's read shows a file offered twice once, `candidates_total` counts it once
   - the message to the primary bot: every id, the file name, whose, size and date, the masked sentence; a path outside the home
     folder is cut to the file name, one inside is `~/…`, a secret in a sentence is masked; at most 40; ONE message
@@ -37,6 +37,7 @@ import api_tasks  # noqa: E402
 import deliv_judge  # noqa: E402
 import deliverables as dv  # noqa: E402
 import office_deliverables as od  # noqa: E402
+import sfctl  # noqa: E402
 import state_store as ss  # noqa: E402
 
 passed = failed = 0
@@ -228,6 +229,22 @@ check("the copies are ignored, not deleted (the same file is not asked again unl
 dv.record_candidates(*ENG, {"candidates": [{"ref": str(shared), "title": shared.name, "type": "md", "size": 1, "mtime": shared.stat().st_mtime, "source": ""}]}, now=NOW, home=HOME, path=DB)
 check("…so the same person mentioning it again does not bring it back", dv.get(x1, DB)["state"] == "dismissed")
 
+print("a file that is only unreachable is not gone")
+reset()
+ghost = make("報告/未掛磁碟/檔案.md")                          # its parent folder 未掛磁碟 goes away again
+u1 = cand(ENG, ghost, at=NOW)
+ghost.unlink()
+ghost.parent.rmdir()
+res = deliv_judge.cleanup(NOW, DB)
+check("a file whose parent folder does not exist stays a candidate", dv.get(u1, DB)["state"] == "candidate" and [r["id"] for r in res["left"]] == [u1], res)
+check("…and is counted unreachable, not gone", res["unreachable"] == 1 and res["gone"] == 0, res)
+g2 = make("報告/走了.md")
+u2 = cand(ENG, g2, at=NOW)
+g2.unlink()
+res = deliv_judge.cleanup(NOW, DB)
+check("a file missing inside an existing folder is dismissed as gone", dv.get(u2, DB)["state"] == "dismissed" and res["gone"] == 1, res)
+check("…while the unreachable one is still counted unreachable", res["unreachable"] == 1 and u1 in [r["id"] for r in res["left"]], res)
+
 print("a row that changed state after the listing is skipped, not fatal")
 reset()
 shared2 = make("報告/共用二.md")
@@ -325,6 +342,8 @@ check("a candidate may be judged again: the last word stands", judge_cmd("s1", k
 sf = (HERE / "sfctl.py").read_text(encoding="utf-8")
 remote = (HERE / "api_remote.py").read_text(encoding="utf-8")
 check("sfctl's parser has `deliver judge`", 'choices=["add", "list", "show", "judge"]' in sf and 'args.action == "judge"' in sf)
+args = sfctl.build_parser().parse_args(["deliver", "judge", "12", "skip", "-草稿"])
+check("…and its parser takes a reason that starts with \"-\"", args.action == "judge" and " ".join(args.words[2:]) == "-草稿", args)
 check("it goes through the same `deliver` dispatcher branch as the others (no new route)", 'elif cmd == "deliver":' in remote and remote.count("_deliv_sfctl") == 1)
 link_srcs = "".join((HERE / n).read_text(encoding="utf-8") for n in ("frame_link.py", "api_link.py", "api_server.py", "link_bots.py"))
 check("no Frame Link or HTTP route maps to it", not re.search(r'["\']deliver["\']', link_srcs) and "suggest" not in link_srcs.lower().replace("suggested", ""))

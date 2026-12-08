@@ -770,6 +770,7 @@ window.SF_JA = {
   "{} more not listed here: Judge all and Follow the suggestions cover them too": "ほか{}件はここに表示されていませんが、「まとめて判定」と「提案どおりに処理」の対象に含まれます",
   "{} duplicate(s)": "重複{}件",
   "{} whose file is gone": "ファイルがなくなったもの{}件",
+  "{} whose file is unreachable": "一時的に読めないもの{}件",
   "Ignored {}.": "{}を見送りました。",
   "Nothing to clean up.": "整理するものはありません。",
   "the primary bot": "メインボット",

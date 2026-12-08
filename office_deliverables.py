@@ -499,7 +499,7 @@ class Deliverables(oo.OfficeObject):
         res = {"code": "nothing", "to": "", "count": 0}
         if todo:
             res = ctx.judge(todo) or {"code": "no_primary", "to": "", "count": 0}
-        data = {"dup": c["dup"], "gone": c["gone"], "code": str(res.get("code") or ""), "to": str(res.get("to") or ""),
+        data = {"dup": c["dup"], "gone": c["gone"], "unreachable": c["unreachable"], "code": str(res.get("code") or ""), "to": str(res.get("to") or ""),
                 "count": int(res.get("count") or 0), "left": len(c["left"]), "have": len(c["left"]) - len(todo)}
         return {"ok": True, "refresh": True, "message": judge_message(data), "data": data}
 
@@ -555,6 +555,8 @@ def judge_message(d) -> str:
         done.append(_(f"{d['dup']} duplicate(s)", f"{d['dup']} 件重複"))
     if d["gone"]:
         done.append(_(f"{d['gone']} whose file is gone", f"{d['gone']} 件檔案已不在"))
+    if d.get("unreachable"):
+        done.append(_(f"{d['unreachable']} whose file is unreachable", f"{d['unreachable']} 件檔案暫時讀不到"))
     head = (_("Ignored ", "已忽略 ") + _(", ", "、").join(done) + ". ") if done else _("Nothing to clean up. ", "沒有要清的。")
     code, to = d["code"], d["to"]
     tail = {
