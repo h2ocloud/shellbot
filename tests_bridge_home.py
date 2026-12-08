@@ -308,6 +308,7 @@ check("other buttons are not ours", bh.on_choice(b, "tgnow:abc", 100, 1, "q5") i
 bh._open.clear(); bh._answered.clear(); bh._retired.clear()
 written = []
 rb = make_bridge(("s1", "主控"))
+rb.config.allowed_users = [100]         # an empty allowlist refuses everyone
 rb.slots["s1"].write_fn = lambda text: written.append(text)
 rb.home_api = api
 sent.clear()
@@ -425,6 +426,30 @@ again = b._update_queue.get()
 check("…and that second pass does not wake it again (the cached 'asleep' is gone)",
       not bh.wake_for(b, 100, 100, again) and b.get_active_sid(100) == "s9")
 bh.CACHE_S = 0
+
+print("an empty allowlist refuses everyone but the pairing")
+# Board #198 C: an empty list used to mean "everybody in"; now it means "nobody in".
+b = make_bridge(("s1", "主控"), ("s3", "Coding"))
+b._set_bot_commands = lambda: None
+b._react_async = lambda *a, **k: None
+b.config.allowed_users = []
+msg = lambda mid, text, uid: {"update_id": mid, "message": {"message_id": mid, "text": text, "date": int(time.time()),
+                                                            "from": {"id": uid, "username": f"u{uid}"},
+                                                            "chat": {"id": uid, "type": "private"}}}
+sent.clear()
+b._handle_update(msg(1, "盤點一下", 100))
+check("a normal message from nobody's list: 'Access denied.'",
+      any("Access denied" in str((pl or {}).get("text", "")) for _, pl in sent), sent[-2:])
+sent.clear()
+b._handle_callback_query({"id": "q1", "data": "choice:s1:1", "from": {"id": 100},
+                          "message": {"message_id": 77, "chat": {"id": 100}}})
+check("a button tap from nobody's list: 'Access denied'",
+      any(m == "answerCallbackQuery" and "Access denied" in str((pl or {}).get("text", "")) for m, pl in sent), sent[-2:])
+sent.clear()
+p = bh.pair_start()
+b._handle_update(msg(2, f"/start {p['code']}", 555))
+check("…but a /start <live code> still pairs", 555 in b.config.allowed_users
+      and not any("Access denied" in str((pl or {}).get("text", "")) for _, pl in sent), sent[-2:])
 
 print("cost")
 bh.CACHE_S = 2.0
