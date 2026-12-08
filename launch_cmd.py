@@ -14,6 +14,7 @@ import shlex
 
 import os
 import re
+import uuid
 
 _CD = re.compile(r"""\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)\s*""")
 _ASSIGN = re.compile(r"""\s*[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]*)(?=\s)""")
@@ -241,15 +242,20 @@ def claude_resume(tokens: list, csid: str):
     return out
 
 
-_PI_SESSION_FLAGS = {"--session", "--fork", "--session-dir"}
+# `--session-id` is in here because pi refuses to start with it next to `--session`, `--continue`
+# or `--resume` ("Error: --session-id cannot be combined with --session", then it exits).
+_PI_SESSION_FLAGS = {"--session", "--session-id", "--fork", "--session-dir"}
 _PI_PICK_FLAGS = {"--continue", "-c", "--resume", "-r", "--no-session"}
+_PI_PICKS = ("--session", "--session-id", "--fork", "--continue", "--resume", "--no-session",
+             " -c ", " -r ")
 
 
 def pi_session_of(cmd: str, cwd: str = "") -> str:
     """The session file a pi command was started on (`--session <file>`, the last one) as an absolute
     path, when that file exists; "" otherwise (no flag, an id, a file that is gone). A relaunched pi tab
     names the conversation it took back up here (pi_with_session) and writes nothing until the next
-    message, so the file it was started on is the one to read."""
+    message, so the file it was started on is the one to read. A pinned tab's own file is found by its
+    id instead (pi_tabs.session_file); this is the fallback for a tab that was started on a file."""
     _, rest = split_prefix(cmd or "")
     try:
         tokens = shlex.split(rest)
@@ -267,6 +273,103 @@ def pi_session_of(cmd: str, cwd: str = "") -> str:
     if not os.path.isabs(path):
         path = os.path.join(os.path.expanduser(cwd or "~"), path)
     return path if os.path.isfile(path) else ""
+
+
+def launches_pi(cmd: str, _depth: int = 0) -> bool:
+    """Does this command start pi, as its program (not as a word in a path or an argument)? `pi`,
+    `pi.exe`, a folder in front of it, an `sf-pi-…` launcher, behind `cd … &&` / `env …` / `VAR=…`,
+    and `zsh -lc '…pi…'`. `pip` and `pipenv` are not: their names are longer than `pi`."""
+    if _depth > 3:
+        return False
+    _, rest = split_prefix(cmd or "")
+    try:
+        tokens = shlex.split(rest.replace("\\", "/"))
+    except ValueError:
+        return False
+    if not tokens:
+        return False
+    exe = _exe_name(tokens[0])
+    if exe == "pi":
+        return True
+    if exe.startswith("sf-") and "pi" in exe.split("-")[1:]:
+        return True
+    if exe in _SHELLS:
+        for i, t in enumerate(tokens[1:], 1):
+            if t.startswith("-") and not t.startswith("--") and "c" in t[1:] and i + 1 < len(tokens):
+                return launches_pi(tokens[i + 1], _depth + 1)
+    return False
+
+
+def _pi_tail(inner: str) -> bool:
+    """Is `inner` (the script of a wrapped shell) safe to extend by its end: one simple command after an
+    optional `cd … &&` / `env …` prefix, the program pi itself, and nothing after it that would make
+    "the end" mean something else (a pipe, `&&`, `;`, a redirect, a subshell, a comment, a newline)?"""
+    if "\n" in inner or "\r" in inner or "`" in inner:
+        return False
+    _, rest = split_prefix(inner)
+    if runs_in_shell(rest) or not launches_pi(rest):
+        return False
+    try:
+        lex = shlex.shlex(rest.replace("\\", "/"), posix=True, punctuation_chars=True)
+        lex.whitespace_split, lex.commenters = True, ""
+        tokens = list(lex)
+    except ValueError:
+        return False
+    return bool(tokens) and not any(
+        t == "--" or t.startswith("#") or all(c in "();<>|&" for c in t) for t in tokens)
+
+
+def pi_session_id(cmd: str) -> str:
+    """The session id a pi command already pins (`--session-id <id>`), or "" when it pins none."""
+    _, rest = split_prefix(cmd or "")
+    try:
+        tokens = shlex.split(rest)
+    except ValueError:
+        return ""
+    for i, t in enumerate(tokens):
+        if t.startswith("--session-id="):
+            return t.split("=", 1)[1]
+        if t == "--session-id" and i + 1 < len(tokens):
+            return tokens[i + 1]
+    return ""
+
+
+def wrapped_pi_session_id(cmd: str, new_id: str):
+    """`zsh -lc 'pi'` → `zsh -lc 'pi --session-id <id>'`: the id goes inside the quotes, after the
+    invocation's own arguments (put after them it became the shell's own $0/$1). None when the command
+    is not wrapped, already picks a conversation, or is not a plain `pi …` at its end."""
+    w = shell_wrapper(cmd)
+    if not w or not _pi_tail(w[2]):
+        return None
+    head, q, inner = w
+    low = f" {inner.lower()} "
+    if any(f in low for f in _PI_PICKS):
+        return None
+    return f"{head}{q}{inner.rstrip()} --session-id {new_id}{q}"
+
+
+def pin_pi_session_id(cmd: str):
+    """`pi …` → `pi … --session-id <uuid>`: ShellFrame pins a session id on every pi tab it starts, so
+    two tabs in the same cwd can be told apart (pi names its session file `<ISO>_<id>.jsonl` and keeps
+    no record of which tab wrote it). A command that already picks a conversation (`--session`,
+    `--fork`, `--continue`, `--resume`, `--no-session`) is left alone, and so is anything that is not a
+    plain `pi …` at its end. Returns (cmd, id): the id the command ends up pinned to, existing or new,
+    "" when nothing was pinned."""
+    have = pi_session_id(cmd)
+    if have:
+        return cmd, have
+    if not launches_pi(cmd):
+        return cmd, ""
+    prefix, rest = split_prefix(cmd)
+    if runs_in_shell(rest):
+        new_id = str(uuid.uuid4())
+        wrapped = wrapped_pi_session_id(rest, new_id)
+        return (f"{prefix} {wrapped}".strip(), new_id) if wrapped else (cmd, "")
+    low = f" {cmd.lower()} "
+    if any(f in low for f in _PI_PICKS):
+        return cmd, ""
+    new_id = str(uuid.uuid4())
+    return f"{cmd.rstrip()} --session-id {new_id}", new_id
 
 
 def pi_with_session(cmd: str, path: str) -> str:

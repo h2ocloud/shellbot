@@ -49,6 +49,7 @@ import tab_delivery
 import delay_queue
 import agent_status
 import launch_cmd
+import pi_tabs
 import win_shell
 import agent_cursor
 import agent_grok
@@ -1306,6 +1307,9 @@ class Session:
             self.cmd, self.session_id = agent_grok.pin_session_id(self.cmd)
         if self.session_id is None:
             self.cmd, self.session_id = agent_cursor.pin_session_id(self.cmd)
+        # pi names its session file <ISO>_<id>.jsonl and keeps no record of which tab wrote it, so a
+        # pi tab gets its own id at spawn: two pi tabs in one cwd are told apart by it (pi_tabs).
+        self.cmd, self.pi_session_id = launch_cmd.pin_pi_session_id(self.cmd)
         self.cwd = _session_cwd()
         self.buffer = bytearray()
         self.lock = threading.Lock()
@@ -2064,6 +2068,9 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     elif _session_provider(getattr(s, "cmd", "")) == "cursor":
                         if cursor_sids.get(sid):
                             entry["cursor_session_id"] = cursor_sids[sid]
+                    elif _session_provider(getattr(s, "cmd", "")) == "pi":
+                        if getattr(s, "pi_session_id", ""):
+                            entry["pi_session_id"] = s.pi_session_id
                     elif hook_csid:
                         entry["claude_session_id"] = hook_csid
                     if _worker_is_codex(getattr(s, "cmd", "")):
@@ -2674,6 +2681,16 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             _swallow("_live_config_dir:cache")
         return value
 
+    def _note_pi_tabs(self):
+        """Tell agent_status which session id each live pi tab owns: two pi tabs in one cwd are told
+        apart by it (pi_tabs), and a tab that closed must stop keeping its file away from the others.
+        The whole live set is passed every time, so a stale entry cannot survive a closed tab."""
+        owned = {}
+        for sid, s in list((getattr(self, "sessions", None) or {}).items()):
+            if _session_provider(getattr(s, "cmd", "")) == "pi":
+                owned[getattr(s, "_tmux_name", None) or sid] = getattr(s, "pi_session_id", "") or ""
+        pi_tabs.note_tabs(owned)
+
     def _worker_ctx(self, sid: str, s) -> dict:
         """這個分頁的解析 context——狀態、模型、transcript 全部吃同一份。
 
@@ -2685,6 +2702,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         `config_dir` 空字串＝這個分頁沒有 pin profile，用 provider 的預設位置。
         """
         provider = _session_provider(getattr(s, "cmd", ""))
+        self._note_pi_tabs()
         config_dir = ""
         try:
             config_dir = self._live_config_dir(s, provider)
@@ -2867,6 +2885,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 session.session_id = csid
             if entry.get("cursor_session_id"):
                 session.cursor_session_id = str(entry["cursor_session_id"]).strip()
+            if entry.get("pi_session_id"):
+                session.pi_session_id = str(entry["pi_session_id"]).strip()
         except Exception:
             _swallow(f"restore_transcript_hint:{getattr(session, 'sid', '?')}")
 
@@ -2895,6 +2915,12 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             csid = (str(entry.get("cursor_session_id") or "").strip()
                     or agent_cursor.cmd_session_uuid(cmd) or "")
             found = bool(csid) and agent_cursor.session_exists(csid)
+        elif _session_provider(cmd) == "pi":
+            # pi takes `--session-id <uuid>` back itself ("use the current directory's existing
+            # session with the ID"), so there is no command to rewrite — only the id to keep.
+            csid = (str(entry.get("pi_session_id") or "").strip()
+                    or pi_tabs.pinned_id(cmd))
+            found = bool(csid)
         else:
             csid = (str(entry.get("claude_session_id") or "").strip()
                     or _claude_session_hint([], cmd))
@@ -2911,7 +2937,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         tmux_name = entry.get("tmux_name") or None
         account_refs = dict(entry.get("account_refs") or default_account_refs)
         claude_home = ""
-        if csid and found and not _worker_is_codex(cmd) and _session_provider(cmd) != "grok":
+        if (csid and found and not _worker_is_codex(cmd)
+                and _session_provider(cmd) not in ("grok", "cursor", "pi")):
             if _session_provider(cmd) != "cursor":
                 home = _claude_home_of_transcript(_claude_newest_transcript(csid))
                 claude_home = self._claude_home_to_keep(account_refs, home)
