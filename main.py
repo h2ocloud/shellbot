@@ -59,6 +59,8 @@ import bot_names
 import bots
 import guide
 import sf_config
+if __name__ == "__main__":      # the app itself: it may write the real config.json, also from code that runs at import
+    sf_config.mark_app_process()
 import js_guard
 import output_pump
 import sf_trail
@@ -737,6 +739,10 @@ def save_config(cfg):
 
 
 def _save_config_locked(cfg):
+    if not sf_config.may_write_config(CONFIG_FILE):
+        _dlog("config", "refused to write config.json: not the app process and no SHELLFRAME_CONFIG_DIR")
+        raise PermissionError("config.json is written only by the ShellBot app; "
+                             "set SHELLFRAME_CONFIG_DIR to write it from a script")
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     data = json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"
     try:
@@ -5245,6 +5251,7 @@ def _win_app_identity() -> dict:
     return {"icon": ico} if takes_icon and os.path.isfile(ico) else {}
 
 def main():
+    sf_config.mark_app_process()
     sf_trail.start(_dlog, TMP_DIR)
     _self_heal_venv()
     _ensure_mic_usage_plist()
@@ -5457,6 +5464,7 @@ def _write_crash_log(exc: BaseException):
 
 
 if __name__ == "__main__":
+    sf_config.mark_app_process()
     try:
         main()
     except BaseException as e:

@@ -20,6 +20,29 @@ import tmux_guard  # noqa: F401  (test mode: tmux cannot reach the app's server;
 
 CONFIG_LOCK = threading.RLock()
 
+# Only the app process may write the real config.json. Set in-process by main.py's entry point;
+# never put in os.environ, so a child process (a terminal tab) does not inherit it.
+_APP_PROCESS = False
+
+
+def mark_app_process() -> None:
+    """Say: this process is the ShellBot app, so it may write the real config.json."""
+    global _APP_PROCESS
+    _APP_PROCESS = True
+
+
+def may_write_config(path) -> bool:
+    """May this process write `path`? The app always may; so may a caller that chose the folder
+    itself (SHELLFRAME_CONFIG_DIR, which test mode sets); so may any other file. The real
+    ~/.config/shellframe/config.json is the app's alone."""
+    if _APP_PROCESS or os.environ.get("SHELLFRAME_CONFIG_DIR"):
+        return True
+    real = Path.home() / ".config" / "shellframe" / "config.json"
+    try:
+        return Path(path).resolve() != real.resolve()
+    except OSError:
+        return Path(path) != real
+
 
 def _running_tests() -> bool:
     """A test is the program: run_tests.sh says so, or a tests_*.py was started by hand."""

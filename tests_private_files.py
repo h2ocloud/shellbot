@@ -28,7 +28,8 @@ bt._LOG_FILE = str(TMP / "shellframe_bridge.log")
 import main  # noqa: E402
 import sf_trail  # noqa: E402
 
-assert main.CONFIG_FILE == sf_config.config_file()     # the test process's own folder, not the app's
+assert main.CONFIG_FILE.resolve() != (Path.home() / ".config" / "shellframe" / "config.json").resolve(), \
+    "tests must never use the real config"
 CFG = main.CONFIG_FILE.parent
 passed = failed = 0
 
