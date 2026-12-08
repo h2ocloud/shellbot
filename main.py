@@ -2854,7 +2854,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         except Exception:
             _swallow(f"restore_transcript_hint:{getattr(session, 'sid', '?')}")
 
-    @_ends_manifest_hold
     def _soft_restore_entry(self, entry: dict, cfg: dict, cols: int, rows: int,
                             default_account_refs: dict, saved_labels: dict,
                             bridge_disabled: set) -> dict | None:
@@ -2924,6 +2923,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             session._custom_label = label
         return {"sid": sid, "cmd": cmd}
 
+    @_ends_manifest_hold
     def restore_tmux_sessions(self, cols: int = 80, rows: int = 24) -> str:
         """Restore orphaned sessions on startup.
 

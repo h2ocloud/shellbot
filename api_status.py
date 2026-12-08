@@ -441,7 +441,8 @@ class StatusApiMixin:
 
     def _tmux_watch_tick(self, now: float):
         """The status monitor's pass: every tmux_watch.CHECK_EVERY_S, one `list-sessions` for all tabs; a tab whose
-        session is gone is marked disconnected (never killed, never closed), and the person is told once per incident."""
+        session is gone is marked disconnected (never killed, never closed), and the person is told once for each set of
+        tabs it marks: a tab still disconnected from an earlier incident does not silence a new one."""
         if _IS_WIN or now - self.__dict__.get("_tmux_watch_at", 0.0) < tmux_watch.CHECK_EVERY_S:
             return
         self._tmux_watch_at = now
@@ -449,7 +450,6 @@ class StatusApiMixin:
             tabs = {sid: s._tmux_name for sid, s in list(self.sessions.items()) if getattr(s, "_tmux_name", None)}
             w = self.__dict__.setdefault("_tmux_watch", tmux_watch.Watch())
             status, names = tmux_watch.probe(self._tmux_watch_bin()) if tabs else (tmux_watch.UNKNOWN, set())
-            was = bool(w.flagged)
             newly, back = w.observe(status, names, tabs)
             for sid, gone in [(x, True) for x in newly] + [(x, False) for x in back]:
                 s = self.sessions.get(sid)
@@ -458,7 +458,7 @@ class StatusApiMixin:
             if newly or back:
                 sf_log._dlog("lifecycle", f"tmux sessions: lost {newly} back {back} ({status})")
                 getattr(self, "_notify_ui_sessions_changed", lambda: None)()
-            if newly and not was:
+            if newly:
                 threading.Thread(target=self._tmux_lost_notice, args=(newly, status == tmux_watch.GONE),
                                  daemon=True, name="tmux-lost-notice").start()
         except Exception:

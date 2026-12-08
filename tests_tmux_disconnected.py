@@ -145,8 +145,11 @@ try:
         check(f"isolated tmux has sf_{sid}", r.returncode == 0, r.stderr)
     write_manifest(ALL)
     api = make_api()
+    api._manifest_hold_until = time.monotonic() + api._MANIFEST_HOLD_S   # what the app's start sets
     out = json.loads(api.restore_tmux_sessions(120, 30))
     check("the 2 live sessions are attached", sorted(api.sessions) == ["s2", "s5"], sorted(api.sessions))
+    check("the restore with live tmux sessions ends the manifest hold", api._manifest_hold_until == 0,
+          api._manifest_hold_until)
     check("the restore answer lists the 2 attached", sorted(r["sid"] for r in out) == ["s2", "s5"], out)
     gone = api._disconnected_entries()
     check("the 4 missing are marked disconnected", sorted(gone) == ["s1", "s3", "s4", "s6"], sorted(gone))
@@ -215,14 +218,19 @@ try:
     check("and from the disconnected list", "s6" not in api._disconnected_entries())
     labels = json.loads(main.CONFIG_FILE.read_text(encoding="utf-8")).get("session_labels", {})
     check("and its saved label", "s6" not in labels, labels)
+    api.close_session("s5", reason="manual")
+    check("a live tab closed right after the restore leaves the manifest",
+          [e["sid"] for e in manifest()] == ["s1", "s2", "s3", "s4"], [e["sid"] for e in manifest()])
 
     print("3. reboot path: tmux has no session at all")
     kill_isolated_server()
     write_manifest(ALL)
     FakeSession.made.clear()
     api = make_api()
+    api._manifest_hold_until = time.monotonic() + api._MANIFEST_HOLD_S
     out = json.loads(api.restore_tmux_sessions(120, 30))
     check("every tab is recreated", sorted(api.sessions) == ALL, sorted(api.sessions))
+    check("the hold ends when the whole restore is done", api._manifest_hold_until == 0, api._manifest_hold_until)
     check("each resumes its conversation",
           all(f"--resume {UUIDS[sid]}" in api.sessions[sid].cmd for sid in ALL),
           {sid: api.sessions[sid].cmd for sid in api.sessions})
@@ -365,6 +373,18 @@ try:
     tick(); tick()
     check("a new incident later gets its own single notice",
           len(notices) == 2 and notices[1] == (["s1", "s2"], True), notices)
+    for sid in ("s7", "s8"):                                         # s1 and s2 stay disconnected, unhandled
+        tmux("new-session", "-d", "-s", f"sf_{sid}", "sleep 600")
+        api.sessions[sid] = FakeSession(sid, CLAUDE, 120, 30, tmux_name=f"sf_{sid}")
+    tick(); tick()
+    check("two more tabs, alive: no notice", len(notices) == 2 and not api._tab_disconnected("s7"), notices)
+    tmux("kill-session", "-t", "sf_s7")
+    tmux("kill-session", "-t", "sf_s8")
+    tick(); tick()
+    check("tabs still disconnected from an earlier incident do not silence a new one",
+          len(notices) == 3 and notices[2][0] == ["s7", "s8"], notices)
+    for sid in ("s7", "s8"):
+        api.sessions.pop(sid)
 
     print("   the notice reaches the phones, the desktop and Telegram")
     sent = {"push": [], "desk": [], "tg": []}
