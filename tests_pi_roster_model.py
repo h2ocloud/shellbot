@@ -130,6 +130,25 @@ check("a provider models.json does not define (pi's built-in): any id shape", ok
 check("…but still one word", ok("sf-pi-builtin", "a b")["code"] == "bad_model")
 check("empty: the CLI's default", ok("sf-pi-local", "")["kind"] == "default")
 
+print("a key the menu offers, however long")
+LONG_PROV = "demo-gw." + "x" * 37          # 45 characters: a dot and a dash, and _SHAPE refuses neither here
+LONG_ID = "y" * 74                         # within pi_sync.ID_MAX, so pi-sync writes it
+LONG_KEY = f"{LONG_PROV}/{LONG_ID}"
+write_models({LONG_PROV: {"apiKey": SECRET, "models": [{"id": LONG_ID}]}})
+check("the menu offers a `provider/id` key of 120 characters", len(LONG_KEY) == 120
+      and LONG_KEY in [c["key"] for c in M.choices("pi")], [c["key"] for c in M.choices("pi")])
+r = ok("pi", LONG_KEY)
+check("…and the check takes it, whatever the provider is called", r["ok"] and r["kind"] == "listed", r)
+check("…on a command that names that provider too", ok(f"pi --provider {LONG_PROV}", LONG_KEY)["ok"])
+NEWLINE_KEY = LONG_PROV.replace("demo-gw.", "demo-gw.\n") + "/" + LONG_ID
+write_models({"demo-gw.\n" + "x" * 37: {"apiKey": SECRET, "models": [{"id": LONG_ID}]}})
+check("a newline in the key is still refused, though the menu offers it",
+      NEWLINE_KEY in [c["key"] for c in M.choices("pi")] and ok("pi", NEWLINE_KEY)["code"] == "bad_model",
+      ok("pi", NEWLINE_KEY))
+check("a 400-character key is refused", ok("pi", "z" * 400)["code"] == "bad_model")
+write_models({"local": {"apiKey": SECRET, "models": [{"id": "model-a"}, {"id": "model-b"}, {"id": "bad id; x"}]},
+             "other": {"apiKey": SECRET, "models": [{"id": "model-x"}]}})
+
 print("the pin on the command")
 cmd = M.apply("sf-pi-local --append-system-prompt /p.md", "model-b")
 t = shlex.split(cmd)
