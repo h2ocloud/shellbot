@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 from api_host import main
@@ -32,6 +33,47 @@ def _doc_path(name: str) -> bool:
     return n.startswith(("docs/", "qa-shots/", ".github/")) or n.lower().endswith(".md")
 
 _PID_FILE = TMP_DIR / "shellframe.pid"
+
+# What this process loaded, captured once at import. After an update + restart
+# nobody can tell from the on-disk version whether the running process is the
+# new code, so check_update reports these three alongside it.
+_IMPORT_TS = time.time()
+
+
+def _running_snapshot():
+    """(version, sha, started_at) as of this process' start. Never raises.
+
+    version and sha are what version.json and git HEAD said when this process
+    started; started_at is when it started. Every field falls back to "" — an
+    import-time failure here would take the whole app down, and main.py binds
+    api_host before importing this module, so a missing path is the only
+    expected error.
+    """
+    try:
+        started = datetime.fromtimestamp(_IMPORT_TS).astimezone().isoformat(timespec="seconds")
+    except Exception:
+        started = ""
+    try:
+        version = json.loads(main.VERSION_FILE.read_text(encoding="utf-8"))["version"]
+    except Exception:
+        version = ""
+    try:
+        r = subprocess.run(["git", "-C", str(main.APP_DIR), "rev-parse", "HEAD"],
+                           capture_output=True, text=True, timeout=3)
+        sha = r.stdout.strip() if r.returncode == 0 else ""
+    except Exception:
+        sha = ""
+    return version, sha, started
+
+
+RUNNING_VERSION, RUNNING_SHA, RUNNING_STARTED_AT = _running_snapshot()
+
+
+def _running_fields() -> dict:
+    """The three import-time fields, for check_update's reply."""
+    return {"running_version": RUNNING_VERSION,
+            "running_sha": RUNNING_SHA,
+            "started_at": RUNNING_STARTED_AT}
 
 
 class UpdateApiMixin:
@@ -101,12 +143,14 @@ class UpdateApiMixin:
                 "remote": remote_ver or local["version"],
                 "update_available": has_update,
                 "remote_sha": remote_sha[:7],
+                **_running_fields(),
             })
 
         if remote_ver is None:
             return json.dumps({"local": local["version"], "remote": None,
                                "update_available": False,
-                               "error": "Could not reach GitHub"})
+                               "error": "Could not reach GitHub",
+                               **_running_fields()})
         def _vtuple(s):
             out = []
             for x in str(s).split("."):
@@ -118,6 +162,7 @@ class UpdateApiMixin:
             "local": local["version"],
             "remote": remote_ver,
             "update_available": has_update,
+            **_running_fields(),
         })
 
     def do_update(self) -> str:
