@@ -98,7 +98,7 @@ def probe(home=None, wait_s=8.0, socket=None):
         return {}
     finally:
         try:
-            _tmux("kill-session", "-t", name, socket=socket)
+            _tmux("kill-session", "-t", f"={name}", socket=socket)
         except (OSError, subprocess.SubprocessError):
             pass
         for f in [out] + [f"{out}.{n}" for n, _ in FOLDERS]:

@@ -89,6 +89,7 @@ class FakeSession:
         self.alive = False
 
 
+REAL_SESSION = main.Session                  # kept for the exact-name check, which runs the real kill()
 main.Session = FakeSession
 main._tmux_bin = lambda: str(WRAP)
 main._has_tmux = lambda: True
@@ -221,6 +222,26 @@ try:
     api.close_session("s5", reason="manual")
     check("a live tab closed right after the restore leaves the manifest",
           [e["sid"] for e in manifest()] == ["s1", "s2", "s3", "s4"], [e["sid"] for e in manifest()])
+
+    print("   a bare tmux name also matches a longer one: every session target is exact")
+    kill_isolated_server()
+    tmux("new-session", "-d", "-s", "sf_s25", "sleep 600")
+    check("tmux itself: a bare `has-session -t sf_s2` finds sf_s25 (why the app must write =sf_s2)",
+          tmux("has-session", "-t", "sf_s2").returncode == 0)
+    check("the app does not take sf_s25 for the gone sf_s2", main._tmux_session_exists("sf_s2") is False)
+    check("…and still finds sf_s25 itself", main._tmux_session_exists("sf_s25") is True)
+    ks = object.__new__(REAL_SESSION)
+    ks._killed, ks.alive, ks.master_fd, ks.child_pid, ks._tmux_name = False, True, None, None, "sf_s2"
+    ks.kill()
+    check("closing the gone tab s2 does not close sf_s25", tmux("has-session", "-t", "=sf_s25").returncode == 0,
+          tmux("ls").stdout)
+    gone2 = FakeSession("s2", CLAUDE, 120, 30, tmux_name="sf_s2")
+    gone2.alive, gone2._tmux_gone = False, True
+    sent = make_api()._send_text_to_session(gone2, "echo HIT-S25", submit=True)
+    pane = tmux("capture-pane", "-p", "-t", "=sf_s25:").stdout
+    check("a send to the gone tab is refused before tmux runs (nothing reaches sf_s25)",
+          sent is False and "HIT-S25" not in pane, (sent, pane[-200:]))
+    kill_isolated_server()
 
     print("3. reboot path: tmux has no session at all")
     kill_isolated_server()

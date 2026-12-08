@@ -174,6 +174,33 @@ def scan_repo():
 passed = failed = 0
 
 
+SESSION_TARGET_CMDS = {"has-session", "kill-session", "attach-session", "show-environment", "set-environment",
+                       "rename-session", "switch-client"}
+
+
+def bare_session_targets(src, name="<src>"):
+    """`-t <name>` of a session-target tmux command that is not `=<name>`. A bare name also matches the first
+    session whose name STARTS with it (tmux's target-session rules), so `has-session -t sf_s2` finds sf_s25
+    when sf_s2 is gone, and `kill-session -t sf_s2` closes it. Returns [(line, command, target source)]."""
+    out = []
+    for n in ast.walk(ast.parse(src, name)):
+        seqs = ([n.elts] if isinstance(n, (ast.List, ast.Tuple)) else []) + ([n.args] if isinstance(n, ast.Call) else [])
+        for el in seqs:
+            for i, e in enumerate(el):
+                if not (isinstance(e, ast.Constant) and e.value in SESSION_TARGET_CMDS):
+                    continue
+                for j in range(i + 1, len(el) - 1):
+                    if isinstance(el[j], ast.Constant) and el[j].value == "-t":
+                        t = el[j + 1]
+                        exact = ((isinstance(t, ast.Constant) and str(t.value).startswith("="))
+                                 or (isinstance(t, ast.JoinedStr) and t.values and isinstance(t.values[0], ast.Constant)
+                                     and str(t.values[0].value).startswith("=")))
+                        if not exact:
+                            out.append((e.lineno, e.value, ast.unparse(t)))
+                        break
+    return out
+
+
 def check(name, cond, detail=""):
     global passed, failed
     if cond:
@@ -249,6 +276,23 @@ if __name__ == "__main__":
     stale = [k for k in ALLOWED
              if not any(f == k[0] and (k[1] == "*" or c == k[1]) for f, _, c, _ in found)]
     check("every allow-list entry still matches a call (remove the ones that do not)", not stale, str(stale))
+
+    print("session targets are exact (-t =name)")
+    check("a bare -t name is caught", bare_session_targets('subprocess.run(["tmux", "has-session", "-t", name])')
+          == [(1, "has-session", "name")])
+    check("-t f\"={name}\" passes", not bare_session_targets('subprocess.run(["tmux", "kill-session", "-t", f"={name}"])'))
+    check("a call's arguments are scanned too", bare_session_targets('_tmux_quiet("set-environment", "-t", n, "K", "v")')
+          == [(1, "set-environment", "n")])
+    bare = []
+    for path, rel in files():
+        if path.suffix == ".py" and not path.name.startswith("tests_"):
+            try:
+                src = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            bare += [f"{rel}:{ln}: {c} -t {t}" for ln, c, t in bare_session_targets(src, rel)]
+    check("every session-target tmux call in the app uses -t =name (a bare name also matches a longer one)",
+          not bare, "\n       ".join(bare))
 
     print(f"\n{passed} passed, {failed} failed")
     if failed:

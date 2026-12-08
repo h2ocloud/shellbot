@@ -44,7 +44,7 @@ def _run(tmux: str | None, args: list[str], timeout: float = 3.0) -> str | None:
 
 
 def env_value(tmux: str | None, name: str, key: str, timeout: float = 3.0) -> str:
-    out = _run(tmux, ["show-environment", "-t", name, key], timeout) or ""
+    out = _run(tmux, ["show-environment", "-t", f"={name}", key], timeout) or ""
     return out.strip().split("=", 1)[1] if "=" in out else ""
 
 

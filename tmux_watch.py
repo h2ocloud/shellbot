@@ -4,7 +4,7 @@ Seen on v0.74.0: the tmux server died while the app kept running. Every tab stil
 stuck, and nothing told the person for three hours. The status monitor now asks tmux once per check
 (one `list-sessions`, never one call per tab) which sessions exist; a tab whose session is missing on
 two checks in a row is marked disconnected (the relaunch of a tab replaces its session for a moment),
-and the person is told once per incident: when the first tabs go, not again while any stay gone.
+and the person is told once each time tabs are marked: not once per tab, and not again for tabs already marked.
 
 A session that ends alone is a program that exited (`/exit`, a shell's `exit`; tmux also stops when its
 last session ends): the tab drops out as before, with no notice. Only two or more sessions going in the

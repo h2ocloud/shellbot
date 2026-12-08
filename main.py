@@ -839,7 +839,7 @@ def _tmux_get_env(tmux_name: str, key: str):
     """Read a tmux session environment variable (returns '' if unset/error)."""
     try:
         tmux = shutil.which("tmux")
-        r = subprocess.run([tmux, "show-environment", "-t", tmux_name, key],
+        r = subprocess.run([tmux, "show-environment", "-t", f"={tmux_name}", key],
                            capture_output=True, text=True, timeout=3)
         if r.returncode == 0 and "=" in r.stdout:
             return r.stdout.strip().split("=", 1)[1]
@@ -1220,7 +1220,7 @@ def _tmux_session_exists(name: str) -> bool:
     tmux = _tmux_bin()
     if not tmux:
         return False
-    r = subprocess.run([tmux, "has-session", "-t", name],
+    r = subprocess.run([tmux, "has-session", "-t", f"={name}"],
                        capture_output=True, timeout=3)
     return r.returncode == 0
 
@@ -1480,12 +1480,12 @@ class Session:
                 self.alive = False
                 raise RuntimeError(f"tmux failed to create session {self._tmux_name}: {detail or 'unknown error'}")
             subprocess.run([
-                "tmux", "set-environment", "-t", self._tmux_name,
+                "tmux", "set-environment", "-t", f"={self._tmux_name}",
                 "SF_CMD", self.cmd,
             ], capture_output=True, timeout=3, env=launch_env)
             if self.session_id:
                 subprocess.run([
-                    "tmux", "set-environment", "-t", self._tmux_name,
+                    "tmux", "set-environment", "-t", f"={self._tmux_name}",
                     "SF_SESSION_ID", self.session_id,
                 ], capture_output=True, timeout=3, env=launch_env)
         else:
@@ -1501,12 +1501,12 @@ class Session:
             _tmux_quiet("resize-window", "-t", self._tmux_name,
                         "-x", str(cols), "-y", str(rows), env=_session_env())
 
-        _tmux_quiet("set-environment", "-t", self._tmux_name, "SF_SID", self.sid)
-        _tmux_quiet("set-environment", "-t", self._tmux_name, "SF_CMD", self.cmd)
+        _tmux_quiet("set-environment", "-t", f"={self._tmux_name}", "SF_SID", self.sid)
+        _tmux_quiet("set-environment", "-t", f"={self._tmux_name}", "SF_CMD", self.cmd)
         for provider in account_manager.PROVIDERS:
             ref = self.account_refs.get(provider)
             if ref:
-                _tmux_quiet("set-environment", "-t", self._tmux_name,
+                _tmux_quiet("set-environment", "-t", f"={self._tmux_name}",
                             f"SF_ACCOUNT_{provider.upper()}={ref}")
 
         self.child_pid, self.master_fd = pty.fork()
@@ -1517,7 +1517,7 @@ class Session:
             env.setdefault("LANG", "en_US.UTF-8")
             tmux = shutil.which("tmux", path=env.get("PATH"))
             close_inherited_fds()
-            os.execve(tmux, ["tmux", "attach-session", "-t", self._tmux_name], env)
+            os.execve(tmux, ["tmux", "attach-session", "-t", f"={self._tmux_name}"], env)
         else:
             winsize = struct.pack("HHHH", rows, cols, 0, 0)
             try:
@@ -1770,7 +1770,7 @@ class Session:
                     _swallow("Session.kill:1192")
                 self.master_fd = None
             if self._tmux_name and kill_tmux:
-                subprocess.run(["tmux", "kill-session", "-t", self._tmux_name],
+                subprocess.run(["tmux", "kill-session", "-t", f"={self._tmux_name}"],
                                capture_output=True, timeout=3)
             elif not self._tmux_name and self.child_pid:
                 try:
@@ -3681,6 +3681,9 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             s._last_user_activity_time = now
 
         tmux_name = getattr(s, "_tmux_name", None)
+        if tmux_name and (getattr(s, "_tmux_gone", False) or not getattr(s, "alive", True)):
+            _dlog("send", f"not sent sid={s.sid}: its tmux session is gone (a bare -t {tmux_name} could reach another tab)")
+            return False
         if not IS_WIN and tmux_name and shutil.which("tmux"):
             buffer_name = f"shellframe-send-{s.sid}-{os.getpid()}-{int(time.time() * 1000)}"
             pasted = False
@@ -4296,7 +4299,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             old_name = getattr(s, "_tmux_name", None)
             if old_name and old_name.startswith(TMUX_PREFIX):
                 new_name = _unique_tmux_name(f"{TMUX_PREFIX}{slug}")
-                r = subprocess.run(["tmux", "rename-session", "-t", old_name, new_name], capture_output=True, timeout=3)
+                r = subprocess.run(["tmux", "rename-session", "-t", f"={old_name}", new_name], capture_output=True, timeout=3)
                 if r.returncode != 0:
                     return
                 s._tmux_name = new_name
