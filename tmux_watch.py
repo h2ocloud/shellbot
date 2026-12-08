@@ -11,7 +11,7 @@ the tab decides: the status monitor's verdict and every hook event, kept apart f
 which hooks and refreshes clear; the attached client prints `[exited]` for a normal exit, a
 kill-session and a killed program alike, so the client output cannot tell them apart):
 
-  server answers (OK) + last state idle / done / decision + it is the only tab missing and not yet
+  server answers (OK) + last state idle / done + it is the only tab missing and not yet
       flagged, and was so on every check since it went missing + no check was GONE while it was
       missing -> ENDED NORMALLY: no banner, no push, the Session is marked ended and the next
       manifest write drops it — it never comes back as a ghost
@@ -21,15 +21,19 @@ kill-session and a killed program alike, so the client output cannot tell them a
       normally within the same check (3 s) are kept as two disconnected rows with one push
   server answered (OK) but was GONE on an earlier check while the tab was missing (the server was
       killed and a new one started) -> disconnected, one push; never ended
-  server answers (OK) + last state working / stuck -> KILLED WHILE WORKING: disconnected (banner +
-      Reconnect, kept in the manifest, `sfctl list/state` say disconnected), one push per incident
+  server answers (OK) + last state working / stuck / decision -> KILLED WHILE WORKING: disconnected
+      (banner + Reconnect, kept in the manifest, `sfctl list/state` say disconnected), one push per
+      incident. Decision is waiting for a person's choice, not an end, and after Allow the state stays
+      decision while the tool runs (there is no PostToolUse hook); the cost is that a CLI closed while its
+      screen shows a menu stays as a disconnected row with one push
   server answers (OK) + no known state (just restored, status detection off and no hooks, unknown)
       -> disconnected and one push, like a killed tab: a tab is never dropped on a guess
   server GONE, 2+ tabs                     -> every tab disconnected, one push
   server GONE, exactly one tab             -> the last tab exited, or the server was killed: the two
-      cannot be told apart, so it is never dropped. Idle / done / decision: disconnected quietly (banner,
-      kept in the manifest, no push); working, stuck or unknown: disconnected and one push. The same
-      when a new server answers on a later check before the tab is flagged
+      cannot be told apart, so it is never dropped. Idle / done: disconnected quietly (banner, kept in
+      the manifest, no push); working, stuck, decision or unknown: disconnected and one push. The same
+      when a check saw the server GONE while the tab was missing and a new server answers on a later
+      check before the tab is flagged (without a GONE check the server-answers rows above apply)
   server UNKNOWN / tmux slow or failing    -> nothing changes; a live tab is never shown as lost
 
 A missing tab is judged on every check until it is flagged (CONFIRM checks): a CLI that exits normally
@@ -42,12 +46,13 @@ never be shown as lost because tmux was slow to answer.
 
 中文摘要：App 開著時 tmux server 掛掉或某個分頁的 session 不見，狀態監控每輪只問 tmux 一次
 （`list-sessions`），不在的分頁依「App 最後知道的狀態」分類（狀態監控的判斷＋每個 hook 事件，另外存一份，
-不用會被 hook 清掉的顯示快取）：閒置／完成／等選擇，而且是唯一一個不見、還沒標斷線的分頁，server 有回應，
+不用會被 hook 清掉的顯示快取）：閒置／完成，而且是唯一一個不見、還沒標斷線的分頁，server 有回應，
 不見的期間也沒有一輪 server 整個不見＝正常結束（安靜消失、不推播、不留在 manifest）；同一輪兩個以上分頁不見
-＝照 v0.75.0，全部 disconnected、通知一次（兩個分頁 3 秒內各自正常結束也會留兩列）；working／stuck＝被殺掉
-（標 disconnected，整起事件只通知一次）；不知道狀態＝也當被殺掉處理，絕不憑猜測移除；server 整個不見（2 個
+＝照 v0.75.0，全部 disconnected、通知一次（兩個分頁 3 秒內各自正常結束也會留兩列）；working／stuck／等選擇＝被殺掉
+（標 disconnected，整起事件只通知一次；等選擇是在等人選，按了允許之後工具跑多久狀態就停在等選擇多久）；不知道狀態＝也當被殺掉處理，絕不憑猜測移除；server 整個不見（2 個
 以上分頁）＝全部 disconnected、通知一次；只剩一個分頁＝分不出是最後一個正常結束還是 server 被殺，一律留著：
-閒置的安靜標 disconnected，其他的標 disconnected 並通知（之後新 server 有回應也一樣）。tmux 慢或回錯就什麼都不改。
+閒置／完成的安靜標 disconnected，其他的標 disconnected 並通知（不見期間有一輪看到 server 不見、之後新 server
+有回應也一樣）。tmux 慢或回錯就什麼都不改。
 """
 from __future__ import annotations
 
@@ -56,9 +61,10 @@ import subprocess
 OK, GONE, UNKNOWN = "ok", "gone", "unknown"
 CHECK_EVERY_S = 3.0
 CONFIRM = 2
-# the last state a vanished tab had: these mean it ended normally; anything else (working, stuck, no
-# known state) is treated as killed — a tab is never dropped from the list on a guess.
-ENDED_STATES = ("idle", "done", "decision")
+# the last state a vanished tab had: these mean it ended normally; anything else (working, stuck,
+# decision, no known state) is treated as killed — a tab is never dropped from the list on a guess.
+# Decision is not an end: it waits for a choice, and after Allow it stays while the tool runs.
+ENDED_STATES = ("idle", "done")
 
 _NO_SERVER = ("no server running", "error connecting to", "connection refused",
               "no such file or directory", "server exited")

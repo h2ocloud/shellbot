@@ -243,6 +243,15 @@ sfctl._tests_running = lambda: False
 # after it is running.
 (pid_dir / "main.py").write_text("import time\n\ntime.sleep(60)\n", encoding="utf-8")
 child = subprocess.Popen([sys.executable, str(pid_dir / "main.py")])
+# A Python launcher may exec once more after Popen returns; until it has, `ps` shows only
+# "(python3.x)" with no arguments. The app writes its own pid from inside main.py, so wait
+# the same way: write the pid file once ps shows main.py.
+import time  # noqa: E402
+import restart_wait  # noqa: E402
+_t0 = time.monotonic()
+while sys.platform != "win32" and "main.py" not in restart_wait.ps_line(child.pid)[0] \
+        and time.monotonic() - _t0 < 10:
+    time.sleep(0.02)
 pidf.write_text(str(child.pid))
 try:
     check("a live process in the pid file: up", sfctl._app_running() is True)

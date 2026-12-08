@@ -4,10 +4,13 @@ saw for it, and it ends normally only when it went alone, with the server answer
 
   - one tab, last status working  -> killed while working: disconnected + one push
   - one tab, last status idle     -> ended normally: no banner, no push
+  - one tab, last status decision -> waiting for a choice (or a tool running after Allow), not an end:
+    disconnected + one push
   - two idle tabs in one pass     -> kept, both disconnected, one push (the v0.75.0 rule: a kill takes many)
   - one working + one idle        -> both disconnected, one push
   - server GONE, 3 tabs           -> all disconnected, one push
   - server GONE, one idle tab      -> the last tab exited or the server was killed: kept, flagged quietly
+    (a decision tab: flagged with a push)
   - no known state / unknown / stuck -> kept and flagged (never dropped on a guess)
   - a late SessionEnd (working, then done before the flag) -> ended, not a ghost
   - no statuses (old callers)      -> the old rule: a single exit is quiet, 2+ in one pass is an incident
@@ -97,6 +100,9 @@ check("and it is quiet (no push)", w.quiet == {"a"}, w.quiet)
 print("   server GONE with one working tab: killed while working")
 w, (newly, _back, ended) = run(tabs, {"a": st("working")}, missing=("a",), status=GONE)
 check("it is flagged", newly == ["a"] and not ended, (newly, ended))
+print("   server GONE with one tab waiting at a choice (decision): flagged with a notice")
+w, (newly, _back, ended) = run(tabs, {"a": st("decision")}, missing=("a",), status=GONE)
+check("it is flagged and not quiet", newly == ["a"] and not ended and not w.quiet, (newly, ended, w.quiet))
 
 print("7. no statuses: the old rule still holds")
 tabs = {"a": "sf_a", "b": "sf_b", "c": "sf_c"}
@@ -127,10 +133,12 @@ for label, sts in (("no entry", {}), ("state None", {"a": {"state": None}}), ("s
     w, (newly, _back, ended) = run(tabs, sts, missing=("a",))
     check(f"{label}: flagged with a notice, not ended", newly == ["a"] and not ended and not w.ended and not w.quiet,
           (newly, ended, w.ended, w.quiet))
-print("10. idle-like states end normally: done and decision too")
-for state in ("done", "decision"):
-    w, (newly, _back, ended) = run(tabs, {"a": st(state)}, missing=("a",))
-    check(f"{state}: ended, never flagged", ended == ["a"] and not newly, (newly, ended))
+print("10. done ends normally; decision (waiting for a choice) is not an end")
+w, (newly, _back, ended) = run(tabs, {"a": st("done")}, missing=("a",))
+check("done: ended, never flagged", ended == ["a"] and not newly, (newly, ended))
+w, (newly, _back, ended) = run(tabs, {"a": st("decision")}, missing=("a",))
+check("decision, alone, server answering: kept, flagged with a notice, never ended",
+      newly == ["a"] and not ended and not w.ended and not w.quiet, (newly, ended, w.ended, w.quiet))
 print("11. a late SessionEnd: working on the first miss, done before the flag")
 w = tmux_watch.Watch()
 w.observe(OK, {"sf_a"}, tabs, {"a": st("done")})
@@ -189,6 +197,9 @@ check("E. one idle tab exits alone, the others stay: it ends (no banner, no push
 w, out = steps(T3, mixed, [(OK, ["sf_s2", "sf_s3"]), (OK, ["sf_s3"]), (OK, ["sf_s3"])])
 check("F. two idle tabs exit one check apart: each ends",
       out == [([], ["s1"], []), ([], ["s2"], []), ([], [], [])] and not w.flagged, out)
+w, out = steps(T3, {"s1": "decision", "s2": "idle", "s3": "working"}, [(OK, ["sf_s2", "sf_s3"])] * 3)
+check("N. a tab waiting at a choice (decision) vanishes alone, the server answering: kept, one notice",
+      out == [([], [], []), (["s1"], [], []), ([], [], [])] and not w.ended, out)
 w, out = steps(T3, {"s1": "working", "s2": "idle", "s3": "working"},
                [(OK, ["sf_s2", "sf_s3"]), (OK, ["sf_s3"]), (OK, ["sf_s3"]), (OK, ["sf_s3"])])
 check("G. an idle tab that went missing beside an unflagged one is never ended later (kept, flagged)",

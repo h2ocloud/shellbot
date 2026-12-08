@@ -82,29 +82,33 @@
 - **A tab that ends normally never comes back as a ghost.** Every vanished tab was treated as a disconnected one, so a
   CLI that exited on its own left a Reconnect banner and a push notice. A vanished tab is now judged by the last state
   the app saw while the tab was alive, kept apart from the display cache that hooks clear. It ends normally only when
-  that state is `idle`, `done` or `decision`, it went missing alone (no other tab missing and not yet marked, on any
-  check since), and the tmux server answered on every check meanwhile: it is then marked `ended` and dropped from the
-  manifest and the tab list, with no banner and no push. Everything else keeps the tab and marks it disconnected, with a
-  banner and one push per incident: a last state of `working`, `stuck`, `unknown` or none at all (a tab just restored,
-  or status detection off with no hooks); two or more tabs missing in the same check, whatever their state, because a
+  that state is `idle` or `done`, it went missing alone (no other tab missing and not yet marked, on any check since),
+  and the tmux server answered on every check meanwhile: it is then marked `ended` and dropped from the manifest and the
+  tab list, with no banner and no push. Everything else keeps the tab and marks it disconnected, with a banner and one
+  push per incident: a last state of `working`, `stuck`, `decision`, `unknown` or none at all (a tab just restored, or
+  status detection off with no hooks); two or more tabs missing in the same check, whatever their state, because a
   killed server or a stray kill takes many tabs at once; and a tab that was missing while the server was gone, even if a
-  new server answers later. The cost, as in v0.75.0: two tabs that exit normally within the same check (3 seconds) stay
-  as two disconnected rows with one push. When the server is gone and only one tab is left, it is kept as disconnected,
-  without a push if its last state was a normal end. A tab whose own terminal process is still running is checked again
-  on the next pass instead of being dropped, and a normal-end state that arrives late, before the tab is marked
-  disconnected, still counts under the same conditions. Tests: `tests_tmux_watch_classify.py`,
-  `tests_tmux_disconnected.py`.
+  new server answers later. `decision` is not an end: the tab is waiting for a choice, and after Allow the state stays
+  `decision` for as long as the tool runs. The costs: two tabs that exit normally within the same check (3 seconds)
+  stay as two disconnected rows with one push, as in v0.75.0; and a CLI closed while its screen shows a menu or a
+  permission prompt stays as one disconnected row with one push. When the server is gone and only one tab is left, it
+  is kept as disconnected, without a push if its last state was `idle` or `done`. A tab whose own terminal process is
+  still running is checked again on the next pass instead of being dropped, and a normal-end state that arrives late,
+  before the tab is marked disconnected, still counts under the same conditions. Tests:
+  `tests_tmux_watch_classify.py`, `tests_tmux_disconnected.py`.
 
   **正常結束的分頁不會再變回幽靈。** 以前每個消失的分頁都被當成斷線處理，所以自己結束的 CLI 也會留下「重新連線」的橫幅和
   推送通知。現在消失的分頁用「它還活著時 App 看到的最後狀態」來判斷，這個狀態和畫面用的快取分開存（掛勾會清掉快取）。
-  只有同時符合三件事才算正常結束：最後狀態是 `idle`、`done` 或 `decision`；它是自己單獨不見的（從不見起，每一輪都沒有
-  別的分頁不見又還沒標記）；這段期間每一輪 tmux server 都有回應。這時標成 `ended`，從 manifest 和分頁清單移除，沒有橫幅
-  也沒有通知。其他情況一律留著分頁、標成斷線，有橫幅，一次事件一則通知：最後狀態是 `working`、`stuck`、`unknown` 或完全
+  只有同時符合三件事才算正常結束：最後狀態是 `idle` 或 `done`；它是自己單獨不見的（從不見起，每一輪都沒有別的分頁不見又
+  還沒標記）；這段期間每一輪 tmux server 都有回應。這時標成 `ended`，從 manifest 和分頁清單移除，沒有橫幅也沒有通知。
+  其他情況一律留著分頁、標成斷線，有橫幅，一次事件一則通知：最後狀態是 `working`、`stuck`、`decision`、`unknown` 或完全
   沒有狀態（剛還原的分頁，或狀態偵測關閉又沒有掛勾）；同一輪有兩個以上分頁不見，不管狀態，因為 server 被砍或誤砍會一次
-  帶走很多分頁；分頁不見的期間 server 曾經整個不見，之後就算有新的 server 回應也一樣。代價和 v0.75.0 相同：兩個分頁在同
-  一輪（3 秒）內各自正常結束，會留兩列斷線、一則通知。server 不見又只剩一個分頁時，標成斷線，最後狀態是正常結束的就不發
-  通知。分頁自己的終端機程序還在跑時不移除，下一輪再判斷；在標成斷線之前晚到的正常結束狀態仍然算數，但一樣要符合上面的
-  條件。測試：`tests_tmux_watch_classify.py`、`tests_tmux_disconnected.py`。
+  帶走很多分頁；分頁不見的期間 server 曾經整個不見，之後就算有新的 server 回應也一樣。`decision` 不算結束：分頁在等人選，
+  而且按了允許之後，工具跑多久，狀態就停在 `decision` 多久。代價有兩個：兩個分頁在同一輪（3 秒）內各自正常結束，會留兩列
+  斷線、一則通知，和 v0.75.0 相同；畫面停在選單或權限提示時直接把 CLI 關掉，會留一列斷線、一則通知。server 不見又只剩
+  一個分頁時，標成斷線，最後狀態是 `idle` 或 `done` 的就不發通知。分頁自己的終端機程序還在跑時不移除，下一輪再判斷；在
+  標成斷線之前晚到的正常結束狀態仍然算數，但一樣要符合上面的條件。測試：`tests_tmux_watch_classify.py`、
+  `tests_tmux_disconnected.py`。
 
 - **Two Pi tabs in one folder each show their own conversation (GitHub issue 22).** Pi writes one file per conversation
   into a folder per working directory and keeps no record of which tab wrote it, so ShellBot gave every Pi tab in the
