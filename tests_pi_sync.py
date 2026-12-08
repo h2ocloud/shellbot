@@ -39,6 +39,7 @@ import pi_sync  # noqa: E402
 import tab_model  # noqa: E402
 
 passed = failed = 0
+WIN = sys.platform == "win32"
 
 
 def check(name, ok, detail=""):
@@ -49,6 +50,18 @@ def check(name, ok, detail=""):
     else:
         failed += 1
         print(f"  FAIL {name}  {detail}")
+
+
+def check0600(name, ok, detail=""):
+    """The 0600 checks: Windows chmod only toggles read-only, so the mode there is 0666."""
+    if not WIN:
+        check(name, ok, detail)
+
+
+def check_launcher(name, ok, detail=""):
+    """The launcher checks: the test's #!/bin/sh script is not found by shutil.which on Windows."""
+    if not WIN:
+        check(name, ok, detail)
 
 
 KEY_A, KEY_B = "fake-key-a-0000", "fake-key-b-0000"
@@ -224,7 +237,9 @@ SEEN.clear()
 check("a redirect is an error, and the Authorization header does not follow it",
       code_of(prov_a) == "http_302" and all(p != "/elsewhere/v1/models" for p, _ in SEEN), SEEN)
 BEHAVIOUR.clear()
-check("nothing listening: unreachable", code_of({"baseUrl": "http://127.0.0.1:9/v1", "apiKey": "k"}, timeout=1) == "unreachable")
+# a refused connection or a timeout: the app treats both as a failed provider (SyncError), so the test does too
+check("nothing listening: unreachable (or a timeout, which is the same to the app)",
+      code_of({"baseUrl": "http://127.0.0.1:9/v1", "apiKey": "k"}, timeout=1) in ("unreachable", "timeout"))
 check("a command key: key_command, before any request", code_of(dict(prov_a, apiKey="!echo hi")) == "key_command")
 check("a command in a header: key_command", code_of(dict(prov_a, headers={"X-Tenant": "!echo hi"})) == "key_command")
 check("no baseUrl / a file: URL / another API are refused",
@@ -252,7 +267,9 @@ check("only the two models[] changed: every other key of the file and of both pr
 check("…the local entry kept its other fields; without --prune a local-only id stays",
       after["providers"]["prov-a"]["models"][0]["contextWindow"] == 32000 and {"id": "model-old"} in after["providers"]["prov-a"]["models"])
 check("a provider that was not asked for is untouched", after["providers"]["prov-builtin"] == before["providers"]["prov-builtin"])
-check("the file is 0600, the .bak is the old bytes at 0600, no tmp file is left",
+if WIN:
+    print("  [SKIP] 0600 checks: no POSIX file modes on Windows")
+check0600("the file is 0600, the .bak is the old bytes at 0600, no tmp file is left",
       mode_of(MODELS) == 0o600 and (AGENT / "models.json.bak").read_bytes() == raw_before and mode_of(AGENT / "models.json.bak") == 0o600
       and leftovers() == [], (oct(mode_of(MODELS)), leftovers()))
 check("no key, no header value in what was printed", no_secret(out, err))
@@ -556,11 +573,13 @@ r = ok("pi", "model-x")
 check("an old bare-id pin still passes; two providers have it, so the answer says so", r["ok"] and r["kind"] == "listed" and r.get("ambiguous") == ["prov-a", "prov-b"], r)
 r = ok("pi", "model-z")
 check("a bare id one provider has: ok, not ambiguous", r["ok"] and "ambiguous" not in r, r)
-check("a command on prov-a takes prov-a's rows, bare or provider/id, and not prov-b's",
+if WIN:
+    print("  [SKIP] launcher checks: the #!/bin/sh launcher is not found on Windows")
+check_launcher("a command on prov-a takes prov-a's rows, bare or provider/id, and not prov-b's",
       ok("sf-pi-a", "prov-a/model-x")["ok"] and ok("sf-pi-a", "model-x")["ok"] and ok("pi --provider prov-a", "model-x").get("ambiguous") is None
       and ok("sf-pi-a", "prov-b/model-x")["ok"] is False and ok("sf-pi-a", "model-z")["ok"] is False
       and ok("pi --provider=prov-b", "prov-a/model-x")["ok"] is False)
-check("a provider/id whose provider differs from what the launcher forces is refused (a bot that would die at every wake)",
+check_launcher("a provider/id whose provider differs from what the launcher forces is refused (a bot that would die at every wake)",
       ok("sf-pi-a", "prov-b/vendor/model-y")["code"] == "unknown_model")
 check("a provider models.json does not define: any id shape (pi's built-in), as before", ok("pi --provider builtin-p", "big-model-1")["kind"] == "known")
 
@@ -601,7 +620,7 @@ check("label_of for a key and for a bare id", M.label_of("pi", "prov-b/model-x")
       and M.label_of("pi", "model-x") == "model-x" and M.label_of("pi", "host/prov-d/model-w") == "model-w · host/prov-d")
 import api_bots  # noqa: E402
 words = api_bots.BotsApiMixin._model_words("sf-pi-a", "prov-b/model-x", M.check("sf-pi-a", "prov-b/model-x"))
-check("the editor's refusal lists provider/id keys", "prov-a/model-x" in words, words)
+check_launcher("the editor's refusal lists provider/id keys", "prov-a/model-x" in words, words)
 
 print("settings.pi_sync_auto: the picker asks for a background refresh only when it is on")
 asked = []
