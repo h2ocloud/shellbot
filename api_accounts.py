@@ -21,6 +21,7 @@ import cli_install
 import launch_cmd
 import usage_probe
 import sf_lang
+import tmux_sessions
 from sf_config import CONFIG_LOCK
 from api_host import main
 from account_manager import refs_with_global_fallback
@@ -144,7 +145,7 @@ class AccountsApiMixin:
         if not tmux_name or main.IS_WIN:
             return []
         try:
-            r = subprocess.run(["tmux", "display-message", "-p", "-t", tmux_name,
+            r = subprocess.run(["tmux", "display-message", "-p", "-t", tmux_sessions.pane_target(tmux_name),
                                 "#{pane_pid}"], capture_output=True, text=True, timeout=3)
             pid = r.stdout.strip()
             if not pid.isdigit():

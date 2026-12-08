@@ -25,6 +25,7 @@ import tempfile
 import time
 
 import tmux_guard  # noqa: F401  (test mode: tmux cannot reach the app's server; no-op otherwise)
+import tmux_sessions
 
 FOLDERS = (("Documents", "文件"), ("Desktop", "桌面"), ("Downloads", "下載項目"))
 APP_PATHS = ("/Applications/ShellBot.app", os.path.expanduser("~/Applications/ShellBot.app"))
@@ -98,7 +99,7 @@ def probe(home=None, wait_s=8.0, socket=None):
         return {}
     finally:
         try:
-            _tmux("kill-session", "-t", f"={name}", socket=socket)
+            _tmux("kill-session", "-t", tmux_sessions.session_target(name), socket=socket)
         except (OSError, subprocess.SubprocessError):
             pass
         for f in [out] + [f"{out}.{n}" for n, _ in FOLDERS]:

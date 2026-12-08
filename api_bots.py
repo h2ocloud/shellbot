@@ -1383,7 +1383,7 @@ class BotsApiMixin:
         text = ""
         if getattr(s, "_tmux_name", None):
             try:
-                r = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", s._tmux_name, "-S", "-300"],
+                r = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", tmux_sessions.pane_target(s._tmux_name), "-S", "-300"],
                                    capture_output=True, text=True, timeout=3)
                 if r.returncode == 0:
                     text = r.stdout

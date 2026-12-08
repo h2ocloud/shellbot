@@ -22,6 +22,7 @@ import subprocess
 import threading
 import time
 import tmux_guard  # noqa: F401  (test mode: tmux cannot reach the app's server; no-op otherwise)
+import tmux_sessions
 
 EXPIRED_RE = re.compile(r"Login expired|Please run /login|OAuth token (?:has )?expired|Invalid API key", re.I)
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
@@ -38,7 +39,7 @@ def screen(api, sid: str) -> str:
     if not name:
         return ""
     try:
-        out = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", name, "-S", "-60"],
+        out = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", tmux_sessions.pane_target(name), "-S", "-60"],
                              capture_output=True, text=True, timeout=3)
         return ANSI_RE.sub("", out.stdout) if out.returncode == 0 else ""
     except Exception:

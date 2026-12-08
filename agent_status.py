@@ -32,6 +32,7 @@ import agent_grok
 import agent_detail
 import chat_images
 import launch_cmd
+import tmux_sessions
 import usage_probe
 
 # ── 狀態機門檻（秒）──
@@ -193,7 +194,7 @@ def _tmux_pane_pid(tmux_name: str):
     if not tmux_name:
         return None
     try:
-        r = subprocess.run(["tmux", "list-panes", "-t", tmux_name,
+        r = subprocess.run(["tmux", "list-panes", "-t", tmux_sessions.pane_target(tmux_name),
                             "-F", "#{pane_pid}"], capture_output=True,
                            timeout=2, text=True)
         if r.returncode == 0 and r.stdout.strip():
@@ -358,7 +359,7 @@ def _tmux_pane_title(tmux_name: str) -> str:
     if not tmux_name:
         return ""
     try:
-        r = subprocess.run(["tmux", "display-message", "-p", "-t", tmux_name,
+        r = subprocess.run(["tmux", "display-message", "-p", "-t", tmux_sessions.pane_target(tmux_name),
                             "#{pane_title}"], capture_output=True,
                            timeout=2, text=True)
         if r.returncode == 0:

@@ -3,21 +3,30 @@
 Seen on v0.74.0: the tmux server died while the app kept running. Every tab still showed as idle or
 stuck, and nothing told the person for three hours. The status monitor now asks tmux once per check
 (one `list-sessions`, never one call per tab) which sessions exist; a tab whose session is missing on
-two checks in a row is marked disconnected (the relaunch of a tab replaces its session for a moment),
-and the person is told once each time tabs are marked: not once per tab, and not again for tabs already marked.
+two checks in a row is classified (the table below) and the person is told once per incident: not once
+per tab, and not again for tabs already marked.
 
-A session that ends alone is a program that exited (`/exit`, a shell's `exit`; tmux also stops when its
-last session ends): the tab drops out as before, with no notice. Only two or more sessions going in the
-same check are an incident.
+State table — what happens to a tab whose tmux session is missing on CONFIRM checks in a row
+(the status monitor's last status per tab decides; the attached client prints `[exited]` for a normal
+exit, a kill-session and a killed program alike, so the client output cannot tell them apart):
 
+  server answers (OK) + last status `working`  -> KILLED WHILE WORKING: disconnected (banner +
+      Reconnect, kept in the manifest, `sfctl list/state` say disconnected), one push per incident
+  server answers (OK) + anything else          -> ENDED NORMALLY: no banner, no push, the Session is
+      marked ended and the next manifest write drops it — it never comes back as a ghost. Two tabs
+      ending in the same check are two normal exits (the old "2+ in one pass = incident" rule is gone)
+  server GONE, 2+ tabs                     -> every tab disconnected, one push (today's behaviour)
+  server GONE, exactly one tab             -> the last tab exited (tmux stops with its last session):
+      classify that one tab by its status like above
+  server UNKNOWN / tmux slow or failing    -> nothing changes; a live tab is never shown as lost
 
 A slow or failing tmux (a timeout, an error that is not "no server") changes nothing: a live tab must
 never be shown as lost because tmux was slow to answer.
 
 中文摘要：App 開著時 tmux server 掛掉或某個分頁的 session 不見，狀態監控每輪只問 tmux 一次
-（`list-sessions`），同一輪有兩個以上 session 不見才算事件，連兩輪不在的分頁標成 disconnected，整起事件只通知一次；
-只有一個 session 自己結束（CLI 正常退出）照舊安靜消失。tmux 慢或回錯
-（不是「沒有 server」）就什麼都不改。
+（`list-sessions`），連兩輪不在的分頁依「最後一個已知狀態」分類：working＝被殺掉（標 disconnected，
+整起事件只通知一次）；其他＝正常結束（安靜消失、不推播、不留在 manifest，不會變幽靈）；
+server 整個不見（2 個以上分頁）＝全部 disconnected、通知一次；只剩一個分頁＝照它的狀態分類。tmux 慢或回錯（不是「沒有 server」）就什麼都不改。
 """
 from __future__ import annotations
 
@@ -49,42 +58,59 @@ def probe(tmux: str | None, timeout: float = 3.0) -> tuple[str, set]:
 
 
 class Watch:
-    """Per-tab miss counts across checks. Single-threaded (the status monitor's thread)."""
+    """Per-tab miss counts across checks. Single-threaded (the status monitor's thread).
+
+    `observe` returns (newly lost, back again, ended): a tab is newly lost when the server is GONE
+    with 2+ tabs, or when the server answers and its last known status was `working` (killed while
+    working); anything else that vanishes is an ended tab (no banner, no push, dropped from the
+    manifest). GONE with exactly one tab is classified by that tab's status (the last tab exited)."""
 
     def __init__(self, confirm: int = CONFIRM):
         self.confirm = confirm
         self._miss: dict[str, int] = {}
         self.flagged: set[str] = set()
-        self.quiet: set[str] = set()                 # sessions that ended alone (the program exited): never flagged
+        self.ended: set[str] = set()                  # ended normally: never flagged, never pushed
 
-    def observe(self, status: str, names: set, tabs: dict) -> tuple[list, list]:
-        """`tabs`: sid -> tmux session name of each tmux-backed tab. Returns (newly lost, back again)."""
+    def observe(self, status: str, names: set, tabs: dict, statuses: dict | None = None) -> tuple[list, list, list]:
+        """`tabs`: sid -> tmux session name of each tmux-backed tab; `statuses`: sid -> the last status
+        the status monitor saw for that tab (None = no classification, the old single-exit rule).
+        Returns (newly lost, back again, ended)."""
         for sid in [s for s in self._miss if s not in tabs]:
             self._miss.pop(sid, None)
         self.flagged &= set(tabs)
-        self.quiet &= set(tabs)
+        self.ended &= set(tabs)
         if status not in (OK, GONE):
-            return [], []
+            return [], [], []
         missing = {sid for sid, name in tabs.items() if not (status == OK and name in names)}
-        started = [sid for sid in missing if sid not in self._miss and sid not in self.flagged and sid not in self.quiet]
-        if len(started) == 1 and not [s for s in self._miss if s not in self.flagged]:
-            self.quiet.add(started[0])
-        newly, back = [], []
+        # GONE with exactly one tab: the last tab exited (tmux stops with its last session), so that
+        # one tab is classified by its status like any other; GONE with 2+ tabs keeps today's rule.
+        single = status == GONE and len(tabs) == 1
+        if statuses is None:                           # no per-tab status: the old "2+ in one pass" rule
+            started = [sid for sid in missing if sid not in self._miss and sid not in self.flagged and sid not in self.ended]
+            if len(started) == 1 and not [s for s in self._miss if s not in self.flagged]:
+                self.ended.add(started[0])
+        newly, back, ended = [], [], []
         for sid in tabs:
             if sid not in missing:
                 self._miss.pop(sid, None)
-                self.quiet.discard(sid)
+                self.ended.discard(sid)
                 if sid in self.flagged:
                     self.flagged.discard(sid)
                     back.append(sid)
                 continue
-            if sid in self.quiet:
+            if sid in self.ended:
                 continue
+            if statuses is not None and (status == OK or single):
+                # the server answers (or this is the last tab): classify on the last status seen
+                if sid not in self._miss and (statuses.get(sid) or {}).get("state") != "working":
+                    self.ended.add(sid)
+                    ended.append(sid)
+                    continue
             self._miss[sid] = self._miss.get(sid, 0) + 1
             if self._miss[sid] >= self.confirm and sid not in self.flagged:
                 self.flagged.add(sid)
                 newly.append(sid)
-        return newly, back
+        return newly, back, ended
 
 
 def disconnected_row(sid: str, entry: dict, describe) -> dict:

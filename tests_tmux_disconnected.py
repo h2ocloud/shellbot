@@ -350,23 +350,23 @@ try:
     w.observe(OK, {"sf_a", "sf_b", "sf_c"}, three)
     out = [w.observe(OK, {"sf_a", "sf_b"}, three) for _ in range(4)]
     check("one session ending while the server answers (/exit) marks nothing and tells no one",
-          not w.flagged and all(o == ([], []) for o in out), (w.flagged, out))
+          not w.flagged and all(o == ([], [], []) for o in out), (w.flagged, out))
     out = [w.observe(GONE, set(), three) for _ in range(2)]
     check("the server going later marks the other tabs, not the one whose program exited",
-          w.flagged == {"a", "b"} and out[1] == (["a", "b"], []), (w.flagged, out))
+          w.flagged == {"a", "b"} and out[1] == (["a", "b"], [], []), (w.flagged, out))
     w = tmux_watch.Watch()
     w.observe(OK, {"sf_a", "sf_b", "sf_c"}, three)
     first, second = w.observe(OK, {"sf_c"}, three), w.observe(OK, {"sf_c"}, three)
     check("two sessions going in the same check are an incident (marked on the second check)",
-          first == ([], []) and second == (["a", "b"], []), (first, second))
+          first == ([], [], []) and second == (["a", "b"], [], []), (first, second))
     one = {"a": "sf_a"}
     w = tmux_watch.Watch()
     w.observe(OK, {"sf_a"}, one)
     out = [w.observe(GONE, set(), one) for _ in range(3)]
     check("the last tab's program exiting (tmux stops with its last session) marks nothing",
-          not w.flagged and all(o == ([], []) for o in out), out)
+          not w.flagged and all(o == ([], [], []) for o in out), out)
     w.observe(OK, {"sf_a"}, one)
-    check("a tab that ended alone and has a session again is watched again", not w.quiet, w.quiet)
+    check("a tab that ended alone and has a session again is watched again", not w.ended, w.ended)
 
     print("   a slow tmux, a tab that comes back, a new incident")
     tmux_watch.probe = lambda t, timeout=3.0: (tmux_watch.UNKNOWN, set())
@@ -397,6 +397,7 @@ try:
     for sid in ("s7", "s8"):                                         # s1 and s2 stay disconnected, unhandled
         tmux("new-session", "-d", "-s", f"sf_{sid}", "sleep 600")
         api.sessions[sid] = FakeSession(sid, CLAUDE, 120, 30, tmux_name=f"sf_{sid}")
+        api._status_cache[sid] = {"result": {"state": "working"}}     # killed while working = an incident
     tick(); tick()
     check("two more tabs, alive: no notice", len(notices) == 2 and not api._tab_disconnected("s7"), notices)
     tmux("kill-session", "-t", "sf_s7")
@@ -406,6 +407,48 @@ try:
           len(notices) == 3 and notices[2][0] == ["s7", "s8"], notices)
     for sid in ("s7", "s8"):
         api.sessions.pop(sid)
+
+    print("5. a tab that ended normally never comes back as a ghost")
+    kill_isolated_server()
+    tmux("new-session", "-d", "-s", "sf_s1", "sleep 600")
+    write_manifest(["s1", "s2"])
+    api4 = make_api()
+    api4._manifest_hold_until = time.monotonic() + api4._MANIFEST_HOLD_S
+    api4.restore_tmux_sessions(120, 30)
+    check("s1 attached, s2 kept as disconnected", sorted(api4.sessions) == ["s1"]
+          and "s2" in api4._disconnected_entries(), (sorted(api4.sessions), api4._disconnected))
+    s1 = api4.sessions["s1"]
+    s1.alive = False                                                  # the program exited; the reader ended
+    api4._status_cache["s1"] = {"result": {"state": "idle"}}          # the status before the session vanished
+    clock[0] += tmux_watch.CHECK_EVERY_S + 0.1
+    api4._tmux_watch_tick(clock[0])
+    tmux("kill-session", "-t", "sf_s1")
+    clock[0] += tmux_watch.CHECK_EVERY_S + 0.1
+    api4._tmux_watch_tick(clock[0])
+    check("the ended tab is marked ended (not disconnected)",
+          getattr(s1, "_ended", False) is True and not api4._tab_disconnected("s1"))
+    check("the manifest no longer has it", [e["sid"] for e in manifest()] == ["s2"], [e["sid"] for e in manifest()])
+    page = {r["sid"]: r for r in json.loads(api4.list_sessions())}
+    check("the page no longer lists it", "s1" not in page, page)
+    kill_isolated_server()
+    api5 = make_api()
+    api5._manifest_hold_until = time.monotonic() + api5._MANIFEST_HOLD_S
+    api5.restore_tmux_sessions(120, 30)
+    check("a simulated restart restores no ghost (only s2, from the manifest)",
+          sorted(api5.sessions) == ["s2"] and "s1" not in api5._disconnected_entries(),
+          (sorted(api5.sessions), api5._disconnected))
+
+    print("   a relaunched tab (alive briefly False) stays in the manifest")
+    api6 = make_api()
+    api6.sessions["s1"] = FakeSession("s1", CLAUDE, 120, 30, tmux_name="sf_s1")
+    api6._persist_session_manifest()
+    check("a live tab is in the manifest", [e["sid"] for e in manifest()] == ["s1"])
+    api6.sessions["s1"] = FakeSession("s1", CLAUDE, 120, 30, tmux_name="sf_s1")
+    api6.sessions["s1"].alive = False                                  # the old Session, killed by the relaunch
+    api6._persist_session_manifest()
+    check("a tab whose process ended but the watch did not classify stays in the manifest",
+          [e["sid"] for e in manifest()] == ["s1"], [e["sid"] for e in manifest()])
+    kill_isolated_server()
 
     print("   the notice reaches the phones, the desktop and Telegram")
     sent = {"push": [], "desk": [], "tg": []}

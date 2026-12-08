@@ -17,7 +17,10 @@ Static (no tmux, no imports of the app): runs in well under a second. Fails with
 Run: .venv/bin/python tests_tmux_safety.py
 """
 import ast
+import os
 import re
+import shutil
+import subprocess
 import sys
 import warnings
 from pathlib import Path
@@ -175,30 +178,59 @@ passed = failed = 0
 
 
 SESSION_TARGET_CMDS = {"has-session", "kill-session", "attach-session", "show-environment", "set-environment",
-                       "rename-session", "switch-client"}
+                       "rename-session", "switch-client", "list-clients"}
+# Commands whose -t is a PANE/WINDOW target (the brief's table): they reject `=name`
+# ("can't find pane"), so the only exact form is `=name:`. Abbreviations included.
+PANE_TARGET_CMDS = {"capture-pane", "capturep", "send-keys", "send", "resize-window", "resizep",
+                    "display-message", "display", "pipe-pane", "pipep", "respawn-pane", "respawnp",
+                    "set-hook", "select-pane", "selectp", "select-window", "selectw",
+                    "copy-mode", "cop", "paste-buffer", "pasteb", "list-panes", "listp",
+                    "set-window-option", "setw", "set-option", "seto"}
+
+
+def _exact_target(t, colon):
+    """True when a `-t` argument node is exact: a helper call (session_target / pane_target),
+    or a string constant / f-string that starts with "=" — and, for a pane/window target
+    (`colon`), also ends with ":". A bare name also matches the first session whose name
+    STARTS with it, so `has-session -t sf_s2` finds sf_s25 when sf_s2 is gone."""
+    if isinstance(t, ast.Call):                       # session_target(name) / pane_target(name)
+        f = t.func
+        fname = f.attr if isinstance(f, ast.Attribute) else (f.id if isinstance(f, ast.Name) else "")
+        return fname.endswith("_target")
+    if isinstance(t, ast.Constant) and isinstance(t.value, str):
+        return t.value.startswith("=") and (t.value.endswith(":") if colon else True)
+    if isinstance(t, ast.JoinedStr) and t.values and isinstance(t.values[0], ast.Constant) \
+            and str(t.values[0].value).startswith("="):
+        if colon:
+            return isinstance(t.values[-1], ast.Constant) and str(t.values[-1].value).endswith(":")
+        return True
+    return False
+
+
+def inexact_targets(src, cmds, colon, name="<src>"):
+    """[(line, command, target source)] for the tmux commands in `cmds` whose `-t` argument is
+    not exact (see _exact_target). Returns [(line, command, target source)]."""
+    out = []
+    for n in ast.walk(ast.parse(src, name)):
+        seqs = ([n.elts] if isinstance(n, (ast.List, ast.Tuple)) else []) + ([n.args] if isinstance(n, ast.Call) else [])
+        for el in seqs:
+            for i, e in enumerate(el):
+                if not (isinstance(e, ast.Constant) and e.value in cmds):
+                    continue
+                for j in range(i + 1, len(el) - 1):
+                    if isinstance(el[j], ast.Constant) and el[j].value == "-t":
+                        t = el[j + 1]
+                        if not _exact_target(t, colon):
+                            out.append((e.lineno, e.value, ast.unparse(t)))
+                        break
+    return out
 
 
 def bare_session_targets(src, name="<src>"):
     """`-t <name>` of a session-target tmux command that is not `=<name>`. A bare name also matches the first
     session whose name STARTS with it (tmux's target-session rules), so `has-session -t sf_s2` finds sf_s25
     when sf_s2 is gone, and `kill-session -t sf_s2` closes it. Returns [(line, command, target source)]."""
-    out = []
-    for n in ast.walk(ast.parse(src, name)):
-        seqs = ([n.elts] if isinstance(n, (ast.List, ast.Tuple)) else []) + ([n.args] if isinstance(n, ast.Call) else [])
-        for el in seqs:
-            for i, e in enumerate(el):
-                if not (isinstance(e, ast.Constant) and e.value in SESSION_TARGET_CMDS):
-                    continue
-                for j in range(i + 1, len(el) - 1):
-                    if isinstance(el[j], ast.Constant) and el[j].value == "-t":
-                        t = el[j + 1]
-                        exact = ((isinstance(t, ast.Constant) and str(t.value).startswith("="))
-                                 or (isinstance(t, ast.JoinedStr) and t.values and isinstance(t.values[0], ast.Constant)
-                                     and str(t.values[0].value).startswith("=")))
-                        if not exact:
-                            out.append((e.lineno, e.value, ast.unparse(t)))
-                        break
-    return out
+    return inexact_targets(src, SESSION_TARGET_CMDS, False, name)
 
 
 def check(name, cond, detail=""):
@@ -283,6 +315,7 @@ if __name__ == "__main__":
     check("-t f\"={name}\" passes", not bare_session_targets('subprocess.run(["tmux", "kill-session", "-t", f"={name}"])'))
     check("a call's arguments are scanned too", bare_session_targets('_tmux_quiet("set-environment", "-t", n, "K", "v")')
           == [(1, "set-environment", "n")])
+    check("a helper call passes", not bare_session_targets('subprocess.run(["tmux", "has-session", "-t", tmux_sessions.session_target(name)])'))
     bare = []
     for path, rel in files():
         if path.suffix == ".py" and not path.name.startswith("tests_"):
@@ -293,6 +326,66 @@ if __name__ == "__main__":
             bare += [f"{rel}:{ln}: {c} -t {t}" for ln, c, t in bare_session_targets(src, rel)]
     check("every session-target tmux call in the app uses -t =name (a bare name also matches a longer one)",
           not bare, "\n       ".join(bare))
+
+    print("pane/window targets are exact (-t =name:)")
+    check("a bare -t name is caught for a pane command",
+          inexact_targets('subprocess.run(["tmux", "capture-pane", "-t", name])', PANE_TARGET_CMDS, True)
+          == [(1, "capture-pane", "name")])
+    check("-t \"=sf_a:\" passes", not inexact_targets('subprocess.run(["tmux", "capture-pane", "-t", "=sf_a:"])',
+                                                     PANE_TARGET_CMDS, True))
+    check("the session form =sf_a (no colon) fails for a pane command",
+          inexact_targets('subprocess.run(["tmux", "capture-pane", "-t", "=sf_a"])', PANE_TARGET_CMDS, True)
+          == [(1, "capture-pane", "'=sf_a'")])
+    check("a helper call passes", not inexact_targets(
+        'subprocess.run(["tmux", "capture-pane", "-t", tmux_sessions.pane_target(n)])', PANE_TARGET_CMDS, True))
+    pane = []
+    for path, rel in files():
+        if path.suffix == ".py" and not path.name.startswith("tests_"):
+            try:
+                src = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            pane += [f"{rel}:{ln}: {c} -t {t}" for ln, c, t in inexact_targets(src, PANE_TARGET_CMDS, True, rel)]
+    check("every pane/window-target tmux call in the app uses -t =name: (a pane command rejects =name)",
+          not pane, "\n       ".join(pane))
+
+    print("the helpers on an isolated server (-L)")
+    _tmux = shutil.which("tmux")
+    if not _tmux:
+        print("  skip: tmux is not installed")
+    else:
+        import tmux_sessions
+        label = f"sf-safety-{os.getpid()}"            # its own server: never a label another run shares
+
+        def tm(*a):
+            return subprocess.run([_tmux, "-L", label, *a], capture_output=True, text=True, timeout=10)
+
+        tm("kill-server")                            # a fresh server: only this test's, never the app's
+        tm("new-session", "-d", "-s", "sf_s25")      # sf_s25 exists, sf_s2 does not
+        st, pt = tmux_sessions.session_target, tmux_sessions.pane_target
+        try:
+            check("has-session: =sf_s25 found, =sf_s2 not",
+                  tm("has-session", "-t", st("sf_s25")).returncode == 0
+                  and tm("has-session", "-t", st("sf_s2")).returncode != 0)
+            # capture-pane and send-keys reject the session form (=name): "can't find pane".
+            for name, cmd, rest in [
+                ("capture-pane", "capture-pane", ["-p"]),
+                ("send-keys", "send-keys", ["Enter"]),
+            ]:
+                def rc(target):
+                    return tm(cmd, "-t", target, *rest).returncode
+                check(f"{name}: pane_target(sf_s25) works", rc(pt("sf_s25")) == 0)
+                check(f"{name}: pane_target(sf_s2) fails", rc(pt("sf_s2")) != 0)
+                check(f"{name}: =sf_s25 (session form) is not a pane target", rc(st("sf_s25")) != 0)
+            # resize-window accepts a session target but not a missing one; the helper form is the safe one.
+            check("resize-window: pane_target(sf_s25) works", tm("resize-window", "-t", pt("sf_s25"), "-x", "80", "-y", "24").returncode == 0)
+            check("resize-window: pane_target(sf_s2) fails", tm("resize-window", "-t", pt("sf_s2"), "-x", "80", "-y", "24").returncode != 0)
+            # display-message always returns 0; it tells the two apart by its output.
+            dm = lambda target: tm("display-message", "-t", target, "-p", "#{pane_id}")  # noqa: E731
+            check("display-message: pane_target(sf_s25) prints the pane id", dm(pt("sf_s25")).stdout.strip() != "")
+            check("display-message: pane_target(sf_s2) prints nothing", dm(pt("sf_s2")).stdout.strip() == "")
+        finally:
+            tm("kill-server")
 
     print(f"\n{passed} passed, {failed} failed")
     if failed:

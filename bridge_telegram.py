@@ -21,6 +21,7 @@ import urllib.request
 from dataclasses import dataclass
 
 import sf_config as _sf_config
+import tmux_sessions
 from usage_probe import detect_ai as _detect_ai
 
 _IS_WIN = _sys.platform == "win32"
@@ -2420,7 +2421,7 @@ class TelegramBridge(BridgeBase):
         try:
             r = subprocess.run(
                 ["tmux", "capture-pane", "-p", "-J",
-                 "-t", f"sf_{sid}",
+                 "-t", tmux_sessions.pane_target(f"sf_{sid}"),
                  "-S", f"-{history_lines}"],
                 capture_output=True, text=True, timeout=3)
             if r.returncode == 0:
