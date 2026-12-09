@@ -452,6 +452,19 @@ b._detect_and_fire_signal(b.slots["s1"], ["[[SF:GREEN]]"])
 ev = api_server.EVENT_BUS.since(cursor)[0][-1]
 check("other states are unchanged (no new fields)", ev.get("state") == "GREEN" and "options" not in ev and "role" not in ev, ev)
 
+print("a tab taken out between the list of live tabs and its lookup (the tmux watch removes tabs on its own thread)")
+_live = api._live_sids
+api._live_sids = lambda: _live() + ["s99"]          # s99 was live when listed, gone by the lookup
+try:
+    gone_res = link()
+except KeyError as e:                               # noqa: PERF203
+    gone_res = {"raised": repr(e)}
+finally:
+    api._live_sids = _live
+check("the phone's answer still comes, without that tab", gone_res.get("success") is True
+      and "s99" not in (gone_res.get("tabs") or {}) and "s1" in (gone_res.get("tabs") or {}),
+      {k: gone_res.get(k) for k in ("success", "raised", "message")})
+
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else f"{failed} FAILED")
 sys.exit(1 if failed else 0)

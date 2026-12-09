@@ -279,7 +279,7 @@ class BotsApiMixin:
         now = time.time()
         tabs, awake = {}, {}
         order = self._ordered_sids(cfg) if on else []
-        for sid, s in ([(x, self.sessions[x]) for x in self._live_sids()] if on else []):
+        for sid, s in ([(x, t) for x in self._live_sids() if (t := self.sessions.get(x)) is not None] if on else []):
             if getattr(s, "_lifecycle_source", "") == "connect":
                 continue
             role = self._bots_role_of(sid, cfg)

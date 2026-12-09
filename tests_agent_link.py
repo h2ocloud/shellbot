@@ -717,6 +717,24 @@ def main():
           rec and rec.get("answered") is True and agent_link.report_result(
               fake, early_id, "again", from_sid="ext:Grok")["message"] == "result already delivered")
 
+    # ── external bot: the send raises (reading the bot's key, building its payload) ──
+    reset()
+    fake.sent.clear()
+    raised_ids = []
+
+    def _raises(role, payload):
+        raised_ids.append(payload["id"])
+        raise RuntimeError("key store locked")
+
+    fake.deliver_external = _raises
+    try:
+        agent_link.dispatch(fake, target="Grok", text="ask the outside bot", from_sid="sA", from_label="研究")
+        came_out = ""
+    except RuntimeError as e:
+        came_out = str(e)
+    check("external bot, the send raised: the error comes out and no hand-off record is left behind",
+          came_out == "key store locked" and len(raised_ids) == 1 and agent_link._get_handoff(raised_ids[0]) is None)
+
     print()
     if FAILED:
         print(f"{len(FAILED)} failed")

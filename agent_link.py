@@ -876,8 +876,13 @@ def deliver(ctx, *, role: str, sid: str, text: str, from_sid: str, from_label: s
                 "to_sid": to_sid, "to_label": to_label or role or to_sid,
                 "at": _now(), "delivered_at": early or 0.0,
             })
-        res = ctx.deliver_external(role, {"kind": kind, "id": msg_id, "text": text,
-                                          "from_sid": from_sid, "from_label": from_label}) or {}
+        try:
+            res = ctx.deliver_external(role, {"kind": kind, "id": msg_id, "text": text,
+                                              "from_sid": from_sid, "from_label": from_label}) or {}
+        except Exception:
+            if msg_id and not refer:
+                _drop_handoff(msg_id)             # the send raised: no record of it is left behind
+            raise
         if not res.get("success") and msg_id and not refer:
             _drop_handoff(msg_id)                 # never reached the bot (an answer that came first reports success)
     elif role:

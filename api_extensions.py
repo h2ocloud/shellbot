@@ -49,8 +49,8 @@ class ExtensionsApiMixin:
                 for sid, s in list(self.sessions.items())
                 if s.alive
             ],
-            send_to_session=lambda sid, text: (
-                self.sessions[sid].write(text) if sid in self.sessions else None
+            send_to_session=lambda sid, text: (           # one lookup: a tab taken out meanwhile is None, not a KeyError
+                (lambda s: s.write(text) if s is not None else None)(self.sessions.get(sid))
             ),
             config_dir=main.CONFIG_DIR,
         )
