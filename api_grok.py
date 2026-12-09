@@ -39,7 +39,7 @@ class GrokLinkApiMixin:
             def _as_bot(res):
                 return json.loads(res)
             self._grok_card_obj = grok_link.Card(
-                cfg=main.load_config, update=main.update_config,
+                cfg=main.load_config_readonly, update=main.update_config,
                 save_bot=lambda role, data: _as_bot(self.bots_save(role, json.dumps(data))),
                 delete_bot=lambda role: _as_bot(self.bots_delete(role)),
                 deliver=self._bots_external_deliver, agent_link=agent_link, quota=agent_grok.quota,

@@ -149,7 +149,7 @@ def write_config(a2a=True):
     cfg = {"settings": {"experimental_bots": True, "experimental_a2a": a2a},
            "agent_roster": {"Coding": {"label": "Coding-CLD", "cmd": "claude", "handoff": True, "bot": {"avatar": {}, "memory": True}}},
            "api_server": {"enabled": True, "token": API_TOKEN, "host": "127.0.0.1", "port": 8765}, "presets": []}
-    main.CONFIG_FILE.write_text(json.dumps(cfg), encoding="utf-8")
+    main.save_config(cfg)
 
 
 def make_api():
@@ -381,7 +381,7 @@ check("a wrong token at the live endpoint: 401", res[0] == 401, res)
 print("another bot's id, and a bot that is not external")
 write_cfg = cfg()
 write_cfg["agent_roster"]["Second"] = {"label": "Second", "cmd": "x", "bot": {"external": {"kind": "webhook", "url": HOOK_URL, "auth": "Bearer other-key"}}}
-main.CONFIG_FILE.write_text(json.dumps(write_cfg), encoding="utf-8")
+main.save_config(write_cfg)
 HITS.clear()
 a2a_host.handle(api, "a2a_send", {"target": "Second", "text": "for second", "from_sid": "s1"})
 second_id = HITS[-1]["body"]["id"]
@@ -429,14 +429,35 @@ early = ROUTINE.get("early")
 check("an answer that arrives before the webhook has said 2xx is accepted (200, not 404) and the test passes",
       early and early[0] == 200 and snap["state"] == "ok", (early, snap))
 check("…a second answer to that id is 409 (answered): the late registration did not re-open it", post_reply(mid, "again")[0] == 409 and AR.PENDING.check(ROLE, mid) == "answered")
+print("the listener's background reads of config.json never write it")
+main.save_config({k: v for k, v in cfg().items() if not k.startswith("_")})        # a config with its migration flags missing: a migration is pending
+_real_save, saved_by_read = main.save_config, []
+main.save_config = lambda c: saved_by_read.append(sorted(c)[:3])
+try:
+    card.listener_settings(); card.tokens(); card.snapshot()
+    time.sleep(0.3)                      # and the running listener's own ticks (0.05 s)
+finally:
+    main.save_config = _real_save
+check("with a migration pending, reading the card's settings (and the running listener's polls) never calls save_config", not saved_by_read, saved_by_read[:2])
+base = {k: v for k, v in cfg().items() if not k.startswith("_")}
+bad = []
+for i in range(50):
+    want = dict(base, settings={"experimental_bots": True, "experimental_a2a": i % 2 == 0, "marker": i})
+    main.save_config(want)
+    time.sleep(0.02)                     # the listener ticks every 0.05 s: its reads fall between our writes and our read-backs
+    if cfg() != want:
+        bad.append(i)
+main.save_config(base)
+check("50 writes through save_config while the listener polls: every read-back equals what was just written", not bad, bad[:5])
+
 write_config(a2a=False)
 c0 = cfg()
 c0["agent_roster"][ROLE] = write_cfg["agent_roster"][ROLE]
 c0["a2a_reply"] = write_cfg["a2a_reply"]
-main.CONFIG_FILE.write_text(json.dumps(dict(c0, settings={"experimental_bots": True, "experimental_a2a": False})), encoding="utf-8")
+main.save_config(dict(c0, settings={"experimental_bots": True, "experimental_a2a": False}))
 snap, sent = run_test(mode="reply")
 check("A2A off: failed before anything is sent (no run spent)", snap["leg"] == "a2a_off" and sent == 0, (snap, sent))
-main.CONFIG_FILE.write_text(json.dumps(dict(c0, settings={"experimental_bots": True, "experimental_a2a": True})), encoding="utf-8")
+main.save_config(dict(c0, settings={"experimental_bots": True, "experimental_a2a": True}))
 RESOLVE["ip"] = None
 api._grok_listener.stop(); api._grok_listener = None
 api._grok_sync(); time.sleep(0.4)
@@ -496,7 +517,7 @@ check("…and the state says empty again", call("grok_link_state")["role"] == ""
 
 print("a bot that was already external is kept, only unlinked")
 c = cfg(); c["agent_roster"][ROLE] = {"label": ROLE, "cmd": "x", "bot": {"avatar": {}, "external": {"kind": "webhook", "url": HOOK_URL, "auth": "Bearer old"}}}
-main.CONFIG_FILE.write_text(json.dumps(c), encoding="utf-8")
+main.save_config(c)
 call("grok_link_save", "Grok Bot", HOOK_URL, WEBHOOK_KEY)
 check("adopted, not marked as created by the card", "created" not in cfg()["a2a_reply"]["bots"][ROLE])
 call("grok_link_disconnect")

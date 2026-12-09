@@ -647,13 +647,8 @@ def _cfg_forget():
         _CFG_CACHE = None
 
 
-def load_config():
-    """The config, with every migration and default applied. An ordinary read takes no lock and
-    writes nothing. When a migration changes something, it is saved under _CONFIG_LOCK from a fresh
-    read: saving the copy read without the lock could write back a stale one over what another
-    thread saved in between (measured: a bot saved through update_config was dropped by a reader
-    thread whose preset migration had read the file just before)."""
-    global _CFG_CACHE
+def _cfg_cached():
+    """A deep copy of the cached config when config.json is still the file it was cached from, else None."""
     probe = _cfg_key()
     if probe:
         with _CFG_CACHE_LOCK:
@@ -662,6 +657,35 @@ def load_config():
             cfg = copy.deepcopy(hit[1])
             sf_lang.set_ui_language((cfg.get("settings") or {}).get("language", ""))
             return cfg
+    return None
+
+
+def load_config_readonly():
+    """`load_config` for a background reader (a poller, a listener): the same migrated, defaulted config, but it only
+    reads. A pending migration is applied in the copy it returns and is NOT saved, so a poller can never write
+    config.json from a read it made a moment ago over what another writer saved since. Nothing is stored in
+    `_CFG_CACHE` either: `load_config` caches only a config with no migration pending, and an entry made here would
+    make its next call a cache hit that never persists the migration. A cache entry made by `load_config` is used."""
+    cfg = _cfg_cached()
+    if cfg is not None:
+        return cfg
+    _cfg_read.fallback = False
+    cfg = _load_config_pass(lambda _cfg: None)
+    sf_lang.set_ui_language((cfg.get("settings") or {}).get("language", ""))
+    return cfg
+
+
+def load_config():
+    """The config, with every migration and default applied. An ordinary read takes no lock and
+    writes nothing. When a migration changes something, it is saved under _CONFIG_LOCK from a fresh
+    read: saving the copy read without the lock could write back a stale one over what another
+    thread saved in between (measured: a bot saved through update_config was dropped by a reader
+    thread whose preset migration had read the file just before)."""
+    global _CFG_CACHE
+    cfg = _cfg_cached()
+    if cfg is not None:
+        return cfg
+    probe = _cfg_key()
     _cfg_read.fallback = False
     pending = []
     cfg = _load_config_pass(pending.append)

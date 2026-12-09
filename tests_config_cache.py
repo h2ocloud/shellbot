@@ -228,6 +228,35 @@ for t in hammers:
 check("a read in another thread right after an update_config sees it (150 rounds, readers running)", not stale, stale[:3])
 check("…and no reader raised", not errors, errors[:2])
 
+# load_config_readonly(): for background readers. Migrations applied in memory, never saved, never cached.
+main.save_config({"settings": {"marker": "ro"}, "presets": []})          # no migration flags: a migration is pending
+settle()
+before = (main.CONFIG_FILE.read_bytes(), os.stat(main.CONFIG_FILE).st_mtime_ns)
+saves.clear()
+ro = main.load_config_readonly()
+check("read-only load: the migration is applied in the copy it returns", ro["settings"]["marker"] == "ro" and bool(ro.get("_default_ai_presets_offered"))
+      and any(p.get("name") == "Claude" for p in ro["presets"]), sorted(k for k in ro if k.startswith("_")))
+check("…but nothing is saved and the file is untouched", not saves and (main.CONFIG_FILE.read_bytes(), os.stat(main.CONFIG_FILE).st_mtime_ns) == before, len(saves))
+check("…and its result is never stored in the cache", main._CFG_CACHE is None)
+main.load_config_readonly()
+check("…also not by a second read-only load", main._CFG_CACHE is None and not saves)
+ro["settings"]["marker"] = "mutated"
+check("…and each result is its own copy", main.load_config_readonly()["settings"]["marker"] == "ro")
+n_saves_before = len(saves)
+main.load_config()
+check("after a read-only load, a normal load_config still saves the migration (the cache did not swallow it)",
+      len(saves) > n_saves_before and bool(json.loads(main.CONFIG_FILE.read_text()).get("_default_ai_presets_offered")), (n_saves_before, len(saves)))
+settle()
+saves.clear()
+main.load_config()
+main.load_config_readonly()
+check("…once, as for any reader: the next normal and read-only loads write nothing", not saves, len(saves))
+settle()
+main.load_config()                          # the cache is warm now: a read-only load may use it, still without writing
+check("a read-only load on a current, cached config returns the same content and writes nothing", main.load_config_readonly() == main.load_config() and not saves)
+main.CONFIG_FILE.unlink()
+check("with no config.json it returns the defaults and creates no file", main.load_config_readonly()["presets"] and not main.CONFIG_FILE.exists())
+
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else f"{failed} FAILED")
 sys.exit(1 if failed else 0)
