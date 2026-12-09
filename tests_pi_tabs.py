@@ -8,8 +8,8 @@ the tab to `<ISO>_<id>.jsonl`; the tests here cover the pinning, the id lookup, 
 and the fallback for a tab that was started before the pinning existed.
 
 pi writes no record of which tab ran `/new`, so with two or more live pi tabs in one folder no tab
-follows a new file: it keeps its own conversation (the "anchor"). With one tab in the folder `/new` is
-followed, but only a file created after the folder was last shared (the registry's "alone since").
+follows a new file: it keeps what it held (its "hold"). With one tab in the folder the v0.75.1 rule runs
+every round, so nothing a one-tab folder shows differs from v0.75.1. Nothing is persisted.
 
 Temp folders and fake Session objects only: no real pi, no real ~/.pi.
 
@@ -51,7 +51,6 @@ class Tree:
         A._tmux_pane_pid = lambda name: 4242
         A._proc_start_epoch = lambda pid: START
         self.owned = {}                  # live pi tabs: {tmux_name: pinned id or ""}
-        self.anchors = {}                # anchors a manifest restores: {tmux_name: path}
         self.now = START                 # the registry's clock
         self.saved_clock = getattr(pi_tabs, "_now", None)
         pi_tabs._now = lambda: self.now
@@ -77,17 +76,15 @@ class Tree:
         return {"cmd": cmd, "cwd": self.cwd, "tmux_name": tmux_name, "sid": tmux_name}
 
     def round(self):
-        """What main._note_pi_tabs does each round: the whole live set, folder and manifest anchor."""
-        pi_tabs.note_tabs({n: {"id": i, "cwd": self.cwd, "anchor": self.anchors.get(n, "")}
-                           for n, i in self.owned.items()})
+        """What main._note_pi_tabs does each round: the whole live set, with each tab's folder."""
+        pi_tabs.note_tabs({n: {"id": i, "cwd": self.cwd} for n, i in self.owned.items()})
 
     def resolve(self, worker):
         self.round()
         return A._pi_session_file(worker)
 
-    def saved_anchor(self, name):
-        """What the manifest would store for this tab."""
-        return pi_tabs.persistable_anchor(name)
+    def hold(self, name):
+        return pi_tabs.live_tabs().get(name, {}).get("hold", "")
 
     def name(self, path):
         return os.path.basename(path) if path else ""
@@ -252,14 +249,13 @@ def test_live_tabs_are_registered():
                     "s2": Tab(f"pi --session-id {ID_B}", "sf_b", ID_B),
                     "s3": Tab("claude --model haiku", "sf_c", ""),
                     "s4": Tab("pi", "sf_d", "")}
-    api.sessions["s2"].pi_anchor = "/x/anchor.jsonl"
     try:
         api._note_pi_tabs()
         reg = pi_tabs.live_tabs()
         assert set(reg) == {"sf_a", "sf_b", "sf_d"}, reg
         assert reg["sf_a"]["id"] == ID_A and reg["sf_d"]["id"] == "", reg
         assert reg["sf_a"]["slug"] == pi_tabs.cwd_slug("/work/x"), reg
-        assert reg["sf_b"]["anchor"] == "/x/anchor.jsonl", reg      # restored from the manifest
+        assert all(e["hold"] == "" for e in reg.values()), reg             # nothing held before a match
         api.sessions.pop("s2")
         api._note_pi_tabs()
         assert set(pi_tabs.live_tabs()) == {"sf_a", "sf_d"}, pi_tabs.live_tabs()
@@ -294,25 +290,23 @@ def test_three_tabs_nobody_follows_a_new():
         # the relaunch after an account switch and the conversation view ask the same function
         import agent_pi
         assert agent_pi.turns(ws["b"]) == [] and A._pi_session_file(ws["b"]) == b
-        assert t.saved_anchor("sf_b") == b and t.saved_anchor("sf_c") == c
-        assert n not in (t.saved_anchor("sf_a"), t.saved_anchor("sf_b"), t.saved_anchor("sf_c"))
+        assert n not in (t.hold("sf_a"), t.hold("sf_b"), t.hold("sf_c"))
     finally:
         t.restore()
 
 
-# ── 12. one tab alone in its folder: /new is followed, and the anchor is what the manifest keeps ──
-def test_alone_tab_follows_its_new_and_persists_it():
+# ── 12. one tab alone in its folder: /new is followed ──
+def test_alone_tab_follows_its_new():
     t = Tree()
     try:
         a = t.write(ID_A, START + 10, START + 10)
         t.owned = {"sf_a": ID_A}
         wa = t.tab("sf_a", ID_A)
         assert t.resolve(wa) == a
-        assert t.saved_anchor("sf_a") == a
         t.now = START + 30
         n = t.write(ID_C, START + 40, START + 40)
         assert t.resolve(wa) == n, t.name(t.resolve(wa))
-        assert t.saved_anchor("sf_a") == n
+        assert t.hold("sf_a") == n
     finally:
         t.restore()
 
@@ -332,7 +326,6 @@ def test_closing_tab_leaves_its_file_to_nobody():
         t.now = START + 60
         t.owned = {"sf_b": ID_B}                           # A closed
         assert t.resolve(wb) == b, t.name(t.resolve(wb))
-        assert t.saved_anchor("sf_b") == b
         # a /new in B from now on is followed: B is alone
         t.now = START + 70
         m = t.write("55555555-5555-4555-8555-555555555555", START + 80, START + 80)
@@ -342,8 +335,8 @@ def test_closing_tab_leaves_its_file_to_nobody():
         t.restore()
 
 
-# ── 14. M4 case 2: after the upgrade, the first match with two tabs in the folder is not persisted ──
-def test_ambiguous_match_is_shown_but_not_persisted():
+# ── 14. M4 case 2: two tabs already in the folder at the first match: a guess is shown, never held ──
+def test_ambiguous_match_is_shown_but_not_held():
     t = Tree()
     try:
         u1 = t.write(ID_A, START + 10, START + 30)
@@ -352,39 +345,36 @@ def test_ambiguous_match_is_shown_but_not_persisted():
         w1, w2 = t.tab("sf_u1"), t.tab("sf_u2")
         assert t.resolve(w1) == u1                          # newest of two: a guess
         assert t.resolve(w2) == u1
-        assert t.saved_anchor("sf_u1") == "" and t.saved_anchor("sf_u2") == ""
-        assert pi_tabs.live_tabs()["sf_u1"]["ambiguous"] is True
+        assert t.hold("sf_u1") == "" and t.hold("sf_u2") == ""
         t.now = START + 40
-        t.owned = {"sf_u1": ""}                             # u2's tab closed
-        assert t.resolve(w1) == u1
-        assert t.saved_anchor("sf_u1") == u1                # now an unambiguous match
-        assert pi_tabs.live_tabs()["sf_u1"]["ambiguous"] is False
+        t.owned = {"sf_u1": ""}                             # u2's tab closed: u1 is alone, the v0.75.1 rule runs on
+        # the files nobody has: both were made while the folder was shared, so neither is u1's until it writes again
+        assert t.resolve(w1) is None, t.name(t.resolve(w1))
+        os.utime(u1, (START + 50, START + 50))
+        t.now = START + 51
+        assert t.resolve(w1) == u1 and t.hold("sf_u1") == u1
     finally:
         t.restore()
 
 
-# ── 15. M4 case 3: a stored anchor whose file is gone falls back, and the missing path is not kept ──
-def test_missing_anchor_falls_back_and_is_not_written_back():
+# ── 15. M4 case 3: a held file that is gone falls back to the tab's own, alone and shared ──
+def test_a_held_file_that_is_gone_falls_back():
     t = Tree()
     try:
-        b = t.write(ID_B, START + 20, START + 20)
-        gone = os.path.join(t.slug, "gone.jsonl")
-        t.owned = {"sf_b": ID_B}
-        t.anchors = {"sf_b": gone}
-        assert t.resolve(t.tab("sf_b", ID_B)) == b          # a pinned tab: its pinned-id file
-        assert t.saved_anchor("sf_b") == b
-        pi_tabs.reset()
-        t.owned = {"sf_u": ""}
-        t.anchors = {"sf_u": gone}
-        assert t.resolve(t.tab("sf_u")) == b                # an unpinned tab: the old rule
-        assert t.saved_anchor("sf_u") == b
-        # two tabs in the folder, two files qualify: shown, ambiguous, and still not the missing path
-        pi_tabs.reset()
-        c = t.write(ID_C, START + 30, START + 30)
-        t.owned = {"sf_u": "", "sf_v": ""}
-        t.anchors = {"sf_u": gone}
-        assert t.resolve(t.tab("sf_u")) in (b, c)
-        assert t.saved_anchor("sf_u") == ""
+        a = t.write(ID_A, START + 10, START + 10)
+        t.owned = {"sf_a": ID_A}
+        wa = t.tab("sf_a", ID_A)
+        n = t.write(ID_C, START + 30, START + 30)
+        assert t.resolve(wa) == n
+        os.remove(n)
+        assert t.resolve(wa) == a, t.name(t.resolve(wa))
+        m = t.write("66666666-6666-4666-8666-666666666666", START + 40, START + 40)
+        assert t.resolve(wa) == m
+        t.now = START + 45
+        t.owned = {"sf_a": ID_A, "sf_b": ID_B}              # shared now: A holds m
+        assert t.resolve(wa) == m
+        os.remove(m)
+        assert t.resolve(wa) == a and t.hold("sf_a") == a, t.name(t.resolve(wa))
     finally:
         t.restore()
 
@@ -398,7 +388,7 @@ def test_a_second_tab_does_not_pull_an_alone_tab_off_its_new():
         wa = t.tab("sf_a", ID_A)
         assert t.resolve(wa) == a
         n = t.write(ID_C, START + 30, START + 30)
-        assert t.resolve(wa) == n and t.saved_anchor("sf_a") == n
+        assert t.resolve(wa) == n and t.hold("sf_a") == n
         t.now = START + 40
         b = t.write(ID_B, START + 45, START + 45)           # B opens in the same folder and starts writing
         t.owned = {"sf_a": ID_A, "sf_b": ID_B}
@@ -411,29 +401,20 @@ def test_a_second_tab_does_not_pull_an_alone_tab_off_its_new():
         t.restore()
 
 
-# ── 17. app restart: the registry is rebuilt from the manifest's anchors ──
-def test_restart_rebuilds_from_the_manifest():
+# ── 17. app restart: nothing was persisted; an alone tab gets the v0.75.1 rule again ──
+def test_restart_reruns_the_rule():
     t = Tree()
     try:
         a = t.write(ID_A, START + 10, START + 10)
         t.owned = {"sf_a": ID_A}
         wa = t.tab("sf_a", ID_A)
-        assert t.resolve(wa) == a
         n = t.write(ID_C, START + 30, START + 30)
         assert t.resolve(wa) == n
-        kept = t.saved_anchor("sf_a")
-        assert kept == n
-        # a tab that is gone made a file after A started and before the app restarted
-        g = t.write(ID_B, START + 100, START + 100)
-        t.now = START + 500                                 # the app restarts
+        t.now = START + 500                                 # the app restarts; the pi process lives on
         pi_tabs.reset()
-        t.anchors = {"sf_a": kept}
-        assert t.resolve(wa) == n, t.name(t.resolve(wa))    # same as before; g is not followed
-        assert g != t.resolve(wa)
-        # a /new after the restart, alone: followed
-        t.now = START + 510
-        m = t.write("66666666-6666-4666-8666-666666666666", START + 520, START + 520)
-        assert t.resolve(wa) == m
+        assert t.resolve(wa) == n, t.name(t.resolve(wa))
+        os.utime(a, (START + 510, START + 510))             # /resume back to its first conversation
+        assert t.resolve(wa) == a
     finally:
         t.restore()
 
@@ -462,11 +443,11 @@ def test_idle_pinned_tab_does_not_adopt_a_new_file():
         t.now = START + 20
         n = t.write(ID_C, START + 30, START + 30)           # A's /new while B is still idle
         assert t.resolve(wb) is None, t.name(t.resolve(wb))
-        assert t.saved_anchor("sf_b") == ""
+        assert t.hold("sf_b") == ""
         assert t.resolve(wa) == a
         b = t.write(ID_B, START + 40, START + 40)           # B's first message
         assert t.resolve(wb) == b, t.name(t.resolve(wb))
-        assert t.saved_anchor("sf_b") == b and n != b
+        assert t.hold("sf_b") == b and n != b
     finally:
         t.restore()
 
@@ -481,7 +462,7 @@ def test_tab_without_tmux_is_keyed_by_its_sid():
         assert t.resolve(ww) == a
         t.now = START + 20
         n = t.write(ID_C, START + 30, START + 30)
-        assert t.resolve(ww) == n and t.saved_anchor("sf_w") == n
+        assert t.resolve(ww) == n and t.hold("sf_w") == n
         t.owned = {"sf_w": ID_A, "sf_x": ID_B}                # a second tab opens
         t.now = START + 40
         m = t.write("77777777-7777-4777-8777-777777777777", START + 50, START + 50)
@@ -490,24 +471,101 @@ def test_tab_without_tmux_is_keyed_by_its_sid():
         t.restore()
 
 
-# ── 22. the restored anchor is on the tab before the tab can be polled ──
-def test_restore_attaches_the_anchor_before_the_tab_is_visible():
+# ── 19. nothing about the match is persisted: the manifest keeps the pinned id only ──
+def test_nothing_is_persisted():
     here = os.path.dirname(os.path.abspath(__file__))
     src = open(os.path.join(here, "main.py"), encoding="utf-8").read()
-    attach = src.index("self._restore_transcript_hint(session, entry)     # before the tab is polled")
-    assert attach < src.index("self.sessions[sid] = session", attach)
-    soft = src.index('k != "pi_anchor"')                          # a soft restore starts a new process: no anchor
-    assert src.index("self._restore_transcript_hint(", soft - 120) < src.index("self.sessions[sid] = session", soft)
-
-
-# ── 19. the wiring: the manifest keeps the anchor and the restore gives it back ──
-def test_manifest_wiring():
-    here = os.path.dirname(os.path.abspath(__file__))
-    src = open(os.path.join(here, "main.py"), encoding="utf-8").read()
-    assert 'pi_tabs.persistable_anchor(' in src and '"pi_anchor"' in src
-    assert 'session.pi_anchor' in src
+    assert "pi_anchor" not in src and "persistable_anchor" not in src
+    assert not hasattr(pi_tabs, "persistable_anchor")
     acc = open(os.path.join(here, "api_accounts.py"), encoding="utf-8").read()
     assert "agent_status._pi_session_file(self._worker_ctx(sid, old))" in acc
+
+
+# ── 23. M4 12/9: alone, an outside pi writes X; the tab's own file written again brings it back (as v0.75.1) ──
+def test_an_outside_pi_file_is_left_when_the_tab_writes_again():
+    for pinned in (True, False):
+        t = Tree()
+        try:
+            a = t.write(ID_A, START + 1, START + 10)
+            t.owned = {"sf_a": ID_A if pinned else ""}
+            wa = t.tab("sf_a", ID_A if pinned else None)
+            t.now = START + 15                               # the app's registry starts after the tab's file
+            assert t.resolve(wa) == a
+            t.now = START + 25
+            x = t.write("99999999-9999-4999-8999-999999999999", START + 20, START + 30)
+            t.now = START + 31
+            assert t.resolve(wa) == x                        # v0.75.1 shows it too: written last, made after start
+            os.utime(a, (START + 40, START + 40))
+            t.now = START + 41
+            assert t.resolve(wa) == a, (pinned, t.name(t.resolve(wa)))
+            os.utime(a, (START + 50, START + 50))
+            t.now = START + 51
+            assert t.resolve(wa) == a, (pinned, t.name(t.resolve(wa)))
+        finally:
+            t.restore()
+
+
+# ── 24. alone, /new then /resume back to the first conversation: back to it (as v0.75.1) ──
+def test_resume_back_to_the_first_conversation():
+    t = Tree()
+    try:
+        a = t.write(ID_A, START + 1, START + 10)
+        t.owned = {"sf_a": ID_A}
+        wa = t.tab("sf_a", ID_A)
+        t.now = START + 15
+        assert t.resolve(wa) == a
+        n = t.write(ID_C, START + 20, START + 30)
+        t.now = START + 31
+        assert t.resolve(wa) == n
+        os.utime(a, (START + 40, START + 40))
+        t.now = START + 41
+        assert t.resolve(wa) == a, t.name(t.resolve(wa))
+    finally:
+        t.restore()
+
+
+# ── 25. shared: a hold that was another pi's file is left once the tab's own file is written ──
+def test_shared_tab_returns_to_its_own_file():
+    t = Tree()
+    try:
+        a = t.write(ID_A, START + 1, START + 10)
+        t.owned = {"sf_a": ID_A}
+        wa = t.tab("sf_a", ID_A)
+        x = t.write("99999999-9999-4999-8999-999999999999", START + 20, START + 30)
+        t.now = START + 31
+        assert t.resolve(wa) == x
+        b = t.write(ID_B, START + 41, START + 45)
+        t.now = START + 46
+        t.owned = {"sf_a": ID_A, "sf_b": ID_B}
+        wb = t.tab("sf_b", ID_B)
+        assert t.resolve(wa) == x and t.resolve(wb) == b
+        os.utime(a, (START + 60, START + 60))
+        assert t.resolve(wa) == a and t.resolve(wb) == b, t.name(t.resolve(wa))
+    finally:
+        t.restore()
+
+
+# ── 26. a /new made while the folder was shared is nobody's after its tab closes, until written again ──
+def test_a_file_made_while_shared_is_nobodys():
+    t = Tree()
+    try:
+        a = t.write(ID_A, START + 1, START + 10)
+        b = t.write(ID_B, START + 2, START + 12)
+        t.owned = {"sf_a": ID_A, "sf_b": ID_B}
+        wa, wb = t.tab("sf_a", ID_A), t.tab("sf_b", ID_B)
+        t.now = START + 13
+        assert t.resolve(wa) == a and t.resolve(wb) == b
+        n = t.write(ID_C, START + 20, START + 30)            # B's /new
+        t.now = START + 31
+        assert t.resolve(wa) == a and t.resolve(wb) == b
+        t.now = START + 35
+        t.owned = {"sf_a": ID_A}                             # B closes
+        assert t.resolve(wa) == a, t.name(t.resolve(wa))
+        os.utime(n, (START + 50, START + 50))                # someone resumes it (pi -c, /resume): it is live again
+        t.now = START + 51
+        assert t.resolve(wa) == n
+    finally:
+        t.restore()
 
 
 if __name__ == "__main__":
