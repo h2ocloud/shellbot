@@ -2206,6 +2206,10 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     elif _session_provider(getattr(s, "cmd", "")) == "pi":
                         if getattr(s, "pi_session_id", ""):
                             entry["pi_session_id"] = s.pi_session_id
+                        anchor = pi_tabs.persistable_anchor(
+                            getattr(s, "_tmux_name", None) or sid, getattr(s, "pi_anchor", ""))
+                        if anchor:
+                            entry["pi_anchor"] = anchor
                     elif hook_csid:
                         entry["claude_session_id"] = hook_csid
                     if _worker_is_codex(getattr(s, "cmd", "")):
@@ -2819,11 +2823,16 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
     def _note_pi_tabs(self):
         """Tell agent_status which session id each live pi tab owns: two pi tabs in one cwd are told
         apart by it (pi_tabs), and a tab that closed must stop keeping its file away from the others.
-        The whole live set is passed every time, so a stale entry cannot survive a closed tab."""
+        The whole live set is passed every time, so a stale entry cannot survive a closed tab. Each entry
+        carries the folder and the anchor the manifest restored (a tab already known keeps its own)."""
         owned = {}
         for sid, s in list((getattr(self, "sessions", None) or {}).items()):
-            if _session_provider(getattr(s, "cmd", "")) == "pi":
-                owned[getattr(s, "_tmux_name", None) or sid] = getattr(s, "pi_session_id", "") or ""
+            cmd = getattr(s, "cmd", "")
+            if _session_provider(cmd) == "pi":
+                cwd = launch_cmd.launch_cwd(cmd, getattr(s, "cwd", "~")) or getattr(s, "cwd", "~")
+                owned[getattr(s, "_tmux_name", None) or sid] = {
+                    "id": getattr(s, "pi_session_id", "") or "", "cwd": cwd,
+                    "anchor": getattr(s, "pi_anchor", "") or ""}
         pi_tabs.note_tabs(owned)
 
     def _worker_ctx(self, sid: str, s) -> dict:
@@ -2847,6 +2856,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             "cmd": getattr(s, "cmd", ""),
             "cwd": launch_cmd.launch_cwd(getattr(s, "cmd", ""), getattr(s, "cwd", "~")) or getattr(s, "cwd", "~"),
             "tmux_name": getattr(s, "_tmux_name", None),
+            "sid": sid,
             "session_id": getattr(s, "session_id", None),
             "transcript_hint": getattr(s, "_hook_transcript_path", None),
             "codex_session_id": getattr(s, "_codex_sid", "") or "",
@@ -3022,6 +3032,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 session.cursor_session_id = str(entry["cursor_session_id"]).strip()
             if entry.get("pi_session_id"):
                 session.pi_session_id = str(entry["pi_session_id"]).strip()
+            if entry.get("pi_anchor"):
+                session.pi_anchor = str(entry["pi_anchor"]).strip()
         except Exception:
             _swallow(f"restore_transcript_hint:{getattr(session, 'sid', '?')}")
 
@@ -3088,11 +3100,12 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                           tmux_name=tmux_name,
                           account_refs=account_refs,
                           claude_home=claude_home)
+        # a new process, started on the pinned id: no file was followed before it, so no pi_anchor
+        self._restore_transcript_hint(session, {k: v for k, v in entry.items() if k != "pi_anchor"})
         self.sessions[sid] = session
         session._bridge_enabled = bool(entry.get("bridge_enabled", sid not in bridge_disabled))
         session._slug_pending = False
         session._lifecycle_source = entry.get("lifecycle_source", "")
-        self._restore_transcript_hint(session, entry)
         if _worker_is_codex(cmd) and csid:
             session._codex_sid = csid
         self._start_startup_trust_watcher(sid, session)
@@ -3163,12 +3176,12 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     _dlog("lifecycle", f"  attach {tmux_name} failed: {e!r}")
                     failed.append(tmux_name)
                     continue
+                self._restore_transcript_hint(session, entry)     # before the tab is polled: its anchor seeds the registry
                 self.sessions[sid] = session
                 session._bridge_enabled = bool(entry.get("bridge_enabled", sid not in bridge_disabled))
                 # 這裡**不要**關掉 _startup_trust_pending。開機／重開 app 時
                 session._slug_pending = False
                 session._lifecycle_source = entry.get("lifecycle_source", "")
-                self._restore_transcript_hint(session, entry)
                 self._start_startup_trust_watcher(sid, session)
                 label = entry.get("label") or saved_labels.get(sid)
                 if label:
