@@ -10,14 +10,15 @@
 
 ### Fixes
 
-- **Pi tabs that share a folder no longer show another tab's `/new` (part of GitHub issue 22, which stays open).** Pi
-  writes one file per conversation and does not record which tab wrote it. In v0.75.1, once one Pi tab in a folder ran
-  `/new`, the other Pi tabs there could switch to that new file, both in the conversation view and when such a tab was
-  relaunched. Now, as long as the app keeps running, a Pi tab with a pinned id (every Pi tab v0.75.1 or later opens)
-  that shares its folder with other Pi tabs keeps showing its own conversation and never switches to a file another tab
-  started with `/new`; it switches back to its own pinned file when that is written again (`/resume`). A Pi tab alone in
-  its folder is matched by the v0.75.1 rule, except that the files of a tab that closed, and those started while the
-  folder was shared, are skipped until something writes them again (`pi -c`, `/resume`). Not fixed yet:
+- **Pi tabs with a pinned id that share a folder no longer show another tab's `/new` (part of GitHub issue 22, which
+  stays open).** Pi writes one file per conversation and does not record which tab wrote it. In v0.75.1, once one Pi tab
+  in a folder ran `/new`, the other Pi tabs there could switch to that new file, both in the conversation view and when
+  such a tab was relaunched. Now, as long as the app keeps running, a Pi tab with a pinned id (every Pi tab v0.75.1 or
+  later opens, except one opened with `pi --resume` or `pi -c`) that shares its folder with other Pi tabs keeps showing
+  its own conversation and never switches to a file another tab started with `/new`; it switches back to its own pinned
+  file when that is written again (`/resume`). A Pi tab alone in its folder is matched by the v0.75.1 rule, except that
+  the files of a tab that closed, and those started while the folder was shared, are skipped until something writes them
+  again (`pi -c`, `/resume`). Not fixed yet:
   - In a shared folder, the tab that ran `/new` itself stays on its previous conversation, until it is the only Pi tab
     there or goes back to its first one.
   - When the app restarts while a folder is shared, a tab there that had followed its own `/new` goes back to its pinned
@@ -35,9 +36,9 @@
 
   Tests: `tests_pi_tabs.py`; the last two cases are kept there as known limits.
 
-  **共用資料夾的 Pi 分頁，不再顯示別的分頁 `/new` 出來的對話（GitHub 問題 22 的一部分，問題還沒關）。** Pi 每段對話寫一個檔，
+  **共用資料夾、有 pin 編號的 Pi 分頁，不再顯示別的分頁 `/new` 出來的對話（GitHub 問題 22 的一部分，問題還沒關）。** Pi 每段對話寫一個檔，
   但不記是哪個分頁寫的。v0.75.1 裡，同資料夾的某個 Pi 分頁一打 `/new`，其他 Pi 分頁可能跟著換到那個新檔，對話檢視和重新啟動分頁時
-  都會。現在只要 App 沒重開，有 pin 編號的 Pi 分頁（v0.75.1 起開的都有）和別的 Pi 分頁共用資料夾時，會一直顯示自己的對話，不會換到
+  都會。現在只要 App 沒重開，有 pin 編號的 Pi 分頁（v0.75.1 起開的都有，用 `pi --resume`、`pi -c` 開的除外）和別的 Pi 分頁共用資料夾時，會一直顯示自己的對話，不會換到
   別的分頁 `/new` 出來的檔；自己 pin 的那個檔再被寫（`/resume`）時才換回去。資料夾裡只有一個 Pi 分頁時，照 v0.75.1 的規則對，只差
   在已關分頁的檔、共用期間才開始的檔，在有人再寫之前（`pi -c`、`/resume`）會跳過。還沒好的：
   - 共用資料夾時，打 `/new` 的那個分頁自己停在之前那段對話，直到它是資料夾裡唯一的 Pi 分頁，或回到它的第一段對話。
@@ -59,7 +60,12 @@
   as closing it, without killing anything. Windows tabs do not run under tmux, so this removal does not happen there.
   A tab number is never handed out again, also after a restart (the highest one is saved). This holds from this version on: a
   number freed while an earlier version ran can be handed out once more. A tab that ended this way is gone, so
-  `sfctl relaunch` can no longer bring it back; open a new tab instead. A tab whose removal fails no longer
+  `sfctl relaunch` can no longer bring it back; open a new tab instead. A tab being relaunched (the restart-CLI
+  button, `sfctl relaunch`, an account switch) is never taken for ended while the relaunch runs. A relaunched tab
+  whose new program exits at once (a `--resume` that finds nothing, a broken update) is kept, marked disconnected and
+  reported once, with its label and bot rows, instead of being removed. A relaunch that fails after stopping the old
+  program leaves the tab marked disconnected, with Reconnect; a tab closed while it is being relaunched stays closed.
+  A tab whose removal fails no longer
   stops the others, and every walk over the tab table works on a copy, so a tab removed meanwhile cannot raise
   "dictionary changed size during iteration". Tests: `tests_tab_ended_removed.py`, `tests_sid_binding_reuse.py`,
   `tests_tmux_disconnected.py`, `tests_bots.py`, `tests_relaunch_watch_race.py`.
@@ -69,7 +75,10 @@
   數裡，所以別的分頁結束過之後，最後一個結束的分頁會被報成「分頁不見」。現在狀態監看（每 3 秒一輪）看到
   閒置中的分頁 tmux session 結束，就用和關分頁相同的路移除它，不砍任何程序。Windows 的分頁不跑在 tmux 裡，不會這樣被移除。分頁代號
   用過就不再發，重開後也一樣（存著用過的最大號）。這從這一版起才算：舊版執行期間空出來的代號，升級後可能再發一次。
-  這樣結束的分頁已經移除，`sfctl relaunch` 不能再把它接回來，要開新分頁。一個分頁移除失敗不再擋住其他分頁；所有走過分頁表的迴圈都走複本，
+  這樣結束的分頁已經移除，`sfctl relaunch` 不能再把它接回來，要開新分頁。正在重啟的分頁（重啟 CLI 按鈕、`sfctl relaunch`、切帳號）
+  在重啟途中不會被當成已結束。重啟後新程式一啟動就結束的分頁（`--resume` 找不到對話、更新後壞掉），會留著、標成斷線並通知一次，
+  名稱和 bot 記錄都在，不會被移除。重啟在停掉舊程式之後失敗，分頁標成斷線，可以按重新連線；重啟途中被關掉的分頁維持關閉。
+  一個分頁移除失敗不再擋住其他分頁；所有走過分頁表的迴圈都走複本，
   別的執行緒同時移除分頁時不會丟出「dictionary changed size during iteration」。測試：`tests_tab_ended_removed.py`、
   `tests_sid_binding_reuse.py`、`tests_tmux_disconnected.py`、`tests_bots.py`、`tests_relaunch_watch_race.py`。
 
