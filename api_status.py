@@ -487,7 +487,10 @@ class StatusApiMixin:
                                           f"(last state {[statuses[x]['state'] for x in marked]})")
                 self._persist_session_manifest()
                 for sid in marked:           # the program is gone: no kill, no bot flow; the id is not reused
-                    self._forget_session(sid)
+                    try:
+                        self._forget_session(sid)
+                    except Exception:        # one tab's failure (a config that cannot be written) keeps the round going
+                        sf_log._swallow(f"status:tmux_watch:forget {sid}")
             loud = [x for x in newly if x not in w.quiet]
             if loud:
                 threading.Thread(target=self._tmux_lost_notice, args=(loud, status == tmux_watch.GONE),

@@ -46,7 +46,7 @@ class ExtensionsApiMixin:
                     "cmd": s.cmd,
                     "alive": bool(s.alive),
                 }
-                for sid, s in self.sessions.items()
+                for sid, s in list(self.sessions.items())
                 if s.alive
             ],
             send_to_session=lambda sid, text: (

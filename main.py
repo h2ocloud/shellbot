@@ -2279,7 +2279,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         if "#" not in text:
             return []
         candidates = []
-        for sid, session in self.sessions.items():
+        for sid, session in list(self.sessions.items()):
             if not getattr(session, "alive", False):
                 continue
             label = self._session_label(sid, session)
@@ -2851,7 +2851,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             except Exception:
                 path = ""
             if IS_WIN or not path:
-                taken = {getattr(o, "_codex_sid", "") for k, o in self.sessions.items()
+                taken = {getattr(o, "_codex_sid", "") for k, o in list(self.sessions.items())
                          if k != sid}
                 spawn = float(getattr(s, "_spawn_ts", 0.0) or 0.0)
                 best = None
@@ -4410,7 +4410,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 self.bridge.home_api = self
                 self.bridge.announce_start = False
                 self.bridge._offset = saved_offset
-                for sid, s in self.sessions.items():
+                for sid, s in list(self.sessions.items()):
                     if not getattr(s, 'alive', False):
                         continue
                     if not getattr(s, '_bridge_enabled', True):

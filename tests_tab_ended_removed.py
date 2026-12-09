@@ -314,6 +314,73 @@ check("the watch counted one tab, not the ended one: s2 is kept, disconnected",
 check("…and, being the last tab and idle, without a notice (the documented rule)", a7.notices == [], a7.notices)
 w7.close()
 
+# ── 6. one tab's removal failing does not stop the round ────────────────────
+print("6. a removal that raises: the other ended tabs and the lost-tab notice still happen")
+write_config(bound=[], labels=("s5", "s6", "s9"))
+t5, t6, t9 = Tab("s5", alive=False), Tab("s6", alive=False), Tab("s9")
+a8 = make_api([t5, t6, t9])
+
+
+class _OneRound:
+    """A watch that reports s5 and s6 ended and s9 newly lost in one round (the round's three outcomes)."""
+    quiet = set()
+
+    def __init__(self):
+        self.done = False
+
+    def observe(self, status, names, tabs, statuses):
+        if self.done:
+            return [], [], []
+        self.done = True
+        return ["s9"], [], ["s5", "s6"]
+
+    def forget_ended(self, sid):
+        pass
+
+
+a8._tmux_watch = _OneRound()
+a8._tmux_watch_bin = lambda: "fake-tmux"
+_real_forget = a8._forget_session
+a8._forget_session = lambda sid: (_ for _ in ()).throw(OSError("config not writable")) if sid == "s5" else _real_forget(sid)
+_swallowed = []
+_real_swallow = sf_log._swallow
+sf_log._swallow = lambda ctx: _swallowed.append(ctx)
+_probe = tmux_watch.probe
+tmux_watch.probe = lambda tmux_bin, timeout=3.0: (tmux_watch.OK, {"sf_s5", "sf_s6"})
+try:
+    a8._tmux_watch_tick(5000.0)
+    time.sleep(0.1)                              # the notice goes out on its own thread
+finally:
+    tmux_watch.probe = _probe
+    sf_log._swallow = _real_swallow
+check("the tab after the failing one is still removed", "s6" not in a8.sessions, sorted(a8.sessions))
+check("the lost-tab notice of the same round still goes out", a8.notices == [(["s9"], False)], a8.notices)
+check("the failure is logged with the tab's id", any("s5" in c for c in _swallowed), _swallowed)
+
+# ── 7. nothing walks the live tab table without a copy ──────────────────────
+# The tmux watch now removes tabs from Api.sessions on its own thread (close_session always could):
+# a loop over the dict itself on another thread raises "dictionary changed size during iteration".
+print("7. every loop over Api.sessions walks a copy")
+import ast  # noqa: E402
+_walks = []
+for _p in sorted(HERE.glob("*.py")):
+    if _p.name.startswith(("tests_", "test_")):
+        continue
+    for _node in ast.walk(ast.parse(_p.read_text(encoding="utf-8"))):
+        if isinstance(_node, (ast.For, ast.AsyncFor)):
+            _iters = [_node.iter]
+        elif isinstance(_node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            _iters = [g.iter for g in _node.generators]
+        else:
+            continue
+        for _it in _iters:
+            _t = _it.func.value if (isinstance(_it, ast.Call) and isinstance(_it.func, ast.Attribute)
+                                    and _it.func.attr in ("items", "values", "keys")) else _it
+            if isinstance(_t, ast.Attribute) and _t.attr == "sessions" and isinstance(_t.value, ast.Name) \
+                    and _t.value.id == "self":
+                _walks.append(f"{_p.name}:{_it.lineno}")
+check("no for-loop or comprehension iterates self.sessions directly (wrap it in list(...))", _walks == [], _walks)
+
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "FAILED")
 sys.exit(1 if failed else 0)

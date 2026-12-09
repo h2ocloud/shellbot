@@ -144,7 +144,7 @@ class BridgesApiMixin:
         bridge.home_api = self
         bridge.announce_start = announce
 
-        for sid, s in self.sessions.items():
+        for sid, s in list(self.sessions.items()):
             if not getattr(s, 'alive', False):
                 continue
             if not getattr(s, '_bridge_enabled', True):
@@ -224,7 +224,7 @@ class BridgesApiMixin:
                 on_session_ready=self.is_session_ready_for_bridge,
                 gateway_worker_cmd=main.SHELLFRAME_CODEX_CMD,
             )
-            for sid, s in self.sessions.items():
+            for sid, s in list(self.sessions.items()):
                 if not getattr(s, '_bridge_enabled', True):
                     continue
                 label = getattr(s, '_custom_label', None) or (s.cmd.split()[0] if s.cmd else sid)

@@ -1035,7 +1035,7 @@ class BotsApiMixin:
                 return {"success": False, "message": _(
                     f'{bind} is already the tab of "{had}"; make it a plain tab in its own settings first',
                     f"{bind} 已經是「{had}」的分頁；要換，先在它的對話設定裡改回一般分頁")}
-            other = [s for s in self.sessions if s != bind and self._bots_role_of(s, cfg) == role]
+            other = [s for s in list(self.sessions) if s != bind and self._bots_role_of(s, cfg) == role]
             if other:
                 return {"success": False, "message": _(
                     f'"{role}" already has a tab ({other[0]}); a bot has one tab at a time',
