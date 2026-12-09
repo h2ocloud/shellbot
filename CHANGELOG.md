@@ -6,7 +6,101 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
-## v0.75.1 (2026-12-08)
+## v0.75.2 (2026-12-09)
+
+### Fixes
+
+- **Pi tabs that share a folder no longer show another tab's `/new` (part of GitHub issue 22, which stays open).** Pi
+  writes one file per conversation and does not record which tab wrote it. In v0.75.1, once one Pi tab in a folder ran
+  `/new`, the other Pi tabs there could switch to that new file, both in the conversation view and when such a tab was
+  relaunched. Now, as long as the app keeps running, a Pi tab that shares its folder with other Pi tabs keeps showing
+  its own conversation and never switches to a file another tab started with `/new`; it switches back to its own pinned
+  file when that is written again (`/resume`). A Pi tab alone in its folder is matched exactly as in v0.75.1. The files
+  of a tab that closed, and those started while the folder was shared, are taken by no tab until something writes them
+  again (`pi -c`, `/resume`). Not fixed yet:
+  - In a shared folder, the tab that ran `/new` itself stays on its previous conversation, until it is the only Pi tab
+    there or goes back to its first one.
+  - When the app restarts while a folder is shared, a tab there that had followed its own `/new` shows its pinned
+    (first) conversation again: which file a tab is on is not saved.
+  - A Pi tab opened before v0.75.1 (it has no pinned id) in a shared folder can still show another tab's `/new` after
+    the app restarts, as in v0.75.1.
+
+  Tests: `tests_pi_tabs.py`; the last case is kept there as a known limit.
+
+  **共用資料夾的 Pi 分頁，不再顯示別的分頁 `/new` 出來的對話（GitHub 問題 22 的一部分，問題還沒關）。** Pi 每段對話寫一個檔，
+  但不記是哪個分頁寫的。v0.75.1 裡，同資料夾的某個 Pi 分頁一打 `/new`，其他 Pi 分頁可能跟著換到那個新檔，對話檢視和重新啟動分頁時
+  都會。現在只要 App 沒重開，和別的 Pi 分頁共用資料夾的分頁會一直顯示自己的對話，不會換到別的分頁 `/new` 出來的檔；自己 pin 的那個
+  檔再被寫（`/resume`）時才換回去。資料夾裡只有一個 Pi 分頁時，對法和 v0.75.1 完全一樣。已關分頁的檔、共用期間才開始的檔，在有人
+  再寫之前（`pi -c`、`/resume`）哪個分頁都不拿。還沒好的：
+  - 共用資料夾時，打 `/new` 的那個分頁自己停在之前那段對話，直到它是資料夾裡唯一的 Pi 分頁，或回到它的第一段對話。
+  - 資料夾在共用狀態下 App 重開，裡面跟過自己 `/new` 的分頁會回到 pin 的那段（第一段）對話：分頁對到哪個檔不存檔。
+  - v0.75.1 以前開的 Pi 分頁（沒有 pin 的編號）在共用資料夾裡，App 重開後仍可能對到別的分頁 `/new` 出來的對話，和 v0.75.1 一樣。
+
+  測試：`tests_pi_tabs.py`；最後一種情況在裡面留成已知限制。
+
+- **A tab whose program exits on its own is removed at once, and its number is never used again.** When the agent in a
+  tab exited normally (for example with `/exit`), the page hid the tab but the app kept it: `sfctl list` still listed it,
+  `sfctl state --all` reported it as stuck, and its label, account and bot rows stayed until the app restarted. Ended
+  tabs also still counted as tabs, so after others had ended, the last tab exiting was reported in a "tabs lost" notice.
+  The status watch now removes an ended tab through the same path as closing it, without killing anything, and a tab
+  number is never handed out again, also after a restart (the highest one is saved). A tab whose removal fails no longer
+  stops the others, and every walk over the tab table works on a copy, so a tab removed meanwhile cannot raise
+  "dictionary changed size during iteration". Tests: `tests_tab_ended_removed.py`, `tests_sid_binding_reuse.py`,
+  `tests_tmux_disconnected.py`, `tests_bots.py`.
+
+  **自己結束的分頁會馬上移除，代號也不再重複使用。** 分頁裡的 agent 正常結束（例如 `/exit`）時，頁面把分頁藏起來，App 卻還留
+  著：`sfctl list` 照樣列出、`sfctl state --all` 報成卡住，它的名稱、帳號和 bot 記錄要到 App 重開才清掉。結束的分頁也還算在分頁
+  數裡，所以別的分頁結束過之後，最後一個結束的分頁會被報成「分頁不見」。現在狀態監看用和關分頁相同的路移除結束的分頁，不砍任何
+  程序；分頁代號用過就不再發，重開後也一樣（存著用過的最大號）。一個分頁移除失敗不再擋住其他分頁；所有走過分頁表的迴圈都走複本，
+  別的執行緒同時移除分頁時不會丟出「dictionary changed size during iteration」。測試：`tests_tab_ended_removed.py`、
+  `tests_sid_binding_reuse.py`、`tests_tmux_disconnected.py`、`tests_bots.py`。
+
+- **An external bot's answer that arrives before its webhook call returns is accepted.** An external bot (such as a Grok
+  bot linked through its webhook) that answered through ShellBot's reply endpoint while ShellBot's call to its webhook
+  had not yet returned was refused: the message id was registered, and for `sfctl a2a-send` the hand-off record written,
+  only after the webhook answered 2xx, so the reply got 404, or 409 "unknown handoff". Both are now written just before
+  the call and removed if the call fails, unless the bot has already answered: then the message counts as delivered, so
+  the sending tab does not resend it and the bot does not get it twice. A call that reached the bot but looked failed
+  here (a timeout) before any answer is still treated as failed. Tests: `tests_grok_link.py`, `tests_agent_link.py`,
+  `tests_a2a_reply.py`.
+
+  **外部 bot 在 webhook 呼叫還沒回來前就回覆，現在收得到。** 外部 bot（例如用 webhook 連上的 Grok bot）在 ShellBot 呼叫它的
+  webhook 還沒回來時，就透過 ShellBot 的回覆端點回覆，會被拒絕：訊息代號要等 webhook 回 2xx 才登記，`sfctl a2a-send` 的交辦紀錄
+  也是那時才寫，所以回覆拿到 404，或 409「unknown handoff」。現在兩者都在呼叫前寫好，呼叫失敗就拿掉；但 bot 已經回覆的話，就當
+  成已送達，送出的分頁不會重送，bot 也不會收到兩次。呼叫其實送到了、這邊卻看成失敗（逾時），而且 bot 還沒回覆的，仍當成失敗。
+  測試：`tests_grok_link.py`、`tests_agent_link.py`、`tests_a2a_reply.py`。
+
+- **The Grok Bot card's background checks no longer write config.json.** The card's reply listener read the config
+  through the normal loader, which saves any pending migration, so a background check could write config.json. It now
+  uses a read-only loader that applies migrations in memory only and never saves. Tests: `tests_config_cache.py`,
+  `tests_grok_link.py`.
+
+  **Grok Bot 卡片在背景的檢查不再寫 config.json。** 卡片的回覆監聽用一般的設定讀取，那會把還沒存的遷移寫回去，所以背景檢查可能
+  寫到 config.json。現在改用唯讀的讀取：遷移只在記憶體裡套用，從不存檔。測試：`tests_config_cache.py`、`tests_grok_link.py`。
+
+### Changes
+
+- **notify.json is read from the app's config folder.** Automatic notifications always read
+  `~/.config/shellframe/notify.json`, even when the app ran with its config elsewhere, so the test suite, which runs with
+  a config folder of its own, sent real "done" notices to the webhook set there. The file is now found the same way as
+  push.json: an app started with `SHELLFRAME_CONFIG_DIR` reads notify.json from that folder, so copy it there if you set
+  that variable. Tests: `tests_notify.py`, `tests_config_isolation.py`.
+
+  **notify.json 改從 App 的設定資料夾讀。** 自動通知一律讀 `~/.config/shellframe/notify.json`，即使 App 的設定放在別處也一樣，
+  所以用自己設定資料夾跑的測試，會把真的「完成」通知送到那裡設定的 webhook。現在這個檔和 push.json 用同一個方法找：帶
+  `SHELLFRAME_CONFIG_DIR` 起來的 App 從那個資料夾讀 notify.json，有設這個變數的話，請把檔案複製過去。測試：`tests_notify.py`、
+  `tests_config_isolation.py`。
+
+### Internal
+
+- **The v0.75.1 notes in this file now match its published release notes.** Its Pi entry said each tab keeps its own
+  conversation; it now states the `/new` limit found while checking that release, and its date is 2026-12-09, the day
+  it was released.
+
+  **這個檔裡 v0.75.1 的說明改成和已發佈的 release 說明一致。** 原本 Pi 那條說每個分頁各自顯示自己的對話；現在寫明那版驗收時發
+  現的 `/new` 限制，日期也改成實際發版的 2026-12-09。
+
+## v0.75.1 (2026-12-09)
 
 ### Fixes
 
@@ -110,18 +204,17 @@
   標成斷線之前晚到的正常結束狀態仍然算數，但一樣要符合上面的條件。測試：`tests_tmux_watch_classify.py`、
   `tests_tmux_disconnected.py`。
 
-- **Two Pi tabs in one folder each show their own conversation (GitHub issue 22).** Pi writes one file per conversation
+- **Two Pi tabs in one folder each show their own conversation, until one of them runs `/new` (GitHub issue 22).** Pi writes one file per conversation
   into a folder per working directory and keeps no record of which tab wrote it, so ShellBot gave every Pi tab in the
   same folder the newest file there: two tabs showed, and reported the status of, the same conversation. Each Pi tab
   ShellBot starts now gets its own `--session-id` (kept in the manifest, so a restored tab keeps it), and its file is
-  found by that id in the file name. A `/new` inside the tab moves it to the file written after its own, never one
-  another live tab owns; a tab started before this version keeps the old rule. The rule lives in the new `pi_tabs`
+  found by that id in the file name. A `/new` inside the tab moves it to the file written after its own. Known limit, found while checking this release: once one tab runs `/new`, the other Pi tabs in that folder can follow it to the new file, both in the conversation view and when such a tab is relaunched. This is not fixed in this version. A tab started before this version keeps the old rule. The rule lives in the new `pi_tabs`
   module. Tests: `tests_pi_tabs.py`.
 
-  **同一個資料夾裡的兩個 Pi 分頁，各自顯示自己的對話（GitHub 問題 22）。** Pi 每段對話寫一個檔，依工作目錄分資料夾放，但
+  **同一個資料夾裡的兩個 Pi 分頁，各自顯示自己的對話；其中一個打 `/new` 之後還會串（GitHub 問題 22）。** Pi 每段對話寫一個檔，依工作目錄分資料夾放，但
   不記是哪個分頁寫的，所以 ShellBot 把同一資料夾的每個 Pi 分頁都對到那裡最新的檔：兩個分頁顯示的、回報狀態的都是同一段對
   話。現在 ShellBot 開的每個 Pi 分頁都帶自己的 `--session-id`（存在 manifest 裡，還原的分頁也留著），檔案用檔名裡的這個
-  編號找。分頁裡打 `/new` 會換到在它自己的檔之後寫出、且沒有別的活分頁在用的新檔；這版之前開的分頁仍照舊規則。這套規則放
+  編號找。分頁裡打 `/new` 會換到在它自己的檔之後寫出的新檔。已知限制（這版驗收時發現）：只要其中一個分頁打了 `/new`，同資料夾的其他 Pi 分頁可能跟著對到那個新檔，對話檢視和重新啟動該分頁時都會；這版還沒修。這版之前開的分頁仍照舊規則。這套規則放
   在新的 `pi_tabs` 模組。測試：`tests_pi_tabs.py`。
 
 - **Private files stay private, and a planted symlink no longer fools them.** The private-file helpers followed a
