@@ -43,17 +43,20 @@
   `sfctl state --all` reported it as stuck, and its label, account and bot rows stayed until the app restarted. Ended
   tabs also still counted as tabs, so after others had ended, the last tab exiting was reported in a "tabs lost" notice.
   The status watch now removes an ended tab through the same path as closing it, without killing anything, and a tab
-  number is never handed out again, also after a restart (the highest one is saved). A tab whose removal fails no longer
+  number is never handed out again, also after a restart (the highest one is saved). This holds from this version on: a
+  number freed while an earlier version ran can be handed out once more. A tab that ended this way is gone, so
+  `sfctl relaunch` can no longer bring it back; open a new tab instead. A tab whose removal fails no longer
   stops the others, and every walk over the tab table works on a copy, so a tab removed meanwhile cannot raise
   "dictionary changed size during iteration". Tests: `tests_tab_ended_removed.py`, `tests_sid_binding_reuse.py`,
-  `tests_tmux_disconnected.py`, `tests_bots.py`.
+  `tests_tmux_disconnected.py`, `tests_bots.py`, `tests_relaunch_watch_race.py`.
 
   **自己結束的分頁會馬上移除，代號也不再重複使用。** 分頁裡的 agent 正常結束（例如 `/exit`）時，頁面把分頁藏起來，App 卻還留
   著：`sfctl list` 照樣列出、`sfctl state --all` 報成卡住，它的名稱、帳號和 bot 記錄要到 App 重開才清掉。結束的分頁也還算在分頁
   數裡，所以別的分頁結束過之後，最後一個結束的分頁會被報成「分頁不見」。現在狀態監看用和關分頁相同的路移除結束的分頁，不砍任何
-  程序；分頁代號用過就不再發，重開後也一樣（存著用過的最大號）。一個分頁移除失敗不再擋住其他分頁；所有走過分頁表的迴圈都走複本，
+  程序；分頁代號用過就不再發，重開後也一樣（存著用過的最大號）。這從這一版起才算：舊版執行期間空出來的代號，升級後可能再發一次。
+  這樣結束的分頁已經移除，`sfctl relaunch` 不能再把它接回來，要開新分頁。一個分頁移除失敗不再擋住其他分頁；所有走過分頁表的迴圈都走複本，
   別的執行緒同時移除分頁時不會丟出「dictionary changed size during iteration」。測試：`tests_tab_ended_removed.py`、
-  `tests_sid_binding_reuse.py`、`tests_tmux_disconnected.py`、`tests_bots.py`。
+  `tests_sid_binding_reuse.py`、`tests_tmux_disconnected.py`、`tests_bots.py`、`tests_relaunch_watch_race.py`。
 
 - **An external bot's answer that arrives before its webhook call returns is accepted.** An external bot (such as a Grok
   bot linked through its webhook) that answered through ShellBot's reply endpoint while ShellBot's call to its webhook
