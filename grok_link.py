@@ -513,10 +513,25 @@ def deliver_prep(role, ext, body, cfg):
     return body, send
 
 
+def _answerable(body) -> bool:
+    return body.get("kind") in ("send", "handoff") and bool(body.get("id"))
+
+
+def sending(role, body) -> None:
+    """Just before a webhook post: a message that may be answered (a `send` or `handoff` with an id) is registered at once,
+    so an answer that beats the post's own 2xx is accepted, not refused as unknown."""
+    if _answerable(body):
+        a2a_reply.note_sending(role, body["id"])
+
+
 def sent(role, body, res) -> None:
-    """After a webhook post: a message that went out (2xx) may be answered once through a2a_reply."""
-    if (res or {}).get("success") and body.get("kind") in ("send", "handoff") and body.get("id"):
+    """After a webhook post: 2xx keeps the id registered (a no-op when `sending` did it); anything else takes it out again."""
+    if not _answerable(body):
+        return
+    if (res or {}).get("success"):
         a2a_reply.note_sent(role, body["id"])
+    else:
+        a2a_reply.note_send_failed(role, body["id"])
 
 
 def editor_routine(role, label, cfg) -> str:

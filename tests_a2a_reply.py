@@ -283,6 +283,46 @@ p2.add("Alpha Bot", "bad id!")
 check("an id that is not [A-Za-z0-9_-] is never written", p2.check("Alpha Bot", "bad id!") == "unknown")
 check("waiting() counts the open ones of one bot", p2.waiting("Alpha Bot") == AR.PENDING_MAX and p2.waiting("Beta Bot") == 0)
 
+print("registered before the webhook POST, dropped when it fails (claim / drop interleavings)")
+p3 = AR.Pending(TMP / "p3.json", now=lambda: CLOCK["t"])
+p3.add("Alpha Bot", "pre1")
+check("claim first, then drop: the answered record stays and a second reply still says answered",
+      p3.claim("Alpha Bot", "pre1") == "ok" and (p3.drop("Alpha Bot", "pre1") or True) and p3.claim("Alpha Bot", "pre1") == "answered"
+      and p3.check("Alpha Bot", "pre1") == "answered")
+p3.add("Alpha Bot", "pre2")
+p3.drop("Alpha Bot", "pre2")
+check("drop first, then claim: unknown, and nothing is left waiting", p3.claim("Alpha Bot", "pre2") == "unknown" and p3.check("Alpha Bot", "pre2") == "unknown"
+      and p3.waiting("Alpha Bot") == 0)
+p3.add("Alpha Bot", "pre3")
+p3.drop("Beta Bot", "pre3")
+p3.drop("Alpha Bot", "no-such-id")
+check("drop is for the bot the id belongs to, and an id that is not there is a no-op", p3.check("Alpha Bot", "pre3") == "ok")
+p3.add("Alpha Bot", "pre4")
+p3.claim("Alpha Bot", "pre4")
+p3.add("Alpha Bot", "pre4", replace=False)
+check("add(replace=False) never re-opens an id that was already answered, and adds one that is missing",
+      p3.check("Alpha Bot", "pre4") == "answered" and (p3.add("Alpha Bot", "pre5", replace=False) or True) and p3.check("Alpha Bot", "pre5") == "ok")
+_saved = AR.PENDING
+AR.PENDING = AR.Pending(TMP / "p4.json", now=lambda: CLOCK["t"])
+try:
+    AR.note_sending("Alpha Bot", "mod1")
+    check("note_sending registers the id before the send", AR.PENDING.check("Alpha Bot", "mod1") == "ok")
+    AR.PENDING.claim("Alpha Bot", "mod1")
+    AR.note_sent("Alpha Bot", "mod1")
+    check("note_sent after an early answer does not re-open the id", AR.PENDING.check("Alpha Bot", "mod1") == "answered")
+    AR.note_sent("Alpha Bot", "mod2")
+    check("note_sent still registers an id nobody registered before", AR.PENDING.check("Alpha Bot", "mod2") == "ok")
+    AR.note_send_failed("Alpha Bot", "mod2")
+    AR.note_send_failed("Alpha Bot", "mod1")
+    check("note_send_failed drops an unanswered id and keeps an answered one",
+          AR.PENDING.check("Alpha Bot", "mod2") == "unknown" and AR.PENDING.check("Alpha Bot", "mod1") == "answered")
+    AR.PENDING._path = TMP        # a folder: every write fails
+    AR.note_sending("Alpha Bot", "mod3")
+    AR.note_send_failed("Alpha Bot", "mod3")
+    check("the three note_* functions never raise", True)
+finally:
+    AR.PENDING = _saved
+
 print("binding: the Tailscale address only")
 check("listen_address takes a Tailscale IPv4 and nothing else",
       AR.listen_address(TS_IP) == TS_IP and all(AR.listen_address(x) is None for x in (LAN, LOOP, ALL, PUBLIC, LINKLOCAL, ip(100, 128, 0, 1), "::", "::1", "", None, "x", ip(100, 64, 1, 1) + "/10")))

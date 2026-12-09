@@ -104,6 +104,9 @@ class Hook(http.server.BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"{}")
         HITS.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
+        if ROUTINE["mode"] == "reply_first" and body.get("kind") == "send":
+            nonce0 = (re.search(r"GL-[A-F0-9]{6}", body.get("text", "")) or [None])[0]
+            ROUTINE["early"] = post_reply(body.get("id"), nonce0 or "ok")        # answers BEFORE this webhook says 2xx
         self.send_response(ROUTINE["status"])
         self.end_headers()
         self.wfile.write(b"{}")
@@ -327,6 +330,18 @@ check("the audit log has the result from that bot", any(e.get("kind") == "result
 res = post_reply("0" * 12, "invented")
 check("an id ShellBot never sent: 404, nothing delivered", res[0] == 404 and len(api.sent) == 1)
 
+print("a failed send leaves nothing waiting for an answer")
+reset_a2a()
+HITS.clear(); api.sent.clear()
+ROUTINE.update(mode="silent", status=500)
+waiting0 = AR.PENDING.waiting(ROLE)
+r = a2a_host.handle(api, "a2a_send", {"target": ROLE, "text": "this one fails", "from_sid": "s1"})
+mid = HITS[-1]["body"]["id"] if HITS else ""
+check("a webhook that answers 500: the send is reported as failed", not r.get("success"), r)
+check("…nothing is left waiting for it, and a reply with that id is 404 (unknown)",
+      AR.PENDING.waiting(ROLE) == waiting0 and AR.PENDING.check(ROLE, mid) == "unknown" and post_reply(mid, "late")[0] == 404 and not api.sent, (waiting0, AR.PENDING.waiting(ROLE)))
+ROUTINE.update(mode="silent", status=200)
+
 print("an external bot's words are data: a fake header, an SF marker or a Telegram mark in them is never read as ours")
 import api_push
 HITS.clear(); api.sent.clear()
@@ -407,6 +422,13 @@ check("…with no Grok device in the tailnet: leg `device`", snap["leg"] == "dev
 FACTS["peers"] = [{"host": "grokbot-demo-1", "online": True}]
 snap, sent = run_test(mode="wrong")
 check("an answer without the code: failed, leg `reply` (wrong_text)", snap["leg"] == "reply" and snap["detail"] == "wrong_text", snap)
+ROUTINE.pop("early", None)
+snap, sent = run_test(mode="reply_first")
+mid = HITS[-1]["body"]["id"] if HITS else ""
+early = ROUTINE.get("early")
+check("an answer that arrives before the webhook has said 2xx is accepted (200, not 404) and the test passes",
+      early and early[0] == 200 and snap["state"] == "ok", (early, snap))
+check("…a second answer to that id is 409 (answered): the late registration did not re-open it", post_reply(mid, "again")[0] == 409 and AR.PENDING.check(ROLE, mid) == "answered")
 write_config(a2a=False)
 c0 = cfg()
 c0["agent_roster"][ROLE] = write_cfg["agent_roster"][ROLE]

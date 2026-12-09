@@ -1423,7 +1423,12 @@ class BotsApiMixin:
             text=payload.get("text") or "", from_label=payload.get("from_label") or "",
             from_sid=payload.get("from_sid") or "", to_role=role, machine=socket.gethostname())
         body, cfg = grok_link.deliver_prep(role, ext, body, _cfg())
-        ok, info = sf_notify.send(body, cfg, timeout=8.0)
+        grok_link.sending(role, body)           # the id is answerable before the POST returns
+        try:
+            ok, info = sf_notify.send(body, cfg, timeout=8.0)
+        except Exception:
+            grok_link.sent(role, body, {"success": False})
+            raise
         grok_link.sent(role, body, {"success": ok})
         if ok:
             return {"success": True, "message": _(f"Sent to {label}'s webhook", f"已送到「{label}」的 webhook")}

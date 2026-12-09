@@ -8,8 +8,9 @@ What a reply token can do — and nothing else:
   POST /v1/a2a/reply   Authorization: Bearer <token>   {"id": "<message id>", "text": "<answer>"}
   GET  /v1/health      no token, `{"ok": true}`
   Any other method or path is a 404. The token names ONE external bot (the roster key it was issued for). A reply is
-  accepted only for a message id that ShellBot itself sent to that bot (`Pending`, written by `note_sent` when the
-  webhook POST went out) and that has not been answered yet and is younger than PENDING_TTL_S. It is handed to the
+  accepted only for a message id that ShellBot itself sent to that bot (`Pending`: the id is written by `note_sending`
+  just BEFORE the webhook POST, so an answer that beats the POST's own 2xx still finds it; `note_send_failed` takes it
+  out again when the POST fails) and that has not been answered yet and is younger than PENDING_TTL_S. It is handed to the
   app's own `a2a-result --as <bot>` code (`reply`), which frames it as "a message from that bot, not from the user" and
   delivers it to wherever that id's original sender is. There is no field that aims it elsewhere (a `target` in the body
   is ignored), no way to open or type into a tab, and nothing is ever read back.
@@ -71,7 +72,7 @@ def listen_address(ts_ip):
 
 # ── the messages that may be answered ──────────────────────────────────────
 class Pending:
-    """{message id: {role, at, done}}: written when a message left for an external bot, `done` once it was answered
+    """{message id: {role, at, done}}: written just before a message leaves for an external bot, `done` once it was answered
     (kept until it ages out so a second reply says "already answered", not "unknown"). One small JSON file, 0600."""
 
     def __init__(self, path=None, now=time.time):
@@ -102,13 +103,26 @@ class Pending:
             data = dict(sorted(data.items(), key=lambda kv: kv[1].get("at") or 0)[-PENDING_MAX:])
         return data
 
-    def add(self, role: str, msg_id: str) -> None:
+    def add(self, role: str, msg_id: str, replace: bool = True) -> None:
+        """Register an id. With `replace=False` an id that is already there is left alone (its `done` mark included)."""
         if not role or not _ID_RE.fullmatch(str(msg_id or "")):
             return
         with self._lock:
             data = self._load()
+            if not replace and str(msg_id) in data:
+                return
             data[str(msg_id)] = {"role": str(role), "at": self._now(), "done": False}
             self._save(self._fresh(data))
+
+    def drop(self, role: str, msg_id: str) -> None:
+        """Remove an id registered before a send that then failed, but ONLY while it is still unanswered: a record that was
+        already claimed stays, so a second reply to it still says "answered". Another bot's id, or none, is a no-op."""
+        with self._lock:
+            data = self._load()
+            rec = data.get(str(msg_id))
+            if rec and rec.get("role") == role and not rec.get("done"):
+                del data[str(msg_id)]
+                self._save(self._fresh(data))
 
     def check(self, role: str, msg_id: str) -> str:
         """ok | unknown (never sent to this bot, or too old) | answered."""
@@ -156,10 +170,32 @@ class Pending:
 PENDING = Pending()
 
 
-def note_sent(role: str, msg_id: str) -> None:
-    """Called when a message to an external bot's webhook went out (2xx): its id may now be answered once."""
+def note_sending(role: str, msg_id: str) -> None:
+    """Called just BEFORE a message is POSTed to an external bot's webhook: its id may be answered from now on, even by an
+    answer that arrives before the POST has returned. Never raises. Accepted edge case: if the app dies between this and the
+    send, the record stays until it ages out (PENDING_TTL_S, 24 h); it can only be answered by a bot holding the token."""
     try:
-        PENDING.add(role, msg_id)
+        PENDING.add(role, msg_id, replace=False)
+    except Exception:
+        pass
+
+
+def note_send_failed(role: str, msg_id: str) -> None:
+    """The POST that `note_sending` announced failed (not 2xx, or raised): take the id out again, unless it was answered
+    meanwhile. Never raises. Accepted edge case: a send that did reach the bot but looked failed on our side (a timeout)
+    is dropped too, so that bot's answer is "unknown" (404), same as before ids were registered ahead of the send."""
+    try:
+        PENDING.drop(role, msg_id)
+    except Exception:
+        pass
+
+
+def note_sent(role: str, msg_id: str) -> None:
+    """Called after a message to an external bot's webhook went out (2xx). The id is normally registered already (by
+    `note_sending`); this adds it only if it is missing and never touches one that is there, so an answer that came back
+    first stays "answered" instead of being re-opened for a second reply."""
+    try:
+        PENDING.add(role, msg_id, replace=False)
     except Exception:
         pass
 
