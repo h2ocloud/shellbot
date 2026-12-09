@@ -568,6 +568,44 @@ def test_a_file_made_while_shared_is_nobodys():
         t.restore()
 
 
+# ── 27. KNOWN LIMIT (pinned as it is, not wanted): an old unpinned tab C, an app restart while the folder is shared ──
+# C was alone, pinned A and B opened, A ran /new (N). Without a restart nobody shows N. After a restart nothing tells
+# C which file is its own (it has no pinned id and nothing is saved), so the v0.75.1 rule guesses: C shows N, A's
+# conversation, whenever N was written last. Same as v0.75.1. A record of which tab wrote which file is what turns
+# this around; when it does, this test is changed to expect C on its own file.
+def test_known_limit_unpinned_tab_after_a_restart_in_a_shared_folder():
+    t = Tree()
+    try:
+        c0 = t.write("c0c0c0c0-0000-4000-8000-000000000000", START - 998, START - 950)
+        c = t.write("cccccccc-cccc-4ccc-8ccc-cccccccccccc", START - 940, START - 910)
+        t.owned = {"sf_c": ""}
+        wc, wa, wb = t.tab("sf_c"), t.tab("sf_a", ID_A), t.tab("sf_b", ID_B)
+        A._proc_start_epoch = lambda pid: START - 1000          # C's process is older than the folder's other tabs
+        t.now = START - 900
+        assert t.resolve(wc) == c
+        a = t.write(ID_A, START + 1, START + 2)
+        b = t.write(ID_B, START + 1.5, START + 3)
+        t.now = START + 4
+        t.owned = {"sf_c": "", "sf_a": ID_A, "sf_b": ID_B}
+        assert [t.resolve(w) for w in (wc, wa, wb)] == [c, a, b]
+        n = t.write("99999999-9999-4999-8999-999999999999", START + 100, START + 200)   # A's /new
+        t.now = START + 201
+        assert [t.resolve(w) for w in (wc, wa, wb)] == [c, a, b]          # without a restart: nobody shows N
+        pi_tabs.reset()                                                    # the app restarts, the folder still shared
+        t.now = START + 300
+        assert t.resolve(wc) == n, t.name(t.resolve(wc))                   # the known limit: C shows A's N
+        assert t.resolve(wa) == a and t.resolve(wb) == b
+        os.utime(c, (START + 400, START + 400))
+        t.now = START + 401
+        assert t.resolve(wc) == c                                          # C's own file written: back on it
+        os.utime(n, (START + 500, START + 500))
+        t.now = START + 501
+        assert t.resolve(wc) == n                                          # N written last again: C guesses N again
+        assert c0 != n
+    finally:
+        t.restore()
+
+
 if __name__ == "__main__":
     fails = []
     for name, fn in sorted(globals().items()):
