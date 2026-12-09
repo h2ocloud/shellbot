@@ -3544,16 +3544,30 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             session._put_at = time.monotonic()    # a program that vanishes in its first tmux_watch.FRESH_S: no known state
             self.sessions[sid] = session
             self._last_states().pop(sid, None)
+            hooks = getattr(self, "_hook_events", None)
+            if hooks is not None:
+                hooks.pop(sid, None)
+            cache = getattr(self, "_status_cache", None)
+            if cache is not None:
+                cache.pop(sid, None)
         return True
 
     def _mark_relaunching(self, sid: str):
         """A relaunch starts: the object under this id is marked under _SESSIONS_LOCK, so from here on the tmux
         watch neither judges it ended nor takes it out, until the relaunch has put its new Session there or
-        given up (the relaunch clears the mark when it fails). Returns that object, or None (no such tab)."""
+        given up (the relaunch clears the mark when it fails). Returns that object, or None (no such tab);
+        raises ValueError when that object is already being relaunched."""
+        already = False
         with self._SESSIONS_LOCK:
             s = self.sessions.get(sid)
             if s is not None:
-                s._relaunching = True
+                if getattr(s, "_relaunching", False):
+                    already = True
+                else:
+                    s._relaunching = True
+        if already:
+            raise ValueError(sf_lang.ui("This tab is already being relaunched",
+                                        "這個分頁正在重啟中"))
         return s
 
     def _forget_session(self, sid: str, expect=None):

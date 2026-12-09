@@ -51,6 +51,7 @@ os.environ.pop("SHELLFRAME_CONFIG_DIR", None)   # run directly from a shell that
 import sf_log  # noqa: E402
 sf_log.DEBUG_LOG = str(TMP / "debug.log")
 import main  # noqa: E402
+import api_status  # noqa: E402
 import tmux_watch  # noqa: E402
 from main import Api  # noqa: E402
 
@@ -602,6 +603,109 @@ check("not taken for a normal end after FRESH_S either", "tmux sessions: ended" 
       log_text()[mark:][-300:])
 check("told once", api.notices == [["s5"]], api.notices)
 disconnected_and_kept(api, "vanished at 29 s", new)
+
+# ── 16. two relaunches on the same tab overlap ──────────────────────────────
+print("16. two overlapping relaunches on the same tab: the second fails as already relaunching, the tab stays alive")
+write_config()
+api = make_api()
+old = api.sessions["s5"]
+entered_a, release_a = threading.Event(), threading.Event()
+res_a = {}
+
+
+def _hold_a(sid, cmd):
+    entered_a.set()
+    release_a.wait(5)
+    return cmd
+
+
+api._bots_tab_launch_cmd = _hold_a
+th_a = threading.Thread(target=lambda: res_a.update(json.loads(api.relaunch_session("s5"))), daemon=True)
+th_a.start()
+entered_a.wait(5)
+res_b = json.loads(api.relaunch_session("s5"))
+check("second relaunch fails and says the tab is already being relaunched",
+      res_b.get("success") is False and "already being relaunched" in (res_b.get("message") or "").lower(), res_b)
+check("first relaunch's mark was not cleared by the second", getattr(old, "_relaunching", False) is True)
+release_a.set()
+th_a.join(5)
+check("first relaunch succeeds", res_a.get("success") is True, res_a)
+check("tab stays alive in the app and in tmux",
+      api.sessions.get("s5") is not None and api.sessions["s5"].alive and "sf_s5" in TMUX,
+      (sorted(api.sessions), sorted(TMUX)))
+kept(api, old, "overlapping relaunch")
+
+# ── 17. put fails when another Session object already holds the id ──────────
+print("17. put fails because another Session object took the id: its shared tmux session is not killed")
+write_config()
+api = make_api()
+old = api.sessions["s5"]
+winner = Tab("s5", label="Scribe tab")
+
+
+def _swap_in_winner(new):
+    api._put_session("s5", winner)
+
+
+Tab.hook = _swap_in_winner
+res_loser = json.loads(api.relaunch_session("s5"))
+Tab.hook = None
+check("loser relaunch reports failure", res_loser.get("success") is False, res_loser)
+check("winner object stays in the tab table", api.sessions.get("s5") is winner, api.sessions.get("s5"))
+check("shared tmux session is kept alive for the winner", "sf_s5" in TMUX, sorted(TMUX))
+
+# ── 18. old Stop hook (done) does not leak into the new program via monitor ─
+print("18. old program's done hook is cleared on put, so the status monitor does not mark the new program done")
+write_config()
+api = make_api()
+api._on_agent_event({"sid": "s5", "event": "Stop"})
+api._status_cache["s5"] = {
+    "out_ts": 0.0, "computed_at": time.time(), "since_ts": time.time(),
+    "result": {"state": "done", "dot": "", "summary": "", "activity": {}, "elapsed": 0}, "screen": "old",
+}
+res = json.loads(api.relaunch_session("s5"))
+new = api.sessions.get("s5")
+check("relaunch reports success", res.get("success") is True, res)
+check("old hook event and status cache were dropped on put",
+      "s5" not in api._hook_events and "s5" not in api._status_cache,
+      (api._hook_events.get("s5"), api._status_cache.get("s5")))
+seen_monitor = threading.Event()
+
+
+class _MonitorWindow:
+    def evaluate_js(self, js):
+        seen_monitor.set()
+
+
+api._blocked_cache = {}
+api._status_started = False
+api._CLAUDE_SETTINGS_PATH = TMP / "claude" / "settings.json"
+api._CLAUDE_PROFILES_ROOT = TMP / "profiles"
+api._sync_status_hooks_to_profiles = lambda: 0
+api._notify_transitions = lambda out: None
+api._connect_tick = lambda now: None
+api._tasks_tick = lambda now: None
+api._mention_names_tick = lambda now: None
+api._blocked_reason_cached = lambda sid, out_ts, now: ""
+api._push_observe = lambda out: None
+api._auto_accept_startup_trust_prompt = lambda sid, s: None
+real_watch_tick = api._tmux_watch_tick
+api._tmux_watch_tick = lambda now: None
+real_capture = api_status.capture_panes_tail
+real_auto = list(api_status._AUTO_STATUS)
+api_status._AUTO_STATUS[:] = [time.time() + 60, True]
+api_status.capture_panes_tail = lambda names: {n: "Starting..." for n in names}
+api._window = _MonitorWindow()
+try:
+    api._start_status_monitor()
+    check("status monitor read the new program's screen", seen_monitor.wait(5))
+finally:
+    api._window = None
+    api._tmux_watch_tick = real_watch_tick
+    api_status.capture_panes_tail = real_capture
+    api_status._AUTO_STATUS[:] = real_auto
+check("after reading the new program's screen, _last_state is not done",
+      api._last_states().get("s5") != "done", api._last_states())
 
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "FAILED")

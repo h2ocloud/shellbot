@@ -305,9 +305,13 @@ class AccountsApiMixin:
         if label:
             session._custom_label = label
         if not self._put_session(sid, session, expect=old):
-            # closed (or taken out) meanwhile: the new program must not run in a tab the app no longer has
+            # closed (or taken out) meanwhile: the new program must not run in a tab the app no longer has;
+            # when another Session already holds the id, it shares the tmux name — detach only
             try:
-                session.kill()
+                if self.sessions.get(sid) is None:
+                    session.kill()
+                else:
+                    session.kill(kill_tmux=False)
             except Exception:
                 main._swallow(f"relaunch:closed meanwhile {sid}")
             raise ValueError(_lang("This tab was closed while it was being relaunched",
