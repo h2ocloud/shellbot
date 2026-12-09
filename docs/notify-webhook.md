@@ -2,7 +2,8 @@
 
 > 中文摘要：可選功能。分頁跑完一輪或停下來等人時，ShellFrame 可以 POST 一包 JSON 到你自己
 > 設定的 webhook（Slack 轉接、n8n、自架服務都行）。沒設定＝完全關閉：不連網、不印字、不寫 log。
-> 設定檔 `~/.config/shellframe/notify.json`（請 `chmod 600`），也可用環境變數覆蓋；
+> 設定檔 `~/.config/shellframe/notify.json`（請 `chmod 600`；設了 `SHELLFRAME_CONFIG_DIR` 時是那個資料夾裡的
+> `notify.json`），也可用環境變數覆蓋；
 > `sfctl notify --dry-run` 可以檢查設定而不送出。
 
 ShellFrame can tell you when a tab finishes a turn or stops to ask for a decision, by
@@ -20,7 +21,8 @@ configured. 同一包也會推到已註冊推播的手機。
 
 ## Configure
 
-`~/.config/shellframe/notify.json` (ShellFrame never creates or chmods it):
+`notify.json` in ShellFrame's config folder: `~/.config/shellframe/notify.json`, or `$SHELLFRAME_CONFIG_DIR/notify.json`
+when that variable is set (ShellFrame never creates or chmods it):
 
 ```json
 {
@@ -34,6 +36,7 @@ configured. 同一包也會推到已註冊推播的手機。
 
 ```bash
 chmod 600 ~/.config/shellframe/notify.json   # it holds a token; a looser mode is warned about
+                                              # (or $SHELLFRAME_CONFIG_DIR/notify.json)
 ```
 
 - `url`: `http` or `https` only. `auth`: the full `Authorization` header value; omit for none.
