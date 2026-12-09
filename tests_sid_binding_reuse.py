@@ -67,6 +67,25 @@ check("a bare s0 counts", main._highest_saved_sid({"session_order": ["s0"]}) == 
 check("a malformed table does not raise",
       main._highest_saved_sid({"bots_sessions": 7, "session_order": None}) == 0)
 
+# ── the high-water mark: removing a tab takes its id out of every table above ──
+check("the high-water mark counts", main._highest_saved_sid({"sid_high_water": 12, "session_labels": {"s7": "x"}}) == 12)
+check("…and does not lower the tables", main._highest_saved_sid({"sid_high_water": 3, "session_labels": {"s7": "x"}}) == 7)
+check("a junk mark is 0", main._highest_saved_sid({"sid_high_water": "abc"}) == 0
+      and main._highest_saved_sid({"sid_high_water": None}) == 0 and main._highest_saved_sid({"sid_high_water": -4}) == 0)
+mark = {"sid_high_water": 9}
+main._raise_sid_floor(mark, "s4")
+check("raising with a lower id keeps the mark", mark["sid_high_water"] == 9)
+main._raise_sid_floor(mark, "s15")
+check("raising with a higher id moves it", mark["sid_high_water"] == 15)
+main._raise_sid_floor(mark, "main")
+check("an id that is not s<digits> is ignored", mark["sid_high_water"] == 15)
+empty = {}
+main._raise_sid_floor(empty, "s2")
+check("a config without the mark gets one", empty == {"sid_high_water": 2})
+check("every place a tab is removed raises it (the shared helper and the disconnected branch)",
+      "_raise_sid_floor(current, sid)" in inspect.getsource(main.Api._forget_session)
+      and "_raise_sid_floor(current, sid)" in inspect.getsource(main.Api.close_session))
+
 # ── the binding mutator ─────────────────────────────────────────────────────
 live = {"bots_sessions": {"s410": {"bot": "X"}, "s7": {"bot": "Y"}}}
 old = main._drop_tab_binding(live, "s410")
@@ -79,8 +98,9 @@ check("an empty bots_sessions table is fine", main._drop_tab_binding({"bots_sess
 
 # ── the three call sites ─────────────────────────────────────────────────────
 close_src = inspect.getsource(main.Api.close_session)
-check("close_session drops the binding where the account reference is dropped",
-      "_drop_tab_binding(current, sid)" in close_src)
+check("close_session drops the binding, through the shared helper the tmux watch also uses",
+      "_forget_session(sid)" in close_src
+      and "_drop_tab_binding(current, sid)" in inspect.getsource(main.Api._forget_session))
 new_src = inspect.getsource(main.Api.new_session)
 check("new_session drops a stale binding for its own sid",
       "_drop_tab_binding(current, sid)" in new_src and "stale bot binding" in new_src)

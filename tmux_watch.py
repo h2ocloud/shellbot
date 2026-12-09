@@ -13,8 +13,9 @@ kill-session and a killed program alike, so the client output cannot tell them a
 
   server answers (OK) + last state idle / done + it is the only tab missing and not yet
       flagged, and was so on every check since it went missing + no check was GONE while it was
-      missing -> ENDED NORMALLY: no banner, no push, the Session is marked ended and the next
-      manifest write drops it — it never comes back as a ghost
+      missing -> ENDED NORMALLY: no banner, no push, the Session is marked ended, dropped from the
+      manifest and removed from the app (`Api._forget_session`, the helper close_session uses; it kills
+      nothing, and its id is never handed out again) — it never comes back as a ghost
   server answers (OK) + 2+ tabs missing and not yet flagged (whatever their last state) -> as before
       this classification (v0.75.0): every one disconnected, one push. A killed server or a stray kill
       takes many tabs at once, idle ones too, and those must stay; the cost is that two tabs exiting

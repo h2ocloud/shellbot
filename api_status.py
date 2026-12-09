@@ -474,7 +474,7 @@ class StatusApiMixin:
             for sid in ended:
                 s = self.sessions.get(sid)
                 if s is not None and not s.alive:
-                    s._ended = True          # ended normally: the next persist drops it, never a ghost
+                    s._ended = True          # ended normally: dropped from the manifest and removed below, never a ghost
                     marked.append(sid)
                 else:
                     w.forget_ended(sid)      # its client has not noticed yet: judge it again next check
@@ -486,6 +486,8 @@ class StatusApiMixin:
                 sf_log._dlog("lifecycle", f"tmux sessions: ended {marked} "
                                           f"(last state {[statuses[x]['state'] for x in marked]})")
                 self._persist_session_manifest()
+                for sid in marked:           # the program is gone: no kill, no bot flow; the id is not reused
+                    self._forget_session(sid)
             loud = [x for x in newly if x not in w.quiet]
             if loud:
                 threading.Thread(target=self._tmux_lost_notice, args=(loud, status == tmux_watch.GONE),

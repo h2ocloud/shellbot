@@ -427,8 +427,8 @@ try:
     tmux("kill-session", "-t", "sf_s1")
     clock[0] += tmux_watch.CHECK_EVERY_S + 0.1
     api4._tmux_watch_tick(clock[0])
-    check("the ended tab is marked ended (not disconnected)",
-          getattr(s1, "_ended", False) is True and not api4._tab_disconnected("s1"))
+    check("the ended tab is marked ended (not disconnected) and removed from the app",
+          getattr(s1, "_ended", False) is True and not api4._tab_disconnected("s1") and "s1" not in api4.sessions)
     check("the manifest no longer has it", [e["sid"] for e in manifest()] == ["s2"], [e["sid"] for e in manifest()])
     page = {r["sid"]: r for r in json.loads(api4.list_sessions())}
     check("the page no longer lists it", "s1" not in page, page)
@@ -491,10 +491,12 @@ try:
     check("idle, but gone in the same check as others -> disconnected, kept (a kill takes many at once)",
           api7._tab_disconnected("s3") and not getattr(api7.sessions["s3"], "_ended", False))
     check("one notice for the three kept tabs", notices7 == [(["s1", "s2", "s3"], False)], notices7)
-    api7.sessions["s4"].alive = False                                 # later, an idle tab exits alone
+    s4 = api7.sessions["s4"]
+    s4.alive = False                                                  # later, an idle tab exits alone
     tmux("kill-session", "-t", "sf_s4")
     tick7(); tick7()
-    check("idle and alone -> ended, not disconnected", getattr(api7.sessions["s4"], "_ended", False) and not api7._tab_disconnected("s4"))
+    check("idle and alone -> ended, not disconnected", getattr(s4, "_ended", False) and not api7._tab_disconnected("s4"))
+    check("…and removed from the app (not left in sessions until a restart)", "s4" not in api7.sessions, sorted(api7.sessions))
     check("no second notice", len(notices7) == 1, notices7)
     check("the manifest keeps s1, s2 and s3, drops s4", sorted(e["sid"] for e in manifest()) == ["s1", "s2", "s3"],
           [e["sid"] for e in manifest()])
@@ -503,16 +505,16 @@ try:
     api8 = make_api()
     tmux("new-session", "-d", "-s", "keeper", "sleep 600")
     tmux("new-session", "-d", "-s", "sf_s1", "sleep 600")
-    api8.sessions["s1"] = FakeSession("s1", CLAUDE, 120, 30, tmux_name="sf_s1")
+    s8 = api8.sessions["s1"] = FakeSession("s1", CLAUDE, 120, 30, tmux_name="sf_s1")
     api8._last_states()["s1"] = "done"
     clock8 = [9000.0]
     clock8[0] += tmux_watch.CHECK_EVERY_S + 0.1; api8._tmux_watch_tick(clock8[0])
     tmux("kill-session", "-t", "sf_s1")
     clock8[0] += tmux_watch.CHECK_EVERY_S + 0.1; api8._tmux_watch_tick(clock8[0])
-    check("client alive: not marked ended", not getattr(api8.sessions["s1"], "_ended", False))
-    api8.sessions["s1"].alive = False
+    check("client alive: not marked ended", not getattr(s8, "_ended", False) and "s1" in api8.sessions)
+    s8.alive = False
     clock8[0] += tmux_watch.CHECK_EVERY_S + 0.1; api8._tmux_watch_tick(clock8[0])
-    check("next check, client gone: marked ended", getattr(api8.sessions["s1"], "_ended", False) is True)
+    check("next check, client gone: marked ended and removed", getattr(s8, "_ended", False) is True and "s1" not in api8.sessions)
     print("   the last tab, idle, server gone: kept and flagged without a notice")
     kill_isolated_server()
     api9 = make_api()

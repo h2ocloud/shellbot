@@ -553,10 +553,12 @@ _SID_DIGITS_RE = re.compile(r'^s(\d+)$')
 
 def _highest_saved_sid(cfg: dict) -> int:
     """The largest tab id still named anywhere in a saved config (bots_sessions,
-    session_labels, accounts.sessions, session_order). Ids are not reused after a
-    restart: a new tab must not take the id of a closed one, or it inherits that
-    tab's bot binding. Keys that are not "s" + digits are ignored."""
-    best = 0
+    session_labels, accounts.sessions, session_order) and the high-water mark
+    (``sid_high_water``, raised when a tab is removed: the tables above forget it).
+    Ids are not reused after a restart: a new tab must not take the id of a closed
+    one, or it inherits that tab's bot binding. Keys that are not "s" + digits are
+    ignored."""
+    best = _digits_of(cfg.get("sid_high_water"))
     tables = [cfg.get("bots_sessions") or {}, cfg.get("session_labels") or {},
               (cfg.get("accounts") or {}).get("sessions") or {}, cfg.get("session_order") or []]
     for table in tables:
@@ -571,6 +573,22 @@ def _highest_saved_sid(cfg: dict) -> int:
             if m:
                 best = max(best, int(m.group(1)))
     return best
+
+
+def _digits_of(value) -> int:
+    """A saved id counter as an int (0 for anything else)."""
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _raise_sid_floor(cfg: dict, sid: str):
+    """Remember that tab id ``sid`` has been used: removing a tab takes its id out of every table
+    `_highest_saved_sid` reads, and the next run must still count past it."""
+    m = _SID_DIGITS_RE.match(str(sid))
+    if m:
+        cfg["sid_high_water"] = max(_digits_of(cfg.get("sid_high_water")), int(m.group(1)))
 
 
 def _drop_tab_binding(cfg: dict, sid: str):
@@ -3478,26 +3496,17 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 return True
         return False
 
-    def close_session(
-        self,
-        sid: str,
-        reason: str = "manual",
-        handoff: bool = False,
-        summary_path: str = "",
-        idle_seconds: int | None = None,
-    ):
-        """`handoff`, `summary_path` and `idle_seconds` are accepted and ignored: they made the
-        note to the main tab, retired with the delegation settings; callers still pass them."""
-        _dlog("lifecycle", f"close_session sid={sid} reason={reason!r}")
-        if self._bots_divert_close(sid, reason):
-            return
+    def _forget_session(self, sid: str):
+        """Take a tab out of the app: its bridge slots, its Session object, what is kept per tab id, and (when
+        it was open) its rows in the config. Returns the Session or None. It kills nothing and starts no bot
+        flow: `close_session` kills after it, and the tmux watch calls it for a tab whose program already
+        ended. Removing an id raises the high-water mark so the id is never handed out again."""
         if self.bridge:
             self.bridge.unregister_session(sid)
             self.bridge.refresh_commands()
         if self.line_bridge:
             self.line_bridge.unregister_session(sid)
         s = self.sessions.pop(sid, None)
-        gone = self._disconnected.pop(sid, None) if hasattr(self, "_disconnected") else None
         tracker = getattr(self, "_status_tracker", None)
         for table in (getattr(tracker, "_path_cache", {}), getattr(tracker, "_last", {}), getattr(tracker, "_detail", {}),
                       getattr(tracker, "_spoke", {}), getattr(tracker, "_worked", {}), getattr(tracker, "_pmark", {}), getattr(tracker, "_last_result", {}),
@@ -3506,7 +3515,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             table.pop(sid, None)
         if s:
             self._plugin_dispatch_session_close(sid)
-            s.kill()
             with _CONFIG_LOCK:
                 cfg = load_config()
                 labels = cfg.get("session_labels", {})
@@ -3523,7 +3531,27 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     accounts["sessions"] = sessions
                     current["accounts"] = accounts
                 _drop_tab_binding(current, sid)   # a closed tab's binding dies with it
+                _raise_sid_floor(current, sid)
             update_config(_drop_account_ref)
+        return s
+
+    def close_session(
+        self,
+        sid: str,
+        reason: str = "manual",
+        handoff: bool = False,
+        summary_path: str = "",
+        idle_seconds: int | None = None,
+    ):
+        """`handoff`, `summary_path` and `idle_seconds` are accepted and ignored: they made the
+        note to the main tab, retired with the delegation settings; callers still pass them."""
+        _dlog("lifecycle", f"close_session sid={sid} reason={reason!r}")
+        if self._bots_divert_close(sid, reason):
+            return
+        gone = self._disconnected.pop(sid, None) if hasattr(self, "_disconnected") else None
+        s = self._forget_session(sid)
+        if s:
+            s.kill()
             self._persist_session_manifest()
         elif gone is not None:
             def _drop_label(current):
@@ -3531,6 +3559,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 if sid in labels:
                     labels.pop(sid, None)
                     current["session_labels"] = labels
+                _raise_sid_floor(current, sid)
             update_config(_drop_label)
             self._persist_session_manifest()
         self._notify_ui_sessions_changed()

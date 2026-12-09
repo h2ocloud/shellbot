@@ -470,7 +470,7 @@ wait_for(lambda: ("s10", "bot-memory") in api5.closed, 10)
 src = (HERE / "main.py").read_text(encoding="utf-8")
 body = src.split("    def close_session(", 1)[1].split("\n    def ", 1)[0]
 check("close_session asks the bots hook before tearing anything down",
-      body.find("_bots_divert_close") != -1 and body.find("_bots_divert_close") < body.find("self.sessions.pop"))
+      body.find("_bots_divert_close") != -1 and body.find("_bots_divert_close") < body.find("self._forget_session("))
 
 # ── 7. delegate / A2A to a sleeping bot ────────────────────────────────────
 print("sleeping bot")
