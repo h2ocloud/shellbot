@@ -233,11 +233,15 @@ if os.name == "posix":
 check("沒給 warn callback 也不出事（靜默）",
       N.load_config(environ={}, path=write_cfg({"url": URL}, mode=0o644)) is not None)
 
-# 比路徑不比字串：Windows 的 expanduser 會得到「…\\home/.config/…」這種混合分隔符號。
-check("config_path() 跟著 HOME 走（呼叫時才展開）",
-      os.path.normpath(N.config_path()) == os.path.normpath(str(HOME / ".config" / "shellframe" / "notify.json")),
-      N.config_path())
-check("不給 path 時讀的是暫存 HOME 底下的檔案（目前不存在 → None）", N.load_config(environ={}) is None)
+# A test process reads the notify.json of its own config folder (sf_config.config_dir), never the
+# one under HOME: an isolated run once sent five of the tests' DONE notices to the webhook in the
+# real notify.json. Compared as paths, not strings (Windows mixes separators).
+REAL_NOTIFY = HOME / ".config" / "shellframe" / "notify.json"
+check("config_path() in a test is the test's own config folder, not under HOME",
+      not Path(N.config_path()).resolve().is_relative_to(HOME.resolve())
+      and Path(N.config_path()).name == "notify.json", N.config_path())
+check("with no path given, nothing is configured (the test's own folder has no notify.json)",
+      N.load_config(environ={}) is None)
 
 # ── 遮蔽 ───────────────────────────────────────────────────────────────────
 section("mask_url / mask_auth / scrub")
@@ -483,6 +487,22 @@ def turn(n, label_of, sid="s1", *, task="", summary="", end="done", blocked=""):
     n.process({sid: R(end, blocked, task=task, summary=summary)}, label_of)
 
 
+# The real path's stand-in: a notify.json with a URL under the (temporary) HOME. The app's own
+# loader and sender, run through one DONE, must not POST it even once.
+_real_hook = Mock()
+REAL_NOTIFY.parent.mkdir(parents=True, exist_ok=True)
+REAL_NOTIFY.write_text(json.dumps({"url": _real_hook.url(), "auto": True}), encoding="utf-8")
+os.chmod(REAL_NOTIFY, 0o600)
+check("a notify.json with a URL at the real path is not read in a test", N.load_config(environ={}) is None)
+_n_real = N.AutoNotifier(spawn=lambda fn: fn())
+_n_real.process({"s1": R("working")}, lambda sid: sid)
+_n_real.process({"s1": R("done")}, lambda sid: sid)
+time.sleep(0.3)
+check("…and the default AutoNotifier through one DONE never POSTs it", _real_hook.hits == [],
+      f"{len(_real_hook.hits)} POST(s)")
+_real_hook.close()
+REAL_NOTIFY.unlink()
+
 n, calls, logs, loads, lab = make(None)
 n.process({"s1": R("working")}, lab)
 check("沒有轉換時根本不讀設定", loads == [])
@@ -617,10 +637,10 @@ for _ in range(50):
     time.sleep(0.05)
 check("背景送完後留下一行 log", len(logs) == 1 and clean(logs[0][1]), str(logs))
 
-# 預設 loader：讀暫存 HOME 下的設定；壞檔的警告走 log、只一次
-cfg_dir = HOME / ".config" / "shellframe"
-cfg_dir.mkdir(parents=True)
-(cfg_dir / "notify.json").write_text("{not json SECRETJUNK", encoding="utf-8")
+# 預設 loader：讀這個測試自己設定資料夾裡的 notify.json（config_path）；壞檔的警告走 log、只一次
+cfg_file = Path(N.config_path())
+cfg_file.parent.mkdir(parents=True, exist_ok=True)
+cfg_file.write_text("{not json SECRETJUNK", encoding="utf-8")
 logs, calls = [], []
 n = N.AutoNotifier(sender=lambda p, c: calls.append(p) or (True, "ok"),
                    log=lambda cat, msg: logs.append(msg), spawn=lambda fn: fn())
@@ -631,8 +651,8 @@ check("預設 loader：壞設定 → 不送", calls == [])
 check("預設 loader：警告進 log、同一版本只一次、不含檔案內容",
       len([m for m in logs if m.startswith("WARN")]) == 1 and clean(*logs), str(logs))
 # 之後把檔案改好：不必重啟就生效
-(cfg_dir / "notify.json").write_text(json.dumps({"url": URL, "auto": True}), encoding="utf-8")
-os.chmod(cfg_dir / "notify.json", 0o600)
+cfg_file.write_text(json.dumps({"url": URL, "auto": True}), encoding="utf-8")
+os.chmod(cfg_file, 0o600)
 mock.reset()
 real_calls = []
 n2 = N.AutoNotifier(log=lambda cat, msg: real_calls.append(msg), spawn=lambda fn: fn())
@@ -640,7 +660,7 @@ turn(n2, lab, task="end to end")
 check("預設 loader + 預設 sender：改檔後下一次轉換就送出（不必重啟）",
       len(mock.hits) == 1 and json.loads(mock.hits[0]["body"])["message"] == "Turn finished: end to end", str(mock.hits))
 check("端到端 log 沒有秘密", clean(*real_calls), str(real_calls))
-shutil.rmtree(cfg_dir.parent)
+cfg_file.unlink()
 
 # ── 接進 api_status ────────────────────────────────────────────────────────
 section("api_status wiring")
@@ -720,7 +740,16 @@ for node in ast.walk(tree):
         mods.add(node.module.split(".")[0])
 std = getattr(sys, "stdlib_module_names", None)
 check("sf_notify 不 import main", "main" not in mods)
-check("sf_notify 只用標準庫", std is None or mods <= set(std), str(sorted(mods - set(std or ()))))
+top = set()
+for node in tree.body:
+    if isinstance(node, ast.Import):
+        top |= {a.name.split(".")[0] for a in node.names}
+    elif isinstance(node, ast.ImportFrom) and node.module:
+        top.add(node.module.split(".")[0])
+check("sf_notify 只用標準庫（最上層）", std is None or top <= set(std), str(sorted(top - set(std or ()))))
+# sf_config, only inside config_path(): the one place that decides the config folder (a test gets its own).
+check("…函式裡只多 import sf_config", std is None or mods - top <= {"sf_config"} and "sf_config" not in top,
+      str(sorted(mods - set(std or ()))))
 
 # ── sfctl notify（行程層，端到端）──────────────────────────────────────────
 section("sfctl notify (subprocess)")
@@ -743,6 +772,8 @@ def sfctl(args, home, env_extra=None):
     env = {k: v for k, v in os.environ.items() if k not in ("SF_SID", N.ENV_URL, N.ENV_AUTH)}
     env.update({"HOME": home, "USERPROFILE": home, "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
                 "SHELLFRAME_TESTS": "1"})          # never the running app: its push hand-off reached the real phones
+    # A test's sfctl reads notify.json from the folder it is given, never HOME's (config_path).
+    env["SHELLFRAME_CONFIG_DIR"] = str(Path(home) / ".config" / "shellframe")
     env.update(env_extra or {})
     p = subprocess.run([sys.executable, str(HERE / "sfctl.py"), "notify", *args],
                        capture_output=True, text=True, env=env, cwd=str(HERE), timeout=60)

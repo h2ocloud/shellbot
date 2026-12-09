@@ -8,7 +8,8 @@ Two ways in, one payload:
   * auto-notify    — the status monitor (api_status) feeds every pass to
                      `AutoNotifier.process`; only real transitions send anything.
 
-Config: `~/.config/shellframe/notify.json`, e.g.
+Config: `notify.json` in the app's config folder (`~/.config/shellframe`; a test
+process gets a folder of its own, see `config_path`), e.g.
     {"url": "https://example.com/hook", "auth": "Bearer <token>",
      "auto": true, "tabs": ["s3"], "labels": ["build-*"]}
 `SHELLFRAME_NOTIFY_URL` / `SHELLFRAME_NOTIFY_AUTH` override `url` / `auth`
@@ -17,7 +18,8 @@ individually. This module never creates or chmods the file.
 Hard rules: never raises into the caller, never follows a redirect (the
 Authorization header must not travel anywhere else), and every string that is
 printed or logged goes through `scrub` so the URL path/query and the token
-cannot leak. Must not import main — sfctl.py imports this module too.
+cannot leak. Must not import main — sfctl.py imports this module too. Standard
+library only, except sf_config inside `config_path`.
 """
 
 import fnmatch
@@ -32,7 +34,6 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-CONFIG_PATH = "~/.config/shellframe/notify.json"   # expanded at call time (HOME may change)
 ENV_URL = "SHELLFRAME_NOTIFY_URL"
 ENV_AUTH = "SHELLFRAME_NOTIFY_AUTH"
 STATUSES = ("DONE", "BLOCKED", "QUESTION", "INFO")
@@ -46,7 +47,12 @@ _WARN_LOCK = threading.Lock()
 
 
 def config_path() -> str:
-    return os.path.expanduser(CONFIG_PATH)
+    """notify.json in the folder sf_config decides (~/.config/shellframe, or SHELLFRAME_CONFIG_DIR):
+    a test process gets a folder of its own, so no test POSTs to the webhook of this computer's
+    notify.json (an isolated run once sent five of the tests' DONE notices there). Imported here,
+    not at the top: everything else in this module is standard library."""
+    import sf_config
+    return str(sf_config.config_dir() / "notify.json")
 
 
 # ── config ─────────────────────────────────────────────────────────────────

@@ -79,6 +79,10 @@ os.environ.pop(sf_push.PATH_ENV, None)
 check("push.json is the test's own, not this computer's", Path(sf_push.config_path()).parent == here
       and not Path(sf_push.config_path()).is_relative_to(REAL), sf_push.config_path())
 check("…so nothing is configured and nothing is pushed", sf_push.load().get("key_path") in (None, ""))
+# The webhook notifier too: an isolated run sent five of the tests' DONE notices to the real one.
+import sf_notify  # noqa: E402
+check("notify.json is the test's own, not this computer's", Path(sf_notify.config_path()).parent == here
+      and not Path(sf_notify.config_path()).is_relative_to(REAL), sf_notify.config_path())
 check("the debug log is the test's own, not the running app's",
       Path(sf_log.DEBUG_LOG) != sf_log.TMP_DIR / "shellframe_debug.log", sf_log.DEBUG_LOG)
 # The A2A log too: the suite's "refused … stopped by the test" filled half of the real one.
