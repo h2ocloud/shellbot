@@ -9,11 +9,18 @@ missing: the watch's rule for a program that ended normally. The app then remove
 the new tab or the config rows that belong to it (label, bot binding and avatar, account row).
 
   1. a watch round between the old Session's kill and the new one being put back
-  2. a round that judges the old Session in that gap, and removes after the new one is back
+  2. a program that ended on its own, judged by the watch before a relaunch reads it, and the removal coming
+     after the relaunch started: the relaunch decides, the rows stay
   3. a tab whose program really ended, relaunched while the watch is removing it: only the old object goes
   4. close_session kills the program even when the config cannot be written
   5. the page is told when the watch removes a tab
-  6. every place that adds or pops a tab does it under the lock the watch compares in
+  6. every place that adds or pops a tab goes through one helper each, under the lock the watch compares in
+  7. a program that ended on its own, a relaunch reading it, and a watch round before the kill: no verdict
+  8. a tab closed while it is being relaunched stays closed: the new program is killed, the relaunch fails
+  9. a relaunched tab whose new program exits at once: kept and marked disconnected, told once, rows kept
+ 10. a relaunch whose new program cannot start after the kill: kept and marked disconnected, rows kept, and
+     another tab that ends normally afterwards is still removed quietly
+ 11. a bridge that fails to let go of a closed tab: the program is still killed
 
 No tmux is started: `list-sessions` is a fake answer, and the Session class a stand-in.
 Run: .venv/bin/python tests_relaunch_watch_race.py
@@ -202,40 +209,48 @@ tick(api)
 check("the next round, with the new tmux session there, leaves it alone",
       api.sessions.get("s5") is not None and api.sessions["s5"].alive and api.notices == [], api.notices)
 
-# ── 2. judged in the gap, removed after the new tab is back ─────────────────
-print("2. a round that judges the old tab in the gap and removes after the relaunch finished")
+# ── 2. judged before the relaunch reads it, removed after the relaunch started ─
+print("2. the watch judges an ended tab, a relaunch starts on it, then the watch comes to remove it")
 write_config()
 api = make_api()
 old = api.sessions["s5"]
-marked, go = threading.Event(), threading.Event()
+old.exit()                               # the CLI ended on its own, idle: the watch's rule for a normal end
+mark = len(log_text())
+judged, go, started, go_on = threading.Event(), threading.Event(), threading.Event(), threading.Event()
 _real_persist = api._persist_session_manifest
-watch = {}
+watch, relaunch = {}, {}
 
 
 def _persist(*a, **k):
-    if threading.current_thread() is watch.get("thread"):
-        marked.set()                     # the round has judged it ended; the relaunch now finishes
+    if threading.current_thread() is watch.get("thread") and not judged.is_set():
+        judged.set()                     # the round has judged it ended, and has not removed it yet
         go.wait(5)
     return _real_persist(*a, **k)
 
 
+def _launch_cmd(sid, cmd):               # inside the relaunch: it has read the tab, nothing is killed yet
+    started.set()
+    go_on.wait(5)
+    return cmd
+
+
 api._persist_session_manifest = _persist
-
-
-def _round_starts_in_gap(new):
-    watch["thread"] = threading.Thread(target=tick, args=(api,), daemon=True)
-    watch["thread"].start()
-    deadline = time.time() + 3
-    while time.time() < deadline and not marked.is_set() and watch["thread"].is_alive():
-        time.sleep(0.01)
-
-
-Tab.hook = _round_starts_in_gap
-res = json.loads(api.relaunch_session("s5"))
-go.set()
+api._bots_tab_launch_cmd = _launch_cmd
+watch["thread"] = threading.Thread(target=tick, args=(api,), daemon=True)
+watch["thread"].start()
+judged.wait(5)
+relaunch["thread"] = threading.Thread(target=lambda: relaunch.update(res=json.loads(api.relaunch_session("s5"))),
+                                      daemon=True)
+relaunch["thread"].start()
+started.wait(5)
+go.set()                                 # the watch goes on to remove what it judged
 watch["thread"].join(5)
-check("the relaunch reports success", res.get("success") is True, res)
-kept(api, old, "judged in the gap")
+go_on.set()
+relaunch["thread"].join(5)
+check("the watch really judged the tab ended", judged.is_set() and getattr(old, "_ended", False) is True
+      and "tmux sessions: ended ['s5']" in log_text()[mark:], log_text()[mark:][-300:])
+check("the relaunch reports success", (relaunch.get("res") or {}).get("success") is True, relaunch)
+kept(api, old, "judged, then relaunched before the removal")
 
 # ── 3. a tab that really ended, relaunched while the watch removes it ───────
 print("3. a tab whose program ended, relaunched between the watch's verdict and its removal")
@@ -300,10 +315,10 @@ tick(api)
 check("the ended tab is removed", "s5" not in api.sessions, sorted(api.sessions))
 check("and the page is told the tab list changed", len(api.ui_told) >= 1, api.ui_told)
 
-# ── 6. one lock for adding and popping tabs ─────────────────────────────────
-# The watch compares the object under an id and pops it under Api._SESSIONS_LOCK. A place that puts a tab
-# under an id outside that lock can slip between the compare and the pop.
-print("6. every `self.sessions[id] = …` and `self.sessions.pop(…)` is under Api._SESSIONS_LOCK")
+# ── 6. one helper each for putting and popping tabs, under one lock ─────────
+# The watch compares the object under an id and pops it under Api._SESSIONS_LOCK (Api._take_session). Every put
+# goes through Api._put_session, under the same lock, which also drops the id's last known state.
+print("6. every `self.sessions[id] = …` is in _put_session and every `self.sessions.pop(…)` in _take_session, under the lock")
 
 
 def _is_sessions(node):
@@ -311,7 +326,7 @@ def _is_sessions(node):
         and node.value.id == "self"
 
 
-outside, inside = [], 0
+wrong, where = [], {"put": [], "pop": []}
 for _p in sorted(HERE.glob("*.py")):
     if _p.name.startswith(("tests_", "test_")):
         continue
@@ -321,27 +336,173 @@ for _p in sorted(HERE.glob("*.py")):
         for child in ast.iter_child_nodes(node):
             parents[child] = node
     for node in ast.walk(tree):
-        hit = None
+        kind = None
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Subscript) and _is_sessions(t.value) for t in node.targets):
-            hit = node
+            kind = "put"
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "pop" \
                 and _is_sessions(node.func.value):
-            hit = node
-        if hit is None:
+            kind = "pop"
+        if kind is None:
             continue
-        up, locked = parents.get(hit), False
+        up, locked = parents.get(node), False
         while up is not None and not isinstance(up, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if isinstance(up, ast.With) and any(isinstance(i.context_expr, ast.Attribute)
                                                 and i.context_expr.attr == "_SESSIONS_LOCK" for i in up.items):
                 locked = True
-                break
             up = parents.get(up)
-        if locked:
-            inside += 1
-        else:
-            outside.append(f"{_p.name}:{hit.lineno}")
-check("none outside the lock", outside == [], outside)
-check("and the lock is in use (restart, soft restore, tmux restore, new tab, removal)", inside >= 5, inside)
+        fn = up.name if up is not None else "<module>"
+        where[kind].append(f"{_p.name}:{fn}")
+        if not locked or fn != {"put": "_put_session", "pop": "_take_session"}[kind]:
+            wrong.append(f"{_p.name}:{node.lineno} {kind} in {fn} locked={locked}")
+check("none elsewhere, none outside the lock", wrong == [], wrong)
+check("and both helpers are there", where["put"] == ["main.py:_put_session"] and where["pop"] == ["main.py:_take_session"],
+      where)
+api = make_api()
+api._last_states()["s5"] = "idle"
+if hasattr(api, "_put_session"):
+    api._put_session("s5", Tab("s5"))
+check("a put drops the id's last known state (a new program is judged as unknown)", "s5" not in api._last_states(),
+      api._last_states())
+
+# ── 7. ended on its own, a relaunch reads it, a watch round before the kill ─
+print("7. a program that ended on its own; a relaunch has read the tab; a watch round runs before the kill")
+write_config()
+api = make_api()
+old = api.sessions["s5"]
+old.exit()
+mark = len(log_text())
+seen = {}
+
+
+def _round_before_kill(sid, cmd):
+    seen["before_kill"] = not getattr(old, "_killed", False) and api.sessions.get("s5") is old
+    tick(api)
+    return cmd
+
+
+api._bots_tab_launch_cmd = _round_before_kill
+res = json.loads(api.relaunch_session("s5"))
+check("the round ran after the relaunch read the tab and before its kill", seen.get("before_kill") is True, seen)
+check("the watch did not judge it (a relaunch had started on it)", "tmux sessions: ended" not in log_text()[mark:],
+      log_text()[mark:][-300:])
+check("the relaunch reports success", res.get("success") is True, res)
+kept(api, old, "ended, relaunch read it, round before the kill")
+
+# ── 8. closed while being relaunched ────────────────────────────────────────
+print("8. a tab closed while it is being relaunched stays closed")
+write_config()
+api = make_api()
+old = api.sessions["s5"]
+mark = len(log_text())
+
+
+def _close_meanwhile(sid, cmd):
+    api.close_session("s5")
+    return cmd
+
+
+api._bots_tab_launch_cmd = _close_meanwhile
+res = json.loads(api.relaunch_session("s5"))
+check("the relaunch reports a failure", res.get("success") is False, res)
+check("the tab stays out of the app", "s5" not in api.sessions, sorted(api.sessions))
+check("the new program was killed (no tmux session left under its name)", "sf_s5" not in TMUX, sorted(TMUX))
+check("its rows went with the close", (cfg_now().get("bots_sessions") or {}).get("s5") is None
+      and "s5" not in (cfg_now().get("session_labels") or {}), cfg_now().get("bots_sessions"))
+
+
+def wait_notices(api, n, secs=1.0):
+    deadline = time.time() + secs
+    while time.time() < deadline and len(api.notices) < n:
+        time.sleep(0.01)
+
+
+def disconnected_and_kept(api, what, obj=None):
+    s = api.sessions.get("s5")
+    cfg = cfg_now()
+    check(f"{what}: the tab is kept", s is not None and (obj is None or s is obj), sorted(api.sessions))
+    check(f"{what}: marked disconnected (Reconnect)", getattr(s, "_tmux_gone", False) is True)
+    check(f"{what}: its label, bot binding and account row are kept",
+          (cfg.get("session_labels") or {}).get("s5") == "Scribe tab"
+          and (cfg.get("bots_sessions") or {}).get("s5") == {"bot": "Scribe", "avatar": AVATAR}
+          and "s5" in ((cfg.get("accounts") or {}).get("sessions") or {}), cfg)
+
+
+# ── 9. the relaunched program exits at once ─────────────────────────────────
+print("9. a relaunched tab whose new program exits at once (a --resume that finds nothing, a broken update)")
+write_config()
+api = make_api()
+mark = len(log_text())
+res = json.loads(api.relaunch_session("s5"))
+new = api.sessions.get("s5")
+check("the relaunch reports success", res.get("success") is True, res)
+check("the old tab's 'idle' is not the new program's", "s5" not in api._last_states(), api._last_states())
+new.exit()
+for _ in range(4):
+    tick(api)
+wait_notices(api, 1)
+check("not taken for a normal end", "tmux sessions: ended" not in log_text()[mark:], log_text()[mark:][-300:])
+check("told once", api.notices == [["s5"]], api.notices)
+disconnected_and_kept(api, "exits at once", new)
+
+# ── 10. the new program cannot start after the kill ─────────────────────────
+print("10. a relaunch whose new program cannot start after the old one was killed")
+write_config()
+api = make_api()
+old = api.sessions["s5"]
+mark = len(log_text())
+
+
+def _cannot_start(new):
+    raise RuntimeError("cannot start")
+
+
+Tab.hook = _cannot_start
+res = json.loads(api.relaunch_session("s5"))
+Tab.hook = None
+check("the relaunch reports a failure", res.get("success") is False, res)
+check("no relaunch is left marked on it", getattr(old, "_relaunching", False) is False)
+for _ in range(4):
+    tick(api)
+wait_notices(api, 1)
+check("the watch keeps it: never taken for a normal end", "tmux sessions: ended" not in log_text()[mark:],
+      log_text()[mark:][-300:])
+check("told once", api.notices == [["s5"]], api.notices)
+disconnected_and_kept(api, "cannot start", old)
+api.sessions["s1"].exit()
+tick(api)
+wait_notices(api, 2, 0.3)
+check("another tab that then ends normally is removed quietly", "s1" not in api.sessions and api.notices == [["s5"]],
+      (sorted(api.sessions), api.notices))
+
+# ── 11. a bridge that fails to let go ───────────────────────────────────────
+print("11. closing a tab whose bridge fails to let go still kills its program")
+write_config()
+api = make_api()
+gone = api.sessions["s5"]
+
+
+class _Bridge:
+    def unregister_session(self, sid):
+        raise RuntimeError("bridge busy")
+
+    def refresh_commands(self):
+        pass
+
+
+api.bridge = _Bridge()
+api._persist_session_manifest = lambda *a, **k: None
+_real_swallow = main._swallow
+main._swallow = lambda ctx: None
+try:
+    api.close_session("s5")
+    raised = ""
+except Exception as e:                  # noqa: BLE001
+    raised = repr(e)
+finally:
+    main._swallow = _real_swallow
+check("the program is killed", getattr(gone, "_killed", False) and "sf_s5" not in TMUX, (raised, sorted(TMUX)))
+check("the tab is out of the app and its rows are gone", "s5" not in api.sessions
+      and (cfg_now().get("bots_sessions") or {}).get("s5") is None, sorted(api.sessions))
 
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "FAILED")

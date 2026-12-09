@@ -473,8 +473,10 @@ class StatusApiMixin:
             marked = []
             for sid in ended:
                 s = self.sessions.get(sid)
-                # a Session the app killed itself (a relaunch between kill and the new Session) has not ended
-                if s is not None and not s.alive and not getattr(s, "_killed", False):
+                # a Session the app killed itself, or one a relaunch has started on (from reading it to putting the
+                # new Session there), has not ended
+                if s is not None and not s.alive and not getattr(s, "_killed", False) \
+                        and not getattr(s, "_relaunching", False):
                     s._ended = True          # ended normally: dropped from the manifest and removed below, never a ghost
                     marked.append((sid, s))
                 else:
@@ -489,7 +491,9 @@ class StatusApiMixin:
                 self._persist_session_manifest()
                 for sid, s in marked:        # the program is gone: no kill, no bot flow; the id is not reused
                     try:
-                        self._forget_session(sid, expect=s)     # only that object: a relaunch may have replaced it
+                        # only that object, and not once a relaunch has started on it: that relaunch decides
+                        if self._forget_session(sid, expect=s) is None:
+                            w.forget_ended(sid)              # judge what is under this id again next check
                     except Exception:        # one tab's failure (a config that cannot be written) keeps the round going
                         sf_log._swallow(f"status:tmux_watch:forget {sid}")
                 getattr(self, "_notify_ui_sessions_changed", lambda: None)()

@@ -211,9 +211,27 @@ class AccountsApiMixin:
         main._claude_ensure_transcript_in(csid, new_dir, src=src)
 
     def _restart_session_for_account(self, sid: str, account_refs: dict):
-        old = self.sessions.get(sid)
+        # Marked from the moment it is read: the tmux watch neither judges this object ended nor takes it out (and
+        # its config rows with it) while the relaunch runs; the new Session goes back only under the same object.
+        old = self._mark_relaunching(sid)
         if not old:
             raise ValueError(_lang("This tab does not exist or is closed", "此 tab 不存在或已關閉"))
+        try:
+            return self._relaunch_marked(sid, old, account_refs)
+        except Exception:
+            old._relaunching = False
+            if getattr(old, "_killed", False) and self.sessions.get(sid) is old:
+                # killed, and no new Session took its place (it failed to start, or the kill itself timed out):
+                # shown disconnected, with Reconnect; with no known state the tmux watch keeps it and marks it,
+                # never taking it for a program that ended normally
+                old._ended = False
+                old._tmux_gone = True
+                self._last_states().pop(sid, None)
+                self._notify_ui_sessions_changed()
+            raise
+
+    def _relaunch_marked(self, sid: str, old, account_refs: dict):
+        """The relaunch proper, on the object `_mark_relaunching` returned."""
         cfg = self._account_config()
         old_refs = refs_with_global_fallback(cfg, getattr(old, "account_refs", {}) or {})
         account_refs = refs_with_global_fallback(cfg, account_refs)
@@ -286,8 +304,14 @@ class AccountsApiMixin:
         session._lifecycle_source = lifecycle_source
         if label:
             session._custom_label = label
-        with self._SESSIONS_LOCK:          # the tmux watch compares the object under this id in the same lock
-            self.sessions[sid] = session
+        if not self._put_session(sid, session, expect=old):
+            # closed (or taken out) meanwhile: the new program must not run in a tab the app no longer has
+            try:
+                session.kill()
+            except Exception:
+                main._swallow(f"relaunch:closed meanwhile {sid}")
+            raise ValueError(_lang("This tab was closed while it was being relaunched",
+                                   "這個分頁在重啟途中被關掉了"))
         self._start_startup_trust_watcher(sid, session)
         if self.bridge:
             self.bridge.register_session(

@@ -187,7 +187,7 @@ def test_session_hint_when_memory_has_no_uuid():
 
 
 def test_relaunch_and_restore_fill_missing_uuid_first():
-    src = _body(main.Api._restart_session_for_account)
+    src = _body(main.Api._relaunch_marked)        # the relaunch proper; _restart_session_for_account marks the tab and calls it
     i_hint = src.find("_claude_session_hint(")
     i_actual = src.find("_actual_claude_home(")
     assert i_hint != -1 and i_hint < i_actual, "uuid 空的時候要先補，才判斷家目錄"
@@ -201,7 +201,7 @@ def _body(fn):
 
 
 def test_relaunch_measures_actual_home_before_resume():
-    src = _body(main.Api._restart_session_for_account)
+    src = _body(main.Api._relaunch_marked)        # the relaunch proper; _restart_session_for_account marks the tab and calls it
     i_actual = src.find("_actual_claude_home(")
     i_keep = src.find("_claude_home_to_keep(")
     i_carry = src.find("_carry_claude_transcript(")

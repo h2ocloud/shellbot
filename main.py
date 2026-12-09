@@ -3093,8 +3093,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                           tmux_name=tmux_name,
                           account_refs=account_refs,
                           claude_home=claude_home)
-        with self._SESSIONS_LOCK:
-            self.sessions[sid] = session
+        self._put_session(sid, session)
         session._bridge_enabled = bool(entry.get("bridge_enabled", sid not in bridge_disabled))
         session._slug_pending = False
         session._lifecycle_source = entry.get("lifecycle_source", "")
@@ -3169,8 +3168,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     _dlog("lifecycle", f"  attach {tmux_name} failed: {e!r}")
                     failed.append(tmux_name)
                     continue
-                with self._SESSIONS_LOCK:
-                    self.sessions[sid] = session
+                self._put_session(sid, session)
                 session._bridge_enabled = bool(entry.get("bridge_enabled", sid not in bridge_disabled))
                 # 這裡**不要**關掉 _startup_trust_pending。開機／重開 app 時
                 session._slug_pending = False
@@ -3460,8 +3458,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         session = Session(sid, cmd, cols, rows, on_data=self._output_event.set,
                           account_refs=account_refs)
         session._lifecycle_source = source or ""
-        with self._SESSIONS_LOCK:
-            self.sessions[sid] = session
+        self._put_session(sid, session)
         def _remember_account_refs(current):
             accounts = current.setdefault("accounts", account_manager._empty_accounts())
             accounts.setdefault("sessions", {})[sid] = dict(account_refs)
@@ -3528,10 +3525,34 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 return True
         return False
 
-    # A leaf lock, held only to compare the object under a tab id and pop it or put one there: never across any I/O
-    # (config writes, kill, tmux, bridges) and never while taking another lock, so it cannot wait on _CONFIG_LOCK or
-    # _SID_LOCK and nothing can wait on it for long. A thread holding either of those may take it.
+    # A leaf lock, held only to compare the object under a tab id and pop it or put one there (and, with a put, drop
+    # the id's last known state, a dict entry): never across any I/O (config writes, kill, tmux, bridges) and never
+    # while taking another lock, so it cannot wait on _CONFIG_LOCK or _SID_LOCK and nothing can wait on it for long.
+    # A thread holding either of those may take it.
     _SESSIONS_LOCK = threading.Lock()
+
+    def _put_session(self, sid: str, session, expect=None) -> bool:
+        """Put a Session under a tab id: every place that does (a new tab, a restore, a reconnect, a relaunch) goes
+        through here. With `expect` (a relaunch) only while that very object is still the one under the id: a tab
+        closed or removed meanwhile gets nothing back, and False is returned. The id's last known state goes with
+        the old program: the tmux watch judges the new one as unknown (kept and marked disconnected when it
+        vanishes), never by the state of the program it replaces."""
+        with self._SESSIONS_LOCK:
+            if expect is not None and self.sessions.get(sid) is not expect:
+                return False
+            self.sessions[sid] = session
+            self._last_states().pop(sid, None)
+        return True
+
+    def _mark_relaunching(self, sid: str):
+        """A relaunch starts: the object under this id is marked under _SESSIONS_LOCK, so from here on the tmux
+        watch neither judges it ended nor takes it out, until the relaunch has put its new Session there or
+        given up (the relaunch clears the mark when it fails). Returns that object, or None (no such tab)."""
+        with self._SESSIONS_LOCK:
+            s = self.sessions.get(sid)
+            if s is not None:
+                s._relaunching = True
+        return s
 
     def _forget_session(self, sid: str, expect=None):
         """Take a tab out of the app: its bridge slots, its Session object, what is kept per tab id, and (when
@@ -3539,9 +3560,9 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         flow: `close_session` kills after it, and the tmux watch calls it for a tab whose program already
         ended. Removing an id raises the high-water mark so the id is never handed out again.
 
-        `expect` (the tmux watch): only when that very object is still the one under this id. A relaunch puts a
-        new Session under the same id; the watch's verdict on the old one must not take the new one, nor its
-        config rows."""
+        `expect` (the tmux watch): only when that very object is still the one under this id and no relaunch has
+        started on it. A relaunch puts a new Session under the same id; the watch's verdict on the old one must not
+        take the new one, nor its config rows."""
         s = self._take_session(sid, expect)
         if s:
             self._drop_session_rows(sid)
@@ -3550,17 +3571,24 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
     def _take_session(self, sid: str, expect=None):
         """The in-memory half of _forget_session: pop the Session (compared with `expect` under _SESSIONS_LOCK),
         then drop its bridge slots and per-id status entries. None, touching nothing, when `expect` is no longer
-        the object under this id."""
+        the object under this id or a relaunch has started on it. Once popped, the object always comes back: a
+        bridge that fails to let go is logged, so the caller can still kill the program."""
         with self._SESSIONS_LOCK:
             s = self.sessions.get(sid)
-            if expect is not None and s is not expect:
+            if expect is not None and (s is not expect or getattr(s, "_relaunching", False)):
                 return None
             self.sessions.pop(sid, None)
-        if self.bridge:
-            self.bridge.unregister_session(sid)
-            self.bridge.refresh_commands()
-        if self.line_bridge:
-            self.line_bridge.unregister_session(sid)
+        try:
+            if self.bridge:
+                self.bridge.unregister_session(sid)
+                self.bridge.refresh_commands()
+        except Exception:
+            _swallow(f"take_session:bridge {sid}")
+        try:
+            if self.line_bridge:
+                self.line_bridge.unregister_session(sid)
+        except Exception:
+            _swallow(f"take_session:line_bridge {sid}")
         tracker = getattr(self, "_status_tracker", None)
         for table in (getattr(tracker, "_path_cache", {}), getattr(tracker, "_last", {}), getattr(tracker, "_detail", {}),
                       getattr(tracker, "_spoke", {}), getattr(tracker, "_worked", {}), getattr(tracker, "_pmark", {}), getattr(tracker, "_last_result", {}),
