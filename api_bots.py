@@ -1429,10 +1429,13 @@ class BotsApiMixin:
         except Exception:
             grok_link.sent(role, body, {"success": False})
             raise
-        grok_link.sent(role, body, {"success": ok})
+        answered = grok_link.sent(role, body, {"success": ok})
         if ok:
             return {"success": True, "message": _(f"Sent to {label}'s webhook", f"已送到「{label}」的 webhook")}
         why = sf_notify.scrub(info, cfg)
+        if answered:        # it answered before its webhook reported failure: it has the message, so a resend would double it
+            return {"success": True, "message": _(f"{label} already answered (its webhook reported: {why})",
+                                                  f"「{label}」已經回覆了（它的 webhook 回報：{why}）")}
         return {"success": False, "message": _(f"Could not reach {label}: {why}", f"送不到「{label}」：{why}")}
 
     def bots_external_info(self, role: str) -> str:

@@ -525,14 +525,15 @@ def sending(role, body) -> None:
         a2a_reply.note_sending(role, body["id"])
 
 
-def sent(role, body, res) -> None:
-    """After a webhook post: 2xx keeps the id registered (a no-op when `sending` did it); anything else takes it out again."""
+def sent(role, body, res) -> bool:
+    """After a webhook post: 2xx keeps the id registered (a no-op when `sending` did it); anything else takes it out again.
+    Returns True only for a post that failed AFTER the bot had already answered (the record stays, the message got there)."""
     if not _answerable(body):
-        return
+        return False
     if (res or {}).get("success"):
         a2a_reply.note_sent(role, body["id"])
-    else:
-        a2a_reply.note_send_failed(role, body["id"])
+        return False
+    return a2a_reply.note_send_failed(role, body["id"])
 
 
 def editor_routine(role, label, cfg) -> str:

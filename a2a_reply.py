@@ -114,15 +114,20 @@ class Pending:
             data[str(msg_id)] = {"role": str(role), "at": self._now(), "done": False}
             self._save(self._fresh(data))
 
-    def drop(self, role: str, msg_id: str) -> None:
+    def drop(self, role: str, msg_id: str) -> bool:
         """Remove an id registered before a send that then failed, but ONLY while it is still unanswered: a record that was
-        already claimed stays, so a second reply to it still says "answered". Another bot's id, or none, is a no-op."""
+        already claimed stays, so a second reply to it still says "answered". Another bot's id, or none, is a no-op.
+        Returns True when the record is there and was already answered (it stays: the bot got the message), else False."""
         with self._lock:
             data = self._load()
             rec = data.get(str(msg_id))
-            if rec and rec.get("role") == role and not rec.get("done"):
-                del data[str(msg_id)]
-                self._save(self._fresh(data))
+            if not rec or rec.get("role") != role:
+                return False
+            if rec.get("done"):
+                return True
+            del data[str(msg_id)]
+            self._save(self._fresh(data))
+            return False
 
     def check(self, role: str, msg_id: str) -> str:
         """ok | unknown (never sent to this bot, or too old) | answered."""
@@ -180,14 +185,16 @@ def note_sending(role: str, msg_id: str) -> None:
         pass
 
 
-def note_send_failed(role: str, msg_id: str) -> None:
+def note_send_failed(role: str, msg_id: str) -> bool:
     """The POST that `note_sending` announced failed (not 2xx, or raised): take the id out again, unless it was answered
-    meanwhile. Never raises. Accepted edge case: a send that did reach the bot but looked failed on our side (a timeout)
-    is dropped too, so that bot's answer is "unknown" (404), same as before ids were registered ahead of the send."""
+    meanwhile. Never raises. Returns True when it WAS answered meanwhile (the record stays): the bot got the message, so
+    the caller must not report it as undelivered. Accepted edge case: a send that did reach the bot but looked failed on
+    our side (a timeout) and was not answered yet is dropped, so that bot's answer is "unknown" (404), same as before ids
+    were registered ahead of the send."""
     try:
-        PENDING.drop(role, msg_id)
+        return PENDING.drop(role, msg_id)
     except Exception:
-        pass
+        return False
 
 
 def note_sent(role: str, msg_id: str) -> None:

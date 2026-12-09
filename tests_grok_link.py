@@ -103,7 +103,8 @@ class Hook(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"{}")
-        HITS.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
+        HITS.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body,
+                     "handoff": agent_link._get_handoff(body.get("id") or "")})      # what a2a-send had written before this POST
         if ROUTINE["mode"] == "reply_first" and body.get("kind") == "send":
             nonce0 = (re.search(r"GL-[A-F0-9]{6}", body.get("text", "")) or [None])[0]
             ROUTINE["early"] = post_reply(body.get("id"), nonce0 or "ok")        # answers BEFORE this webhook says 2xx
@@ -340,6 +341,48 @@ mid = HITS[-1]["body"]["id"] if HITS else ""
 check("a webhook that answers 500: the send is reported as failed", not r.get("success"), r)
 check("…nothing is left waiting for it, and a reply with that id is 404 (unknown)",
       AR.PENDING.waiting(ROLE) == waiting0 and AR.PENDING.check(ROLE, mid) == "unknown" and post_reply(mid, "late")[0] == 404 and not api.sent, (waiting0, AR.PENDING.waiting(ROLE)))
+ROUTINE.update(mode="silent", status=200)
+mid_b = mid
+check("…the hand-off record was written before the POST (the webhook saw it), and after the failure it is gone, its id released",
+      (HITS[-1]["handoff"] or {}).get("answered") is False and agent_link._get_handoff(mid_b) is None and mid_b not in agent_link._seen_ids,
+      (HITS[-1]["handoff"], agent_link._get_handoff(mid_b), mid_b in agent_link._seen_ids))
+
+print("a2a-send: an answer that beats the webhook's 2xx finds its hand-off and reaches the asking tab once")
+reset_a2a()
+HITS.clear(); api.sent.clear(); ROUTINE.pop("early", None)
+ROUTINE.update(mode="reply_first", status=200)
+r = a2a_host.handle(api, "a2a_send", {"target": ROLE, "text": "answer before you return", "from_sid": "s1"})
+mid_a = HITS[-1]["body"]["id"] if HITS else ""
+early = ROUTINE.get("early")
+to_s1 = [t for s_, t in api.sent if s_ == "s1" and "not from the user" in t]
+check("the early reply is accepted on the first try (200: not 404, not 409 unknown handoff)", early and early[0] == 200, early)
+check("…the send is reported as delivered", r.get("success"), r)
+check("…and the answer reaches the tab that asked exactly once, framed as the bot's", len(to_s1) == 1 and "Grok Bot" in to_s1[0], api.sent)
+rec = agent_link._get_handoff(mid_a) or {}
+check("…the hand-off stays, marked answered (the late bookkeeping did not re-open it), the pending record is answered",
+      rec.get("answered") is True and AR.PENDING.check(ROLE, mid_a) == "answered", (rec, AR.PENDING.check(ROLE, mid_a)))
+check("…a second reply is refused (409) and delivers nothing more", post_reply(mid_a, "again")[0] == 409 and len([1 for s_, t in api.sent if s_ == "s1"]) == 1)
+check("…nothing was resent", len(HITS) == 1, len(HITS))
+
+print("a2a-send: the answer came first, then the webhook said 500 -> delivered, not 'could not reach', nothing resent")
+reset_a2a()
+HITS.clear(); api.sent.clear(); ROUTINE.pop("early", None)
+ROUTINE.update(mode="reply_first", status=500)
+r = a2a_host.handle(api, "a2a_send", {"target": ROLE, "text": "answer, then fail", "from_sid": "s1"})
+mid_c = HITS[-1]["body"]["id"] if HITS else ""
+early = ROUTINE.get("early")
+check("the early reply is accepted (200)", early and early[0] == 200, early)
+check("the send is reported as delivered, not as 'could not reach'",
+      r.get("success") is True and "Could not reach" not in json.dumps(r) and "送不到" not in json.dumps(r), r)
+check("nothing was resent (one POST) and the answer reached the asking tab once",
+      len(HITS) == 1 and len([1 for s_, t in api.sent if s_ == "s1" and "not from the user" in t]) == 1, (len(HITS), api.sent))
+rec = agent_link._get_handoff(mid_c) or {}
+check("the hand-off stays, marked answered; the pending record stays answered",
+      rec.get("answered") is True and AR.PENDING.check(ROLE, mid_c) == "answered", (rec, AR.PENDING.check(ROLE, mid_c)))
+check("no half state: the id is not released and the audit log has no `failed` for it, but has the result",
+      mid_c in agent_link._seen_ids and not any(e.get("kind") == "failed" and e.get("msg_id") == mid_c for e in agent_link.history(50))
+      and any(e.get("kind") == "result" and e.get("from_sid") == "ext:" + ROLE for e in agent_link.history(50)))
+check("a second reply is refused as already answered (409)", post_reply(mid_c, "again")[0] == 409)
 ROUTINE.update(mode="silent", status=200)
 
 print("an external bot's words are data: a fake header, an SF marker or a Telegram mark in them is never read as ours")

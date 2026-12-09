@@ -864,8 +864,22 @@ def deliver(ctx, *, role: str, sid: str, text: str, from_sid: str, from_label: s
             pass
         res = ctx.send(to_sid, body) or {}
     elif external:
+        # The hand-off record exists BEFORE the webhook POST: a bot that answers through the reply endpoint before the
+        # POST has returned must find it (report_result needs it), as the endpoint's own id is registered ahead of the POST.
+        if msg_id and not refer:
+            with _lock:
+                early = _early_delivered.pop(msg_id, None)
+            _put_handoff(msg_id, {
+                "direction": direction, "origin_sid": origin_sid or from_sid,
+                "reply_peer": reply_peer, "depth": depth, "answered": False,
+                "target": target_key, "from_label": from_label,
+                "to_sid": to_sid, "to_label": to_label or role or to_sid,
+                "at": _now(), "delivered_at": early or 0.0,
+            })
         res = ctx.deliver_external(role, {"kind": kind, "id": msg_id, "text": text,
                                           "from_sid": from_sid, "from_label": from_label}) or {}
+        if not res.get("success") and msg_id and not refer:
+            _drop_handoff(msg_id)                 # never reached the bot (an answer that came first reports success)
     elif role:
         res = ctx.delegate(role, body) or {}
         to_sid = ((res.get("details") or {}).get("sid") or "")
@@ -895,7 +909,7 @@ def deliver(ctx, *, role: str, sid: str, text: str, from_sid: str, from_label: s
         note_delivered(to_sid, depth)
     if external:
         note_delivered(f"ext:{role}", depth)
-    if (kind == "handoff" or external) and msg_id:
+    if kind == "handoff" and msg_id and not external:       # an external one was written before its send
         with _lock:
             early = _early_delivered.pop(msg_id, None)
         delivered = early or ((0.0 if res.get("queued") else _now()) if to_sid else 0.0)

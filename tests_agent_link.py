@@ -658,6 +658,65 @@ def main():
           retry["success"] and len(fake.sent) == 2
           and ("peer:abc", "handoff", "s7", "請你實作") not in agent_link._fingerprints)
 
+    # ── external bot: the hand-off record is written BEFORE the webhook POST, dropped when the POST fails ──
+    reset()
+    fake = Fake()
+    fake.roster_map["Grok"] = {"label": "Grok"}
+    fake.external = lambda role: role == "Grok"
+    seen = {}
+
+    def _ext(mode):
+        def post(role, payload):
+            mid = payload["id"]
+            seen["during"] = agent_link._get_handoff(mid)
+            if mode == "ok":        # the follow-up loop and the Stop hook look while the POST is in flight, a day later
+                seen["followups"] = agent_link.followups(object(), now=agent_link._now() + 86400)
+                seen["stop"] = [agent_link.stop_check(sid, agent_link._now() + 100, now=agent_link._now() + 86400)
+                                for sid in ("sA", "sB", "")]
+                seen["flags"] = agent_link._get_handoff(mid)
+            if mode in ("early", "early-fail"):
+                seen["early"] = agent_link.report_result(
+                    fake, mid, "answer first", from_sid="ext:Grok", from_label="Grok")
+            return {"success": mode in ("ok", "early"), "message": "webhook said no"}
+        return post
+
+    fake.deliver_external = _ext("ok")
+    ok1 = agent_link.dispatch(fake, target="Grok", text="ask the outside bot", from_sid="sA", from_label="研究")
+    mid = ok1["details"]["id"]
+    check("external bot: the hand-off record already exists while the webhook POST is in flight",
+          ok1["success"] and (seen["during"] or {}).get("origin_sid") == "sA" and seen["during"].get("answered") is False
+          and seen["during"].get("delivered_at") == 0.0 and seen["during"].get("to_sid") == "")
+    check("…the follow-up loop and the Stop hook leave it alone while it is in flight (no reminder, no overdue, no flag set)",
+          seen["followups"] == [] and seen["stop"] == [("", ""), ("", ""), ("", "")] and seen["flags"] == seen["during"])
+    check("…and is the same record after the POST (not rewritten): its answer is delivered once, then refused",
+          agent_link._get_handoff(mid) == seen["during"]
+          and agent_link.report_result(fake, mid, "the answer", from_sid="ext:Grok")["success"]
+          and agent_link.report_result(fake, mid, "again", from_sid="ext:Grok")["success"] is False
+          and sum(1 for sid, t in fake.sent if sid == "sA" and "the answer" in t) == 1)
+
+    reset()
+    fake.sent.clear()
+    fake.deliver_external = _ext("fail")
+    bad = agent_link.dispatch(fake, target="Grok", text="ask the outside bot", from_sid="sA", from_label="研究")
+    bad_id = bad["details"]["id"]
+    check("external bot, POST failed: reported as failed, no hand-off record left, the id is released",
+          bad["success"] is False and seen["during"] is not None and agent_link._get_handoff(bad_id) is None
+          and bad_id not in agent_link._seen_ids and agent_link.history(1)[0]["kind"] == "failed")
+    check("…a reply with that id is an unknown hand-off", agent_link.report_result(
+        fake, bad_id, "late", from_sid="ext:Grok")["message"] == "unknown handoff" and fake.sent == [])
+
+    reset()
+    fake.sent.clear()
+    fake.deliver_external = _ext("early")
+    early = agent_link.dispatch(fake, target="Grok", text="ask the outside bot", from_sid="sA", from_label="研究")
+    early_id = early["details"]["id"]
+    rec = agent_link._get_handoff(early_id)
+    check("external bot answering before its POST returned: the answer is delivered (hand-off found), once",
+          early["success"] and seen["early"]["success"] and sum(1 for sid, t in fake.sent if sid == "sA" and "answer first" in t) == 1)
+    check("…and the late bookkeeping after the POST does not re-open the record: it stays answered",
+          rec and rec.get("answered") is True and agent_link.report_result(
+              fake, early_id, "again", from_sid="ext:Grok")["message"] == "result already delivered")
+
     print()
     if FAILED:
         print(f"{len(FAILED)} failed")

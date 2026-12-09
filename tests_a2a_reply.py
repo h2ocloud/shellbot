@@ -316,9 +316,17 @@ try:
     AR.note_send_failed("Alpha Bot", "mod1")
     check("note_send_failed drops an unanswered id and keeps an answered one",
           AR.PENDING.check("Alpha Bot", "mod2") == "unknown" and AR.PENDING.check("Alpha Bot", "mod1") == "answered")
+    AR.note_sending("Alpha Bot", "mod4")
+    AR.PENDING.claim("Alpha Bot", "mod4")
+    AR.note_sending("Alpha Bot", "mod5")
+    check("note_send_failed / Pending.drop say whether the id was already answered (True, the record stays) or not (False)",
+          AR.note_send_failed("Alpha Bot", "mod4") is True and AR.PENDING.check("Alpha Bot", "mod4") == "answered"
+          and AR.note_send_failed("Alpha Bot", "mod5") is False and AR.PENDING.check("Alpha Bot", "mod5") == "unknown"
+          and AR.note_send_failed("Alpha Bot", "never-there") is False
+          and AR.PENDING.drop("Alpha Bot", "mod4") is True and AR.PENDING.drop("Other Bot", "mod4") is False)
     AR.PENDING._path = TMP        # a folder: every write fails
     AR.note_sending("Alpha Bot", "mod3")
-    AR.note_send_failed("Alpha Bot", "mod3")
+    check("…and False when the table cannot be written", AR.note_send_failed("Alpha Bot", "mod3") is False)
     check("the three note_* functions never raise", True)
 finally:
     AR.PENDING = _saved
