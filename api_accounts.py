@@ -286,7 +286,8 @@ class AccountsApiMixin:
         session._lifecycle_source = lifecycle_source
         if label:
             session._custom_label = label
-        self.sessions[sid] = session
+        with self._SESSIONS_LOCK:          # the tmux watch compares the object under this id in the same lock
+            self.sessions[sid] = session
         self._start_startup_trust_watcher(sid, session)
         if self.bridge:
             self.bridge.register_session(

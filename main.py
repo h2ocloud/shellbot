@@ -3093,7 +3093,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                           tmux_name=tmux_name,
                           account_refs=account_refs,
                           claude_home=claude_home)
-        self.sessions[sid] = session
+        with self._SESSIONS_LOCK:
+            self.sessions[sid] = session
         session._bridge_enabled = bool(entry.get("bridge_enabled", sid not in bridge_disabled))
         session._slug_pending = False
         session._lifecycle_source = entry.get("lifecycle_source", "")
@@ -3168,7 +3169,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                     _dlog("lifecycle", f"  attach {tmux_name} failed: {e!r}")
                     failed.append(tmux_name)
                     continue
-                self.sessions[sid] = session
+                with self._SESSIONS_LOCK:
+                    self.sessions[sid] = session
                 session._bridge_enabled = bool(entry.get("bridge_enabled", sid not in bridge_disabled))
                 # 這裡**不要**關掉 _startup_trust_pending。開機／重開 app 時
                 session._slug_pending = False
@@ -3458,7 +3460,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         session = Session(sid, cmd, cols, rows, on_data=self._output_event.set,
                           account_refs=account_refs)
         session._lifecycle_source = source or ""
-        self.sessions[sid] = session
+        with self._SESSIONS_LOCK:
+            self.sessions[sid] = session
         def _remember_account_refs(current):
             accounts = current.setdefault("accounts", account_manager._empty_accounts())
             accounts.setdefault("sessions", {})[sid] = dict(account_refs)
@@ -3525,44 +3528,69 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 return True
         return False
 
-    def _forget_session(self, sid: str):
+    # A leaf lock, held only to compare the object under a tab id and pop it or put one there: never across any I/O
+    # (config writes, kill, tmux, bridges) and never while taking another lock, so it cannot wait on _CONFIG_LOCK or
+    # _SID_LOCK and nothing can wait on it for long. A thread holding either of those may take it.
+    _SESSIONS_LOCK = threading.Lock()
+
+    def _forget_session(self, sid: str, expect=None):
         """Take a tab out of the app: its bridge slots, its Session object, what is kept per tab id, and (when
         it was open) its rows in the config. Returns the Session or None. It kills nothing and starts no bot
         flow: `close_session` kills after it, and the tmux watch calls it for a tab whose program already
-        ended. Removing an id raises the high-water mark so the id is never handed out again."""
+        ended. Removing an id raises the high-water mark so the id is never handed out again.
+
+        `expect` (the tmux watch): only when that very object is still the one under this id. A relaunch puts a
+        new Session under the same id; the watch's verdict on the old one must not take the new one, nor its
+        config rows."""
+        s = self._take_session(sid, expect)
+        if s:
+            self._drop_session_rows(sid)
+        return s
+
+    def _take_session(self, sid: str, expect=None):
+        """The in-memory half of _forget_session: pop the Session (compared with `expect` under _SESSIONS_LOCK),
+        then drop its bridge slots and per-id status entries. None, touching nothing, when `expect` is no longer
+        the object under this id."""
+        with self._SESSIONS_LOCK:
+            s = self.sessions.get(sid)
+            if expect is not None and s is not expect:
+                return None
+            self.sessions.pop(sid, None)
         if self.bridge:
             self.bridge.unregister_session(sid)
             self.bridge.refresh_commands()
         if self.line_bridge:
             self.line_bridge.unregister_session(sid)
-        s = self.sessions.pop(sid, None)
         tracker = getattr(self, "_status_tracker", None)
         for table in (getattr(tracker, "_path_cache", {}), getattr(tracker, "_last", {}), getattr(tracker, "_detail", {}),
                       getattr(tracker, "_spoke", {}), getattr(tracker, "_worked", {}), getattr(tracker, "_pmark", {}), getattr(tracker, "_last_result", {}),
                       getattr(self, "_hook_events", {}), getattr(self, "_status_cache", {}),
                       getattr(sys.modules.get("bridge_home"), "_red", {})):
             table.pop(sid, None)
-        if s:
-            self._plugin_dispatch_session_close(sid)
-            with _CONFIG_LOCK:
-                cfg = load_config()
-                labels = cfg.get("session_labels", {})
-                if sid in labels:
-                    del labels[sid]
-                    cfg["session_labels"] = labels
-                    save_config(cfg)
-            self._drop_soft_session(sid)
-            def _drop_account_ref(current):
-                accounts = current.get("accounts") or {}
-                sessions = accounts.get("sessions") or {}
-                if sid in sessions:
-                    sessions.pop(sid, None)
-                    accounts["sessions"] = sessions
-                    current["accounts"] = accounts
-                _drop_tab_binding(current, sid)   # a closed tab's binding dies with it
-                _raise_sid_floor(current, sid)
-            update_config(_drop_account_ref)
         return s
+
+    def _drop_session_rows(self, sid: str):
+        """The config half of _forget_session, for a tab already taken out: its label, soft-restore entry, account
+        row and bot binding go, and the id's high-water mark goes up."""
+        self._plugin_dispatch_session_close(sid)
+        with _CONFIG_LOCK:
+            cfg = load_config()
+            labels = cfg.get("session_labels", {})
+            if sid in labels:
+                del labels[sid]
+                cfg["session_labels"] = labels
+                save_config(cfg)
+        self._drop_soft_session(sid)
+        def _drop_account_ref(current):
+            accounts = current.get("accounts") or {}
+            sessions = accounts.get("sessions") or {}
+            if sid in sessions:
+                sessions.pop(sid, None)
+                accounts["sessions"] = sessions
+                current["accounts"] = accounts
+            _drop_tab_binding(current, sid)   # a closed tab's binding dies with it
+            _raise_sid_floor(current, sid)
+        update_config(_drop_account_ref)
 
     def close_session(
         self,
@@ -3578,8 +3606,12 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         if self._bots_divert_close(sid, reason):
             return
         gone = self._disconnected.pop(sid, None) if hasattr(self, "_disconnected") else None
-        s = self._forget_session(sid)
+        s = self._take_session(sid)
         if s:
+            try:
+                self._drop_session_rows(sid)
+            except Exception:     # a config that cannot be written: the tab is out of the app, so its program must die too
+                _swallow(f"close_session:rows {sid}")
             s.kill()
             self._persist_session_manifest()
         elif gone is not None:

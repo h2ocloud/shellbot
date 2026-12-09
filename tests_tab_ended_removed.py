@@ -341,7 +341,8 @@ class _OneRound:
 a8._tmux_watch = _OneRound()
 a8._tmux_watch_bin = lambda: "fake-tmux"
 _real_forget = a8._forget_session
-a8._forget_session = lambda sid: (_ for _ in ()).throw(OSError("config not writable")) if sid == "s5" else _real_forget(sid)
+a8._forget_session = lambda sid, expect=None: (_ for _ in ()).throw(OSError("config not writable")) if sid == "s5" \
+    else _real_forget(sid, expect=expect)
 _swallowed = []
 _real_swallow = sf_log._swallow
 sf_log._swallow = lambda ctx: _swallowed.append(ctx)

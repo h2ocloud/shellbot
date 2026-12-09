@@ -473,24 +473,26 @@ class StatusApiMixin:
             marked = []
             for sid in ended:
                 s = self.sessions.get(sid)
-                if s is not None and not s.alive:
+                # a Session the app killed itself (a relaunch between kill and the new Session) has not ended
+                if s is not None and not s.alive and not getattr(s, "_killed", False):
                     s._ended = True          # ended normally: dropped from the manifest and removed below, never a ghost
-                    marked.append(sid)
+                    marked.append((sid, s))
                 else:
-                    w.forget_ended(sid)      # its client has not noticed yet: judge it again next check
+                    w.forget_ended(sid)      # its client has not noticed yet, or the app is relaunching it: judge it again next check
             if newly or back:
                 sf_log._dlog("lifecycle", f"tmux sessions: lost {newly} back {back} ({status})"
                                           f"{' quiet ' + str(sorted(w.quiet & set(newly))) if w.quiet & set(newly) else ''}")
                 getattr(self, "_notify_ui_sessions_changed", lambda: None)()
             if marked:
-                sf_log._dlog("lifecycle", f"tmux sessions: ended {marked} "
-                                          f"(last state {[statuses[x]['state'] for x in marked]})")
+                sf_log._dlog("lifecycle", f"tmux sessions: ended {[x for x, _s in marked]} "
+                                          f"(last state {[statuses[x]['state'] for x, _s in marked]})")
                 self._persist_session_manifest()
-                for sid in marked:           # the program is gone: no kill, no bot flow; the id is not reused
+                for sid, s in marked:        # the program is gone: no kill, no bot flow; the id is not reused
                     try:
-                        self._forget_session(sid)
+                        self._forget_session(sid, expect=s)     # only that object: a relaunch may have replaced it
                     except Exception:        # one tab's failure (a config that cannot be written) keeps the round going
                         sf_log._swallow(f"status:tmux_watch:forget {sid}")
+                getattr(self, "_notify_ui_sessions_changed", lambda: None)()
             loud = [x for x in newly if x not in w.quiet]
             if loud:
                 threading.Thread(target=self._tmux_lost_notice, args=(loud, status == tmux_watch.GONE),
