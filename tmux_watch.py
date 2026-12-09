@@ -66,6 +66,14 @@ CONFIRM = 2
 # decision, no known state) is treated as killed — a tab is never dropped from the list on a guess.
 # Decision is not an end: it waits for a choice, and after Allow it stays while the tool runs.
 ENDED_STATES = ("idle", "done")
+# A program put in the tab table less than this long ago has no known state for this watch: when it vanishes it is
+# kept, marked disconnected and reported, never taken for a normal end. What the app knows of it then is not its own
+# word: the program it replaced may still send a hook (Claude's SessionEnd comes when the old process exits, after the
+# new one is put there), and a screen read in its first seconds can show a prompt just before a `--resume` that
+# finds nothing or a broken update makes it exit. 30 s covers a CLI start that fails (a few seconds), a late hook
+# (sfctl's command files are noticed within about 2 s) and the two checks (6 s) before a tab is marked, with room to
+# spare; it is also what `Session._note_exit` calls a command that did not stay up.
+FRESH_S = 30.0
 
 _NO_SERVER = ("no server running", "error connecting to", "connection refused",
               "no such file or directory", "server exited")

@@ -3535,11 +3535,13 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         """Put a Session under a tab id: every place that does (a new tab, a restore, a reconnect, a relaunch) goes
         through here. With `expect` (a relaunch) only while that very object is still the one under the id: a tab
         closed or removed meanwhile gets nothing back, and False is returned. The id's last known state goes with
-        the old program: the tmux watch judges the new one as unknown (kept and marked disconnected when it
-        vanishes), never by the state of the program it replaces."""
+        the old program, and for its first tmux_watch.FRESH_S seconds the watch takes no state as the new one's
+        (the old program's last hook can still come in): it is judged as unknown (kept and marked disconnected
+        when it vanishes), never by the state of the program it replaces."""
         with self._SESSIONS_LOCK:
             if expect is not None and self.sessions.get(sid) is not expect:
                 return False
+            session._put_at = time.monotonic()    # the tmux watch takes no state as its own before tmux_watch.FRESH_S
             self.sessions[sid] = session
             self._last_states().pop(sid, None)
         return True

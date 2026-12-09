@@ -21,6 +21,10 @@ the new tab or the config rows that belong to it (label, bot binding and avatar,
  10. a relaunch whose new program cannot start after the kill: kept and marked disconnected, rows kept, and
      another tab that ends normally afterwards is still removed quietly
  11. a bridge that fails to let go of a closed tab: the program is still killed
+ 12. a relaunch, the old program's SessionEnd hook arriving after the new one is put there, and the new program
+     exiting at once: kept and marked disconnected, told once, rows kept
+ 13. a relaunch, a screen read showing the new program idle, and the program exiting within tmux_watch.FRESH_S: the same
+ 14. a program put there more than tmux_watch.FRESH_S ago that ends while idle: still removed within seconds
 
 No tmux is started: `list-sessions` is a fake answer, and the Session class a stand-in.
 Run: .venv/bin/python tests_relaunch_watch_race.py
@@ -503,6 +507,75 @@ finally:
 check("the program is killed", getattr(gone, "_killed", False) and "sf_s5" not in TMUX, (raised, sorted(TMUX)))
 check("the tab is out of the app and its rows are gone", "s5" not in api.sessions
       and (cfg_now().get("bots_sessions") or {}).get("s5") is None, sorted(api.sessions))
+
+FRESH = getattr(tmux_watch, "FRESH_S", 30.0)
+
+
+def relaunched_then(api, before_exit):
+    """Relaunch s5, run `before_exit` on the new tab, let it exit at once, and run four watch rounds."""
+    res = json.loads(api.relaunch_session("s5"))
+    new = api.sessions.get("s5")
+    check("the relaunch reports success", res.get("success") is True, res)
+    before_exit(new)
+    new.exit()
+    for _ in range(4):
+        tick(api)
+    wait_notices(api, 1)
+    return new
+
+
+# ── 12. the old program's SessionEnd after the put ──────────────────────────
+print("12. relaunched; the old program's SessionEnd hook comes in after the new one is put there; the new one exits at once")
+write_config()
+api = make_api()
+mark = len(log_text())
+hook = {}
+
+
+def _late_session_end(new):
+    hook["res"] = api._on_agent_event({"sid": "s5", "event": "SessionEnd"})      # the real hook path
+    hook["state"] = api._last_states().get("s5")
+
+
+new = relaunched_then(api, _late_session_end)
+check("the hook did write its state for the id", hook.get("state") == "done", hook)
+check("not taken for a normal end", "tmux sessions: ended" not in log_text()[mark:], log_text()[mark:][-300:])
+check("told once", api.notices == [["s5"]], api.notices)
+disconnected_and_kept(api, "late SessionEnd", new)
+
+# ── 13. a screen read showing the new program idle, then it exits ──────────
+print("13. relaunched; the status monitor reads the new program as idle; it exits within FRESH_S")
+write_config()
+api = make_api()
+mark = len(log_text())
+
+
+def _seen_idle(new):
+    api._last_states()["s5"] = "idle"            # what the status monitor writes for a live screen it reads as idle
+
+
+new = relaunched_then(api, _seen_idle)
+check("not taken for a normal end", "tmux sessions: ended" not in log_text()[mark:], log_text()[mark:][-300:])
+check("told once", api.notices == [["s5"]], api.notices)
+disconnected_and_kept(api, "seen idle, exits early", new)
+
+# ── 14. older than FRESH_S, idle, ends: removed as before ───────────────────
+print("14. a program put there more than FRESH_S ago ends while idle: removed within seconds, no notice")
+write_config()
+api = make_api()
+mark = len(log_text())
+
+
+def _aged_and_idle(new):
+    new._put_at = getattr(new, "_put_at", time.monotonic()) - (FRESH + 1)
+    api._last_states()["s5"] = "idle"
+
+
+new = relaunched_then(api, _aged_and_idle)
+check("judged a normal end", "tmux sessions: ended ['s5']" in log_text()[mark:], log_text()[mark:][-300:])
+check("removed, with no notice", "s5" not in api.sessions and api.notices == [], (sorted(api.sessions), api.notices))
+check("its rows went with it", (cfg_now().get("bots_sessions") or {}).get("s5") is None
+      and "s5" not in (cfg_now().get("session_labels") or {}), cfg_now().get("bots_sessions"))
 
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "FAILED")

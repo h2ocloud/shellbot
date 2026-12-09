@@ -57,15 +57,18 @@
   `sfctl state --all` reported it as stuck, and its label, account and bot rows stayed until the app restarted. Ended
   tabs also still counted as tabs, so after others had ended, the last tab exiting was reported in a "tabs lost" notice.
   The status watch (every 3 seconds) now removes a tab whose tmux session ended while it was idle, through the same path
-  as closing it, without killing anything. Windows tabs do not run under tmux, so this removal does not happen there.
+  as closing it, without killing anything; never in a tab's first 30 seconds in the app (see below). Windows tabs do
+  not run under tmux, so this removal does not happen there.
   A tab number is never handed out again, also after a restart (the highest one is saved). This holds from this version on: a
   number freed while an earlier version ran can be handed out once more. A tab that ended this way is gone, so
   `sfctl relaunch` can no longer bring it back; open a new tab instead. A tab being relaunched (the restart-CLI
-  button, `sfctl relaunch`, an account switch) is never taken for ended while the relaunch runs. A relaunched tab
-  whose new program exits at once (a `--resume` that finds nothing, a broken update) is kept, marked disconnected and
-  reported once, with its label and bot rows, instead of being removed. A relaunch that fails after stopping the old
-  program leaves the tab marked disconnected, with Reconnect; a tab closed while it is being relaunched stays closed.
-  A tab whose removal fails no longer
+  button, `sfctl relaunch`, an account switch) is never taken for ended while the relaunch runs. A tab whose program
+  ends in its first 30 seconds in the app (a new, relaunched or reconnected tab, and every tab just after the app
+  starts: a `--resume` that finds nothing, a broken update, an `/exit` right after opening) is kept, marked
+  disconnected and reported once, with its label and bot rows, instead of being removed: in those seconds the app
+  cannot tell a normal end from a failed start, and the old program's last hook can still arrive. A relaunch that fails
+  after stopping the old program leaves the tab marked disconnected, with Reconnect; a tab closed while it is being
+  relaunched stays closed. A tab whose removal fails no longer
   stops the others, and every walk over the tab table works on a copy, so a tab removed meanwhile cannot raise
   "dictionary changed size during iteration". Tests: `tests_tab_ended_removed.py`, `tests_sid_binding_reuse.py`,
   `tests_tmux_disconnected.py`, `tests_bots.py`, `tests_relaunch_watch_race.py`.
@@ -73,11 +76,12 @@
   **自己結束的分頁會在幾秒內移除，代號也不再重複使用。** 分頁裡的 agent 正常結束（例如 `/exit`）時，頁面把分頁藏起來，App 卻還留
   著：`sfctl list` 照樣列出、`sfctl state --all` 報成卡住，它的名稱、帳號和 bot 記錄要到 App 重開才清掉。結束的分頁也還算在分頁
   數裡，所以別的分頁結束過之後，最後一個結束的分頁會被報成「分頁不見」。現在狀態監看（每 3 秒一輪）看到
-  閒置中的分頁 tmux session 結束，就用和關分頁相同的路移除它，不砍任何程序。Windows 的分頁不跑在 tmux 裡，不會這樣被移除。分頁代號
+  閒置中的分頁 tmux session 結束，就用和關分頁相同的路移除它，不砍任何程序；分頁進 App 的頭 30 秒內不會這樣被移除（見下）。Windows 的分頁不跑在 tmux 裡，不會這樣被移除。分頁代號
   用過就不再發，重開後也一樣（存著用過的最大號）。這從這一版起才算：舊版執行期間空出來的代號，升級後可能再發一次。
   這樣結束的分頁已經移除，`sfctl relaunch` 不能再把它接回來，要開新分頁。正在重啟的分頁（重啟 CLI 按鈕、`sfctl relaunch`、切帳號）
-  在重啟途中不會被當成已結束。重啟後新程式一啟動就結束的分頁（`--resume` 找不到對話、更新後壞掉），會留著、標成斷線並通知一次，
-  名稱和 bot 記錄都在，不會被移除。重啟在停掉舊程式之後失敗，分頁標成斷線，可以按重新連線；重啟途中被關掉的分頁維持關閉。
+  在重啟途中不會被當成已結束。分頁進 App 的頭 30 秒內程式就結束（新開、重啟、重新連線的分頁，以及 App 剛啟動時的
+  每個分頁：`--resume` 找不到對話、更新後壞掉、剛開就 `/exit`），會留著、標成斷線並通知一次，名稱和 bot 記錄都在，不會被移除：
+  這幾秒內 App 分不出正常結束和沒啟動成功，舊程式最後的 hook 也可能還在路上。重啟在停掉舊程式之後失敗，分頁標成斷線，可以按重新連線；重啟途中被關掉的分頁維持關閉。
   一個分頁移除失敗不再擋住其他分頁；所有走過分頁表的迴圈都走複本，
   別的執行緒同時移除分頁時不會丟出「dictionary changed size during iteration」。測試：`tests_tab_ended_removed.py`、
   `tests_sid_binding_reuse.py`、`tests_tmux_disconnected.py`、`tests_bots.py`、`tests_relaunch_watch_race.py`。

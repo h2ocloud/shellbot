@@ -462,7 +462,11 @@ class StatusApiMixin:
             last = self._last_states()
             for stale in [k for k in list(last) if k not in self.sessions]:
                 last.pop(stale, None)
-            statuses = {sid: {"state": last.get(sid)} for sid in tabs}
+            # a program put there less than tmux_watch.FRESH_S ago has no known state: the hook or screen behind
+            # `last` may still be the program it replaced, or a prompt seen just before a failed start
+            mono = time.monotonic()
+            statuses = {sid: {"state": None if mono - getattr(self.sessions.get(sid), "_put_at", float("-inf"))
+                              < tmux_watch.FRESH_S else last.get(sid)} for sid in tabs}
             w = self.__dict__.setdefault("_tmux_watch", tmux_watch.Watch())
             status, names = tmux_watch.probe(self._tmux_watch_bin()) if tabs else (tmux_watch.UNKNOWN, set())
             newly, back, ended = w.observe(status, names, tabs, statuses)
