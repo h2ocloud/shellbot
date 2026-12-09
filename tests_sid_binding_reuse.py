@@ -31,6 +31,7 @@ bt = MagicMock()
 bt.load_user_instructions.return_value = ""
 sys.modules["bridge_telegram"] = bt
 sys.path.insert(0, str(HERE))
+os.environ.pop("SHELLFRAME_CONFIG_DIR", None)   # run directly from a shell that has it: never that folder, a test folder of its own (sf_config)
 import sf_log  # noqa: E402
 sf_log.DEBUG_LOG = str(TMP / "shellframe_debug.log")   # fake tabs stay out of the real log
 
@@ -83,7 +84,8 @@ empty = {}
 main._raise_sid_floor(empty, "s2")
 check("a config without the mark gets one", empty == {"sid_high_water": 2})
 check("every place a tab is removed raises it (the shared helper and the disconnected branch)",
-      "_raise_sid_floor(current, sid)" in inspect.getsource(main.Api._forget_session)
+      "_raise_sid_floor(current, sid)" in inspect.getsource(main.Api._drop_session_rows)
+      and "self._drop_session_rows(sid)" in inspect.getsource(main.Api._forget_session)
       and "_raise_sid_floor(current, sid)" in inspect.getsource(main.Api.close_session))
 
 # ── the binding mutator ─────────────────────────────────────────────────────
@@ -99,8 +101,9 @@ check("an empty bots_sessions table is fine", main._drop_tab_binding({"bots_sess
 # ── the three call sites ─────────────────────────────────────────────────────
 close_src = inspect.getsource(main.Api.close_session)
 check("close_session drops the binding, through the shared helper the tmux watch also uses",
-      "_forget_session(sid)" in close_src
-      and "_drop_tab_binding(current, sid)" in inspect.getsource(main.Api._forget_session))
+      "self._take_session(sid)" in close_src and "self._drop_session_rows(sid)" in close_src
+      and "self._drop_session_rows(sid)" in inspect.getsource(main.Api._forget_session)
+      and "_drop_tab_binding(current, sid)" in inspect.getsource(main.Api._drop_session_rows))
 new_src = inspect.getsource(main.Api.new_session)
 check("new_session drops a stale binding for its own sid",
       "_drop_tab_binding(current, sid)" in new_src and "stale bot binding" in new_src)

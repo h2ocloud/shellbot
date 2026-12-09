@@ -19,6 +19,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+os.environ.pop("SHELLFRAME_CONFIG_DIR", None)   # run directly from a shell that has it: never that folder, a test folder of its own (sf_config)
 TMP = Path(tempfile.mkdtemp(prefix="a2a-reply-test-"))
 atexit.register(shutil.rmtree, TMP, True)        # nothing left in the temp folder
 

@@ -33,6 +33,7 @@ bt = MagicMock()
 bt.load_user_instructions.return_value = ""
 sys.modules["bridge_telegram"] = bt
 sys.path.insert(0, str(HERE))
+os.environ.pop("SHELLFRAME_CONFIG_DIR", None)   # run directly from a shell that has it: never that folder, a test folder of its own (sf_config)
 import sf_log  # noqa: E402
 _LOG_DIR = Path(tempfile.mkdtemp(prefix="sf-log-"))
 atexit.register(shutil.rmtree, _LOG_DIR, True)

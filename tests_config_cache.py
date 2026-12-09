@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 TMP = Path(tempfile.mkdtemp(prefix="sf-cfgcache-", dir=os.environ.get("SHELLFRAME_TEST_ROOT") or None))
 sys.modules["webview"] = MagicMock()
 sys.path.insert(0, str(HERE))
+os.environ.pop("SHELLFRAME_CONFIG_DIR", None)   # run directly from a shell that has it: never that folder, a test folder of its own (sf_config)
 import sf_log  # noqa: E402
 sf_log.DEBUG_LOG = str(TMP / "shellframe_debug.log")
 import sf_config  # noqa: E402

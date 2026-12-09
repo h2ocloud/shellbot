@@ -568,6 +568,42 @@ def test_a_file_made_while_shared_is_nobodys():
         t.restore()
 
 
+# ── 28. KNOWN LIMIT (pinned as it is, not wanted): an unpinned tab that joins a shared folder before writing anything ──
+# C opens with `pi --resume` or `pi -c` (no pinned id) while pinned A works in the folder, and has not sent anything. A
+# runs /new and writes N, the only file written since C started, so C shows N and holds it; nothing lets C off N while
+# the folder stays shared, also after C writes the conversation it resumed (v0.75.1 went back to it then). Switching C's
+# account restarts it on N, A's file. Holding that one candidate is what keeps an unpinned tab that has a file of its own
+# on it when another tab runs /new (test 11); telling the two apart needs a record of which tab wrote which file
+# (v0.75.3, with the pi extension). When that is done, this test is changed to expect C back on its own file.
+def test_known_limit_unpinned_newcomer_held_to_another_tabs_new():
+    t = Tree()
+    try:
+        a = t.write(ID_A, START + 1, START + 10)
+        t.owned = {"sf_a": ID_A}
+        wa = t.tab("sf_a", ID_A)
+        t.now = START + 11
+        assert t.resolve(wa) == a
+        old = t.write(ID_C, START - 500, START - 400)        # the conversation C resumes, untouched since long ago
+        A._proc_start_epoch = lambda pid: START + 50         # C's process starts now
+        t.owned = {"sf_a": ID_A, "sf_c": ""}
+        wc = t.tab("sf_c")
+        t.now = START + 51
+        assert t.resolve(wc) is None
+        n = t.write("44444444-4444-4444-8444-444444444444", START + 60, START + 70)   # A's /new
+        t.now = START + 71
+        assert t.resolve(wa) == a
+        assert t.resolve(wc) == n                            # the only file written since C started: shown and held
+        os.utime(old, (START + 80, START + 80))              # C sends its first message: its resumed file is written
+        t.now = START + 81
+        assert t.resolve(wc) == n, t.name(t.resolve(wc))     # the known limit: C stays on A's N
+        assert t.resolve(wa) == a
+        t.owned = {"sf_c": ""}                               # A closes: the folder is C's alone, the v0.75.1 rule again
+        t.now = START + 90
+        assert t.resolve(wc) == old, t.name(t.resolve(wc))
+    finally:
+        t.restore()
+
+
 # ── 27. KNOWN LIMIT (pinned as it is, not wanted): an old unpinned tab C, an app restart while the folder is shared ──
 # C was alone, pinned A and B opened, A ran /new (N). Without a restart nobody shows N. After a restart nothing tells
 # C which file is its own (it has no pinned id and nothing is saved), so the v0.75.1 rule guesses: C shows N, A's

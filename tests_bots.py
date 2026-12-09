@@ -40,6 +40,7 @@ bt = MagicMock()
 bt.load_user_instructions.return_value = ""
 sys.modules["bridge_telegram"] = bt
 sys.path.insert(0, str(HERE))
+os.environ.pop("SHELLFRAME_CONFIG_DIR", None)   # run directly from a shell that has it: never that folder, a test folder of its own (sf_config)
 import sf_log  # noqa: E402
 sf_log.DEBUG_LOG = str(Path(tempfile.mkdtemp(prefix="sf-log-")) / "shellframe_debug.log")  # fake tabs stay out of the real log
 
@@ -470,7 +471,8 @@ wait_for(lambda: ("s10", "bot-memory") in api5.closed, 10)
 src = (HERE / "main.py").read_text(encoding="utf-8")
 body = src.split("    def close_session(", 1)[1].split("\n    def ", 1)[0]
 check("close_session asks the bots hook before tearing anything down",
-      body.find("_bots_divert_close") != -1 and body.find("_bots_divert_close") < body.find("self._forget_session("))
+      body.find("_bots_divert_close") != -1 and body.find("self._take_session(") != -1
+      and body.find("_bots_divert_close") < body.find("self._take_session("))
 
 # ── 7. delegate / A2A to a sleeping bot ────────────────────────────────────
 print("sleeping bot")

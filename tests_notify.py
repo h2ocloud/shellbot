@@ -35,6 +35,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+os.environ.pop("SHELLFRAME_CONFIG_DIR", None)   # run directly from a shell that has it: never that folder, a test folder of its own (sf_config)
 
 # 整支測試的 HOME 指到暫存目錄：就算哪個呼叫忘了傳 path，也讀不到真的設定檔。
 TMP = Path(tempfile.mkdtemp(prefix="sfnotify-"))

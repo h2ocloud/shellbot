@@ -38,6 +38,7 @@ os.environ["SHELLFRAME_PROMPT_LANG"] = "en"
 sys.modules["webview"] = MagicMock()
 sys.modules["bridge_telegram"] = MagicMock()
 sys.path.insert(0, str(HERE))
+os.environ.pop("SHELLFRAME_CONFIG_DIR", None)   # run directly from a shell that has it: never that folder, a test folder of its own (sf_config)
 import sf_log  # noqa: E402
 sf_log.DEBUG_LOG = str(TMP / "debug.log")
 import api_bots  # noqa: E402
