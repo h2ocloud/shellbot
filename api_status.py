@@ -462,13 +462,20 @@ class StatusApiMixin:
             last = self._last_states()
             for stale in [k for k in list(last) if k not in self.sessions]:
                 last.pop(stale, None)
-            # a program put there less than tmux_watch.FRESH_S ago has no known state: the hook or screen behind
-            # `last` may still be the program it replaced, or a prompt seen just before a failed start
-            mono = time.monotonic()
-            statuses = {sid: {"state": None if mono - getattr(self.sessions.get(sid), "_put_at", float("-inf"))
-                              < tmux_watch.FRESH_S else last.get(sid)} for sid in tabs}
             w = self.__dict__.setdefault("_tmux_watch", tmux_watch.Watch())
             status, names = tmux_watch.probe(self._tmux_watch_bin()) if tabs else (tmux_watch.UNKNOWN, set())
+            # A program that vanishes in its first tmux_watch.FRESH_S in the table has no known state for this whole
+            # disappearance: the hook or screen behind `last` may still be the program it replaced, or a prompt seen
+            # just before a failed start. It is held from the first check that finds it gone (up to one check after
+            # it went, FRESH_SEEN_S) until it is back or closed, so the checks before it is marked judge it the same.
+            held = self.__dict__.setdefault("_tmux_fresh_gone", set())
+            if status in (tmux_watch.OK, tmux_watch.GONE):
+                mono = time.monotonic()
+                gone_now = {sid for sid, name in tabs.items() if not (status == tmux_watch.OK and name in names)}
+                held.intersection_update(gone_now)
+                held.update(sid for sid in gone_now
+                            if mono - getattr(self.sessions.get(sid), "_put_at", float("-inf")) < tmux_watch.FRESH_SEEN_S)
+            statuses = {sid: {"state": None if sid in held else last.get(sid)} for sid in tabs}
             newly, back, ended = w.observe(status, names, tabs, statuses)
             for sid, gone in [(x, True) for x in newly] + [(x, False) for x in back]:
                 s = self.sessions.get(sid)

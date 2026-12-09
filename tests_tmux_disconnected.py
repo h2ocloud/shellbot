@@ -420,9 +420,9 @@ try:
     check("s1 attached, s2 kept as disconnected", sorted(api4.sessions) == ["s1"]
           and "s2" in api4._disconnected_entries(), (sorted(api4.sessions), api4._disconnected))
     s1 = api4.sessions["s1"]
-    # attached at the start, its program long running: past the watch's first seconds (FRESH_S), where an end is
-    # kept and marked disconnected (tests_relaunch_watch_race 12-14)
-    s1._put_at = getattr(s1, "_put_at", time.monotonic()) - getattr(tmux_watch, "FRESH_S", 0.0) - 1
+    # attached at the start, its program long running: past the watch's first seconds (FRESH_S, and one check more),
+    # where an end is kept and marked disconnected (tests_relaunch_watch_race 12-15)
+    s1._put_at = getattr(s1, "_put_at", time.monotonic()) - 600
     s1.alive = False                                                  # the program exited; the reader ended
     api4._last_states()["s1"] = "idle"                                # the state before the session vanished
     api4._status_cache.pop("s1", None)                                # the display cache may be empty: not used

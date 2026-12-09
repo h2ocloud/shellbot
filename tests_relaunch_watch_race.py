@@ -24,7 +24,8 @@ the new tab or the config rows that belong to it (label, bot binding and avatar,
  12. a relaunch, the old program's SessionEnd hook arriving after the new one is put there, and the new program
      exiting at once: kept and marked disconnected, told once, rows kept
  13. a relaunch, a screen read showing the new program idle, and the program exiting within tmux_watch.FRESH_S: the same
- 14. a program put there more than tmux_watch.FRESH_S ago that ends while idle: still removed within seconds
+ 14. a program put there more than tmux_watch.FRESH_SEEN_S ago that ends while idle: still removed within seconds
+ 15. a program that vanishes at 29 s, idle: the check after 30 s that would mark it judges it the same, kept
 
 No tmux is started: `list-sessions` is a fake answer, and the Session class a stand-in.
 Run: .venv/bin/python tests_relaunch_watch_race.py
@@ -509,6 +510,7 @@ check("the tab is out of the app and its rows are gone", "s5" not in api.session
       and (cfg_now().get("bots_sessions") or {}).get("s5") is None, sorted(api.sessions))
 
 FRESH = getattr(tmux_watch, "FRESH_S", 30.0)
+FRESH_SEEN = getattr(tmux_watch, "FRESH_SEEN_S", FRESH)
 
 
 def relaunched_then(api, before_exit):
@@ -560,14 +562,14 @@ check("told once", api.notices == [["s5"]], api.notices)
 disconnected_and_kept(api, "seen idle, exits early", new)
 
 # ── 14. older than FRESH_S, idle, ends: removed as before ───────────────────
-print("14. a program put there more than FRESH_S ago ends while idle: removed within seconds, no notice")
+print("14. a program put there more than FRESH_SEEN_S ago ends while idle: removed within seconds, no notice")
 write_config()
 api = make_api()
 mark = len(log_text())
 
 
 def _aged_and_idle(new):
-    new._put_at = getattr(new, "_put_at", time.monotonic()) - (FRESH + 1)
+    new._put_at = getattr(new, "_put_at", time.monotonic()) - (FRESH_SEEN + 1)
     api._last_states()["s5"] = "idle"
 
 
@@ -576,6 +578,30 @@ check("judged a normal end", "tmux sessions: ended ['s5']" in log_text()[mark:],
 check("removed, with no notice", "s5" not in api.sessions and api.notices == [], (sorted(api.sessions), api.notices))
 check("its rows went with it", (cfg_now().get("bots_sessions") or {}).get("s5") is None
       and "s5" not in (cfg_now().get("session_labels") or {}), cfg_now().get("bots_sessions"))
+
+# ── 15. vanishes at 29 s; the second check comes after 30 s ────────────────
+print("15. a relaunched program, idle, vanishes at 29 s: the next check (after 30 s) still holds it as unknown")
+write_config()
+api = make_api()
+mark = len(log_text())
+res = json.loads(api.relaunch_session("s5"))
+new = api.sessions.get("s5")
+check("the relaunch reports success", res.get("success") is True, res)
+put_at = getattr(new, "_put_at", time.monotonic())
+api._last_states()["s5"] = "idle"            # the status monitor has seen it idle by then
+new._put_at = put_at - 29                    # 29 s in the table when it vanishes
+new.exit()
+tick(api)                                    # the first check finds it gone at 29 s
+check("one check: not judged yet", "tmux sessions: ended" not in log_text()[mark:] and "s5" in api.sessions,
+      log_text()[mark:][-300:])
+new._put_at = put_at - 32.5                  # the next check, 3.5 s later: past FRESH_S
+for _ in range(3):
+    tick(api)
+wait_notices(api, 1)
+check("not taken for a normal end after FRESH_S either", "tmux sessions: ended" not in log_text()[mark:],
+      log_text()[mark:][-300:])
+check("told once", api.notices == [["s5"]], api.notices)
+disconnected_and_kept(api, "vanished at 29 s", new)
 
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "FAILED")

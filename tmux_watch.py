@@ -72,8 +72,11 @@ ENDED_STATES = ("idle", "done")
 # new one is put there), and a screen read in its first seconds can show a prompt just before a `--resume` that
 # finds nothing or a broken update makes it exit. 30 s covers a CLI start that fails (a few seconds), a late hook
 # (sfctl's command files are noticed within about 2 s) and the two checks (6 s) before a tab is marked, with room to
-# spare; it is also what `Session._note_exit` calls a command that did not stay up.
+# spare; it is also what `Session._note_exit` calls a command that did not stay up. The first check that finds a tab
+# gone comes up to one check after it went, so a tab found gone within FRESH_SEEN_S is held as unknown until it is
+# back or closed (Api._tmux_watch_tick), including the checks before it is marked, which come after FRESH_S.
 FRESH_S = 30.0
+FRESH_SEEN_S = FRESH_S + CHECK_EVERY_S
 
 _NO_SERVER = ("no server running", "error connecting to", "connection refused",
               "no such file or directory", "server exited")
