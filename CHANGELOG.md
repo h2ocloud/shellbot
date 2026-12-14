@@ -6,6 +6,47 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.75.3 (2026-12-15)
+
+### Changes
+
+- **A desktop notice when a turn you started on this computer is done or waits for you, and the Dock icon bounces
+  once.** The completion-notification setting said an AI reply that finishes is announced, but the notice only came for
+  a turn sent from Telegram. Now the status monitor watches turns started from this computer's keyboard (an Enter in the
+  tab): the first "done" or "waiting for you" after that Enter gets one banner (the tab's name and the turn's last line)
+  and one Dock bounce. There is no notice for the tab you are looking at (ShellBot in front and that tab shown), none
+  when the setting is off, and one per turn: a "waiting for you" that you answer, followed by "done", gets both notices,
+  because the per-tab pause shared with the Telegram bridge only holds back the monitor after a notice from the bridge,
+  never after its own notice for an earlier Enter. macOS only, as before; Windows has no notice yet. Tests:
+  `tests_desk_turns.py`.
+
+  **你在這台電腦交辦的回合完成或等你回應時，跳桌面通知，Dock 圖示跳一下。** 「完成通知」的設定寫的是 AI 回覆完成會通知，實際上
+  只有從 Telegram 送出的回合才會通知。現在狀態監看會盯著從這台電腦鍵盤送出的回合（在分頁裡按 Enter）：按下 Enter 之後第一次「完成」或
+  「等你回應」，會跳一則通知（分頁名稱和這個回合的最後一行），Dock 圖示跳一下。你正在看的那個分頁不通知（ShellBot 在前景、而且顯示
+  的是那個分頁），設定關掉時不通知，一個回合只通知一次：「等你回應」你回答之後接著「完成」，兩則都會跳，因為和 Telegram 橋接共用的
+  每分頁暫停，只在橋接發過通知之後擋住監看，不會因為監看自己為前一次 Enter 發過通知就擋住下一次。和之前一樣只有 macOS；Windows 還沒有
+  通知。測試：`tests_desk_turns.py`。
+
+- **The little office in the terminal's bottom-right corner can be dragged out of the way.** It sat on top of the
+  conversation. A press that moves more than 4 px drags it anywhere in the terminal pane; the click that ends a drag
+  does not open the office, a plain click still does. The place is kept (the nearest pane corner and the distance from
+  it), so it survives a restart and stays by that corner when the window is resized; a place outside a smaller pane is
+  pulled back inside. Settings → Office has "Put it back in the corner" while a place is saved. Tests:
+  `tests_office_mini_ui.py` (Chromium and WebKit).
+
+  **終端右下角的小辦公室可以拖開。** 它原本蓋在對話上。按住移動超過 4 px 就是拖動，可以放到終端區的任何位置；拖動結束的那一下
+  不會打開辦公室，單純點一下照樣會打開。位置會記住（離它最近的角落和距離），重開後還在，視窗縮放時跟著那個角落；視窗變小時，超出
+  範圍的位置會拉回裡面。有記住位置時，設定 → 辦公室會出現「放回右下角」。測試：`tests_office_mini_ui.py`（Chromium 和 WebKit）。
+
+### Internal
+
+- **A test no longer leaves fake credential files in the temp folder.** `tests_account_switch_rmw.py` made a temp folder
+  per test, with a fake `.credentials.json` inside, and never removed it. Each test now removes its own folder, and the
+  test checks that none is left.
+
+  **有一支測試不再把假的憑證檔留在暫存資料夾。** `tests_account_switch_rmw.py` 每個測試建一個暫存資料夾，裡面放假的
+  `.credentials.json`，卻從來不刪。現在每個測試刪掉自己的資料夾，並檢查沒有留下任何一個。
+
 ## v0.75.2 (2026-12-09)
 
 ### Fixes
