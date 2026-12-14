@@ -889,7 +889,7 @@ window.SF_JA = {
   "Nothing matches.": "条件に合う項目がありません。",
   "Nothing needs fixing.": "対応が必要な問題はありません。",
   "Nothing was sent.": "回答は1件も送信されませんでした。",
-  "Notify when an AI reply finishes while ShellBot is not in the foreground": "ShellBotが前面にないとき、AIの返信が完了したら通知します。",
+  "When a reply you asked for here is done or waits for you, and you are not looking at that tab: a banner and one Dock bounce": "ここで頼んだ返信が完了したか、あなたの返事を待っていて、そのタブを見ていないとき：通知を出し、Dockのアイコンを1回跳ねさせます。",
   "OK": "確認",
   "Office style": "オフィスのスタイル",
   "Office: your bots at their desks (experimental)": "オフィス：デスクにいるボットを表示（実験的機能）",

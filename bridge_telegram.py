@@ -1289,6 +1289,10 @@ class TelegramBridge(BridgeBase):
                 return
         except Exception:
             pass
+        import desktop_notify
+        if desktop_notify.recently(slot.sid):        # the status monitor's notice for this turn already went out
+            return
+        desktop_notify.note(slot.sid)
         slot.last_notify_ts = now
         label = (slot.label or slot.sid or "session").replace('"', "'")
         try:
@@ -1329,6 +1333,10 @@ class TelegramBridge(BridgeBase):
             title, body = f"🟡 {label} 卡住", (reason or "等待外部條件")
         else:
             return
+        import desktop_notify
+        if state == "GREEN" and desktop_notify.recently(slot.sid):    # one banner per finished turn
+            return
+        desktop_notify.note(slot.sid)
         try:
             import subprocess as _sp
             script = (

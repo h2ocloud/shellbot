@@ -4060,6 +4060,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             s._startup_trust_pending = False
             s._last_activity_time = now
             s._last_user_activity_time = now
+            if "\r" in data:
+                s._ui_submit_at = now        # the person sent something from this computer (desk_turns)
             if getattr(s, "_idle_reap_state", ""):
                 s._idle_reap_state = ""
                 s._idle_summary_requested_at = 0.0

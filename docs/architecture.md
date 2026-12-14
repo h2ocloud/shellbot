@@ -142,6 +142,7 @@ Tables are grouped by domain. `*` after a test name means "and its `_ui` sibling
 | `delay_queue.py`, `cmd_poll.py` | The delayed prompts (`/delay`, `delays.json`): one lock around every read-modify-write, 0600 temp file and `os.replace`, a prompt leaves the list only after its send; when the sfctl command-file watcher lists its folder (one stat per tick, a listing only when it changed or every 2 s) | `tests_delay_queue.py`, `tests_cmd_poll.py`, `tests_pi_sync.py` |
 | `output_pump.py`, `js_guard.py` | A tab's output to the page, the bridges and Frame Link in three loops that cannot stop one another, plus a watchdog; `evaluate_js` from a background thread with a time limit | `tests_output_pump.py`, `tests_js_guard.py` |
 | `sf_log.py`, `sf_trail.py`, `sf_config.py`, `sf_notify.py` | `_dlog` / `_swallow` (one rotating 0600 debug log, 1 MB); the trail for when the app goes (start line, faulthandler, js_api in/out); the one config.json lock and `config_dir()`; the optional outbound webhook ([`notify-webhook.md`](notify-webhook.md)) | `tests_config_*.py`, `tests_sf_trail.py` |
+| `desk_turns.py`, `desktop_notify.py` | The desktop notice for a turn the person started from this keyboard (done, or waiting for them): which turns, once per Enter, not for the tab they are looking at, one per turn with the Telegram bridge's banner; the system banner and the Dock bounce | `tests_desk_turns.py`, `tests_ops_object.py` |
 | `tmux_sessions.py`, `wake_watch.py`, `mac_keyboard.py`, `tcc_check.py` | sf_* tmux sessions as data; display sleep/wake callbacks; who holds the window's keyboard on macOS; whether tab programs can read the Documents/Desktop/Downloads folders and why not | `tests_tmux_*.py`, `tests_mac_keyboard.py`, `tests_tcc_check.py` |
 | `tmux_watch.py` | Tabs that lost their tmux session while the app runs: one `list-sessions` per check (no server / names / unknown), two or more sessions going at once is an incident (one CLI exiting alone is not), two missed checks mark a tab disconnected, one notice each time tabs are marked; called from the status monitor (`api_status._tmux_watch_tick`); a disconnected tab stays in the manifest until the person closes it | `tests_tmux_disconnected.py`, `tests_tmux_disconnected_ui.py` |
 | `tmux_guard.py` | Tests never reach the tmux server holding the tabs (leaf, stdlib only; loaded by `sf_config`, `sf_log`, `sfctl` and the other modules that run tmux): in test mode it drops `TMUX`/`TMUX_PANE`, gives the process a private `TMUX_TMPDIR`, and refuses a server-changing tmux command aimed at a server the test did not start; a no-op for the app | `tests_tmux_guard.py`; `tests_tmux_safety.py` scans for tmux without `-L`/`-S` |
@@ -200,7 +201,9 @@ Files the phone app is served are listed in `link_office.ASSETS`; check it whene
 - **Agent status.** Hook events (exact) override the screen-scraping monitor
   (`api_status`, every 0.6 s, idle-gated); the UI is pushed only on change plus a
   heartbeat. The same pass feeds the optional
-  webhook auto-notify (`sf_notify`), which only reacts to real state transitions.
+  webhook auto-notify (`sf_notify`), which only reacts to real state transitions, and the desktop notice
+  (`desk_turns`): one banner and a Dock bounce when a turn the person started from this keyboard is done or
+  waits for them, unless they are looking at that tab.
 
 ## 4. Threads and shared state
 

@@ -1,8 +1,11 @@
 """A system notification from the app: one title, one line of text, sent and forgotten.
 
 macOS: osascript `display notification`; Linux: `notify-send` when the program is installed; Windows: nothing
-yet. Leaf module (stdlib only, no `import main`): the ops TV uses it, and the finished-reply notice (today
-tied to the Telegram bridge) can move to it later.
+yet. Leaf module (no `import main`): the ops TV, the lost-tmux notice and the turn notices (desk_turns) use it.
+
+A notice can carry a key (a tab's sid): `recently(key)` is true for COOLDOWN_S after one went out for it, so two
+paths that see the same turn end (the status monitor and the Telegram bridge) give one banner, not two.
+`bounce()` asks the Dock to bounce the app's icon once, when the app is not the frontmost one (macOS).
 
 A test never sends one (`sf_config._running_tests()`): the call is recorded in `SENT` and returns False, so a
 test can check that a notification was asked for without a banner on the person's screen. `send` never raises
@@ -12,11 +15,16 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 
 import sf_config
 
 LIMIT_S = 5.0
+COOLDOWN_S = 20.0
 SENT = []
+BOUNCED = []
+_LAST = {}                       # key -> time.monotonic() of the last notice sent for it
+_LAST_LOCK = threading.Lock()
 
 
 def escape(text, n=240) -> str:
@@ -35,11 +43,16 @@ def escape(text, n=240) -> str:
     return "".join(out).strip()
 
 
-def command(title, text):
+def command(title, text, subtitle="", sound=""):
     """The program and its arguments for this system, or None when there is nothing to send with."""
-    title, text = escape(title, 80), escape(text)
+    title, text, subtitle, sound = escape(title, 80), escape(text), escape(subtitle, 80), escape(sound, 40)
     if sys.platform == "darwin":
-        return ["osascript", "-e", f'display notification "{text}" with title "{title}"']
+        script = f'display notification "{text}" with title "{title}"'
+        if subtitle:
+            script += f' subtitle "{subtitle}"'
+        if sound:
+            script += f' sound name "{sound}"'
+        return ["osascript", "-e", script]
     if sys.platform.startswith("linux") and shutil.which("notify-send"):
         return ["notify-send", "--", title, text]
     return None
@@ -53,14 +66,69 @@ def _run(cmd):
         pass
 
 
-def send(title, text) -> bool:
-    """Ask the system to show a notification. True when it was handed to the system (not that it was shown:
-    Focus modes and notification settings decide that); False when this system has no way, or in a test."""
-    if sf_config._running_tests():
-        SENT.append((str(title), str(text)))
+def recently(key, within_s=None) -> bool:
+    """Whether a notice keyed *key* went out in the last *within_s* seconds (COOLDOWN_S by default)."""
+    if not key:
         return False
-    cmd = command(title, text)
+    with _LAST_LOCK:
+        at = _LAST.get(key)
+    return at is not None and time.monotonic() - at < (COOLDOWN_S if within_s is None else within_s)
+
+
+def note(key):
+    """Record that a notice keyed *key* went out now, by whatever path sent it."""
+    if key:
+        with _LAST_LOCK:
+            _LAST[key] = time.monotonic()
+
+
+def send(title, text, subtitle="", sound="", key="") -> bool:
+    """Ask the system to show a notification. True when it was handed to the system (not that it was shown:
+    Focus modes and notification settings decide that); False when this system has no way, or in a test.
+    With *key*, the notice is recorded for `recently`, in a test as well."""
+    note(key)
+    if sf_config._running_tests():
+        SENT.append((str(title), str(text)) + ((str(subtitle),) if subtitle else ()))
+        return False
+    cmd = command(title, text, subtitle, sound)
     if not cmd:
         return False
     threading.Thread(target=_run, args=(cmd,), daemon=True, name="desktop-notify").start()
     return True
+
+
+def frontmost() -> bool:
+    """Whether this app is the frontmost one and not hidden (macOS); False elsewhere or when it cannot tell."""
+    if sys.platform != "darwin" or sf_config._running_tests():
+        return False
+    try:
+        from AppKit import NSApp
+        return bool(NSApp is not None and NSApp.isActive() and not NSApp.isHidden())
+    except Exception:
+        return False
+
+
+def bounce() -> bool:
+    """Bounce the app's Dock icon once (an informational request: one bounce, not until clicked), unless the app
+    is frontmost. Runs on the main thread. macOS only; in a test it is recorded in BOUNCED."""
+    if sf_config._running_tests():
+        BOUNCED.append(time.monotonic())
+        return False
+    if sys.platform != "darwin":
+        return False
+    try:
+        from AppKit import NSApp, NSOperationQueue
+    except Exception:
+        return False
+
+    def _do():
+        try:
+            if NSApp is not None and not NSApp.isActive():
+                NSApp.requestUserAttention_(10)          # NSInformationalRequest
+        except Exception:
+            pass
+    try:
+        NSOperationQueue.mainQueue().addOperationWithBlock_(_do)
+        return True
+    except Exception:
+        return False

@@ -15,6 +15,8 @@ from pathlib import Path
 
 import agent_status
 import bridge_home
+import desk_turns
+import desktop_notify
 import sf_config
 import sf_log
 import sf_notify
@@ -64,15 +66,18 @@ def capture_panes_tail(names, lines=20, timeout=3) -> dict:
 
 class StatusApiMixin:
     @staticmethod
+    def _status_settings() -> dict:
+        try:
+            return main.load_config().get("settings", {}) or {}
+        except Exception:
+            return {}
+
+    @staticmethod
     def _auto_status_enabled() -> bool:
         now = time.time()
         if now - _AUTO_STATUS[0] < 5.0:
             return _AUTO_STATUS[1]
-        try:
-            settings = main.load_config().get("settings", {}) or {}
-            val = settings.get("auto_status_detect", True) is not False
-        except Exception:
-            val = True
+        val = StatusApiMixin._status_settings().get("auto_status_detect", True) is not False
         _AUTO_STATUS[:] = [now, val]
         return val
 
@@ -420,11 +425,7 @@ class StatusApiMixin:
                 notifier = self._auto_notifier = sf_notify.AutoNotifier(
                     log=sf_log._dlog, redact=lambda t: agent_status.redact(t, 200))
 
-            def label_of(sid):
-                s = self.sessions.get(sid)
-                return getattr(s, "_custom_label", None) or (
-                    s.cmd.split()[0] if s is not None and s.cmd else sid)
-            notifier.process(out, label_of)
+            notifier.process(out, self._notice_label)
         except Exception:
             sf_log._swallow("_notify_transitions")
         push = getattr(self, "_push_observe", None)
@@ -433,6 +434,36 @@ class StatusApiMixin:
         deliv = getattr(self, "_deliv_observe", None)
         if deliv:
             deliv(out)
+        self._desk_observe(out)
+
+    def _notice_label(self, sid):
+        s = self.sessions.get(sid)
+        return getattr(s, "_custom_label", None) or (s.cmd.split()[0] if s is not None and s.cmd else sid)
+
+    def _desk_observe(self, out: dict):
+        """The desktop notice for a turn the person started here (desk_turns). Never raises."""
+        try:
+            notices = self.__dict__.get("_desk_notices")
+            if notices is None:
+                notices = self._desk_notices = desk_turns.TurnNotices()
+            notices.observe(
+                out, self.sessions,
+                enabled=lambda: self._status_settings().get("completion_notifications", True) is not False,
+                watching=lambda: (getattr(self, "_active_sid", "") or "") if desktop_notify.frontmost() else "",
+                label_of=self._notice_label, text_of=self._desk_last_line)
+        except Exception:
+            sf_log._swallow("_desk_observe")
+
+    def _desk_last_line(self, sid, res):
+        """The turn's last line the person would read, one redacted line; the status task when there is none."""
+        try:
+            import api_push
+            s = self.sessions.get(sid)
+            path = agent_status.resolve_transcript(self._worker_ctx(sid, s)) if s is not None else None
+            words = api_push.last_words(agent_status._read_tail_events(path)[1] if path else [])
+        except Exception:
+            words = ""
+        return agent_status.redact(words or str((res or {}).get("task") or ""), 160)
 
     def _tab_disconnected(self, sid: str) -> bool:
         """The tab has no tmux session: lost while the app ran (tmux_watch) or restored without one."""
