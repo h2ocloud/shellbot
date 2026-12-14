@@ -76,10 +76,20 @@ def recently(key, within_s=None) -> bool:
 
 
 def note(key):
-    """Record that a notice keyed *key* went out now, by whatever path sent it."""
-    if key:
-        with _LAST_LOCK:
-            _LAST[key] = time.monotonic()
+    """Record that a notice keyed *key* went out now, by whatever path sent it; returns the stamp (None without a
+    key), which `last` gives back until another notice for the key is recorded."""
+    if not key:
+        return None
+    now = time.monotonic()
+    with _LAST_LOCK:
+        _LAST[key] = now
+    return now
+
+
+def last(key):
+    """The stamp of the last notice recorded for *key*, or None."""
+    with _LAST_LOCK:
+        return _LAST.get(key)
 
 
 def send(title, text, subtitle="", sound="", key="") -> bool:

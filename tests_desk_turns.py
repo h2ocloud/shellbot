@@ -9,7 +9,8 @@
   5. "waiting for you" (a permission prompt) after an Enter: one banner; its later "done" without a new
      Enter says nothing
   6. one banner per turn across paths: after the Telegram bridge's banner for the tab, the monitor stays
-     quiet for desktop_notify.COOLDOWN_S, and after the monitor's, `recently` tells the bridge to stay quiet
+     quiet for desktop_notify.COOLDOWN_S, and after the monitor's, `recently` tells the bridge to stay quiet;
+     our own banner for an earlier Enter never holds back the next turn's (waiting, Enter, done in seconds)
   7. a tab already done when the app starts is not announced
   8. the app: write_input stamps _ui_submit_at on Enter only; the status monitor's pass reaches the notices;
      the bridge's two banners check the shared cooldown
@@ -90,7 +91,7 @@ check("one banner", told == ["s1"] and len(r.sent) == 1, r.sent)
 b = r.sent[0] if r.sent else {}
 check("…titled with the tab's label, the turn's last line as text, ShellBot under it, a sound",
       "tab-s1" in b.get("title", "") and b.get("text") == "last line of s1" and b.get("subtitle") == "ShellBot"
-      and b.get("sound") == desk_turns.SOUND and b.get("key") == "s1", b)
+      and b.get("sound") == desk_turns.SOUND and b.get("title", "").startswith("tab-s1"), b)
 check("…and one Dock bounce", r.bounced == 1, r.bounced)
 r.pass_(s1="working")
 r.pass_(s1="done")
@@ -112,11 +113,11 @@ r.enter("s3"); r.enter("s4")
 r.watching = "s3"
 r.pass_(s3="working", s4="working")
 r.pass_(s3="done", s4="done")
-check("only the tab not being looked at", [x["key"] for x in r.sent] == ["s4"], r.sent)
+check("only the tab not being looked at", [x["title"].split("：")[0] for x in r.sent] == ["tab-s4"], r.sent)
 r.watching = ""
 r.pass_(s3="working")
 r.pass_(s3="done")
-check("the seen turn is not announced later", [x["key"] for x in r.sent] == ["s4"], r.sent)
+check("the seen turn is not announced later", [x["title"].split("：")[0] for x in r.sent] == ["tab-s4"], r.sent)
 
 print("4. the setting off: nothing; on again later does not replay the turn")
 r = Rig()
@@ -168,6 +169,22 @@ check("after the monitor's banner, recently() tells the bridge to stay quiet",
       len(r.sent) == 1 and desktop_notify.recently("s8") and not desktop_notify.recently("s9"), r.sent)
 desktop_notify._LAST["s8"] = time.monotonic() - desktop_notify.COOLDOWN_S - 1
 check("…for COOLDOWN_S only", not desktop_notify.recently("s8"))
+r = Rig()
+r.tab("s11")
+r.pass_(s11="idle")
+r.enter("s11")
+r.pass_(s11="working")
+r.pass_(s11={"state": "decision", "blocked": "Allow Bash: make"})
+r.enter("s11")                           # the person answers the prompt with Enter, seconds later
+r.pass_(s11="working")
+r.pass_(s11="done")
+check("waiting, Enter, done within the cooldown: two banners, the second 'done'",
+      len(r.sent) == 2 and "tab-s11" in r.sent[1]["title"] and r.sent[1]["text"] == "last line of s11", r.sent)
+r.enter("s11")
+r.pass_(s11="working")
+desktop_notify.note("s11")               # the bridge announces this next turn first
+r.pass_(s11="done")
+check("…but a turn the bridge announced stays one banner", len(r.sent) == 2, r.sent)
 
 print("7. a tab already done when the app starts is not announced")
 r = Rig()

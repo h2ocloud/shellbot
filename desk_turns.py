@@ -7,8 +7,9 @@ not announced here: a tab of bots can end dozens of turns an hour, and the phone
 notices. One notice per Enter: the first "done" or "waiting for you" after it; a later turn needs a new Enter.
 
 When not: the setting `completion_notifications` is off; the person is looking at that tab (the app frontmost and
-the tab shown), so the turn counts as seen; or a notice for the tab went out in the last desktop_notify.COOLDOWN_S
-(the Telegram bridge's own banner for the same turn included).
+the tab shown), so the turn counts as seen; or the Telegram bridge announced the tab in the last
+desktop_notify.COOLDOWN_S (its banner was for this turn). A notice of our own for an earlier Enter does not hold a new
+one back: "waiting for you", the person answers with Enter, then "done" a few seconds later is two notices.
 
 Leaf module: the status monitor (`Api._desk_observe`, once per pass) gives it the pass's results and what it needs
 of the app; nothing here reads the app or the screen. The setting and the frontmost check are asked only when a
@@ -31,6 +32,7 @@ class TurnNotices:
     def __init__(self, send=None, bounce=None, spawn=None):
         self._tracker = sf_notify.TransitionTracker()
         self._answered = {}          # sid -> the _ui_submit_at a notice (or the person's own look) already used
+        self._ours = {}              # sid -> the desktop_notify stamp of our last notice for it
         self._send = send or desktop_notify.send
         self._bounce = bounce or desktop_notify.bounce
         self._spawn = spawn or (lambda fn: threading.Thread(target=fn, daemon=True, name="desk-turn").start())
@@ -43,6 +45,8 @@ class TurnNotices:
         self._tracker.prune(out.keys())
         for sid in [k for k in self._answered if k not in out]:
             del self._answered[sid]
+        for sid in [k for k in self._ours if k not in out]:
+            del self._ours[sid]
         told = []
         for sid, res in list(out.items()):
             res = res if isinstance(res, dict) else {}
@@ -53,9 +57,12 @@ class TurnNotices:
             if not asked or asked <= self._answered.get(sid, 0.0):
                 continue                     # not a turn the person started here, or already told about it
             self._answered[sid] = asked
-            if not enabled() or sid == watching() or desktop_notify.recently(sid):
+            if not enabled() or sid == watching():
                 continue
-            desktop_notify.note(sid)         # this turn is spoken for, before the thread gets to it
+            last = desktop_notify.last(sid)
+            if desktop_notify.recently(sid) and last != self._ours.get(sid):
+                continue                     # the Telegram bridge announced this turn already
+            self._ours[sid] = desktop_notify.note(sid)   # spoken for, before the thread gets to it
             self._spawn(lambda sid=sid, event=event, res=res: self._deliver(sid, event, res, label_of, text_of))
             told.append(sid)
         return told
@@ -69,7 +76,7 @@ class TurnNotices:
             else:
                 title = sf_lang.ui(f"{label}: waiting for you", f"{label}：等你回應", screen=True)
                 text = str(res.get("blocked") or "") or sf_lang.ui("It needs your answer", "需要你回答", screen=True)
-            self._send(title, text, subtitle="ShellBot", sound=SOUND, key=sid)
+            self._send(title, text, subtitle="ShellBot", sound=SOUND)
             self._bounce()
             sf_log._dlog("notify", f"desktop turn notice {event} sid={sid}")
         except Exception:
