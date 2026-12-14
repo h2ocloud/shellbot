@@ -151,7 +151,7 @@ def helper_statuses():
                     if f.name != "SelfTest.swift")
     found = set(re.findall(r'(?:refuse\(|Reply\.fail\(\w+, |code: |status: |\.refuse\(|\.refused\(code: )"([a-z_]+)"', src))
     found |= set(re.findall(r'return \("([a-z_]+)", "', src))     # the limit table in the policy engine
-    found |= set(re.findall(r'Note = "([a-z_]+)"', src))
+    found |= set(re.findall(r'(?<!log)Note = "([a-z_]+)"', src))    # logNote is only the audit log's wording, never a status
     return found - {"ok", "approved", "stopped", "still_waiting", "waiting_for_person"}
 
 

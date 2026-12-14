@@ -94,11 +94,20 @@ enum Signing: Equatable {
     case lookupFailed
 }
 
+struct UnixSocket: Equatable {
+    let pcb: UInt64
+    let connPcb: UInt64
+    let path: String
+}
+
 protocol ProcessTable {
     func info(_ pid: Int32) -> ProcInfo?
     func signing(_ pid: Int32) -> Signing
     /// Paths of the unix sockets the process has bound.
     func socketPaths(_ pid: Int32) -> [String]
+    /// The process's unix sockets with their kernel control-block addresses: `pcb` is this socket's own,
+    /// `connPcb` the one it is connected to (0 if none). Two ends of one connection point at each other.
+    func unixSockets(_ pid: Int32) -> [UnixSocket]
     /// argv of the process (not its environment), or nil.
     func args(_ pid: Int32) -> [String]?
     /// Every pid on the machine.
@@ -258,13 +267,19 @@ extension SystemProcessTable {
     func responsible(for pid: Int32) -> Int32 { responsiblePid(pid) }
 
     func socketPaths(_ pid: Int32) -> [String] {
+        var paths: [String] = []
+        for sock in unixSockets(pid) where !sock.path.isEmpty && !paths.contains(sock.path) { paths.append(sock.path) }
+        return paths
+    }
+
+    func unixSockets(_ pid: Int32) -> [UnixSocket] {
         let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
         guard bytes > 0 else { return [] }
         let count = Int(bytes) / MemoryLayout<proc_fdinfo>.stride + 16
         var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: count)
         let got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(count * MemoryLayout<proc_fdinfo>.stride))
         guard got > 0 else { return [] }
-        var paths: [String] = []
+        var out: [UnixSocket] = []
         for fd in fds.prefix(Int(got) / MemoryLayout<proc_fdinfo>.stride) where fd.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
             var info = socket_fdinfo()
             let size = Int32(MemoryLayout<socket_fdinfo>.size)
@@ -274,9 +289,9 @@ extension SystemProcessTable {
                 guard let base = raw.baseAddress?.assumingMemoryBound(to: CChar.self) else { return "" }
                 return String(cString: base)
             }
-            if !path.isEmpty && !paths.contains(path) { paths.append(path) }
+            out.append(UnixSocket(pcb: info.psi.soi_pcb, connPcb: info.psi.soi_proto.pri_un.unsi_conn_pcb, path: path))
         }
-        return paths
+        return out
     }
 
     /// argv only. The environment that follows it in the same buffer is never parsed.

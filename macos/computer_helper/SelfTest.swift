@@ -26,12 +26,14 @@ final class FakeTable: ProcessTable {
     var sockets: [Int32: [String]] = [:]
     var argvs: [Int32: [String]] = [:]
     var cdhashes: [Int32: String] = [:]
+    var unixSocks: [Int32: [UnixSocket]] = [:]
     var idents: [Int32: String] = [:]
     var responsibles: [Int32: Int32] = [:]
     /// Processes whose running image fails every strict check, whatever their file says.
     var dynamicFails: Set<Int32> = []
     var strictCalls: [(pid: Int32, requirement: String)] = []
     func socketPaths(_ pid: Int32) -> [String] { sockets[pid] ?? [] }
+    func unixSockets(_ pid: Int32) -> [UnixSocket] { unixSocks[pid] ?? [] }
     func args(_ pid: Int32) -> [String]? { argvs[pid] }
     func add(_ pid: Int32, ppid: Int32, path: String, start: Int64 = 5000) {
         procs[pid] = ProcInfo(pid: pid, ppid: ppid, start: start + Int64(pid), path: path)
@@ -138,10 +140,14 @@ func tabWorld() -> FakeTable {
     t.add(100, ppid: 1, path: tmuxX)
     t.cdhashes[100] = hashH1
     t.sockets[100] = [Paths.tmuxSocket]
+    // The server holds the accepted ends of its clients' connections (pcb 9001, 9002) and the listening one.
+    t.unixSocks[100] = [UnixSocket(pcb: 9000, connPcb: 0, path: Paths.tmuxSocket),
+                        UnixSocket(pcb: 9001, connPcb: 8001, path: ""), UnixSocket(pcb: 9002, connPcb: 8002, path: "")]
     for pid: Int32 in [200, 210] { t.add(pid, ppid: 100, path: "/bin/zsh") }
-    for pid: Int32 in [5000, 5001] {
+    for (pid, own, theirs) in [(Int32(5000), UInt64(8001), UInt64(9001)), (5001, 8002, 9002)] {
         t.add(pid, ppid: 78, path: tmuxX)
         t.cdhashes[pid] = hashH1
+        t.unixSocks[pid] = [UnixSocket(pcb: own, connPcb: theirs, path: "")]
     }
     return t
 }
@@ -169,11 +175,12 @@ struct Rig {
     let table = tabWorld()
     let runner = FakeRunner()
     let peer = FakePeer()
+    let trust = TmuxTrustStore(path: Paths.base + "/tmux-trust-" + UUID().uuidString.prefix(8))
     init(log: AuditLog? = nil) {
         let c = clock
         policy = PolicyEngine(now: { c.now() })
         let tabs = TabVerifier(table: table, runner: runner, peer: peer, now: { c.now() })
-        broker = Broker(policy: policy, services: services, log: log, tabs: tabs, now: { c.now() })
+        broker = Broker(policy: policy, services: services, log: log, tabs: tabs, trust: trust, now: { c.now() })
         broker.waitLimit = 0.05
     }
     /// Asks for a session as `caller` and has the person answer.
@@ -248,6 +255,18 @@ enum SelfTest {
         ("test_ai_kind_uses_strict_dynamic_check", testStrictAIKind),
         ("test_real_strict_check_on_own_process", testRealStrictCheck),
         ("test_occlusion_blocks_clicks", testOcclusion),
+        ("test_cover_over_facts_area_blocks_allow", testCoverOverFactsBlocksAllow),
+        ("test_cover_removed_between_down_and_up_is_rejected", testCoverRemovedBetweenDownAndUp),
+        ("test_click_too_soon_after_cover_is_rejected", testClickTooSoonAfterCover),
+        ("test_clean_press_is_accepted", testCleanPressAccepted),
+        ("test_spawned_child_has_no_extra_descriptors", testSpawnedChildHasNoExtraDescriptors),
+        ("test_peer_probe_gives_up_on_a_full_backlog", testPeerProbeGivesUpOnAFullBacklog),
+        ("test_repeated_client_pid_is_refused", testRepeatedClientPidRefused),
+        ("test_client_must_be_connected_to_the_server", testClientMustBeConnectedToServer),
+        ("test_real_unix_socket_pairing_in_process_table", testRealUnixSocketPairing),
+        ("test_tmux_change_is_shown_and_recorded_on_approval", testTmuxChangeShownAndRecorded),
+        ("test_tmux_cdhash_is_logged", testTmuxCDHashIsLogged),
+        ("test_old_bookkeeping_is_pruned", testOldBookkeepingIsPruned),
         ("test_new_window_does_not_reset_cooldown", testNewWindowKeepsCooldown),
         ("test_global_rate_limit", testGlobalRateLimit),
         ("test_three_denies_lock_out", testThreeDeniesLockOut),
@@ -707,6 +726,9 @@ enum SelfTest {
         let t = FakeTable()
         t.add(100, ppid: 1, path: "/opt/homebrew/bin/tmux")
         t.sockets[100] = [Paths.tmuxSocket]
+    // The server holds the accepted ends of its clients' connections (pcb 9001, 9002) and the listening one.
+    t.unixSocks[100] = [UnixSocket(pcb: 9000, connPcb: 0, path: Paths.tmuxSocket),
+                        UnixSocket(pcb: 9001, connPcb: 8001, path: ""), UnixSocket(pcb: 9002, connPcb: 8002, path: "")]
         t.add(200, ppid: 100, path: "/bin/zsh")
         t.add(300, ppid: 200, path: aiPath)
         t.add(400, ppid: 300, path: "/usr/bin/python3")
@@ -931,6 +953,7 @@ enum SelfTest {
         // A refusal does not use up any limit.
         for _ in 0..<12 { _ = ask(rig, callerIn(fake)) }
         rig.table.add(6000, ppid: 78, path: tmuxX)   // now it is a client of the app
+        rig.table.unixSocks[6000] = [UnixSocket(pcb: 8003, connPcb: 9001, path: "")]
         let ok = ask(rig, callerIn(fake))
         try expect(ok.status == "waiting_for_person", "once a ShellBot client is attached: \(ok.status)")
         // A pane that tmux does not list, one that is not under the server, a session with no client, a client tmux names but we do not trust.
@@ -1217,6 +1240,11 @@ enum SelfTest {
         let label = (dir as NSString).lastPathComponent
         if label.hasPrefix("hang") { sleep(30); return 0 }
         // Hands over to env(1), which prints the environment this process was started with (execv keeps it).
+        // Lists the descriptors that are open in this process (0..255), to see what a spawn passed on.
+        if label.hasPrefix("fdlist") {
+            print((0..<256).filter { fcntl(Int32($0), F_GETFD) != -1 }.map(String.init).joined(separator: " "))
+            return 0
+        }
         if label.hasPrefix("envdump") { execv("/usr/bin/env", [strdup("env"), nil]); return 1 }
         print("\(getpid()) \(responsiblePid(getpid())) \(getppid())")
         return 0
@@ -1354,8 +1382,334 @@ enum SelfTest {
         try expect(bottom == CGRect(x: 0, y: 926, width: 100, height: 30), "bottom of the screen: \(bottom)")
         let top = PanelOcclusion.toCoreGraphics(appKitRect: CGRect(x: 10, y: 926, width: 100, height: 30), primaryHeight: 956)
         try expect(top == CGRect(x: 10, y: 0, width: 100, height: 30), "top of the screen: \(top)")
+        // The rect that matters is the whole panel frame: a window over any part of it blocks.
+        let panelFrame = PanelOcclusion.toCoreGraphics(appKitRect: CGRect(x: 465, y: 336, width: 540, height: 420), primaryHeight: 956)
+        try expect(panelFrame == CGRect(x: 465, y: 200, width: 540, height: 420), "panel frame in CG: \(panelFrame)")
+        let titleOnly = WindowInfo(ownerPid: 9, alpha: 1, bounds: CGRect(x: 500, y: 190, width: 100, height: 30))
+        try expect(PanelOcclusion.blocked(windows: [titleOnly], control: panelFrame, ownPid: 4242), "a window over the title bar blocks the panel")
+        let beside = WindowInfo(ownerPid: 9, alpha: 1, bounds: CGRect(x: 1005, y: 200, width: 100, height: 420))
+        try expect(!PanelOcclusion.blocked(windows: [beside], control: panelFrame, ownPid: 4242), "a window next to the panel does not")
+        try expect(PanelOcclusion.blocked(windows: lockedScreen, control: panelFrame, ownPid: 4242), "the full-screen layers block the whole panel")
+        try expect(!PanelOcclusion.blocked(windows: menuBar, control: panelFrame, ownPid: 4242), "the menu bar does not touch a panel in the middle")
         // A control right under the menu bar is covered by the menu-bar window only when they overlap.
         try expect(!PanelOcclusion.blocked(windows: menuBar, control: CGRect(x: 100, y: 33, width: 80, height: 24), ownPid: 4242), "just below the menu bar")
+    }
+
+
+    // MARK: C4 again: the whole panel, over time
+
+    static let panelCG = CGRect(x: 465, y: 200, width: 540, height: 420)
+    static let allowCG = CGRect(x: 900, y: 580, width: 80, height: 24)
+
+    /// Feeds the gate 25 samples a second from `from` to `to`.
+    static func feed(_ gate: inout CoverGate, from: TimeInterval, to: TimeInterval, covered: Bool) {
+        var t = from
+        while t < to - 0.0001 { gate.sample(at: t, covered: covered); t += 0.04 }
+    }
+
+    static func testCoverOverFactsBlocksAllow() throws {
+        // A window over the facts area only; the buttons are free.
+        let facts = WindowInfo(ownerPid: 9, alpha: 1, bounds: CGRect(x: 470, y: 250, width: 530, height: 140))
+        try expect(!PanelOcclusion.blocked(windows: [facts], control: allowCG, ownPid: 4242), "the old per-control check would have let it pass")
+        let whole = PanelOcclusion.blocked(windows: [facts], control: panelCG, ownPid: 4242)
+        try expect(whole, "the whole-panel check sees it")
+        var gate = CoverGate(shownAt: 0)
+        feed(&gate, from: 0, to: 3, covered: false)
+        try expect(gate.isClean(at: 3), "clean so far, Allow is on")
+        feed(&gate, from: 3, to: 4, covered: whole)
+        try expect(!gate.isClean(at: 4), "Allow is off while the facts are covered")
+        gate.mouseDown(at: 4, covered: whole)
+        try expect(gate.mouseUp(at: 4.1, covered: whole) == .reject(reason: "covered_before_down"), "a press while covered is refused")
+        // Still refused once the cover goes, until a clean second has passed.
+        feed(&gate, from: 4.1, to: 4.5, covered: false)
+        gate.mouseDown(at: 4.5, covered: false)
+        try expect(gate.mouseUp(at: 4.6, covered: false) == .reject(reason: "covered_before_down"), "too soon after the cover")
+    }
+
+    static func testCoverRemovedBetweenDownAndUp() throws {
+        // (a) a click-through cover is up at the down and gone at the up.
+        var a = CoverGate(shownAt: 0)
+        feed(&a, from: 0, to: 5, covered: false)
+        feed(&a, from: 5, to: 5.3, covered: true)
+        a.mouseDown(at: 5.3, covered: true)
+        feed(&a, from: 5.3, to: 5.45, covered: true)
+        a.sample(at: 5.45, covered: false)
+        try expect(a.mouseUp(at: 5.5, covered: false) == .reject(reason: "covered_before_down"), "cover removed between down and up: \(a)")
+        // (b) clean at the down, a cover slides in and is gone again at the up.
+        var b = CoverGate(shownAt: 0)
+        feed(&b, from: 0, to: 5, covered: false)
+        b.mouseDown(at: 5, covered: false)
+        feed(&b, from: 5, to: 5.12, covered: false)
+        feed(&b, from: 5.12, to: 5.24, covered: true)
+        feed(&b, from: 5.24, to: 5.4, covered: false)
+        try expect(b.mouseUp(at: 5.4, covered: false) == .reject(reason: "covered_during_press"), "a cover only during the press")
+        // (c) clean until the up, covered exactly at the up.
+        var c = CoverGate(shownAt: 0)
+        feed(&c, from: 0, to: 5, covered: false)
+        c.mouseDown(at: 5, covered: false)
+        try expect(c.mouseUp(at: 5.1, covered: true) == .reject(reason: "covered_at_up"), "covered at the up")
+        // (d) an action with no mouse down (a synthetic press) is never accepted.
+        var d = CoverGate(shownAt: 0)
+        feed(&d, from: 0, to: 5, covered: false)
+        try expect(d.mouseUp(at: 5, covered: false) == .reject(reason: "no_mouse_down"), "no down, no click")
+        // A press is judged once: the next one starts fresh.
+        var e = CoverGate(shownAt: 0)
+        feed(&e, from: 0, to: 5, covered: false)
+        e.mouseDown(at: 5, covered: false)
+        _ = e.mouseUp(at: 5.1, covered: true)
+        feed(&e, from: 5.1, to: 7, covered: false)
+        e.mouseDown(at: 7, covered: false)
+        try expect(e.mouseUp(at: 7.1, covered: false) == .accept, "after a refused press and a clean second, the next press counts")
+    }
+
+    static func testClickTooSoonAfterCover() throws {
+        var g = CoverGate(shownAt: 0)
+        feed(&g, from: 0, to: 2, covered: false)
+        feed(&g, from: 2, to: 2.4, covered: true)          // last covered sample at 2.36
+        feed(&g, from: 2.4, to: 3.2, covered: false)
+        try expect(!g.isClean(at: 3.2), "0.84 s after the cover: Allow is still grey")
+        g.mouseDown(at: 3.2, covered: false)
+        try expect(g.mouseUp(at: 3.3, covered: false) == .reject(reason: "covered_before_down"), "a click under a second after the cover is rejected")
+        feed(&g, from: 3.3, to: 3.5, covered: false)
+        try expect(g.isClean(at: 3.5), "a second after the last covered sample: Allow is on again")
+        // The panel's own first second counts the same way.
+        var fresh = CoverGate(shownAt: 10)
+        feed(&fresh, from: 10, to: 10.6, covered: false)
+        fresh.mouseDown(at: 10.6, covered: false)
+        try expect(fresh.mouseUp(at: 10.7, covered: false) == .reject(reason: "covered_before_down"), "under a second after the panel appeared")
+        // Deny is the safe answer: no waiting second, but never while covered.
+        var deny = CoverGate(shownAt: 10)
+        feed(&deny, from: 10, to: 10.6, covered: false)
+        deny.mouseDown(at: 10.6, covered: false, cleanFor: 0)
+        try expect(deny.mouseUp(at: 10.7, covered: false) == .accept, "Deny does not wait")
+        deny.mouseDown(at: 10.8, covered: true, cleanFor: 0)
+        try expect(deny.mouseUp(at: 10.9, covered: false) == .reject(reason: "covered_before_down"), "Deny is refused while covered")
+    }
+
+    static func testCleanPressAccepted() throws {
+        var g = CoverGate(shownAt: 0)
+        feed(&g, from: 0, to: 1.5, covered: false)
+        try expect(g.isClean(at: 1.5), "Allow is on a second and a half after showing")
+        g.mouseDown(at: 1.5, covered: false)
+        feed(&g, from: 1.5, to: 1.62, covered: false)
+        try expect(g.mouseUp(at: 1.62, covered: false) == .accept, "a clean press is accepted")
+        // Allow stays off while covered, comes back one second after the last covered sample.
+        var h = CoverGate(shownAt: 0)
+        feed(&h, from: 0, to: 3, covered: false)
+        feed(&h, from: 3, to: 3.2, covered: true)
+        try expect(!h.isClean(at: 3.2), "off while covered")
+        feed(&h, from: 3.2, to: 4.3, covered: false)
+        try expect(h.isClean(at: 4.3), "on again")
+    }
+
+
+    // MARK: N5
+
+    static func testSpawnedChildHasNoExtraDescriptors() throws {
+        let dir = tempTmuxDir("fdlist")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let fake = try makeFakeBinary(in: dir)
+        guard let own = CodeCheck.fileCDHash(path: fake) else { throw TestFailure(message: "no cdhash") }
+        // A descriptor of the helper's that is not close-on-exec: without CLOEXEC_DEFAULT the child would hold it.
+        let extra = open("/dev/null", O_RDONLY)
+        defer { close(extra) }
+        try expect(extra > 2 && (fcntl(extra, F_GETFD) & FD_CLOEXEC) == 0, "the test needs an inheritable descriptor above 2")
+        guard case .output(let text) = SystemTmuxRunner().run(path: fake, cdhash: own, arguments: []) else {
+            throw TestFailure(message: "the fd-listing run failed")
+        }
+        let fds = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).compactMap { Int32($0) }
+        try expect(fds == [0, 1, 2], "the child sees exactly stdin, stdout and stderr: \(fds)")
+    }
+
+    static func testPeerProbeGivesUpOnAFullBacklog() throws {
+        let dir = Paths.base + "/q"       // short: a unix socket path holds about 100 bytes
+        _ = Paths.makeDirs(dir)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let path = dir + "/s"
+        unlink(path)
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8CString)
+        try expect(bytes.count <= MemoryLayout.size(ofValue: addr.sun_path), "test socket path too long")
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in for (i, b) in bytes.enumerated() { raw[i] = UInt8(bitPattern: b) } }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer { close(fd) }
+        let len = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, len) } }
+        try expect(bound == 0 && listen(fd, 1) == 0, "could not listen")
+        // Fill the queue; nobody ever calls accept.
+        var fillers: [Int32] = []
+        defer { for f in fillers { close(f) } }
+        for _ in 0..<8 {
+            let c = socket(AF_UNIX, SOCK_STREAM, 0)
+            _ = fcntl(c, F_SETFL, fcntl(c, F_GETFL) | O_NONBLOCK)
+            _ = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(c, $0, len) } }
+            fillers.append(c)
+        }
+        let start = Date()
+        let r = SystemSocketPeerProbe().peerPid(ofSocket: path)
+        let took = Date().timeIntervalSince(start)
+        try expect(took < 1.5, "the probe returned after \(took) s")
+        try expect(r == nil, "a listener that never accepts gives no answer: \(String(describing: r))")
+    }
+
+    // MARK: N0
+
+    static func testRepeatedClientPidRefused() throws {
+        let rig = Rig()
+        rig.runner.clients = [TmuxClient(clientPid: 5000, sessionID: "$1", sessionName: "sf_s1"),
+                              TmuxClient(clientPid: 5000, sessionID: "$9", sessionName: "sf_s999"),
+                              TmuxClient(clientPid: 5001, sessionID: "$2", sessionName: "sf_s2")]
+        let dir = testDir("repeat")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let logged = Rig(log: AuditLog(dir: dir))
+        logged.runner.clients = rig.runner.clients
+        for r in [rig, logged] {
+            let reply = ask(r, callerIn(paneA))
+            try expect(!reply.ok && reply.status == "not_shellbot_tab", "a repeated trusted pid: \(reply.status)")
+            try expect(r.services.presented.isEmpty, "no panel")
+        }
+        // Fail closed: one repeated trusted pid in the list means tmux's list is not believed for any session.
+        try expect(ask(rig, callerIn(paneB)).status == "not_shellbot_tab", "every session is refused while the list repeats a trusted pid")
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
+        let text = try String(contentsOfFile: dir + "/" + (files.first ?? "none"), encoding: .utf8)
+        try expect(text.contains("refused:client_pid_repeated") && !text.contains("refused:not_shellbot_tab"), "log decision: \(text)")
+        // The same for a live session: apps() ends it.
+        let live = Rig()
+        guard live.grant(callerIn(paneA)) != nil else { throw TestFailure(message: "no session") }
+        live.runner.clients = rig.runner.clients
+        live.clock.t += 6
+        let a = live.broker.handle(line: req("apps"), caller: callerIn(paneA))
+        try expect(!a.ok && a.status == "not_shellbot_tab" && live.policy.session(for: paneA) == nil, "apps: \(a.status)")
+    }
+
+    static func testClientMustBeConnectedToServer() throws {
+        // tmux lists a trusted pid for the session, but the process table says that client talks to another server.
+        let other = Rig()
+        other.table.unixSocks[5000] = [UnixSocket(pcb: 8001, connPcb: 7777, path: "")]
+        try expect(ask(other, callerIn(paneA)).status == "not_shellbot_tab", "connected to another server")
+        let none = Rig()
+        none.table.unixSocks[5000] = []
+        try expect(ask(none, callerIn(paneA)).status == "not_shellbot_tab", "no unix socket at all")
+        let unconnected = Rig()
+        unconnected.table.unixSocks[5000] = [UnixSocket(pcb: 8001, connPcb: 0, path: "")]
+        try expect(ask(unconnected, callerIn(paneA)).status == "not_shellbot_tab", "a socket connected to nothing")
+        // The cross pair: client 5000 sits on the session of client 5001's connection.
+        let cross = Rig()
+        cross.table.unixSocks[5000] = [UnixSocket(pcb: 8001, connPcb: 9002, path: "")]
+        cross.table.unixSocks[100] = [UnixSocket(pcb: 9002, connPcb: 8001, path: "")]
+        try expect(ask(cross, callerIn(paneA)).status == "waiting_for_person", "any of the server's sockets counts: it is the server's")
+        let ok = Rig()
+        try expect(ask(ok, callerIn(paneA)).status == "waiting_for_person", "the real pairing passes")
+        // A second, untrusted client connected to the server does not help a session with no trusted one.
+        let help = Rig()
+        help.runner.clients = [TmuxClient(clientPid: 7000, sessionID: "$1", sessionName: "sf_s1")]
+        help.table.add(7000, ppid: 1, path: tmuxX)
+        help.table.unixSocks[7000] = [UnixSocket(pcb: 8100, connPcb: 9001, path: "")]
+        try expect(ask(help, callerIn(paneA)).status == "not_shellbot_tab", "an untrusted client that is connected is still not trusted")
+    }
+
+    static func testRealUnixSocketPairing() throws {
+        var pair: [Int32] = [0, 0]
+        try expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "socketpair")
+        defer { close(pair[0]); close(pair[1]) }
+        let socks = SystemProcessTable().unixSockets(getpid())
+        let paired = socks.contains { a in a.pcb != 0 && a.connPcb != 0 && socks.contains { $0.pcb == a.connPcb && $0.connPcb == a.pcb } }
+        try expect(paired, "the two ends of a connection point at each other: \(socks.count) sockets")
+    }
+
+    // MARK: R3
+
+    static func testTmuxChangeShownAndRecorded() throws {
+        let rig = Rig()
+        func facts(_ lang: [String]? = nil) -> [PanelLine] { rig.services.presented.last?.model.factEntries ?? [] }
+        try expect(rig.trust.read() == nil, "nothing stored yet")
+        _ = ask(rig, callerIn(paneA))
+        let first = facts().filter { $0.warn }.map { $0.text }
+        try expect(first.contains { $0.contains("First use of this tmux") && $0.contains(String(hashH1.prefix(12))) }, "first use: \(first)")
+        rig.services.results[rig.services.presented.last!.id]?(.allow(foreground: false))
+        try expect(rig.trust.read() == hashH1, "an approval stores the cdhash")
+        let mode = (try? FileManager.default.attributesOfItem(atPath: rig.trust.path)[.posixPermissions] as? Int) ?? 0
+        try expect(mode == 0o600, "mode \(String(mode, radix: 8))")
+        // Same tmux next time: no extra line.
+        rig.clock.t += 301
+        _ = ask(rig, callerIn(paneB))
+        try expect(!facts().contains { $0.text.contains("tmux") }, "same tmux: no line: \(facts().map { $0.text })")
+        rig.services.results[rig.services.presented.last!.id]?(.allow(foreground: false))
+        // The tmux was replaced (server and clients now run H2; nothing else changed).
+        for pid: Int32 in [100, 5000, 5001] { rig.table.cdhashes[pid] = hashH2 }
+        rig.clock.t += 301
+        rig.services.langs = ["en-US"]
+        _ = ask(rig, callerIn(paneA))
+        let changed = facts().filter { $0.warn }.map { $0.text }
+        try expect(changed.contains { $0.contains(String(hashH1.prefix(12))) && $0.contains(String(hashH2.prefix(12))) && $0.contains("replaced") }, "changed: \(changed)")
+        // A denial leaves the store alone.
+        rig.services.results[rig.services.presented.last!.id]?(.deny)
+        try expect(rig.trust.read() == hashH1, "a denial does not write")
+        // So does a panel that is closed without an answer.
+        rig.clock.t += 1900
+        let id = { () -> String in _ = ask(rig, callerIn(paneB)); return rig.services.presented.last!.id }()
+        rig.services.results[id]?(.deny)
+        try expect(rig.trust.read() == hashH1, "still the old one")
+        rig.clock.t += 1900
+        // Both languages.
+        rig.services.langs = ["zh-Hant-TW"]
+        _ = ask(rig, callerIn(paneA))
+        let zh = facts().filter { $0.warn }.map { $0.text }
+        try expect(zh.contains { $0.contains("tmux 換過了") && $0.contains(String(hashH2.prefix(12))) }, "zh: \(zh)")
+        rig.services.results[rig.services.presented.last!.id]?(.allow(foreground: false))
+        try expect(rig.trust.read() == hashH2, "the new one is stored on approval")
+        let fresh = Rig()
+        fresh.services.langs = ["zh-Hant-TW"]
+        _ = ask(fresh, callerIn(paneA))
+        try expect(fresh.services.presented.last?.model.factEntries.contains { $0.text.contains("第一次使用這個 tmux") } == true, "zh first use")
+    }
+
+    static func testTmuxCDHashIsLogged() throws {
+        let dir = testDir("tmuxlog")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let rig = Rig(log: AuditLog(dir: dir))
+        _ = ask(rig, callerIn(paneA))
+        rig.services.results[rig.services.presented.last!.id]?(.deny)
+        _ = ask(rig, callerIn(paneA))            // refused by the cooldown, after the tab check
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
+        let lines = try String(contentsOfFile: dir + "/" + (files.first ?? "none"), encoding: .utf8).split(separator: "\n").compactMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        }
+        let requests = lines.filter { $0["tool"] as? String == "session_request" }
+        try expect(requests.count == 2, "two session_request lines: \(requests.count)")
+        try expect(requests.allSatisfy { $0["tmux"] as? String == String(hashH1.prefix(12)) }, "every one carries tmux=<12>: \(requests.map { String(describing: $0["tmux"]) })")
+        try expect(lines.contains { $0["decision"] as? String == "denied" && $0["tmux"] as? String == String(hashH1.prefix(12)) }, "the panel line too")
+        try expect(ChainCheck.firstBreak(lines: try String(contentsOfFile: dir + "/" + files[0], encoding: .utf8).split(separator: "\n").map(String.init)) == nil, "the chain still holds")
+    }
+
+    // MARK: bookkeeping
+
+    static func testOldBookkeepingIsPruned() throws {
+        let clock = TestClock()
+        let engine = PolicyEngine(now: { clock.now() })
+        for i in 0..<6 {
+            let pane = PaneIdentity(serverPid: 100, rootPid: 1000 + Int32(i), rootStart: 1)
+            guard case .created(let a) = engine.requestSession(pane: pane, ai: .claude, tmuxSession: "$\(i)", apps: ["x"], reason: "") else {
+                throw TestFailure(message: "request \(i) refused")
+            }
+            engine.resolve(approvalId: a.id, outcome: i % 2 == 0 ? .deny : .allow(foreground: false))
+            clock.t += 400
+            if i % 3 == 2 { clock.t += 600 }
+        }
+        try expect(engine.trackedCount > 0, "something is tracked")
+        clock.t += 3700
+        _ = engine.tick()
+        try expect(engine.trackedCount == 0, "everything older than an hour is gone: \(engine.trackedCount)")
+        // A pane with a pending approval keeps its entries.
+        let pane = PaneIdentity(serverPid: 100, rootPid: 2000, rootStart: 1)
+        guard case .created = engine.requestSession(pane: pane, ai: .claude, tmuxSession: "$9", apps: ["x"], reason: "") else {
+            throw TestFailure(message: "refused")
+        }
+        let before = engine.trackedCount
+        clock.t += 100
+        _ = engine.tick()
+        try expect(engine.trackedCount == before, "recent entries stay")
     }
 
     // MARK: C5

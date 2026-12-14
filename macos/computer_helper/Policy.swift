@@ -229,7 +229,7 @@ final class PolicyEngine {
     private var globalRequestTimes: [TimeInterval] = []
     private var consecutiveDenies = 0
     private var lockedUntil: TimeInterval = 0
-    private var tmuxSessionOfPane: [PaneIdentity: String] = [:]
+    private var tmuxSessionOfPane: [PaneIdentity: (session: String, at: TimeInterval)] = [:]
 
     init(now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 }, limits: Limits = Limits()) {
         self.now = now
@@ -255,7 +255,7 @@ final class PolicyEngine {
         if ai == .unknown {
             return .refused(code: "unknown_ai", message: "The helper could not recognise the AI program in this tab.")
         }
-        if let session = tmuxSession { tmuxSessionOfPane[pane] = session }
+        if let session = tmuxSession { tmuxSessionOfPane[pane] = (session, t) }
         if let limit = activeLimitLocked(pane: pane, tmuxSession: tmuxSession, at: t) {
             return .refused(code: limit.code, message: limit.message)
         }
@@ -279,7 +279,7 @@ final class PolicyEngine {
         }
         var cooldownEnds: TimeInterval = 0
         if let d = lastDeny[pane] { cooldownEnds = max(cooldownEnds, d + limits.cooldownAfterDeny) }
-        let session = tmuxSession ?? tmuxSessionOfPane[pane]
+        let session = tmuxSession ?? tmuxSessionOfPane[pane]?.session
         if let s = session, let d = lastDenyBySession[s] { cooldownEnds = max(cooldownEnds, d + limits.cooldownAfterDeny) }
         if t < cooldownEnds {
             let left = Int((cooldownEnds - t).rounded(.up))
@@ -453,7 +453,28 @@ final class PolicyEngine {
             sessions.removeValue(forKey: pane)
             events.append(.sessionExpired(s.id))
         }
+        pruneLocked(t)
         return events
+    }
+
+    /// Per-pane and per-session bookkeeping older than an hour goes, unless its pane still has a
+    /// session or a pending approval. Nothing here is still in force after an hour anyway (the longest
+    /// limit is the 30 minute lockout, which is global and kept apart).
+    private func pruneLocked(_ t: TimeInterval) {
+        let hour: TimeInterval = 3600
+        let pendingPanes = Set(approvals.values.filter { $0.state == .pending }.map { $0.pane })
+        func busy(_ pane: PaneIdentity) -> Bool { sessions[pane] != nil || pendingPanes.contains(pane) }
+        tmuxSessionOfPane = tmuxSessionOfPane.filter { t - $0.value.at < hour || busy($0.key) }
+        lastDeny = lastDeny.filter { t - $0.value < hour || busy($0.key) }
+        lastDenyBySession = lastDenyBySession.filter { t - $0.value < hour }
+        requestTimes = requestTimes.filter { pane, times in busy(pane) || times.contains { t - $0 < hour } }
+        globalRequestTimes = globalRequestTimes.filter { t - $0 < hour }
+    }
+
+    /// How many per-pane and per-session entries are kept (the self-test checks that old ones go).
+    var trackedCount: Int {
+        cond.lock(); defer { cond.unlock() }
+        return tmuxSessionOfPane.count + lastDeny.count + lastDenyBySession.count + requestTimes.count + globalRequestTimes.count
     }
 
     // MARK: the gate

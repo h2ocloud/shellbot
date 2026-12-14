@@ -110,6 +110,12 @@ try:
                      "test_ai_kind_uses_strict_dynamic_check", "test_real_strict_check_on_own_process",
                      "test_occlusion_blocks_clicks", "test_new_window_does_not_reset_cooldown",
                      "test_global_rate_limit", "test_three_denies_lock_out",
+                     "test_cover_over_facts_area_blocks_allow", "test_cover_removed_between_down_and_up_is_rejected",
+                     "test_click_too_soon_after_cover_is_rejected", "test_clean_press_is_accepted",
+                     "test_spawned_child_has_no_extra_descriptors", "test_peer_probe_gives_up_on_a_full_backlog",
+                     "test_repeated_client_pid_is_refused", "test_client_must_be_connected_to_the_server",
+                     "test_real_unix_socket_pairing_in_process_table", "test_tmux_change_is_shown_and_recorded_on_approval",
+                     "test_tmux_cdhash_is_logged", "test_old_bookkeeping_is_pruned",
                      "test_rate_limit_one_pending_approval_globally", "test_rate_limit_300_seconds_after_deny",
                      "test_rate_limit_ten_requests_per_hour", "test_pane_identity_mismatch_refused", "test_not_in_tab_refused",
                      "test_unknown_ai_refused", "test_line_limit_64kib", "test_commit_words_in_three_languages",
@@ -117,6 +123,27 @@ try:
             check(f"SELFTEST: ok {name}", f"ok {name}" in lines)
         check("SELFTEST never opens the socket", not (st_base / "helper.sock").exists())
         print("  " + (results[-1] if results else "(no Results line)"))
+
+    # ---- test_production_build_has_no_selftest -------------------------------
+    # The self-test, the fake tmux mode and their marker file must not be in the product.
+    pr_out = tmp / "prod-out"
+    r = subprocess.run([str(BUILD), str(pr_out)], capture_output=True, text=True, timeout=600)
+    check("test_production_build_has_no_selftest: the production build compiles and signs", r.returncode == 0, r.stdout + r.stderr)
+    if r.returncode == 0:
+        exe = pr_out / EXE
+        names = subprocess.run(["nm", "-a", str(exe)], capture_output=True, text=True).stdout
+        undefined = subprocess.run(["nm", "-u", str(exe)], capture_output=True, text=True).stdout
+        strs = subprocess.run(["strings", "-a", str(exe)], capture_output=True, text=True).stdout
+        everything = names + "\n" + strs
+        for needle in ("SelfTest", "fakeTmux", "SELFTEST", "ran-marker", "envdump", "TestPaths", "test.shellbot.app"):
+            check(f"test_production_build_has_no_selftest: no {needle!r} in the binary", needle not in everything)
+        check("test_production_build_has_no_selftest: no _NSGetExecutablePath import", "_NSGetExecutablePath" not in undefined, undefined)
+        plist = pr_out / "ShellBot Computer.app" / "Contents" / "Info.plist"
+        check("test_production_build_has_no_selftest: the bundle id is com.h2ocloud.shellframe.computer",
+              "<string>com.h2ocloud.shellframe.computer</string>" in plist.read_text(encoding="utf-8", errors="replace")
+              or subprocess.run(["plutil", "-extract", "CFBundleIdentifier", "raw", str(plist)], capture_output=True, text=True).stdout.strip()
+              == "com.h2ocloud.shellframe.computer")
+    shutil.rmtree(pr_out, ignore_errors=True)
 
     # ---- protocol smoke test -------------------------------------------------
     sm_out, sm_base = tmp / "sm-out", tmp / "sm-base"
@@ -217,7 +244,7 @@ try:
                 chain_ok = all(objs[i]["prev"] == hashlib.sha256(lines[i - 1].encode()).hexdigest() for i in range(1, len(objs)))
                 check("the log is a hash chain", len(objs) >= 4 and objs[0]["prev"] == "0" * 64 and chain_ok, lines[:2])
                 check("the log has the fixed fields and no free text",
-                      all({"time", "caller", "ai", "pane", "tool", "tier", "decision", "session", "approval", "app", "prev"} == set(o)
+                      all({"time", "caller", "ai", "pane", "tool", "tier", "decision", "session", "approval", "app", "tmux", "prev"} == set(o)
                           for o in objs))
 finally:
     for p in (proc, proc2):

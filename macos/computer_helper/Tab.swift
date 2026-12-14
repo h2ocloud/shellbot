@@ -120,8 +120,11 @@ protocol SocketPeerProbe {
 // MARK: - The verifier
 
 enum TabResult: Equatable {
-    case ok(sessionName: String, sessionID: String)
+    /// `tmuxCDHash` is the image the helper pinned for this lookup (the trusted clients' running cdhash).
+    case ok(sessionName: String, sessionID: String, tmuxCDHash: String)
     case notShellBotTab
+    /// A trusted client pid shows up in more than one `list-clients` row: tmux's self-reported pid is not believed.
+    case clientPidRepeated
     /// The tab's tmux server is not the image the ShellBot clients run, though it sits in a package folder (or the file changed).
     case tmuxChanged
     /// The server is neither the clients' image nor in a package folder.
@@ -205,10 +208,17 @@ final class TabVerifier {
         // 5. The tmux output is not taken on its own word.
         guard let root = table.info(pane.rootPid), root.ppid == pane.serverPid else { return .notShellBotTab }
         guard let row = TmuxFormat.parsePanes(panesText).first(where: { $0.panePid == pane.rootPid }) else { return .notShellBotTab }
-        let attached = TmuxFormat.parseClients(clientsText).contains {
-            $0.sessionID == row.sessionID && trusted.clientPids.contains($0.clientPid)
+        // 6. `client_pid` is whatever the client told tmux. A trusted pid listed twice is a forgery; and the
+        //    client counted for the session must really be connected to this server (the two ends of a
+        //    unix socket point at each other's kernel control block), as the process table sees it.
+        let rows = TmuxFormat.parseClients(clientsText)
+        for pid in trusted.clientPids where rows.filter({ $0.clientPid == pid }).count > 1 { return .clientPidRepeated }
+        let serverPcbs = Set(table.unixSockets(pane.serverPid).map { $0.pcb })
+        let attached = rows.contains { c in
+            guard c.sessionID == row.sessionID, trusted.clientPids.contains(c.clientPid) else { return false }
+            return table.unixSockets(c.clientPid).contains { $0.connPcb != 0 && serverPcbs.contains($0.connPcb) }
         }
-        return attached ? .ok(sessionName: row.sessionName, sessionID: row.sessionID) : .notShellBotTab
+        return attached ? .ok(sessionName: row.sessionName, sessionID: row.sessionID, tmuxCDHash: trusted.cdhash) : .notShellBotTab
     }
 }
 
@@ -238,7 +248,8 @@ struct SystemTmuxRunner: TmuxRunner {
         var attr: posix_spawnattr_t?
         posix_spawnattr_init(&attr)
         defer { posix_spawnattr_destroy(&attr) }
-        guard posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_START_SUSPENDED)) == 0,
+        // CLOEXEC_DEFAULT: only the descriptors the file actions set up reach the child.
+        guard posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_START_SUSPENDED | POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0,
               disclaim(&attr, 1) == 0 else { close(writeFd); return .failed }
 
         var actions: posix_spawn_file_actions_t?
@@ -305,6 +316,10 @@ struct SystemTmuxRunner: TmuxRunner {
 }
 
 struct SystemSocketPeerProbe: SocketPeerProbe {
+    static let timeoutMillis: Int32 = 1000
+
+    /// Connects without blocking (a listener that never accepts must not hang the helper), waits up to
+    /// one second for the connection, and reads LOCAL_PEERPID. Any error or timeout is nil.
     func peerPid(ofSocket path: String) -> Int32? {
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
@@ -316,13 +331,51 @@ struct SystemSocketPeerProbe: SocketPeerProbe {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        var tv = timeval(tv_sec: 1, tv_usec: 0)
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return nil }
         let len = socklen_t(MemoryLayout<sockaddr_un>.size)
-        let ok = withUnsafePointer(to: &addr) {
+        let rc = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, len) }
         }
-        guard ok == 0 else { return nil }
+        if rc != 0 {
+            guard errno == EINPROGRESS else { return nil }
+            var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+            var r: Int32
+            repeat { r = poll(&pfd, 1, SystemSocketPeerProbe.timeoutMillis) } while r < 0 && errno == EINTR
+            guard r > 0 else { return nil }
+            var err: Int32 = 0
+            var elen = socklen_t(MemoryLayout<Int32>.size)
+            guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) == 0, err == 0 else { return nil }
+        }
         return socketPeerPid(of: fd)
+    }
+}
+
+// MARK: - The tmux the person last saw
+
+/// Keeps the cdhash of the tmux image the person last approved, in one line of a 0600 file.
+///
+/// The file is writable by the same account that runs everything else, so a program with that
+/// account can rewrite it. Until the keychain-signed store (stage 1D) this is a visible prompt on the
+/// panel plus an audit trail (every session_request line carries the tmux it saw), not a boundary.
+struct TmuxTrustStore {
+    let path: String
+
+    func read() -> String? {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        let line = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true).first.map(String.init) ?? ""
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    func write(_ cdhash: String) {
+        let tmp = path + ".tmp"
+        let fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+        guard fd >= 0 else { return }
+        fchmod(fd, 0o600)
+        let bytes = Array((cdhash + "\n").utf8)
+        let n = bytes.withUnsafeBufferPointer { Darwin.write(fd, $0.baseAddress, $0.count) }
+        close(fd)
+        if n == bytes.count { rename(tmp, path) } else { unlink(tmp) }
     }
 }

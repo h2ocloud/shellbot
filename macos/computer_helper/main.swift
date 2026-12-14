@@ -34,7 +34,7 @@ func runHelper() -> Never {
     let services = RealServices()
     let table = SystemProcessTable()
     let tabs = TabVerifier(table: table, runner: SystemTmuxRunner(), peer: SystemSocketPeerProbe())
-    let broker = Broker(policy: policy, services: services, log: log, tabs: tabs)
+    let broker = Broker(policy: policy, services: services, log: log, tabs: tabs, trust: TmuxTrustStore(path: Paths.base + "/tmux-trust"))
     let server = SocketServer(path: Paths.socket, broker: broker, table: table)
 
     let app = NSApplication.shared

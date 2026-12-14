@@ -22,6 +22,9 @@ struct PanelStrings: Equatable {
     let unverified: String
     let sessionLabel: String
     let unusual: String
+    let covered: String
+    let tmuxFirst: String      // %@ = first 12 characters of the cdhash
+    let tmuxChanged: String    // first %@ = last seen, second %@ = now
 
     static let en = PanelStrings(
         title: "An AI program asks to operate apps on this Mac",
@@ -31,7 +34,10 @@ struct PanelStrings: Equatable {
         foregroundBox: "Allow foreground mode (moves the pointer)", allow: "Allow", deny: "Deny",
         durationNote: "If you allow it, this lasts 15 minutes.",
         unverified: "unverified (any program could claim to be this)",
-        sessionLabel: "Tab session", unusual: "unusual")
+        sessionLabel: "Tab session", unusual: "unusual",
+        covered: "Another window is covering this panel; move it away to continue",
+        tmuxFirst: "First use of this tmux (cdhash starts %@)",
+        tmuxChanged: "tmux was replaced: last time %@..., now %@...")
 
     static let zhHant = PanelStrings(
         title: "有 AI 程式要求操作這台 Mac 上的 App",
@@ -41,7 +47,10 @@ struct PanelStrings: Equatable {
         foregroundBox: "允許前景模式（會移動滑鼠指標）", allow: "允許", deny: "拒絕",
         durationNote: "允許後有效 15 分鐘。",
         unverified: "未驗證（任何程式都可以冒充）",
-        sessionLabel: "分頁 session", unusual: "不尋常")
+        sessionLabel: "分頁 session", unusual: "不尋常",
+        covered: "有其他視窗蓋住這個面板，移開後才能按",
+        tmuxFirst: "第一次使用這個 tmux（cdhash 前 12 碼 %@）",
+        tmuxChanged: "tmux 換過了：上次 %@…，現在 %@…")
 
     /// Chosen by the macOS preferred languages. Traditional Chinese or English; Japanese can come later.
     static func choose(languages: [String]) -> PanelStrings {
@@ -66,6 +75,20 @@ struct PanelLine: Equatable {
     let warn: Bool
 }
 
+/// How the tmux the helper just checked compares with the one the person approved last time (12 hex characters each).
+enum TmuxFact: Equatable {
+    case same
+    case first(now: String)
+    case changed(last: String, now: String)
+
+    /// `last` is what the store holds, `now` the checked cdhash.
+    static func compare(last: String?, now: String) -> TmuxFact {
+        let n = String(now.prefix(12))
+        guard let l = last, !l.isEmpty else { return .first(now: n) }
+        return l == now ? .same : .changed(last: String(l.prefix(12)), now: n)
+    }
+}
+
 struct PanelModel: Equatable {
     static let aiSaysLimit = 300
     static let shells: Set<String> = ["zsh", "bash", "sh", "fish"]
@@ -83,15 +106,18 @@ struct PanelModel: Equatable {
     /// The only field that holds something the caller wrote.
     let aiSays: String
     let strings: PanelStrings
+    /// Set when the tmux the helper checked is not the one the person last approved.
+    let tmuxFact: TmuxFact
 
     static func make(caller: CallerInfo, paneFacts: PaneFacts, sessionName: String, apps: [AppFact], reason: String,
-                     languages: [String]) -> PanelModel {
+                     languages: [String], tmuxFact: TmuxFact = .same) -> PanelModel {
         PanelModel(aiKind: caller.ai.rawValue, aiPath: caller.aiPath ?? "?", aiTeamID: caller.aiTeamID,
                    verified: caller.verified, sessionName: sanitize(sessionName, limit: 80),
                    paneCommand: sanitize(paneFacts.command, limit: 400), paneCwd: sanitize(paneFacts.cwd, limit: 400),
                    sessionNameUnusual: !sessionNameIsUsual(sessionName),
                    commandUnusual: !commandIsUsual(rootPath: paneFacts.rootPath, rootArgs: paneFacts.rootArgs),
-                   apps: apps, aiSays: sanitize(reason), strings: PanelStrings.choose(languages: languages))
+                   apps: apps, aiSays: sanitize(reason), strings: PanelStrings.choose(languages: languages),
+                   tmuxFact: tmuxFact)
     }
 
     /// ShellBot names its tabs' tmux sessions sf_s<number>.
@@ -127,6 +153,16 @@ struct PanelModel: Equatable {
         lines.append(PanelLine(text: "\(strings.commandLabel): \(paneCommand)" + (commandUnusual ? " (\(strings.unusual))" : ""),
                                warn: commandUnusual))
         lines.append(PanelLine(text: "\(strings.folderLabel): \(paneCwd)", warn: false))
+        switch tmuxFact {
+        case .same: break
+        case .first(let now):
+            lines.append(PanelLine(text: strings.tmuxFirst.replacingOccurrences(of: "%@", with: now), warn: true))
+        case .changed(let last, let now):
+            var text = strings.tmuxChanged
+            text = text.replacingOccurrences(of: "%@", with: last, options: [], range: text.range(of: "%@"))
+            text = text.replacingOccurrences(of: "%@", with: now)
+            lines.append(PanelLine(text: text, warn: true))
+        }
         for app in apps {
             lines.append(PanelLine(text: "\(strings.appsLabel): \(app.name ?? strings.notInstalled) (\(app.bundleID))", warn: false))
         }
@@ -174,6 +210,64 @@ enum PanelOcclusion {
     }
 }
 
+/// Decides whether a press on the panel counts, from what was seen over time. Pure: the panel feeds
+/// it samples (25 per second) and the press events; it never looks at a window itself.
+///
+/// A press is accepted only if all three hold:
+///   1. nothing covered the panel for `cleanFor` seconds before the mouse went down (the clean time
+///      starts at the later of the moment the panel was shown and the last covered sample);
+///   2. no sample between the down and the up was covered;
+///   3. a fresh check at the up is clean.
+struct CoverGate {
+    static let cleanSeconds: TimeInterval = 1.0
+
+    enum Decision: Equatable {
+        case accept
+        case reject(reason: String)
+    }
+
+    private let shownAt: TimeInterval
+    private(set) var lastCoveredAt: TimeInterval?
+    private(set) var covered = false
+    private var press: (cleanBefore: Bool, coveredDuring: Bool)?
+
+    init(shownAt: TimeInterval) {
+        self.shownAt = shownAt
+    }
+
+    /// One look at the panel.
+    mutating func sample(at t: TimeInterval, covered isCovered: Bool) {
+        covered = isCovered
+        if isCovered {
+            lastCoveredAt = t
+            if press != nil { press?.coveredDuring = true }
+        }
+    }
+
+    /// Whether the panel has been clean long enough for Allow to be switched on.
+    func isClean(at t: TimeInterval, for seconds: TimeInterval = CoverGate.cleanSeconds) -> Bool {
+        guard !covered else { return false }
+        return t - max(shownAt, lastCoveredAt ?? -.infinity) >= seconds
+    }
+
+    /// The mouse went down. `covered` is a fresh check at that instant.
+    mutating func mouseDown(at t: TimeInterval, covered isCovered: Bool, cleanFor seconds: TimeInterval = CoverGate.cleanSeconds) {
+        let cleanBefore = !isCovered && isClean(at: t, for: seconds)
+        sample(at: t, covered: isCovered)
+        press = (cleanBefore, isCovered)
+    }
+
+    /// The mouse went up (the action fires). `covered` is a fresh check at that instant.
+    mutating func mouseUp(at t: TimeInterval, covered isCovered: Bool) -> Decision {
+        defer { press = nil; sample(at: t, covered: isCovered) }
+        guard let p = press else { return .reject(reason: "no_mouse_down") }
+        if !p.cleanBefore { return .reject(reason: "covered_before_down") }
+        if p.coveredDuring { return .reject(reason: "covered_during_press") }
+        if isCovered { return .reject(reason: "covered_at_up") }
+        return .accept
+    }
+}
+
 // MARK: - AppKit
 
 /// Never becomes key or main: the app the person is typing in keeps the keyboard, and no key press
@@ -185,8 +279,15 @@ final class FloatingPanel: NSPanel {
     override func performKeyEquivalent(with event: NSEvent) -> Bool { false }
 }
 
+/// Stamps the moment the mouse goes down, before AppKit's own tracking loop starts, so the panel
+/// knows when each press began. Used for Allow, Deny and the foreground box.
 final class FirstClickButton: NSButton {
+    var onMouseDown: (() -> Void)?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        onMouseDown?()
+        super.mouseDown(with: event)
+    }
 }
 
 final class ApprovalPanelController: NSObject, NSWindowDelegate {
@@ -198,9 +299,17 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     private var panel: FloatingPanel?
     private var allowButton: FirstClickButton?
     private var denyButton: FirstClickButton?
-    private var foregroundBox: NSButton?
-    private var shownAt = Date.distantFuture
+    private var foregroundBox: FirstClickButton?
+    private var coverLabel: NSTextField?
+    private var gate = CoverGate(shownAt: .infinity)
+    private var sampler: Timer?
+    private var loggedCovered = false
+    private var lastTransitionLog: TimeInterval = -.infinity
     private var finished = false
+    /// 25 looks per second, also while a button's mouse tracking loop runs (common run-loop modes).
+    static let sampleInterval: TimeInterval = 0.04
+
+    private static var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     init(model: PanelModel, onResult: @escaping (PanelResult) -> Void, onIgnored: @escaping (String) -> Void) {
         self.model = model
@@ -226,6 +335,11 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         stack.spacing = 6
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
 
+        // Always laid out (clear when nothing covers the panel) so that nothing moves under the pointer.
+        let cover = label(s.covered, bold: true)
+        cover.textColor = .clear
+        coverLabel = cover
+        stack.addArrangedSubview(cover)
         stack.addArrangedSubview(label(s.title, bold: true, size: 14))
         for entry in model.factEntries {
             let l = label(entry.text)
@@ -248,14 +362,22 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         stack.addArrangedSubview(box)
         box.widthAnchor.constraint(equalToConstant: width - 40).isActive = true
 
-        let fg = NSButton(checkboxWithTitle: s.foregroundBox, target: self, action: #selector(foregroundToggled))
+        let fg = FirstClickButton()
+        fg.setButtonType(.switch)
+        fg.title = s.foregroundBox
+        fg.target = self
+        fg.action = #selector(foregroundToggled)
         fg.state = .off
+        fg.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
         foregroundBox = fg
         stack.addArrangedSubview(fg)
         stack.addArrangedSubview(label(s.durationNote, size: 11))
 
         let allow = FirstClickButton(title: s.allow, target: self, action: #selector(allowClicked))
         let deny = FirstClickButton(title: s.deny, target: self, action: #selector(denyClicked))
+        allow.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
+        // Deny is the safe answer: it only needs a panel that is not covered at the press, not a clean second before it.
+        deny.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: 0) }
         allow.keyEquivalent = ""
         deny.keyEquivalent = ""
         allow.bezelStyle = .rounded
@@ -288,11 +410,31 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         center(p)
         p.orderFrontRegardless()
         panel = p
-        shownAt = Date()
+        gate = CoverGate(shownAt: ApprovalPanelController.uptime)
         NSSound(named: NSSound.Name("Glass"))?.play()
-        DispatchQueue.main.asyncAfter(deadline: .now() + ApprovalPanelController.allowDelay) { [weak self] in
-            self?.allowButton?.isEnabled = true
+        let timer = Timer(timeInterval: ApprovalPanelController.sampleInterval, repeats: true) { [weak self] _ in self?.sampleTick() }
+        RunLoop.main.add(timer, forMode: .common)
+        sampler = timer
+        sampleTick()
+    }
+
+    /// One look at the whole panel: updates the gate, the red line, Allow, and the (rate-limited) log.
+    private func sampleTick() {
+        guard !finished else { return }
+        let t = ApprovalPanelController.uptime
+        let isCovered = coveredNow()
+        gate.sample(at: t, covered: isCovered)
+        coverLabel?.textColor = isCovered ? .systemRed : .clear
+        allowButton?.isEnabled = gate.isClean(at: t)
+        if isCovered != loggedCovered && t - lastTransitionLog >= 1 {
+            loggedCovered = isCovered
+            lastTransitionLog = t
+            onIgnored(isCovered ? "panel_covered" : "panel_uncovered")
         }
+    }
+
+    private func pressBegan(cleanFor seconds: TimeInterval) {
+        gate.mouseDown(at: ApprovalPanelController.uptime, covered: coveredNow(), cleanFor: seconds)
     }
 
     /// On the screen that holds the mouse cursor.
@@ -317,13 +459,12 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         return cg.getIntegerValueField(.eventSourceUnixProcessID) == 0
     }
 
-    /// The panel must be visible and no other program's window may sit over the control: otherwise a
-    /// transparent window drawn on top could show something else while the click lands here.
-    private func isUncovered(_ control: NSView?) -> Bool {
-        guard let control = control, let panel = panel, panel.occlusionState.contains(.visible) else { return false }
-        let inScreen = panel.convertToScreen(control.convert(control.bounds, to: nil))
+    /// Is the whole panel (not one control) hidden or partly covered? Not on screen, not visible to the
+    /// window server, or any other program's window above it overlapping its frame, counts as covered.
+    private func coveredNow() -> Bool {
+        guard let panel = panel, panel.isVisible, panel.occlusionState.contains(.visible) else { return true }
         let primary = NSScreen.screens.first?.frame.height ?? 0
-        let rect = PanelOcclusion.toCoreGraphics(appKitRect: inScreen, primaryHeight: primary)
+        let rect = PanelOcclusion.toCoreGraphics(appKitRect: panel.frame, primaryHeight: primary)
         let raw = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(panel.windowNumber)) as? [[String: Any]] ?? []
         let windows: [WindowInfo] = raw.compactMap { w in
             guard let pid = w[kCGWindowOwnerPID as String] as? Int,
@@ -331,14 +472,17 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
                   let bounds = CGRect(dictionaryRepresentation: dict) else { return nil }
             return WindowInfo(ownerPid: Int32(pid), alpha: (w[kCGWindowAlpha as String] as? Double) ?? 1, bounds: bounds)
         }
-        return !PanelOcclusion.blocked(windows: windows, control: rect, ownPid: getpid())
+        return PanelOcclusion.blocked(windows: windows, control: rect, ownPid: getpid())
     }
 
-    /// A click counts only if it is a hardware click on this control and the control is not covered.
+    /// A press counts only if it is a hardware click on this control and the gate accepts the press
+    /// (clean for a second before the down, clean during, clean at the up).
     private func accepts(_ control: NSView?, _ name: String) -> Bool {
         guard isHardwareClick(on: control) else { onIgnored("\(name)_click_not_hardware"); return false }
-        guard isUncovered(control) else { onIgnored("\(name)_click_occluded"); return false }
-        return true
+        switch gate.mouseUp(at: ApprovalPanelController.uptime, covered: coveredNow()) {
+        case .accept: return true
+        case .reject(let reason): onIgnored("\(name)_click_occluded:\(reason)"); return false
+        }
     }
 
     /// The foreground box is a control like the buttons: a toggle that is not accepted is undone and
@@ -353,10 +497,6 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     @objc private func allowClicked() {
         guard !finished else { return }
         guard accepts(allowButton, "allow") else { return }
-        guard Date().timeIntervalSince(shownAt) >= ApprovalPanelController.allowDelay else {
-            onIgnored("allow_click_too_early")
-            return
-        }
         finish(.allow(foreground: foregroundBox?.state == .on))
     }
 
@@ -377,6 +517,8 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
 
     private func finish(_ result: PanelResult) {
         finished = true
+        sampler?.invalidate()
+        sampler = nil
         panel?.delegate = nil
         panel?.orderOut(nil)
         panel?.close()

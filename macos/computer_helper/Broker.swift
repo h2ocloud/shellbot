@@ -6,6 +6,9 @@ struct Reply {
     var status: String
     var result: [String: Any]?
     var error: String?
+    /// Not sent to the caller: what the audit log says instead of the status, and the tmux image it saw.
+    var logNote: String?
+    var tmux: String?
 
     static func fail(_ id: Any?, _ status: String, _ message: String) -> Reply {
         Reply(id: id, ok: false, status: status, result: nil, error: message)
@@ -37,12 +40,17 @@ final class Broker {
     let services: Services
     let log: AuditLog?
     let tabs: TabVerifier
+    /// The tmux image the person last approved. Same account can write the file: a visible prompt and an audit trail, not a boundary.
+    let trust: TmuxTrustStore?
+    private let pendingLock = NSLock()
+    private var pendingTmux: [String: String] = [:]
     private let now: () -> TimeInterval
     /// How long `wait` blocks. 30 s in the product; a test can shorten it.
     var waitLimit: TimeInterval = 30
 
-    init(policy: PolicyEngine, services: Services, log: AuditLog?, tabs: TabVerifier,
+    init(policy: PolicyEngine, services: Services, log: AuditLog?, tabs: TabVerifier, trust: TmuxTrustStore? = nil,
          now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 }) {
+        self.trust = trust
         self.policy = policy
         self.services = services
         self.log = log
@@ -83,9 +91,10 @@ final class Broker {
         let (reply, tier, session, approval, apps) = out
         var refusal = reply.status
         if refusal == "not_in_tab", let note = caller.refusalNote { refusal = note }
+        if let note = reply.logNote { refusal = note }
         let decision = reply.ok ? reply.status : "refused:" + refusal
         log?.record(caller: caller, tool: logTool, tier: tier?.description, decision: decision,
-                    session: session, approval: approval, apps: apps)
+                    session: session, approval: approval, apps: apps, tmux: reply.tmux)
         return reply
     }
 
@@ -124,8 +133,12 @@ final class Broker {
 
     private func sessionRequest(_ id: Any?, _ caller: CallerInfo, _ args: [String: Any])
         -> Out {
-        func refuse(_ code: String, _ msg: String, _ apps: [String] = []) -> Out {
-            (Reply.fail(id, code, msg), .L0, nil, nil, apps)
+        var tmuxHash: String?
+        func refuse(_ code: String, _ msg: String, _ apps: [String] = [], note: String? = nil) -> Out {
+            var r = Reply.fail(id, code, msg)
+            r.logNote = note
+            r.tmux = tmuxHash
+            return (r, .L0, nil, nil, apps)
         }
         guard let pane = caller.pane, caller.kind == .inTab else {
             return refuse("not_in_tab", "This request does not come from a ShellBot tab.")
@@ -153,8 +166,10 @@ final class Broker {
         var sessionName = ""
         var tmuxSession = ""
         switch tabs.verify(caller, fresh: true) {
-        case .ok(let name, let sid): sessionName = name; tmuxSession = sid
+        case .ok(let name, let sid, let hash): sessionName = name; tmuxSession = sid; tmuxHash = hash
         case .notShellBotTab: return refuse("not_shellbot_tab", "This program is not in a ShellBot tab.", apps)
+        case .clientPidRepeated:
+            return refuse("not_shellbot_tab", "This program is not in a ShellBot tab.", apps, note: "client_pid_repeated")
         case .notShellBotTmux: return refuse("not_shellbot_tmux", "This tab is not served by ShellBot's tmux.", apps)
         case .tmuxChanged: return refuse("tmux_changed", Broker.tmuxChangedMessage, apps)
         case .unavailable: return refuse("tab_check_failed", "The helper could not check this tab with tmux.", apps)
@@ -166,17 +181,23 @@ final class Broker {
         case .created(let approval):
             // Everything on the panel comes from the helper's own lookups. The caller's strings are
             // used for exactly one thing: the "AI says" box.
+            var fact = TmuxFact.same
+            if let hash = tmuxHash, let store = trust {
+                fact = TmuxFact.compare(last: store.read(), now: hash)
+                pendingLock.lock(); pendingTmux[approval.id] = hash; pendingLock.unlock()
+            }
             let model = PanelModel.make(caller: caller, paneFacts: services.paneFacts(for: caller), sessionName: sessionName,
                                         apps: services.lookupApps(bundleIDs: apps), reason: reason,
-                                        languages: services.languages())
+                                        languages: services.languages(), tmuxFact: fact)
             services.presentPanel(approvalId: approval.id, model: model, onResult: { [weak self] result in
                 self?.applyPanelResult(approvalId: approval.id, result: result, caller: caller)
             }, onIgnored: { [weak self] why in
                 self?.log?.record(caller: caller, tool: "panel", tier: nil, decision: "ignored:" + why,
                                   session: nil, approval: approval.id, apps: apps)
             })
-            let reply = Reply(id: id, ok: true, status: "waiting_for_person",
+            var reply = Reply(id: id, ok: true, status: "waiting_for_person",
                               result: ["approval_id": approval.id], error: nil)
+            reply.tmux = tmuxHash
             return (reply, .L0, nil, approval.id, apps)
         }
     }
@@ -190,10 +211,15 @@ final class Broker {
         }
         let approval = policy.approval(approvalId)
         let session = policy.resolve(approvalId: approvalId, outcome: outcome)
+        pendingLock.lock()
+        let hash = pendingTmux.removeValue(forKey: approvalId)
+        pendingLock.unlock()
         guard let a = approval else { return }
+        // Only an approval writes the store; a denial or a closed panel leaves it alone.
+        if session != nil, let h = hash { trust?.write(h) }
         let decision = session != nil ? "approved" : (outcome == .deny ? "denied" : "ignored")
         log?.record(caller: caller, tool: "panel", tier: nil, decision: decision,
-                    session: session?.id, approval: approvalId, apps: a.apps)
+                    session: session?.id, approval: approvalId, apps: a.apps, tmux: hash)
     }
 
     private func wait(_ id: Any?, _ caller: CallerInfo, _ args: [String: Any])
@@ -235,6 +261,11 @@ final class Broker {
         }
         switch tabs.verify(caller, fresh: false) {
         case .ok: break
+        case .clientPidRepeated:
+            policy.stop(pane: session.pane)
+            var r = refuse("not_shellbot_tab", "This program is no longer in a ShellBot tab. The session is over.", session.id)
+            r.0.logNote = "client_pid_repeated"
+            return r
         case .notShellBotTab:
             policy.stop(pane: session.pane)
             return refuse("not_shellbot_tab", "This program is no longer in a ShellBot tab. The session is over.", session.id)

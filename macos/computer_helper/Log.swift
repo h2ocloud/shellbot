@@ -74,7 +74,7 @@ final class AuditLog {
 
     /// Appends one line. `fields` must not contain typed text or screen content.
     func record(caller: CallerInfo?, tool: String, tier: String?, decision: String,
-                session: String?, approval: String?, apps: [String]) {
+                session: String?, approval: String?, apps: [String], tmux: String? = nil) {
         lock.lock(); defer { lock.unlock() }
         let date = now()
         let obj: [String: Any] = [
@@ -88,6 +88,7 @@ final class AuditLog {
             "session": session ?? NSNull(),
             "approval": approval ?? NSNull(),
             "app": apps.isEmpty ? NSNull() : apps.joined(separator: ","),
+            "tmux": tmux.map { String($0.prefix(12)) } ?? NSNull(),
             "prev": lastHash,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes]),
@@ -106,7 +107,7 @@ final class AuditLog {
         ai=\(caller?.ai.rawValue ?? "-", privacy: .public) pane=\(caller?.pane?.description ?? "-", privacy: .public) \
         tool=\(tool, privacy: .public) tier=\(tier ?? "-", privacy: .public) decision=\(decision, privacy: .public) \
         session=\(session ?? "-", privacy: .public) approval=\(approval ?? "-", privacy: .public) \
-        app=\(apps.joined(separator: ","), privacy: .public)
+        app=\(apps.joined(separator: ","), privacy: .public) tmux=\(tmux.map { String($0.prefix(12)) } ?? "-", privacy: .public)
         """)
     }
 
