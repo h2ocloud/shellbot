@@ -3,6 +3,7 @@ window.SF_JA = {
   "Disconnected": "切断",
   "This tab lost its tmux session. The tab and its conversation are kept: reconnect to resume it.": "このタブの tmux セッションが失われました。タブと会話は残っています。再接続すると再開します。",
   "Reconnecting…": "再接続中…",
+  "This tab was closed while it was being relaunched": "このタブは再起動の途中で閉じられました",
   "You marked it important": "重要にしました",
   "You marked it urgent": "緊急にしました",
   "Done when": "完了の条件",
