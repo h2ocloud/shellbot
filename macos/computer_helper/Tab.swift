@@ -41,11 +41,18 @@ enum TrustedClients {
         }
     }
 
+    /// The one rule for "a trusted ShellBot launcher": its parent is launchd (ppid 1) and the running image
+    /// passes a strict dynamic check against the ShellBot requirement. The tab check and the helper's
+    /// lifetime (Lifetime.swift) both ask this, so there is one rule.
+    static func isLauncher(_ l: ProcInfo, table: ProcessTable, requirement: String) -> Bool {
+        l.ppid == 1 && table.strictCheck(l.pid, requirement: requirement)
+    }
+
     static func scan(table: ProcessTable, requirement: String, tmuxDirs: [String]) -> ClientScan {
         var launcherOK: [Int32: Bool] = [:]
         func launcherTrusted(_ l: ProcInfo) -> Bool {
             if let known = launcherOK[l.pid] { return known }
-            let ok = l.ppid == 1 && table.strictCheck(l.pid, requirement: requirement)
+            let ok = isLauncher(l, table: table, requirement: requirement)
             launcherOK[l.pid] = ok
             return ok
         }

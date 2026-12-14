@@ -8,7 +8,11 @@ temp folder (the helper never touches the real config folder in a test):
   - the plain test build is started directly (not through `open`) and talked to over its socket:
     `status` reports the caller, `apps` without a session is refused, a 70 KiB line gets an error,
     a second copy exits quietly while the first holds the lock
-`session_request` is not called here: it would show a real panel.
+  - the helper ends with ShellBot: with no trusted launcher it exits at once (`helper_exit:no_shellbot`); with a
+    stand-in launcher (a tiny program signed ad-hoc with the test identifier, parent launchd, inside a fake
+    `ShellBot.app/Contents/MacOS/`) it runs, and ends (`helper_exit:shellbot_gone`, exit 0, socket gone) when that
+    launcher is killed
+`session_request` and `ask_human` are not called here: they would show a real panel.
 
 Skips (and exits 0) off macOS or without swiftc: the suite also runs on Windows.
 
@@ -18,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -65,6 +70,7 @@ def build(out, base, *extra):
 
 tmp = Path(tempfile.mkdtemp(prefix="sf-computer-test-"))
 proc = proc2 = None
+launcher_pid = 0
 try:
     # ---- source rules: no environment, no arguments, nothing prompting -------
     sources = {p.name: p.read_text(encoding="utf-8") for p in SRC.glob("*.swift")}
@@ -79,6 +85,23 @@ try:
     for pattern in (r"getenv|setenv|environ\b|processInfo\.environment\b", r"CommandLine", r"processInfo\.arguments\b",
                     r"AXIsProcessTrustedWithOptions", r"CGRequestScreenCaptureAccess", r"NSHomeDirectory|homeDirectoryForCurrentUser"):
         check(f"helper source has no {pattern}", not re.search(pattern, code))
+    # The lifetime and the hand-over: shape checks on the source, so a later edit cannot quietly drop them.
+    check("the helper watches its ShellBot launcher with a kqueue exit source, not a poll",
+          "makeProcessSource" in sources["Lifetime.swift"] and ".exit" in sources["Lifetime.swift"]
+          and "ShellBotLifetime(" in sources["main.swift"] and "lifetime.start()" in sources["main.swift"])
+    check("the launcher rule is TrustedClients.isLauncher, used by the lifetime and by the tab scan (one rule)",
+          "TrustedClients.isLauncher(" in sources["Lifetime.swift"] and "isLauncher(l, table: table" in sources["Tab.swift"]
+          and "strictCheck" not in sources["Lifetime.swift"])
+    check("the exit log lines are fixed tokens and the idle rule (600 s) is still there",
+          "helper_exit:shellbot_gone" in sources["Lifetime.swift"] and "helper_exit:no_shellbot" in sources["Lifetime.swift"]
+          and ">= 600" in sources["main.swift"])
+    handback = re.search(r"func handBackClicked\(\)\s*\{(.*?)\n    \}", sources["Panel.swift"], re.S)
+    check("the hand-back button goes through the same accepts() gate as Allow (hardware click + CoverGate)",
+          bool(handback) and 'accepts(allowButton, "handback")' in handback.group(1)
+          and "pressBegan(cleanFor: CoverGate.cleanSeconds)" in sources["Panel.swift"][sources["Panel.swift"].index("model.kind == .handoff"):]
+          and sources["Panel.swift"].count("HardwareClick.isGenuine(") == 1, handback and handback.group(1))
+    check("only the panel resolves a hand-over: no tool name in the broker calls resolveHandoff",
+          len(re.findall(r"resolveHandoff\(", sources["Broker.swift"])) == 1 and "func applyHandoffResult" in sources["Broker.swift"])
     plist = (SRC / "Info.plist").read_text(encoding="utf-8")
     check("Info.plist: bundle id, name, agent app, nothing that opens a door",
           "com.h2ocloud.shellframe.computer" in plist and "ShellBot Computer" in plist and "<key>LSUIElement</key>" in plist
@@ -119,7 +142,11 @@ try:
                      "test_rate_limit_one_pending_approval_globally", "test_rate_limit_300_seconds_after_deny",
                      "test_rate_limit_ten_requests_per_hour", "test_pane_identity_mismatch_refused", "test_not_in_tab_refused",
                      "test_unknown_ai_refused", "test_line_limit_64kib", "test_commit_words_in_three_languages",
-                     "test_audit_log_hash_chain_detects_tamper"):
+                     "test_audit_log_hash_chain_detects_tamper",
+                     "test_helper_exits_when_shellbot_exits", "test_helper_exits_without_shellbot_at_start",
+                     "test_shellbot_exit_cancels_sessions_without_cooldown", "test_launcher_rule_is_the_tab_checks_rule",
+                     "test_ask_human_freezes_session_until_handed_back", "test_ask_human_needs_hardware_click",
+                     "test_ask_human_ends_without_cooldown", "test_ask_human_is_l0_and_needs_a_session"):
             check(f"SELFTEST: ok {name}", f"ok {name}" in lines)
         check("SELFTEST never opens the socket", not (st_base / "helper.sock").exists())
         print("  " + (results[-1] if results else "(no Results line)"))
@@ -151,6 +178,27 @@ try:
     check("plain test build compiles and signs", r.returncode == 0, r.stdout + r.stderr)
     if r.returncode == 0:
         exe = str(sm_out / EXE)
+        # No ShellBot running: the helper ends at once, with its reason in the log, and never opens its socket.
+        nb = subprocess.run([exe], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        nb_logs = sorted((sm_base / "log").glob("*.jsonl"))
+        nb_text = nb_logs[0].read_text(encoding="utf-8") if nb_logs else ""
+        check("test_helper_exits_without_shellbot_at_start: with no ShellBot launcher the real binary exits 0 at once",
+              nb.returncode == 0 and not (sm_base / "helper.sock").exists(), (nb.returncode, nb.stderr[:200]))
+        check("test_helper_exits_without_shellbot_at_start: and logs helper_exit:no_shellbot", "helper_exit:no_shellbot" in nb_text, nb_text[-300:])
+        # A stand-in ShellBot launcher: a program signed ad-hoc with the test identifier, inside a fake app folder,
+        # whose parent is launchd (started by a shell that exits at once).
+        fake_dir = tmp / "fake" / "ShellBot.app" / "Contents" / "MacOS"
+        fake_dir.mkdir(parents=True)
+        (tmp / "sleeper.swift").write_text("import Foundation\nsleep(600)\n", encoding="utf-8")
+        fake_exe = fake_dir / "shellframe-test"
+        fr = subprocess.run(["swiftc", "-O", "-o", str(fake_exe), str(tmp / "sleeper.swift")], capture_output=True, text=True, timeout=300)
+        fr2 = subprocess.run(["codesign", "--force", "-s", "-", "-i", "test.shellbot.app", str(fake_exe)], capture_output=True, text=True, timeout=60)
+        check("the stand-in ShellBot launcher builds and signs", fr.returncode == 0 and fr2.returncode == 0, fr.stderr + fr2.stderr)
+        launcher_pid = 0
+        if fr.returncode == 0 and fr2.returncode == 0:
+            started = subprocess.run(["/bin/sh", "-c", f'"{fake_exe}" >/dev/null 2>&1 & echo $!'], capture_output=True, text=True, timeout=30)
+            launcher_pid = int(started.stdout.strip() or 0)
+            time.sleep(0.3)
         proc = subprocess.Popen([exe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         sock_path = sm_base / "helper.sock"
         for _ in range(100):
@@ -197,6 +245,8 @@ try:
                   and ap.get("status") in ("no_session", "not_in_tab", "stop_key_unavailable"), ap)
             nx = ask(s, {"id": "3", "tool": "mac_press", "args": {}})
             check("an L2 tool is not_implemented", nx and nx.get("ok") is False and nx.get("status") == "not_implemented", nx)
+            ah = ask(s, {"id": "3b", "tool": "ask_human", "args": {"reason": "x"}})
+            check("ask_human from outside a tab is refused (no panel)", ah and ah.get("ok") is False and ah.get("status") == "not_in_tab", ah)
             w = ask(s, {"id": "4", "tool": "wait", "args": {"approval_id": "a-none"}})
             check("wait on an unknown approval is refused", w and w.get("ok") is False, w)
             s.close()
@@ -246,7 +296,27 @@ try:
                 check("the log has the fixed fields and no free text",
                       all({"time", "caller", "ai", "pane", "tool", "tier", "decision", "session", "approval", "app", "tmux", "prev"} == set(o)
                           for o in objs))
+
+            # The helper ends with ShellBot: kill the stand-in launcher and the helper follows, exit 0.
+            if launcher_pid:
+                os.kill(launcher_pid, signal.SIGTERM)
+                try:
+                    code_end = proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    code_end = None
+                check("test_helper_exits_when_shellbot_exits: the helper exits 0 within seconds of its ShellBot launcher",
+                      code_end == 0, code_end)
+                check("test_helper_exits_when_shellbot_exits: and its socket is gone", not sock_path.exists())
+                end_text = logs[0].read_text(encoding="utf-8") if logs else ""
+                check("test_helper_exits_when_shellbot_exits: the log says helper_exit:shellbot_gone",
+                      "helper_exit:shellbot_gone" in end_text, end_text[-300:])
+                launcher_pid = 0
 finally:
+    if launcher_pid:
+        try:
+            os.kill(launcher_pid, signal.SIGTERM)       # only the stand-in this test started
+        except OSError:
+            pass
     for p in (proc, proc2):
         if p is not None and p.poll() is None:
             p.kill()

@@ -25,6 +25,9 @@ struct PanelStrings: Equatable {
     let covered: String
     let tmuxFirst: String      // %@ = first 12 characters of the cdhash
     let tmuxChanged: String    // first %@ = last seen, second %@ = now
+    let handoffTitle: String
+    let handBack: String
+    let handoffNote: String
 
     static let en = PanelStrings(
         title: "An AI program asks to operate apps on this Mac",
@@ -37,7 +40,10 @@ struct PanelStrings: Equatable {
         sessionLabel: "Tab session", unusual: "unusual",
         covered: "Another window is covering this panel; move it away to continue",
         tmuxFirst: "First use of this tmux (cdhash starts %@)",
-        tmuxChanged: "tmux was replaced: last time %@..., now %@...")
+        tmuxChanged: "tmux was replaced: last time %@..., now %@...",
+        handoffTitle: "An AI program asks you to take over",
+        handBack: "Done, hand it back to the AI",
+        handoffNote: "While this window is open the AI cannot read or act in this session. Click when you are done.")
 
     static let zhHant = PanelStrings(
         title: "有 AI 程式要求操作這台 Mac 上的 App",
@@ -50,7 +56,10 @@ struct PanelStrings: Equatable {
         sessionLabel: "分頁 session", unusual: "不尋常",
         covered: "有其他視窗蓋住這個面板，移開後才能按",
         tmuxFirst: "第一次使用這個 tmux（cdhash 前 12 碼 %@）",
-        tmuxChanged: "tmux 換過了：上次 %@…，現在 %@…")
+        tmuxChanged: "tmux 換過了：上次 %@…，現在 %@…",
+        handoffTitle: "有 AI 程式請你接手",
+        handBack: "我做完了，交還給 AI",
+        handoffNote: "這個視窗開著的時候，AI 在這個 session 裡不能讀也不能動。做完再按。")
 
     /// Chosen by the macOS preferred languages. Traditional Chinese or English; Japanese can come later.
     static func choose(languages: [String]) -> PanelStrings {
@@ -89,10 +98,18 @@ enum TmuxFact: Equatable {
     }
 }
 
+/// The two things the panel is used for. Same window, same facts, same click gates.
+enum PanelKind: Equatable {
+    case approval
+    /// "Please take over": one button that hands the session back to the AI.
+    case handoff
+}
+
 struct PanelModel: Equatable {
     static let aiSaysLimit = 300
     static let shells: Set<String> = ["zsh", "bash", "sh", "fish"]
 
+    let kind: PanelKind
     let aiKind: String
     let aiPath: String
     let aiTeamID: String?
@@ -110,8 +127,8 @@ struct PanelModel: Equatable {
     let tmuxFact: TmuxFact
 
     static func make(caller: CallerInfo, paneFacts: PaneFacts, sessionName: String, apps: [AppFact], reason: String,
-                     languages: [String], tmuxFact: TmuxFact = .same) -> PanelModel {
-        PanelModel(aiKind: caller.ai.rawValue, aiPath: caller.aiPath ?? "?", aiTeamID: caller.aiTeamID,
+                     languages: [String], tmuxFact: TmuxFact = .same, kind: PanelKind = .approval) -> PanelModel {
+        PanelModel(kind: kind, aiKind: caller.ai.rawValue, aiPath: caller.aiPath ?? "?", aiTeamID: caller.aiTeamID,
                    verified: caller.verified, sessionName: sanitize(sessionName, limit: 80),
                    paneCommand: sanitize(paneFacts.command, limit: 400), paneCwd: sanitize(paneFacts.cwd, limit: 400),
                    sessionNameUnusual: !sessionNameIsUsual(sessionName),
@@ -175,12 +192,32 @@ struct PanelModel: Equatable {
 enum PanelResult: Equatable {
     case allow(foreground: Bool)
     case deny
+    /// A hand-over panel: the person clicked the button, or closed the window.
+    case handBack
 }
 
 /// Does a click land inside a control? Both arguments are in window coordinates.
 enum PanelHit {
     static func contains(locationInWindow: CGPoint, controlFrameInWindow: CGRect) -> Bool {
         controlFrameInWindow.contains(locationInWindow)
+    }
+}
+
+/// Is this event a real click of the person on this control? Pure, so the unit tests can feed it every
+/// shape of synthetic click. A click that an app posted (CGEventPost, accessibility, AppleScript) carries
+/// the sender's pid in the event; a real one carries 0. The event must also be a fresh left-mouse-up in
+/// this panel and inside the bounds of the control, so a real click somewhere else in the panel cannot
+/// vouch for an accessibility press of a button. Allow, Deny, the foreground box and the hand-back
+/// button all go through here.
+enum HardwareClick {
+    static let maxAge: TimeInterval = 2
+
+    static func isGenuine(isLeftMouseUp: Bool, inThisPanel: Bool, age: TimeInterval, locationInWindow: CGPoint,
+                          controlFrameInWindow: CGRect, sourcePid: Int64) -> Bool {
+        guard isLeftMouseUp, inThisPanel else { return false }
+        guard age < maxAge else { return false }
+        guard PanelHit.contains(locationInWindow: locationInWindow, controlFrameInWindow: controlFrameInWindow) else { return false }
+        return sourcePid == 0
     }
 }
 
@@ -340,7 +377,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         cover.textColor = .clear
         coverLabel = cover
         stack.addArrangedSubview(cover)
-        stack.addArrangedSubview(label(s.title, bold: true, size: 14))
+        stack.addArrangedSubview(label(model.kind == .handoff ? s.handoffTitle : s.title, bold: true, size: 14))
         for entry in model.factEntries {
             let l = label(entry.text)
             if entry.warn { l.textColor = .systemRed }
@@ -362,30 +399,45 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         stack.addArrangedSubview(box)
         box.widthAnchor.constraint(equalToConstant: width - 40).isActive = true
 
-        let fg = FirstClickButton()
-        fg.setButtonType(.switch)
-        fg.title = s.foregroundBox
-        fg.target = self
-        fg.action = #selector(foregroundToggled)
-        fg.state = .off
-        fg.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
-        foregroundBox = fg
-        stack.addArrangedSubview(fg)
-        stack.addArrangedSubview(label(s.durationNote, size: 11))
+        // The hand-over has one button, built on the same pieces and gated exactly like Allow: a hardware
+        // click only (HardwareClick), a whole panel clean for a second before the press, during it and at the
+        // release (CoverGate), sampled by the same 25 Hz timer. It shares `allowButton` with Allow.
+        let row: NSStackView
+        if model.kind == .handoff {
+            stack.addArrangedSubview(label(s.handoffNote, size: 11))
+            let back = FirstClickButton(title: s.handBack, target: self, action: #selector(handBackClicked))
+            back.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
+            back.keyEquivalent = ""
+            back.bezelStyle = .rounded
+            back.isEnabled = false
+            allowButton = back
+            row = NSStackView(views: [back])
+        } else {
+            let fg = FirstClickButton()
+            fg.setButtonType(.switch)
+            fg.title = s.foregroundBox
+            fg.target = self
+            fg.action = #selector(foregroundToggled)
+            fg.state = .off
+            fg.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
+            foregroundBox = fg
+            stack.addArrangedSubview(fg)
+            stack.addArrangedSubview(label(s.durationNote, size: 11))
 
-        let allow = FirstClickButton(title: s.allow, target: self, action: #selector(allowClicked))
-        let deny = FirstClickButton(title: s.deny, target: self, action: #selector(denyClicked))
-        allow.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
-        // Deny is the safe answer: it only needs a panel that is not covered at the press, not a clean second before it.
-        deny.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: 0) }
-        allow.keyEquivalent = ""
-        deny.keyEquivalent = ""
-        allow.bezelStyle = .rounded
-        deny.bezelStyle = .rounded
-        allow.isEnabled = false
-        allowButton = allow
-        denyButton = deny
-        let row = NSStackView(views: [deny, allow])
+            let allow = FirstClickButton(title: s.allow, target: self, action: #selector(allowClicked))
+            let deny = FirstClickButton(title: s.deny, target: self, action: #selector(denyClicked))
+            allow.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
+            // Deny is the safe answer: it only needs a panel that is not covered at the press, not a clean second before it.
+            deny.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: 0) }
+            allow.keyEquivalent = ""
+            deny.keyEquivalent = ""
+            allow.bezelStyle = .rounded
+            deny.bezelStyle = .rounded
+            allow.isEnabled = false
+            allowButton = allow
+            denyButton = deny
+            row = NSStackView(views: [deny, allow])
+        }
         row.orientation = .horizontal
         row.spacing = 12
         stack.addArrangedSubview(row)
@@ -452,11 +504,11 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     /// click somewhere else in the panel cannot vouch for an accessibility press of a button.
     private func isHardwareClick(on control: NSView?) -> Bool {
         guard let control = control, let event = NSApp.currentEvent, let cg = event.cgEvent else { return false }
-        guard event.type == .leftMouseUp, event.window === panel else { return false }
-        guard ProcessInfo.processInfo.systemUptime - event.timestamp < 2 else { return false }
-        guard PanelHit.contains(locationInWindow: event.locationInWindow,
-                                controlFrameInWindow: control.convert(control.bounds, to: nil)) else { return false }
-        return cg.getIntegerValueField(.eventSourceUnixProcessID) == 0
+        return HardwareClick.isGenuine(
+            isLeftMouseUp: event.type == .leftMouseUp, inThisPanel: event.window === panel,
+            age: ProcessInfo.processInfo.systemUptime - event.timestamp, locationInWindow: event.locationInWindow,
+            controlFrameInWindow: control.convert(control.bounds, to: nil),
+            sourcePid: cg.getIntegerValueField(.eventSourceUnixProcessID))
     }
 
     /// Is the whole panel (not one control) hidden or partly covered? Not on screen, not visible to the
@@ -506,13 +558,23 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         finish(.deny)
     }
 
-    func windowWillClose(_ notification: Notification) {
-        if !finished { finish(.deny) }
+    @objc private func handBackClicked() {
+        guard !finished else { return }
+        guard accepts(allowButton, "handback") else { return }
+        finish(.handBack)
     }
 
-    /// Closes the panel without a person's answer (timeout, stop key, sleep): reported as a denial.
+    /// Closing the window is an answer of the same kind as the panel's safe one: a denial for an approval,
+    /// handed back for a hand-over (the AI stays frozen no longer than the person wants).
+    private var closeResult: PanelResult { model.kind == .handoff ? .handBack : .deny }
+
+    func windowWillClose(_ notification: Notification) {
+        if !finished { finish(closeResult) }
+    }
+
+    /// Closes the panel without a person's answer (timeout, stop key, sleep): a denial, or handed back.
     func dismiss() {
-        if !finished { finish(.deny) }
+        if !finished { finish(closeResult) }
     }
 
     private func finish(_ result: PanelResult) {

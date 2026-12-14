@@ -34,7 +34,8 @@ final class Broker {
     static let maxApps = 20
     static let tmuxChangedMessage = "tmux was updated or replaced and ShellBot has not been restarted since; "
         + "restart ShellBot (or quit and reopen it) and try again."
-    static let knownTools: Set<String> = ["status", "session_request", "wait", "apps", "stop"]
+    static let knownTools: Set<String> = ["status", "session_request", "wait", "apps", "stop", "ask_human"]
+    static let reasonLimit = 300
 
     let policy: PolicyEngine
     let services: Services
@@ -76,7 +77,7 @@ final class Broker {
         }
         let args = obj["args"] as? [String: Any] ?? [:]
         // A "mode" in args is never read: the mode of a session is decided by the person, in the panel.
-        // Only the five known tool names reach the log; anything else is one fixed token, so no free
+        // Only the known tool names reach the log; anything else is one fixed token, so no free
         // text from the caller is ever written down.
         let logTool = Broker.knownTools.contains(tool) ? tool : "unknown_tool"
         let out: Out
@@ -86,6 +87,7 @@ final class Broker {
         case "wait": out = wait(id, caller, args)
         case "apps": out = appsTool(id, caller)
         case "stop": out = stop(id, caller)
+        case "ask_human": out = askHuman(id, caller, args)
         default: out = (Reply.fail(id, "not_implemented", "This tool is not available yet."), nil, nil, nil, [])
         }
         let (reply, tier, session, approval, apps) = out
@@ -109,8 +111,10 @@ final class Broker {
     private func status(_ id: Any?, _ caller: CallerInfo) -> Reply {
         let session = policy.session(for: caller.pane)
         var pending: Any = NSNull()
+        var handoff: Any = NSNull()
         if let pane = caller.pane {
             pending = policy.pendingApprovals().first { $0.pane == pane }?.id ?? NSNull()
+            handoff = policy.openHandoffs(for: pane).first?.id ?? NSNull()
         }
         let result: [String: Any] = [
             "version": Broker.version,
@@ -120,6 +124,7 @@ final class Broker {
             "caller": ["kind": caller.kind.rawValue, "ai": caller.ai.rawValue, "verified": caller.verified],
             "session": session.map { summary($0) } ?? NSNull(),
             "pending_approval": pending,
+            "pending_handoff": handoff,
             "limit": limitInfo(caller.pane),
         ]
         return Reply(id: id, ok: true, status: "ok", result: result, error: nil)
@@ -189,7 +194,7 @@ final class Broker {
             let model = PanelModel.make(caller: caller, paneFacts: services.paneFacts(for: caller), sessionName: sessionName,
                                         apps: services.lookupApps(bundleIDs: apps), reason: reason,
                                         languages: services.languages(), tmuxFact: fact)
-            services.presentPanel(approvalId: approval.id, model: model, onResult: { [weak self] result in
+            services.presentPanel(panelId: approval.id, model: model, onResult: { [weak self] result in
                 self?.applyPanelResult(approvalId: approval.id, result: result, caller: caller)
             }, onIgnored: { [weak self] why in
                 self?.log?.record(caller: caller, tool: "panel", tier: nil, decision: "ignored:" + why,
@@ -207,7 +212,7 @@ final class Broker {
         let outcome: PanelOutcome
         switch result {
         case .allow(let fg): outcome = .allow(foreground: fg)
-        case .deny: outcome = .deny
+        case .deny, .handBack: outcome = .deny      // .handBack belongs to a hand-over panel; here it would only ever mean "no"
         }
         let approval = policy.approval(approvalId)
         let session = policy.resolve(approvalId: approvalId, outcome: outcome)
@@ -224,8 +229,11 @@ final class Broker {
 
     private func wait(_ id: Any?, _ caller: CallerInfo, _ args: [String: Any])
         -> Out {
-        guard let approvalId = args["approval_id"] as? String else {
-            return (Reply.fail(id, "bad_args", "\"approval_id\" is required."), .L0, nil, nil, [])
+        if let handoffId = args["handoff_id"] as? String, args["approval_id"] == nil {
+            return waitHandoff(id, caller, handoffId)
+        }
+        guard let approvalId = args["approval_id"] as? String, args["handoff_id"] == nil else {
+            return (Reply.fail(id, "bad_args", "Give exactly one of \"approval_id\" or \"handoff_id\"."), .L0, nil, nil, [])
         }
         switch policy.wait(approvalId: approvalId, pane: caller.pane, timeout: waitLimit) {
         case .notFound:
@@ -259,25 +267,11 @@ final class Broker {
         guard let session = policy.session(for: caller.pane) else {
             return refuse("no_session", "This tab has no live session. Use session_request first.")
         }
-        switch tabs.verify(caller, fresh: false) {
-        case .ok: break
-        case .clientPidRepeated:
-            policy.stop(pane: session.pane)
-            var r = refuse("not_shellbot_tab", "This program is no longer in a ShellBot tab. The session is over.", session.id)
-            r.0.logNote = "client_pid_repeated"
-            return r
-        case .notShellBotTab:
-            policy.stop(pane: session.pane)
-            return refuse("not_shellbot_tab", "This program is no longer in a ShellBot tab. The session is over.", session.id)
-        case .notShellBotTmux: return refuse("not_shellbot_tmux", "This tab is not served by ShellBot's tmux.", session.id)
-        case .tmuxChanged: return refuse("tmux_changed", Broker.tmuxChangedMessage, session.id)
-        case .unavailable: return refuse("tab_check_failed", "The helper could not check this tab with tmux.", session.id)
-        }
-        if caller.ai != session.ai { return refuse("ai_mismatch", "The AI program in this tab is not the one the session was given to.", session.id) }
+        if let refused = liveSessionRefusal(id, caller, session, tier: .L1) { return refused }
         switch policy.allowed(tier: .L1, session: session, mode: session.mode) {
         case .allow: break
         case .refuse(let why): return refuse(why, "Refused.", session.id)
-        case .frozen: return refuse("frozen", "An approval is pending.", session.id)
+        case .frozen: return refuse("frozen", "An approval or a hand-over to the person is open.", session.id)
         case .needsApproval: return refuse("needs_approval", "Needs approval.", session.id)
         }
         let running = services.runningApps(bundleIDs: Set(session.apps))
@@ -287,14 +281,103 @@ final class Broker {
         return (Reply(id: id, ok: true, status: "ok", result: ["apps": list], error: nil), .L1, session.id, nil, session.apps)
     }
 
+    /// Ends one pane's session and closes the panels of what it had open (approvals and hand-overs).
+    @discardableResult
+    private func endPane(_ pane: PaneIdentity) -> Bool {
+        let pending = policy.pendingApprovals().filter { $0.pane == pane }
+        let handoffs = policy.openHandoffs(for: pane)
+        let had = policy.stop(pane: pane)
+        for a in pending { services.dismissPanel(panelId: a.id) }
+        for h in handoffs { services.dismissPanel(panelId: h.id) }
+        return had
+    }
+
+    /// The checks every call inside a live session makes before it goes on (the tab is still a real ShellBot
+    /// tab, the AI is the one the session was given to). nil: all fine.
+    private func liveSessionRefusal(_ id: Any?, _ caller: CallerInfo, _ session: Session, tier: Tier) -> Out? {
+        func refuse(_ code: String, _ msg: String) -> Out { (Reply.fail(id, code, msg), tier, session.id, nil, []) }
+        switch tabs.verify(caller, fresh: false) {
+        case .ok: break
+        case .clientPidRepeated:
+            endPane(session.pane)
+            var r = refuse("not_shellbot_tab", "This program is no longer in a ShellBot tab. The session is over.")
+            r.0.logNote = "client_pid_repeated"
+            return r
+        case .notShellBotTab:
+            endPane(session.pane)
+            return refuse("not_shellbot_tab", "This program is no longer in a ShellBot tab. The session is over.")
+        case .notShellBotTmux: return refuse("not_shellbot_tmux", "This tab is not served by ShellBot's tmux.")
+        case .tmuxChanged: return refuse("tmux_changed", Broker.tmuxChangedMessage)
+        case .unavailable: return refuse("tab_check_failed", "The helper could not check this tab with tmux.")
+        }
+        if caller.ai != session.ai { return refuse("ai_mismatch", "The AI program in this tab is not the one the session was given to.") }
+        return nil
+    }
+
+    /// L0: "please take over". Needs a live session of this pane. The panel is built like the approval panel
+    /// (the helper's own facts, the AI's words in the "AI says" box); its one button hands the session back.
+    /// Not a session request: it counts toward no limit and starts no cooldown.
+    private func askHuman(_ id: Any?, _ caller: CallerInfo, _ args: [String: Any]) -> Out {
+        func refuse(_ code: String, _ msg: String, _ sid: String? = nil) -> Out { (Reply.fail(id, code, msg), .L0, sid, nil, []) }
+        guard let pane = caller.pane, caller.kind == .inTab else {
+            return refuse("not_in_tab", "This request does not come from a ShellBot tab.")
+        }
+        guard let session = policy.session(for: pane) else {
+            return refuse("no_session", "This tab has no live session. Use session_request first.")
+        }
+        guard let reason = args["reason"] as? String, !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return refuse("bad_args", "\"reason\" is required: one line that says what the person has to do.", session.id)
+        }
+        if let refused = liveSessionRefusal(id, caller, session, tier: .L0) { return refused }
+        var sessionName = ""
+        if case .ok(let name, _, _) = tabs.verify(caller, fresh: false) { sessionName = name }
+        let handoff: Handoff
+        switch policy.openHandoff(pane: pane, session: session) {
+        case .refused(let code, let message): return refuse(code, message, session.id)
+        case .created(let h): handoff = h
+        }
+        let model = PanelModel.make(caller: caller, paneFacts: services.paneFacts(for: caller), sessionName: sessionName,
+                                    apps: services.lookupApps(bundleIDs: session.apps),
+                                    reason: String(reason.prefix(Broker.reasonLimit)), languages: services.languages(),
+                                    kind: .handoff)
+        services.presentPanel(panelId: handoff.id, model: model, onResult: { [weak self] _ in
+            self?.applyHandoffResult(handoff.id, caller: caller)
+        }, onIgnored: { [weak self] why in
+            self?.log?.record(caller: caller, tool: "panel", tier: nil, decision: "ignored:" + why,
+                              session: session.id, approval: handoff.id, apps: session.apps)
+        })
+        // The log's `approval` field carries the hand-over id (h-...): the fields stay the fixed set.
+        return (Reply(id: id, ok: true, status: "waiting_for_person", result: ["handoff_id": handoff.id], error: nil),
+                .L0, session.id, handoff.id, session.apps)
+    }
+
+    /// The person clicked, or closed the panel. Never a cooldown.
+    func applyHandoffResult(_ handoffId: String, caller: CallerInfo?) {
+        let h = policy.handoff(handoffId)
+        guard policy.resolveHandoff(handoffId), let handoff = h else { return }
+        log?.record(caller: caller, tool: "panel", tier: nil, decision: "handed_back",
+                    session: handoff.sessionId, approval: handoffId, apps: [])
+    }
+
+    private func waitHandoff(_ id: Any?, _ caller: CallerInfo, _ handoffId: String) -> Out {
+        switch policy.waitHandoff(id: handoffId, pane: caller.pane, timeout: waitLimit) {
+        case .notFound:
+            return (Reply.fail(id, "unknown_handoff", "No such hand-over."), .L0, nil, nil, [])
+        case .forbidden:
+            return (Reply.fail(id, "not_your_handoff", "Only the tab that asked can wait on this hand-over."), .L0, nil, handoffId, [])
+        case .stillWaiting:
+            return (Reply(id: id, ok: true, status: "still_waiting", result: ["handoff_id": handoffId], error: nil), .L0, nil, handoffId, [])
+        case .handedBack:
+            return (Reply(id: id, ok: true, status: "handed_back", result: ["handoff_id": handoffId], error: nil), .L0, nil, handoffId, [])
+        }
+    }
+
     private func stop(_ id: Any?, _ caller: CallerInfo) -> Out {
         guard let pane = caller.pane, caller.kind == .inTab else {
             return (Reply.fail(id, "not_in_tab", "This request does not come from a ShellBot tab."), .L0, nil, nil, [])
         }
         let sid = policy.session(for: pane)?.id
-        let pending = policy.pendingApprovals().filter { $0.pane == pane }
-        let had = policy.stop(pane: pane)
-        for a in pending { services.dismissPanel(approvalId: a.id) }
+        let had = endPane(pane)
         return (Reply(id: id, ok: true, status: "stopped", result: ["had_session": had], error: nil), .L0, sid, nil, [])
     }
 
@@ -303,10 +386,20 @@ final class Broker {
     /// Stop key, sleep, screen lock.
     func endAll(reason: String, personDenied: Bool) {
         let pending = policy.pendingApprovals()
+        let handoffs = policy.openHandoffs()
         let ended = policy.endAll(personDenied: personDenied)
-        for a in pending { services.dismissPanel(approvalId: a.id) }
+        for a in pending { services.dismissPanel(panelId: a.id) }
+        for h in handoffs { services.dismissPanel(panelId: h.id) }
         log?.record(caller: nil, tool: "end_all", tier: nil,
                     decision: "\(reason):sessions=\(ended.sessions),approvals=\(ended.approvals)",
+                    session: nil, approval: nil, apps: [])
+    }
+
+    /// ShellBot is gone (Lifetime.swift): everything ends as cancelled, with no cooldown, and the reason goes in the
+    /// log. The caller exits the process afterwards.
+    func shellBotGone() {
+        endAll(reason: "shellbot_gone", personDenied: false)
+        log?.record(caller: nil, tool: "helper", tier: nil, decision: ShellBotLifetime.goneNote,
                     session: nil, approval: nil, apps: [])
     }
 
@@ -315,10 +408,13 @@ final class Broker {
         for event in policy.tick() {
             switch event {
             case .approvalExpired(let id):
-                services.dismissPanel(approvalId: id)
+                services.dismissPanel(panelId: id)
                 log?.record(caller: nil, tool: "panel", tier: nil, decision: "expired", session: nil, approval: id, apps: [])
             case .sessionExpired(let sid):
                 log?.record(caller: nil, tool: "session", tier: nil, decision: "expired", session: sid, approval: nil, apps: [])
+            case .handoffEnded(let id):
+                services.dismissPanel(panelId: id)
+                log?.record(caller: nil, tool: "panel", tier: nil, decision: "handed_back:session_expired", session: nil, approval: id, apps: [])
             }
         }
     }

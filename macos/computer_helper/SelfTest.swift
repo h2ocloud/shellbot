@@ -74,12 +74,12 @@ final class FakeServices: Services {
     func runningApps(bundleIDs: Set<String>) -> [RunningApp] { running.filter { bundleIDs.contains($0.bundleID) } }
     func paneFacts(for caller: CallerInfo) -> PaneFacts { facts }
     func languages() -> [String] { langs }
-    func presentPanel(approvalId: String, model: PanelModel, onResult: @escaping (PanelResult) -> Void,
+    func presentPanel(panelId: String, model: PanelModel, onResult: @escaping (PanelResult) -> Void,
                       onIgnored: @escaping (String) -> Void) {
-        presented.append((approvalId, model))
-        results[approvalId] = onResult
+        presented.append((panelId, model))
+        results[panelId] = onResult
     }
-    func dismissPanel(approvalId: String) { dismissed.append(approvalId) }
+    func dismissPanel(panelId: String) { dismissed.append(panelId) }
 }
 
 // The test base may sit behind a symlink (/var -> /private/var); the folder is compared after realpath.
@@ -117,6 +117,19 @@ final class FakeRunner: TmuxRunner {
         }
         return .failed
     }
+}
+
+/// Stands in for the kqueue exit watch: a test fires the exit of a pid by hand.
+final class FakeWatcher: ExitWatcher {
+    var handlers: [Int32: () -> Void] = [:]
+    /// Pids that are already gone when the watch is registered.
+    var gone: Set<Int32> = []
+    func watch(pid: Int32, onExit: @escaping () -> Void) -> Bool {
+        if gone.contains(pid) { return false }
+        handlers[pid] = onExit
+        return true
+    }
+    func fire(_ pid: Int32) { handlers[pid]?() }
 }
 
 final class FakePeer: SocketPeerProbe {
@@ -270,6 +283,14 @@ enum SelfTest {
         ("test_new_window_does_not_reset_cooldown", testNewWindowKeepsCooldown),
         ("test_global_rate_limit", testGlobalRateLimit),
         ("test_three_denies_lock_out", testThreeDeniesLockOut),
+        ("test_helper_exits_when_shellbot_exits", testHelperExitsWhenShellBotExits),
+        ("test_helper_exits_without_shellbot_at_start", testHelperExitsWithoutShellBot),
+        ("test_shellbot_exit_cancels_sessions_without_cooldown", testShellBotExitCancelsWithoutCooldown),
+        ("test_launcher_rule_is_the_tab_checks_rule", testLauncherRuleIsShared),
+        ("test_ask_human_freezes_session_until_handed_back", testAskHumanFreezes),
+        ("test_ask_human_needs_hardware_click", testAskHumanNeedsHardwareClick),
+        ("test_ask_human_ends_without_cooldown", testAskHumanEndsWithoutCooldown),
+        ("test_ask_human_is_l0_and_needs_a_session", testAskHumanNeedsSession),
     ]
 
     static func run() -> Int32 {
@@ -1905,6 +1926,304 @@ enum SelfTest {
         rig2.broker.endAll(reason: "screen_locked", personDenied: false)
         try expect(rig2.policy.session(for: paneA) == nil, "lock ends the session")
         try expect(rig2.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a).status == "waiting_for_person", "no cooldown after a lock")
+    }
+
+    // MARK: the helper ends with ShellBot
+
+    static let launcherPath = "/Applications/ShellBot.app/Contents/MacOS/shellframe"
+
+    static func addLauncher(_ t: FakeTable, _ pid: Int32) {
+        t.add(pid, ppid: 1, path: launcherPath)
+        t.idents[pid] = quotedValue(Paths.shellbotRequirement)
+    }
+
+    static func testHelperExitsWhenShellBotExits() throws {
+        let t = tabWorld()                       // launcher 77
+        addLauncher(t, 88)                       // a second ShellBot (two windows of the app, or a restart in flight)
+        t.add(89, ppid: 1, path: launcherPath)   // same path, another identity: not ShellBot
+        t.idents[89] = "someone.else"
+        t.add(90, ppid: 78, path: launcherPath)  // ShellBot's identifier, but not started by launchd
+        t.idents[90] = quotedValue(Paths.shellbotRequirement)
+        t.add(91, ppid: 1, path: "/tmp/x/shellframe")   // same identifier, not inside an app bundle
+        t.idents[91] = quotedValue(Paths.shellbotRequirement)
+        let watcher = FakeWatcher()
+        var ended: [String] = []
+        let life = ShellBotLifetime(table: t, watcher: watcher) { ended.append($0) }
+        try expect(life.start() == .watching([77, 88]), "watches the two real launchers, not the look-alikes: \(life.launchers())")
+        try expect(Set(watcher.handlers.keys) == [77, 88], "one exit watch per launcher")
+        try expect(ended.isEmpty, "still running")
+        watcher.fire(77)
+        try expect(ended.isEmpty, "one launcher left: the helper stays")
+        watcher.fire(88)
+        try expect(ended == ["helper_exit:shellbot_gone"], "the last one went: \(ended)")
+        watcher.fire(88)
+        watcher.fire(77)
+        try expect(ended.count == 1, "it ends once")
+        // A launcher that is already gone when the watch is registered counts as gone.
+        let t2 = tabWorld()
+        let w2 = FakeWatcher()
+        w2.gone = [77]
+        var ended2: [String] = []
+        _ = ShellBotLifetime(table: t2, watcher: w2) { ended2.append($0) }.start()
+        try expect(ended2 == ["helper_exit:shellbot_gone"], "a launcher that went before the watch: \(ended2)")
+        // A launcher that appears later changes nothing: the helper only knows the ones from start-up.
+        let t3 = tabWorld()
+        let w3 = FakeWatcher()
+        var ended3: [String] = []
+        let life3 = ShellBotLifetime(table: t3, watcher: w3) { ended3.append($0) }
+        _ = life3.start()
+        addLauncher(t3, 120)
+        w3.fire(77)
+        try expect(ended3 == ["helper_exit:shellbot_gone"], "a new launcher later does not keep it alive: \(ended3)")
+    }
+
+    static func testHelperExitsWithoutShellBot() throws {
+        let t = tabWorld()
+        t.procs.removeValue(forKey: 77)
+        let watcher = FakeWatcher()
+        var ended: [String] = []
+        let life = ShellBotLifetime(table: t, watcher: watcher) { ended.append($0) }
+        try expect(life.start() == .noShellBot, "no launcher")
+        try expect(ended == ["helper_exit:no_shellbot"], "ends at once: \(ended)")
+        try expect(watcher.handlers.isEmpty, "nothing to watch")
+        // A launcher whose running image fails the strict check is not one.
+        let t2 = tabWorld()
+        t2.dynamicFails = [77]
+        var ended2: [String] = []
+        try expect(ShellBotLifetime(table: t2, watcher: FakeWatcher()) { ended2.append($0) }.start() == .noShellBot,
+                   "a launcher that fails the strict check does not count")
+        try expect(ended2 == ["helper_exit:no_shellbot"], "…so it ends: \(ended2)")
+    }
+
+    static func testShellBotExitCancelsWithoutCooldown() throws {
+        let dir = testDir("lifetime")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let rig = Rig(log: AuditLog(dir: dir))
+        let a = callerIn(paneA), b = callerIn(paneB)
+        guard rig.grant(a) != nil else { throw TestFailure(message: "no session") }
+        let h = rig.broker.handle(line: req("ask_human", ["reason": "log in"]), caller: a)
+        let handoffId = h.result?["handoff_id"] as? String ?? ""
+        let r = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: b)
+        let approvalId = r.result?["approval_id"] as? String ?? ""
+        try expect(!handoffId.isEmpty && !approvalId.isEmpty && rig.policy.hasAnyPending, "a session, a hand-over and a pending approval")
+        let watcher = FakeWatcher()
+        var exits = 0
+        let life = ShellBotLifetime(table: rig.table, watcher: watcher) { note in
+            if note == ShellBotLifetime.goneNote { rig.broker.shellBotGone() }
+            exits += 1
+        }
+        _ = life.start()
+        watcher.fire(77)
+        try expect(exits == 1, "one exit")
+        try expect(rig.policy.session(for: paneA) == nil, "the session ended")
+        try expect(!rig.policy.hasAnyPending, "the approval is cancelled")
+        try expect(rig.services.dismissed.contains(approvalId) && rig.services.dismissed.contains(handoffId), "both panels closed")
+        let w = rig.broker.handle(line: req("wait", ["approval_id": approvalId]), caller: b)
+        try expect(w.status == "denied", "the cancelled approval reads as denied: \(w.status)")
+        let hw = rig.broker.handle(line: req("wait", ["handoff_id": handoffId]), caller: a)
+        try expect(hw.ok && hw.status == "handed_back", "the hand-over reads as handed back: \(hw.status)")
+        try expect(rig.policy.activeLimit(for: paneA) == nil && rig.policy.activeLimit(for: paneB) == nil, "no cooldown, no lock-out")
+        let again = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: b)
+        try expect(again.status == "waiting_for_person", "the next request is not refused: \(again.status)")
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
+        let text = try String(contentsOfFile: dir + "/" + (files.first ?? "none"), encoding: .utf8)
+        try expect(text.contains("helper_exit:shellbot_gone"), "the log line is written")
+        try expect(text.contains("shellbot_gone:sessions=1,approvals=1"), "and what ended with it")
+    }
+
+    static func testLauncherRuleIsShared() throws {
+        // The tab check and the lifetime ask TrustedClients.isLauncher, so they cannot drift apart.
+        let t = tabWorld()
+        let l = t.info(77)!
+        try expect(TrustedClients.isLauncher(l, table: t, requirement: Paths.shellbotRequirement), "the launcher passes")
+        t.dynamicFails = [77]
+        try expect(!TrustedClients.isLauncher(l, table: t, requirement: Paths.shellbotRequirement), "a failed strict check does not")
+        t.dynamicFails = []
+        t.add(95, ppid: 78, path: launcherPath)
+        t.idents[95] = quotedValue(Paths.shellbotRequirement)
+        try expect(!TrustedClients.isLauncher(t.info(95)!, table: t, requirement: Paths.shellbotRequirement), "a child of the app does not")
+        // And the tab check still finds its clients through the same rule.
+        try expect(Self.scan(tabWorld()) != .none, "the client scan still works")
+    }
+
+    // MARK: ask_human
+
+    static func handoff(_ rig: Rig, _ caller: CallerInfo, _ reason: String = "Please log in") -> Reply {
+        rig.broker.handle(line: req("ask_human", ["reason": reason]), caller: caller)
+    }
+
+    static func testAskHumanFreezes() throws {
+        for foreground in [false, true] {
+            let rig = Rig()
+            let a = callerIn(paneA), b = callerIn(paneB)
+            guard let sa = rig.grant(a, foreground: foreground), let sb = rig.grant(b, foreground: foreground) else {
+                throw TestFailure(message: "no sessions")
+            }
+            let h = handoff(rig, a)
+            let id = h.result?["handoff_id"] as? String ?? ""
+            try expect(h.ok && h.status == "waiting_for_person" && id.hasPrefix("h-"), "waiting_for_person with a handoff_id: \(h.status)")
+            // The panel is the approval panel's: same facts, the AI's words in the "AI says" box, one button.
+            guard let shown = rig.services.presented.last, shown.id == id else { throw TestFailure(message: "no panel") }
+            try expect(shown.model.kind == .handoff && shown.model.aiSays == "Please log in" && shown.model.sessionName == "sf_s1", "panel model")
+            try expect(shown.model.apps.map { $0.bundleID } == ["com.apple.Notes"], "the apps are the session's, found by the helper")
+            // Every action of that session is frozen, in both modes, reads included.
+            for mode in [Mode.background, .foreground] {
+                for tier in [Tier.L1, .L2, .L2F, .L3] {
+                    let d = rig.policy.allowed(tier: tier, session: sa, mode: mode)
+                    try expect(d == .frozen, "foregroundAllowed=\(foreground) \(tier) \(mode): \(d)")
+                }
+                try expect(rig.policy.allowed(tier: .L0, session: sa, mode: mode) == .allow, "L0 stays")
+            }
+            let apps = rig.broker.handle(line: req("apps"), caller: a)
+            try expect(!apps.ok && apps.status == "frozen", "apps: \(apps.status)")
+            // Another pane's session is not touched.
+            try expect(rig.policy.allowed(tier: .L2, session: sb, mode: .background) == .allow, "the other pane is not frozen")
+            try expect(rig.broker.handle(line: req("apps"), caller: b).ok, "and still reads")
+            // One at a time per pane, and no new session request while the person has the tab.
+            let second = handoff(rig, a)
+            try expect(!second.ok && second.status == "handoff_open", "a second hand-over: \(second.status)")
+            let sr = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a)
+            try expect(!sr.ok && sr.status == "handoff_open", "a session request meanwhile: \(sr.status)")
+            // It counts toward nothing.
+            try expect(rig.policy.activeLimit(for: paneA) == nil, "no limit started")
+            // wait
+            let w = rig.broker.handle(line: req("wait", ["handoff_id": id]), caller: a)
+            try expect(w.ok && w.status == "still_waiting" && (w.result?["handoff_id"] as? String) == id, "still_waiting: \(w.status)")
+            let other = rig.broker.handle(line: req("wait", ["handoff_id": id]), caller: b)
+            try expect(!other.ok && other.status == "not_your_handoff", "another pane cannot wait on it: \(other.status)")
+            try expect(rig.broker.handle(line: req("wait", ["handoff_id": "h-nope"]), caller: a).status == "unknown_handoff", "unknown id")
+            try expect(rig.broker.handle(line: req("wait", ["handoff_id": id, "approval_id": "a-1"]), caller: a).status == "bad_args", "exactly one id")
+            // Nothing the caller can send hands it back; only the panel does.
+            for tool in ["hand_back", "handed_back", "resolve", "stop_handoff"] {
+                _ = rig.broker.handle(line: req(tool, ["handoff_id": id]), caller: a)
+            }
+            try expect(rig.policy.allowed(tier: .L2, session: sa, mode: .background) == .frozen, "still frozen after guesses")
+            // The person clicks.
+            rig.services.results[id]?(.handBack)
+            let done = rig.broker.handle(line: req("wait", ["handoff_id": id]), caller: a)
+            try expect(done.ok && done.status == "handed_back", "handed_back: \(done.status)")
+            for tier in [Tier.L1, .L2, .L3] {
+                let d = rig.policy.allowed(tier: tier, session: sa, mode: .background)
+                try expect(d != .frozen, "\(tier) runs again: \(d)")
+            }
+            try expect(rig.broker.handle(line: req("apps"), caller: a).ok, "apps again")
+            try expect(rig.policy.activeLimit(for: paneA) == nil, "a hand-back starts no cooldown")
+            try expect(handoff(rig, a).status == "waiting_for_person", "a new hand-over can be opened")
+        }
+    }
+
+    static func testAskHumanNeedsHardwareClick() throws {
+        // The hand-back button is gated like Allow, by the same pure functions.
+        let control = CGRect(x: 100, y: 20, width: 200, height: 30)
+        let inside = CGPoint(x: 150, y: 35)
+        func genuine(up: Bool = true, panel: Bool = true, age: TimeInterval = 0.1, at: CGPoint = inside, pid: Int64 = 0) -> Bool {
+            HardwareClick.isGenuine(isLeftMouseUp: up, inThisPanel: panel, age: age, locationInWindow: at,
+                                    controlFrameInWindow: control, sourcePid: pid)
+        }
+        try expect(genuine(), "a fresh left mouse-up inside the control, source pid 0: a real click")
+        try expect(!genuine(pid: 4242), "an event an app posted (CGEventPost, accessibility) carries its pid")
+        try expect(!genuine(pid: 1), "any non-zero source is refused")
+        try expect(!genuine(up: false), "not a mouse-up")
+        try expect(!genuine(panel: false), "an event of another window")
+        try expect(!genuine(age: 2.5), "a stale event")
+        try expect(!genuine(at: CGPoint(x: 50, y: 35)), "a real click elsewhere in the panel cannot vouch for this button")
+        try expect(!genuine(at: CGPoint(x: 150, y: 5)), "just outside the control")
+        // CoverGate: no press without a mouse-down, none while covered, none in the first second.
+        var g = CoverGate(shownAt: 0)
+        feed(&g, from: 0, to: 3, covered: false)
+        try expect(g.mouseUp(at: 3, covered: false) == .reject(reason: "no_mouse_down"), "an accessibility press has no mouse-down")
+        g.mouseDown(at: 3.1, covered: false)
+        try expect(g.mouseUp(at: 3.2, covered: false) == .accept, "a clean press counts")
+        var young = CoverGate(shownAt: 10)
+        feed(&young, from: 10, to: 10.5, covered: false)
+        young.mouseDown(at: 10.5, covered: false)
+        try expect(young.mouseUp(at: 10.6, covered: false) == .reject(reason: "covered_before_down"), "not in the first second")
+        var cov = CoverGate(shownAt: 0)
+        feed(&cov, from: 0, to: 3, covered: false)
+        feed(&cov, from: 3, to: 3.2, covered: true)
+        cov.mouseDown(at: 3.2, covered: true)
+        try expect(cov.mouseUp(at: 3.3, covered: false) == .reject(reason: "covered_before_down"), "not while covered")
+        // The hand-over panel's model: the helper's facts, then the AI's words in one plain box, the button text.
+        let rig = Rig()
+        let a = callerIn(paneA)
+        guard rig.grant(a) != nil else { throw TestFailure(message: "no session") }
+        _ = handoff(rig, a, "Do this:\u{07}\nlog in " + String(repeating: "x", count: 400))
+        guard let model = rig.services.presented.last?.model else { throw TestFailure(message: "no panel") }
+        try expect(model.kind == .handoff && model.aiSays.count == 300 && !model.aiSays.contains("\u{07}") && !model.aiSays.contains("\n"),
+                   "the AI's words are plain text, at most 300 characters")
+        try expect(model.factLines.contains { $0.contains("sf_s1") } && model.factLines.contains { $0.contains("com.apple.Notes") },
+                   "the facts are the helper's: \(model.factLines)")
+        try expect(model.strings.handBack == "Done, hand it back to the AI" && PanelStrings.zhHant.handBack == "我做完了，交還給 AI", "button words")
+    }
+
+    static func testAskHumanEndsWithoutCooldown() throws {
+        // closing the panel
+        var rig = Rig()
+        var a = callerIn(paneA)
+        guard rig.grant(a) != nil else { throw TestFailure(message: "no session") }
+        var id = handoff(rig, a).result?["handoff_id"] as? String ?? ""
+        rig.services.results[id]?(.handBack)
+        try expect(rig.broker.handle(line: req("wait", ["handoff_id": id]), caller: a).status == "handed_back", "a closed panel is handed back")
+        try expect(rig.policy.activeLimit(for: paneA) == nil, "no cooldown after a close")
+        // the session running out
+        rig = Rig(); a = callerIn(paneA)
+        guard rig.grant(a) != nil else { throw TestFailure(message: "no session") }
+        id = handoff(rig, a).result?["handoff_id"] as? String ?? ""
+        rig.clock.t += 901
+        rig.broker.tick()
+        try expect(rig.services.dismissed.contains(id), "the panel is closed when the session runs out")
+        try expect(rig.broker.handle(line: req("wait", ["handoff_id": id]), caller: a).status == "handed_back", "the session ending is handed back")
+        try expect(rig.policy.activeLimit(for: paneA) == nil, "no cooldown after an expiry")
+        // the stop tool
+        rig = Rig(); a = callerIn(paneA)
+        guard rig.grant(a) != nil else { throw TestFailure(message: "no session") }
+        id = handoff(rig, a).result?["handoff_id"] as? String ?? ""
+        _ = rig.broker.handle(line: req("stop"), caller: a)
+        try expect(rig.services.dismissed.contains(id) && rig.broker.handle(line: req("wait", ["handoff_id": id]), caller: a).status == "handed_back",
+                   "stop hands it back and closes the panel")
+        // the stop key (it counts as a deny for approvals, never for a hand-over)
+        rig = Rig(); a = callerIn(paneA)
+        guard rig.grant(a) != nil else { throw TestFailure(message: "no session") }
+        id = handoff(rig, a).result?["handoff_id"] as? String ?? ""
+        rig.broker.endAll(reason: "stop_key", personDenied: true)
+        try expect(rig.services.dismissed.contains(id), "the stop key closes the panel")
+        try expect(rig.broker.handle(line: req("wait", ["handoff_id": id]), caller: a).status == "handed_back", "the stop key is handed back")
+        try expect(rig.policy.activeLimit(for: paneA) == nil, "and starts no cooldown")
+        let again = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a)
+        try expect(again.status == "waiting_for_person", "the next session request is allowed: \(again.status)")
+        // the tab is no longer a ShellBot tab: the session ends and the panel goes
+        rig = Rig(); a = callerIn(paneA)
+        guard rig.grant(a) != nil else { throw TestFailure(message: "no session") }
+        id = handoff(rig, a).result?["handoff_id"] as? String ?? ""
+        rig.table.procs.removeValue(forKey: 5000)          // the tab's ShellBot client is gone
+        rig.clock.t += 6
+        let r = rig.broker.handle(line: req("apps"), caller: a)
+        try expect(!r.ok, "the tab check fails: \(r.status)")
+        try expect(rig.services.dismissed.contains(id) && rig.policy.openHandoffs().isEmpty, "the hand-over ends with the session")
+    }
+
+    static func testAskHumanNeedsSession() throws {
+        let rig = Rig()
+        let a = callerIn(paneA)
+        let none = handoff(rig, a)
+        try expect(!none.ok && none.status == "no_session", "no session, no hand-over: \(none.status)")
+        let outside = rig.broker.handle(line: req("ask_human", ["reason": "x"]), caller: .notInTab(peerPid: 999))
+        try expect(!outside.ok && outside.status == "not_in_tab", "outside a tab: \(outside.status)")
+        guard rig.grant(a) != nil else { throw TestFailure(message: "no session") }
+        let noReason = rig.broker.handle(line: req("ask_human"), caller: a)
+        try expect(!noReason.ok && noReason.status == "bad_args", "a reason is required: \(noReason.status)")
+        let blank = rig.broker.handle(line: req("ask_human", ["reason": "   "]), caller: a)
+        try expect(!blank.ok && blank.status == "bad_args", "a blank reason: \(blank.status)")
+        let num = rig.broker.handle(line: req("ask_human", ["reason": 5]), caller: a)
+        try expect(!num.ok && num.status == "bad_args", "a reason that is not text: \(num.status)")
+        try expect(rig.policy.openHandoffs().isEmpty && rig.services.presented.count == 1, "none of those opened a panel (the one is the session's)")
+        // Another AI program in the same tab is not the one the session was given to.
+        let other = rig.broker.handle(line: req("ask_human", ["reason": "x"]), caller: callerIn(paneA, ai: .codex))
+        try expect(!other.ok && other.status == "ai_mismatch", "ai_mismatch: \(other.status)")
+        // status shows it, and it still answers while the session is frozen
+        let ok = handoff(rig, a)
+        let st = rig.broker.handle(line: req("status"), caller: a)
+        try expect(st.ok && (st.result?["pending_handoff"] as? String) == (ok.result?["handoff_id"] as? String), "status names the open hand-over")
     }
 }
 #endif

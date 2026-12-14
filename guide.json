@@ -565,6 +565,23 @@
       }
     },
     {
+      "id": "computer-use",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.75.2",
+      "flag": "experimental_computer_use",
+      "open": "settings:advanced",
+      "title": {
+        "en": "Operate this computer",
+        "zh": "操作這台電腦"
+      },
+      "body": {
+        "en": "Mac only. Lets an AI tab ask to operate apps here. Under the switch: the helper's three steps (install, permissions, try it) and what to know first. You allow each session in a ShellBot Computer window, and important actions ask you again. Off by default.",
+        "zh": "只有 Mac 有。讓 AI 分頁可以要求操作這台 Mac 上的 App。開關下面有輔助程式的三個步驟（安裝、權限、試用）和使用前要知道的事。每次 session 都由你在「ShellBot Computer」視窗允許，重要動作還會再問你。預設關閉。"
+      }
+    },
+    {
       "id": "deliverables",
       "surfaces": [
         "desktop"

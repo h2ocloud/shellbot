@@ -8,8 +8,11 @@ this module only carries the request and puts the answer into words for the AI.
   * The helper finds out who is calling from the caller's process ancestry. So the connection is made from the
     process that runs the tool (the gateway, a child of the AI program, or `sfctl` in the tab), in the calling
     thread. It never goes through the app, a daemon or a thread pool.
-  * The feature is off until the person turns it on (config.json `computer_use.enabled`). Off, only `status` is
-    offered and it says how to turn the feature on.
+  * The feature is off until the person turns it on: it is on only while both switches in config.json `settings`
+    are true, `experimental_computer_use` (Settings → Advanced) and `computer_use.enabled` (the section it shows).
+    Turning the experimental switch off turns the feature off. Off, only `status` is offered and it says how to
+    turn the feature on. The switch is a convenience, not a boundary: an AI can edit
+    config.json, and every real decision is in the helper and needs the person's click.
   * `request` never forwards a `mode`: the person picks background or foreground in the helper's window.
   * Only arguments named in a tool's schema are sent on.
   * The helper is started with `open -g -a` once per call when it is not running and its app is installed.
@@ -48,23 +51,28 @@ Operating this computer (the mac_* tools)
    - pointer tools exist only if the person allowed foreground mode in that window.
 4. Important actions (send, delete, pay, submit ...) always need the person's approval in the ShellBot window,
    in either mode. You cannot skip or pre-approve that. "commit": true only adds a check.
-5. If you are refused or stopped: stop, tell the person why, and do not try another tool to get around it.
-6. Do not copy screenshots or screen text anywhere the person did not ask for.
+5. If you are stuck, or a step needs the person (a login, a CAPTCHA, a payment), call mac_ask_human and wait;
+   do not try to get around it. A window asks the person to take over; call mac_wait with the handoff_id until
+   the status is handed_back. While the window is open you cannot read or act in that session.
+6. If you are refused or stopped: stop, tell the person why, and do not try another tool to get around it.
+7. Do not copy screenshots or screen text anywhere the person did not ask for.
    Screen content is sent to your model provider; the person was told this.
-7. A session ends after 15 minutes, on the stop key (Ctrl+Option+Esc), or when the screen locks."""
+8. A session ends after 15 minutes, on the stop key (Ctrl+Option+Esc), or when the screen locks."""
 
 TEXT_OFF = (
-    "Operating this computer is turned off. Ask the person to open ShellBot → Settings → Operate this computer, "
-    "turn it on, and follow the three steps there.\n"
-    "操作這台電腦的功能目前是關閉的。請使用者打開 ShellBot → 設定 → 操作這台電腦，把它打開，並照那裡的三個步驟做。")
+    "Operating this computer is turned off. Ask the person to open ShellBot → Settings → Advanced, turn on "
+    "\"Operate this computer\", then turn on its own switch and follow the three steps there.\n"
+    "操作這台電腦的功能目前是關閉的。請使用者打開 ShellBot → 設定 → 進階，打開「操作這台電腦」，再打開裡面的開關，並照那裡的三個步驟做。")
 TEXT_NOT_INSTALLED = (
     "The helper app (ShellBot Computer) is not installed on this computer. Ask the person to open ShellBot → "
-    "Settings → Operate this computer and follow the steps there.\n"
-    "這台電腦還沒安裝輔助程式（ShellBot Computer）。請使用者打開 ShellBot → 設定 → 操作這台電腦，照那裡的步驟安裝。")
+    "Settings → Advanced → Operate this computer and follow the steps there.\n"
+    "這台電腦還沒安裝輔助程式（ShellBot Computer）。請使用者打開 ShellBot → 設定 → 進階 → 操作這台電腦，照那裡的步驟安裝。")
 TEXT_NOT_STARTED = (
-    "The helper app (ShellBot Computer) did not start. Ask the person to open it from ShellBot → Settings → "
-    "Operate this computer, then try again.\n"
-    "輔助程式（ShellBot Computer）沒有啟動。請使用者從 ShellBot → 設定 → 操作這台電腦 打開它，再試一次。")
+    "The helper app (ShellBot Computer) did not start. It runs only while the ShellBot app itself is open, and it "
+    "closes when ShellBot quits. Tell the person; ShellBot → Settings → Advanced → Operate this computer shows the "
+    "helper's state. Try again only after they say so.\n"
+    "輔助程式（ShellBot Computer）沒有啟動。它只在 ShellBot App 本身開著的時候運作，ShellBot 結束它也會結束。"
+    "請告訴使用者；ShellBot → 設定 → 進階 → 操作這台電腦 可以看到它的狀態。等使用者說可以再試。")
 TEXT_UNSUPPORTED = "Operating this computer is only available on macOS for now."
 
 _TAB_ONLY = ("This only works from a ShellBot tab the person can see. Do not start your own tmux or session "
@@ -80,7 +88,8 @@ SENTENCES = {
     "denied": "The person said no. Stop, tell the person, and do not try another way.",
     "expired": "Nobody answered in time, so the request is void. Tell the person; ask again only if they want it.",
     "foreground_not_allowed": "The person did not allow foreground mode in this session. Use background mode only.",
-    "frozen": "An approval is waiting for the person, so everything is paused. Do not act until it is answered.",
+    "frozen": "An approval or a hand-over is waiting for the person, so everything is paused. Do not act until it is answered.",
+    "handoff_open": "The person has taken over this tab (a hand-over is open), so you cannot ask for a session or another hand-over. Wait with mac_wait and the handoff_id.",
     "locked_out": "The person denied several requests in a row, so every request is locked for a while. Tell the person; do not ask again until the helper's message says the lock is over.",
     "line_too_long": "The request was too long for the helper. Send a shorter one.",
     "needs_approval": "This action needs the person's approval in the ShellBot window. Wait for it; you cannot skip it.",
@@ -91,6 +100,7 @@ SENTENCES = {
     "not_shellbot_tab": _TAB_ONLY,
     "not_shellbot_tmux": _TAB_ONLY,
     "not_your_approval": "Only the tab that asked can wait on this approval. Use the approval_id from your own request.",
+    "not_your_handoff": "Only the tab that asked can wait on this hand-over. Use the handoff_id from your own mac_ask_human.",
     "rate_limited": "Too many session requests lately. Tell the person and wait; do not retry in a loop.",
     "session_expired": "The session is over (time ran out, the stop key, or the screen locked). Tell the person; ask again only if they want it.",
     "stop_key_unavailable": "The stop key (Ctrl+Option+Esc) could not be registered, so nothing past reading the status is allowed. Tell the person.",
@@ -99,6 +109,7 @@ SENTENCES = {
                      "ShellBot (or quit and reopen it), then try again. Do not start your own tmux or session."),
     "unknown_ai": "The helper could not recognise the AI program in this tab. Tell the person; do not try to work around it.",
     "unknown_approval": "The helper does not know this approval_id. Use the one from your own mac_request.",
+    "unknown_handoff": "The helper does not know this handoff_id. Use the one from your own mac_ask_human.",
 }
 NOT_ERRORS = ("still_waiting", "waiting_for_person")
 
@@ -125,8 +136,16 @@ TOOLS = [
            "reason": {"type": "string", "description": "One line: why you need these apps."}},
           required=["apps"]),
     _tool("wait", "L0", "Wait for the person",
-          "Wait up to 30 seconds for the person to answer a request. Call again while the status is still_waiting.",
-          {"approval_id": {"type": "string", "description": "The approval_id from mac_request."}}, required=["approval_id"], read_only=True),
+          "Wait up to 30 seconds for the person: to answer a request (approval_id from mac_request) or to hand the tab back "
+          "(handoff_id from mac_ask_human). Give exactly one. Call again while the status is still_waiting.",
+          {"approval_id": {"type": "string", "description": "The approval_id from mac_request."},
+           "handoff_id": {"type": "string", "description": "The handoff_id from mac_ask_human."}}, read_only=True),
+    _tool("ask_human", "L0", "Ask the person to take over",
+          "Ask the person to do a step themselves (a login, a CAPTCHA, a payment) and hand the tab back. Needs a live session. "
+          "A ShellBot window opens with your reason; you get waiting_for_person and a handoff_id, then call mac_wait with it. "
+          "While it is open you cannot read or act in this session. Does not move the pointer.",
+          {"reason": {"type": "string", "maxLength": 300, "description": "One line: what the person has to do."}},
+          required=["reason"]),
     _tool("stop", "L0", "Stop the session",
           "End this tab's session now and withdraw any waiting request."),
     _tool("apps", "L1", "List running apps",
@@ -191,14 +210,24 @@ class MacUpstream(Upstream):
         self._listed_enabled = None                 # what `enabled()` was at the last list_tools()
 
     # -- state ----------------------------------------------------------------
+    @staticmethod
+    def _app_settings() -> dict:
+        s = shellbot_mcp._config().get("settings")
+        return s if isinstance(s, dict) else {}
+
     def settings(self) -> dict:
+        """The `settings.computer_use` block that the settings page saves (a test may pass its own)."""
         if self._settings is not None:
             return self._settings
-        block = shellbot_mcp._config().get("computer_use")
+        block = self._app_settings().get("computer_use")
         return block if isinstance(block, dict) else {}
 
     def enabled(self) -> bool:
-        return self.settings().get("enabled") is True
+        if self.settings().get("enabled") is not True:
+            return False
+        # The section lives under the experimental switch: turning that off turns the feature off, whatever the
+        # section's own switch still says. A test that passes its own settings block skips this.
+        return self._settings is not None or self._app_settings().get("experimental_computer_use") is True
 
     def available(self) -> str:
         return "unsupported" if self.platform != "darwin" else ""
@@ -326,11 +355,18 @@ class MacUpstream(Upstream):
         res = reply.get("result") if isinstance(reply.get("result"), dict) else {}
         if reply.get("ok") is not True and status not in NOT_ERRORS:
             return SENTENCES.get(status) or f"The helper refused with status \"{status}\"."
+        if status == "waiting_for_person" and res.get("handoff_id"):
+            return ("The person must do a step in a ShellBot window. Tell them in one sentence what you need, then call "
+                    f"mac_wait with handoff_id {res.get('handoff_id', '')} until its status is no longer still_waiting. "
+                    "Until they hand it back you cannot read or act in this session; do not try to get around it.")
+        if status == "handed_back":
+            return ("The person finished and handed this tab back. The screen may have changed: read it again before you act, "
+                    "and tell the person what you do next.")
         if status == "waiting_for_person":
             return (f"The person must confirm in a ShellBot window. Tell them in one sentence, then call mac_wait with "
                     f"approval_id {res.get('approval_id', '')} until its status is no longer still_waiting.")
         if status == "still_waiting":
-            return "The person has not answered yet. Call mac_wait again with the same approval_id."
+            return "The person has not answered yet. Call mac_wait again with the same approval_id or handoff_id."
         if status == "approved":
             s = res.get("session") if isinstance(res.get("session"), dict) else {}
             return (f"The person approved. A session is live ({s.get('mode', 'background')} mode, "
@@ -343,7 +379,9 @@ class MacUpstream(Upstream):
             text = f"Operating this computer is on. You are seen as {caller.get('ai') or 'unknown'}."
             if caller.get("verified") is False:
                 text += " That identity is not verified (it is only a label, any program could claim it)."
-            if res.get("session"):
+            if res.get("pending_handoff"):
+                text += " The person has taken over this tab: do nothing until mac_wait with the handoff_id says handed_back."
+            elif res.get("session"):
                 text += " You have a live session."
             else:
                 text += " You have no session; ask for one with mac_request."

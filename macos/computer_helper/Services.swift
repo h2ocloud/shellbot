@@ -20,10 +20,10 @@ protocol Services: AnyObject {
     func runningApps(bundleIDs: Set<String>) -> [RunningApp]
     func paneFacts(for caller: CallerInfo) -> PaneFacts
     func languages() -> [String]
-    /// Shows the panel for an approval; later calls `onResult` once, on any thread.
-    func presentPanel(approvalId: String, model: PanelModel, onResult: @escaping (PanelResult) -> Void,
+    /// Shows a panel (an approval or a hand-over) under `panelId`; later calls `onResult` once, on any thread.
+    func presentPanel(panelId: String, model: PanelModel, onResult: @escaping (PanelResult) -> Void,
                       onIgnored: @escaping (String) -> Void)
-    func dismissPanel(approvalId: String)
+    func dismissPanel(panelId: String)
 }
 
 final class RealServices: Services {
@@ -64,26 +64,26 @@ final class RealServices: Services {
 
     func languages() -> [String] { Locale.preferredLanguages }
 
-    func presentPanel(approvalId: String, model: PanelModel, onResult: @escaping (PanelResult) -> Void,
+    func presentPanel(panelId: String, model: PanelModel, onResult: @escaping (PanelResult) -> Void,
                       onIgnored: @escaping (String) -> Void) {
         DispatchQueue.main.async { [self] in
             let controller = ApprovalPanelController(model: model, onResult: { [weak self] result in
                 self?.panelLock.lock()
-                self?.panels.removeValue(forKey: approvalId)
+                self?.panels.removeValue(forKey: panelId)
                 self?.panelLock.unlock()
                 onResult(result)
             }, onIgnored: onIgnored)
             panelLock.lock()
-            panels[approvalId] = controller
+            panels[panelId] = controller
             panelLock.unlock()
             controller.show()
         }
     }
 
-    func dismissPanel(approvalId: String) {
+    func dismissPanel(panelId: String) {
         DispatchQueue.main.async { [self] in
             panelLock.lock()
-            let c = panels[approvalId]
+            let c = panels[panelId]
             panelLock.unlock()
             c?.dismiss()
         }

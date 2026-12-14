@@ -202,6 +202,31 @@ enum WaitResult {
 enum PolicyEvent: Equatable {
     case approvalExpired(String)
     case sessionExpired(String)
+    /// The session of an open hand-over ran out: the hand-over is over (its panel has to close).
+    case handoffEnded(String)
+}
+
+/// "Please take over": the AI asked the person to do a step (a login, a CAPTCHA, a payment). It is not a
+/// session request and counts toward no limit. While one is open every action of that pane's session
+/// is frozen. It ends when the person hands back, closes the panel, the session ends or the stop key is used.
+struct Handoff {
+    let id: String
+    let pane: PaneIdentity
+    let sessionId: String
+    let createdAt: TimeInterval
+    var open: Bool
+}
+
+enum HandoffRequest {
+    case refused(code: String, message: String)
+    case created(Handoff)
+}
+
+enum HandoffWait {
+    case notFound
+    case forbidden
+    case stillWaiting
+    case handedBack
 }
 
 struct Limits {
@@ -223,6 +248,7 @@ final class PolicyEngine {
     let limits: Limits
     private var sessions: [PaneIdentity: Session] = [:]
     private var approvals: [String: Approval] = [:]
+    private var handoffs: [String: Handoff] = [:]
     private var lastDeny: [PaneIdentity: TimeInterval] = [:]
     private var requestTimes: [PaneIdentity: [TimeInterval]] = [:]
     private var lastDenyBySession: [String: TimeInterval] = [:]
@@ -254,6 +280,9 @@ final class PolicyEngine {
         }
         if ai == .unknown {
             return .refused(code: "unknown_ai", message: "The helper could not recognise the AI program in this tab.")
+        }
+        if handoffs.values.contains(where: { $0.pane == pane && $0.open }) {
+            return .refused(code: "handoff_open", message: "The person has taken over in this tab. Wait for them to hand it back.")
         }
         if let session = tmuxSession { tmuxSessionOfPane[pane] = (session, t) }
         if let limit = activeLimitLocked(pane: pane, tmuxSession: tmuxSession, at: t) {
@@ -375,6 +404,59 @@ final class PolicyEngine {
         return approvals.values.filter { $0.state == .pending }
     }
 
+    // MARK: hand-overs
+
+    /// One open hand-over per pane, and only inside a live session. Counts toward no limit.
+    func openHandoff(pane: PaneIdentity, session: Session) -> HandoffRequest {
+        cond.lock(); defer { cond.unlock() }
+        let t = now()
+        expireLocked(t)
+        guard let live = sessions[pane], live.id == session.id else {
+            return .refused(code: "no_session", message: "This tab has no live session.")
+        }
+        if handoffs.values.contains(where: { $0.pane == pane && $0.open }) {
+            return .refused(code: "handoff_open", message: "A hand-over is already open for this tab.")
+        }
+        let h = Handoff(id: newID("h"), pane: pane, sessionId: live.id, createdAt: t, open: true)
+        handoffs[h.id] = h
+        return .created(h)
+    }
+
+    /// The person handed back, or the panel closed. True if it was open.
+    @discardableResult
+    func resolveHandoff(_ id: String) -> Bool {
+        cond.lock(); defer { cond.unlock(); cond.broadcast() }
+        guard var h = handoffs[id], h.open else { return false }
+        h.open = false
+        handoffs[id] = h
+        return true
+    }
+
+    func handoff(_ id: String) -> Handoff? {
+        cond.lock(); defer { cond.unlock() }
+        return handoffs[id]
+    }
+
+    func openHandoffs(for pane: PaneIdentity? = nil) -> [Handoff] {
+        cond.lock(); defer { cond.unlock() }
+        return handoffs.values.filter { $0.open && (pane == nil || $0.pane == pane) }
+    }
+
+    /// Blocks up to `timeout` seconds. Only the pane that asked may wait on it.
+    func waitHandoff(id: String, pane: PaneIdentity?, timeout: TimeInterval) -> HandoffWait {
+        cond.lock(); defer { cond.unlock() }
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            expireLocked(now())
+            guard let h = handoffs[id] else { return .notFound }
+            guard let pane = pane, h.pane == pane else { return .forbidden }
+            if !h.open { return .handedBack }
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 { return .stillWaiting }
+            _ = cond.wait(until: Date().addingTimeInterval(min(remaining, 1.0)))
+        }
+    }
+
     // MARK: waiting
 
     /// Blocks up to `timeout` seconds. Only the pane that made the request may wait on it.
@@ -409,6 +491,10 @@ final class PolicyEngine {
             a.state = .denied
             approvals[id] = a
         }
+        for (id, var h) in handoffs where h.pane == pane && h.open {
+            h.open = false
+            handoffs[id] = h
+        }
         return had
     }
 
@@ -426,6 +512,11 @@ final class PolicyEngine {
             if personDenied { recordDenyLocked(a, at: t) }
             approvals[id] = a
             denied += 1
+        }
+        // A hand-over ends as handed back. It never starts a cooldown: nobody said no.
+        for (id, var h) in handoffs where h.open {
+            h.open = false
+            handoffs[id] = h
         }
         return (s, denied)
     }
@@ -452,6 +543,14 @@ final class PolicyEngine {
         for (pane, s) in sessions where t >= s.expiresAt {
             sessions.removeValue(forKey: pane)
             events.append(.sessionExpired(s.id))
+            for (id, var h) in handoffs where h.pane == pane && h.open {
+                h.open = false
+                handoffs[id] = h
+                events.append(.handoffEnded(id))
+            }
+        }
+        for (id, h) in handoffs where !h.open && t - h.createdAt >= limits.approvalRetention {
+            handoffs.removeValue(forKey: id)
         }
         pruneLocked(t)
         return events
@@ -488,7 +587,10 @@ final class PolicyEngine {
         guard let live = sessions[session.pane], live.id == session.id, t < live.expiresAt else {
             return .refuse("session_expired")
         }
-        if tier == .L0 || tier == .L1 { return .allow }
+        if tier == .L0 { return .allow }
+        // A hand-over freezes this session completely, reads included: the person is typing in those apps.
+        if handoffs.values.contains(where: { $0.pane == live.pane && $0.open }) { return .frozen }
+        if tier == .L1 { return .allow }
         // One approval waiting anywhere freezes every session's actions, not only the asking pane's.
         if approvals.values.contains(where: { $0.state == .pending }) {
             return .frozen

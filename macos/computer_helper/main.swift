@@ -56,6 +56,19 @@ func runHelper() -> Never {
         broker.endAll(reason: "screen_locked", personDenied: false)
     }
 
+    // The helper ends with ShellBot: no trusted launcher at start-up, or the last one exits, and it is over.
+    // Sessions, approvals and hand-overs end as cancelled (no cooldown) before the process exits.
+    let lifetime = ShellBotLifetime(table: table, watcher: SystemExitWatcher()) { note in
+        if note == ShellBotLifetime.goneNote {
+            broker.shellBotGone()
+        } else {
+            log.record(caller: nil, tool: "helper", tier: nil, decision: note, session: nil, approval: nil, apps: [])
+        }
+        server.stop()
+        exit(0)
+    }
+    lifetime.start()
+
     guard server.start() else { exit(1) }
     log.record(caller: nil, tool: "helper", tier: nil, decision: "started:stop_key_ok=\(services.stopKeyOK)",
                session: nil, approval: nil, apps: [])

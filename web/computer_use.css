@@ -1,0 +1,21 @@
+/* Settings -> Advanced -> "Operate this computer" (web/computer_use.js). Same palette as even_panel.css. */
+#modal-settings .sfcu-panel { display: block; padding: 4px 0 16px; border-top: 0; }
+.sfcu-panel .sfcu-enable { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 28px; padding: 6px 0 12px; }
+.sfcu-panel .sfcu-enable .toggle-switch { flex: none; }
+.sfcu-panel .sfcu-h { font-size: 13px; font-weight: 600; color: #c0caf5; margin: 0 0 6px; }
+.sfcu-panel .sfcu-warn { padding: 10px 14px; border-radius: 8px; background: #1a1b26; border: 1px solid #3b4261; border-left: 3px solid #e0af68; }
+.sfcu-panel .sfcu-warn ul { margin: 0; padding-left: 18px; }
+.sfcu-panel .sfcu-warn li { margin: 0 0 6px; font-size: 12.5px; line-height: 1.55; color: #a9b1d6; max-width: 680px; }
+.sfcu-panel .sfcu-warn li:last-child { margin-bottom: 0; }
+.sfcu-panel .sfcu-steps { list-style: none; margin: 14px 0 0; padding: 0; }
+.sfcu-panel .sfcu-step { padding: 10px 14px; margin-bottom: 8px; border-radius: 8px; background: #1a1b26; }
+.sfcu-panel .sfcu-sh { font-size: 13px; color: #c0caf5; margin-bottom: 6px; }
+.sfcu-panel .sfcu-line { font-size: 12.5px; line-height: 1.55; color: #a9b1d6; margin-top: 3px; }
+.sfcu-panel .sfcu-note { font-size: 12px; color: #787c99; }
+.sfcu-panel .sfcu-st { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; background: rgba(86, 95, 137, .25); color: #a9b1d6; }
+.sfcu-panel .sfcu-st.ok { background: rgba(158, 206, 106, .16); color: #9ece6a; }
+.sfcu-panel .sfcu-st.bad { background: rgba(247, 118, 142, .14); color: #f7768e; }
+.sfcu-panel .sfcu-cmd { margin: 6px 0; padding: 6px 10px; border-radius: 6px; background: #16161e; color: #7dcfff; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; user-select: text; -webkit-user-select: text; cursor: text; overflow-wrap: anywhere; }
+.sfcu-panel .sfcu-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.sfcu-panel .sfcu-btn { font-size: 12px; padding: 4px 11px; border: 1px solid #3b4261; border-radius: 6px; white-space: nowrap; }
+.sfcu-panel .sfcu-foot { margin-top: 4px; }

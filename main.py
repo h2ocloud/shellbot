@@ -102,6 +102,7 @@ from api_office import OfficeApiMixin
 from api_office_objects import OfficeObjectsApiMixin
 from api_ops import OpsApiMixin
 from api_even import EvenApiMixin
+from api_computer import ComputerApiMixin
 from api_grok import GrokLinkApiMixin
 from api_deliverables import DeliverablesApiMixin
 from api_mentions import MentionsApiMixin
@@ -255,6 +256,7 @@ DEFAULT_CONFIG = {
         "experimental_ops": False,
         # tokens: the panel under this switch in Settings → Advanced, or `sfctl even`.
         "experimental_even_agent": False,
+        "experimental_computer_use": False,
         "view_switch_per_tab": False,
         "experimental_a2a": False,
         "experimental_groups": False,
@@ -2054,7 +2056,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
           AccountsApiMixin, BridgesApiMixin, DesktopApiMixin, ExtensionsApiMixin,
           LinkApiMixin, RemoteApiMixin, StatusApiMixin,
           UpdateApiMixin, VoiceApiMixin, TmuxApiMixin, BotsApiMixin, BotsExternalApiMixin, BotsPrimaryApiMixin, BotMemoryApiMixin, ChatApiMixin, PushApiMixin,
-          ConnectApiMixin, TabModelApiMixin, GuideApiMixin, OfficeApiMixin, OfficeObjectsApiMixin, OpsApiMixin, EvenApiMixin, GrokLinkApiMixin, DeliverablesApiMixin, TasksApiMixin, MentionsApiMixin):
+          ConnectApiMixin, TabModelApiMixin, GuideApiMixin, OfficeApiMixin, OfficeObjectsApiMixin, OpsApiMixin, EvenApiMixin, ComputerApiMixin, GrokLinkApiMixin, DeliverablesApiMixin, TasksApiMixin, MentionsApiMixin):
     """JS <-> Python bridge."""
 
     def __init__(self):

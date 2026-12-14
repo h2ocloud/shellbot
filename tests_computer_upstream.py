@@ -2,7 +2,7 @@
 """computer_upstream.py: the `mac_*` tools of the gateway, against a fake helper (a Unix socket server in a temp folder).
 
 Proven: the feature is off by default and then only `mac_status` is offered, in two languages; with it on the
-stage-1 tools are exactly status, request, wait, stop, apps; `request` is sent as `session_request`, a `mode` from
+stage-1 tools are exactly status, request, wait, ask_human, stop, apps; `request` is sent as `session_request`, a `mode` from
 the AI is never forwarded, nor anything off the schema; waiting_for_person tells the AI to call mac_wait; every
 status the helper returns has a sentence and the right isError; a helper that is not running is started once (not
 when its app is missing); a helper that never answers ends in an error within the timeout; not macOS is
@@ -54,7 +54,7 @@ def check(name, ok, detail=""):
 
 ON = {"enabled": True}
 OFF = {"enabled": False}
-STAGE1 = ["status", "request", "wait", "stop", "apps"]
+STAGE1 = ["status", "request", "wait", "ask_human", "stop", "apps"]
 
 
 def text_of(res):
@@ -123,6 +123,9 @@ g = cu.AI_GUIDE
 check("the guide is at most 25 lines, plain text", len(g.splitlines()) <= 25 and g.isascii(), len(g.splitlines()))
 check("the guide names the first call, the wait loop, background mode, approvals, the stop key and the 15 minutes",
       all(w in g for w in ("mac_status first", "mac_wait", "still_waiting", "Background mode", "commit", "Ctrl+Option+Esc", "15 minutes")))
+check("the guide says what to do when stuck, in the words of the spec, and to wait for handed_back",
+      "If you are stuck, or a step needs the person (a login, a CAPTCHA, a payment), call mac_ask_human and wait;\n   do not try to get around it." in g
+      and "handed_back" in g and "handoff_id" in g)
 doc = (HERE / "docs" / "computer-use-for-ai.md").read_text(encoding="utf-8")
 check("docs/computer-use-for-ai.md holds the guide word for word", g in doc)
 check("the doc says plainly that pi and opencode are only a label",
@@ -144,7 +147,8 @@ check("not macOS: available() is unsupported and says so",
 check("every status the helper returns has a sentence",
       all(c in cu.SENTENCES for c in ("ai_mismatch bad_args bad_request busy cooldown denied expired foreground_not_allowed frozen line_too_long "
                                       "needs_approval no_peer no_session not_implemented not_in_tab not_shellbot_tab not_shellbot_tmux not_your_approval "
-                                      "rate_limited session_expired stop_key_unavailable tab_check_failed unknown_ai unknown_approval").split()))
+                                      "rate_limited session_expired stop_key_unavailable tab_check_failed unknown_ai unknown_approval "
+                                      "handoff_open not_your_handoff unknown_handoff").split()))
 def helper_statuses():
     """Every status string the Swift sources can return, found by pattern in the sources."""
     src = "\n".join(re.sub(r"//.*", "", f.read_text(encoding="utf-8")) for f in sorted((HERE / "macos" / "computer_helper").glob("*.swift"))
@@ -152,7 +156,7 @@ def helper_statuses():
     found = set(re.findall(r'(?:refuse\(|Reply\.fail\(\w+, |code: |status: |\.refuse\(|\.refused\(code: )"([a-z_]+)"', src))
     found |= set(re.findall(r'return \("([a-z_]+)", "', src))     # the limit table in the policy engine
     found |= set(re.findall(r'(?<!log)Note = "([a-z_]+)"', src))    # logNote is only the audit log's wording, never a status
-    return found - {"ok", "approved", "stopped", "still_waiting", "waiting_for_person"}
+    return found - {"ok", "approved", "stopped", "still_waiting", "waiting_for_person", "handed_back"}
 
 
 statuses = helper_statuses()
@@ -163,6 +167,22 @@ check("tmux_changed says to restart ShellBot, in the gateway and in the helper's
       and "restart ShellBot" in (HERE / "macos" / "computer_helper" / "Broker.swift").read_text(encoding="utf-8"))
 check("locked_out has its own sentence", "locked" in cu.SENTENCES["locked_out"])
 check("the tab-only sentence says not to start your own tmux", all("own tmux" in cu.SENTENCES[c] for c in ("not_in_tab", "not_shellbot_tmux", "not_shellbot_tab")))
+
+print("── where the switch is read from")
+_orig_config = mcp._config
+for label, cfg, want in (
+        ("both switches on (what the settings page saves)", {"settings": {"experimental_computer_use": True, "computer_use": {"enabled": True}}}, True),
+        ("the experimental switch turned off again", {"settings": {"experimental_computer_use": False, "computer_use": {"enabled": True}}}, False),
+        ("no experimental switch at all", {"settings": {"computer_use": {"enabled": True}}}, False),
+        ("the section's switch off", {"settings": {"experimental_computer_use": True, "computer_use": {"enabled": False}}}, False),
+        ("a top-level computer_use block is not read", {"settings": {"experimental_computer_use": True}, "computer_use": {"enabled": True}}, False),
+        ("an experimental switch that is only truthy", {"settings": {"experimental_computer_use": "yes", "computer_use": {"enabled": True}}}, False),
+        ("a block that is not a dict is off", {"settings": {"experimental_computer_use": True, "computer_use": "yes"}}, False),
+        ("settings that is not a dict is off", {"settings": [], "computer_use": {"enabled": True}}, False),
+        ("nothing is off", {}, False)):
+    mcp._config = lambda c=cfg: c
+    check(f"test_switch_is_read_from_settings: {label}: {'on' if want else 'off'}", up(settings=None).enabled() is want)
+mcp._config = _orig_config
 
 print("── feature off")
 u = up(settings=OFF)
@@ -274,6 +294,52 @@ else:
     check("apps passes the list through", r["isError"] is False and json_of(r)["result"]["apps"][0]["bundle_id"] == "com.apple.Notes")
     r = u.call("stop", {})
     check("stop is stopped, not an error", r["isError"] is False and "Stopped" in text_of(r))
+    print("── ask_human, and wait on a hand-over")
+    ah = next(t for t in cu.TOOLS if t["name"] == "ask_human")
+    check("test_ask_human_gateway_mapping: ask_human is L0, takes only a reason of at most 300 characters, and needs it",
+          ah["tier"] == "L0" and list(ah["inputSchema"]["properties"]) == ["reason"] and ah["inputSchema"]["required"] == ["reason"]
+          and ah["inputSchema"]["properties"]["reason"]["maxLength"] == 300 and ah["inputSchema"]["properties"]["reason"]["type"] == "string"
+          and not ah["annotations"].get("readOnlyHint"))
+    wt = next(t for t in cu.TOOLS if t["name"] == "wait")
+    check("test_ask_human_gateway_mapping: wait takes an approval_id or a handoff_id (neither is required by the schema; the helper wants exactly one)",
+          list(wt["inputSchema"]["properties"]) == ["approval_id", "handoff_id"] and "required" not in wt["inputSchema"])
+    H.replies["ask_human"] = {"ok": True, "status": "waiting_for_person", "result": {"handoff_id": "h-1"}}
+    r = u.call("ask_human", {"reason": "log in to the demo page", "mode": "foreground", "apps": ["x"], "junk": 1})
+    sent = H.requests[-1]
+    check("test_ask_human_gateway_mapping: it is sent as ask_human with the reason and nothing else",
+          sent["tool"] == "ask_human" and sent["args"] == {"reason": "log in to the demo page"}, sent)
+    first = text_of(r).split("\n")[0]
+    check("test_ask_human_gateway_mapping: waiting_for_person with a handoff_id is not an error; it says to call mac_wait with the handoff_id "
+          "and that the AI cannot read or act meanwhile",
+          r["isError"] is False and "mac_wait" in first and "handoff_id h-1" in first and "cannot read or act" in first
+          and "approval_id" not in first and json_of(r)["result"]["handoff_id"] == "h-1", text_of(r))
+    H.replies["wait"] = lambda req: ({"ok": True, "status": "still_waiting", "result": {"handoff_id": "h-1"}} if req["args"].get("handoff_id") == "h-1"
+                                     else {"ok": False, "status": "unknown_handoff", "error": "No such hand-over."})
+    r = u.call("wait", {"handoff_id": "h-1"})
+    check("test_ask_human_gateway_mapping: wait with a handoff_id reaches the helper as {handoff_id}, and still_waiting says to call again",
+          H.requests[-1]["tool"] == "wait" and H.requests[-1]["args"] == {"handoff_id": "h-1"} and r["isError"] is False
+          and "mac_wait again" in text_of(r), text_of(r))
+    r = u.call("wait", {"handoff_id": "h-9"})
+    check("test_ask_human_gateway_mapping: an unknown handoff_id is an error with its sentence", r["isError"] is True and cu.SENTENCES["unknown_handoff"] in text_of(r))
+    H.replies["wait"] = {"ok": True, "status": "handed_back", "result": {"handoff_id": "h-1"}}
+    r = u.call("wait", {"handoff_id": "h-1"})
+    check("test_ask_human_gateway_mapping: handed_back is not an error; it says to read the screen again before acting",
+          r["isError"] is False and "handed this tab back" in text_of(r) and "read it again" in text_of(r) and json_of(r)["status"] == "handed_back", text_of(r))
+    H.replies["status"] = {"ok": True, "status": "ok", "result": {"caller": {"ai": "claude", "verified": True}, "session": {"id": "s-1"}, "pending_handoff": "h-1"}}
+    r = u.call("status", {})
+    check("test_ask_human_gateway_mapping: mac_status names an open hand-over and says to do nothing until handed_back",
+          "taken over" in text_of(r).split("\n")[0] and "handed_back" in text_of(r).split("\n")[0] and "live session" not in text_of(r).split("\n")[0], text_of(r))
+    for code in ("handoff_open", "not_your_handoff", "unknown_handoff", "frozen"):
+        H.replies["ask_human"] = {"ok": False, "status": code, "error": "helper words"}
+        r = u.call("ask_human", {"reason": "x"})
+        check(f"test_ask_human_gateway_mapping: {code} is an error with its sentence", r["isError"] is True and text_of(r).startswith(cu.SENTENCES[code]), text_of(r))
+    check("test_ask_human_gateway_mapping: the frozen sentence covers a hand-over, and handoff_open tells the AI to wait",
+          "hand-over" in cu.SENTENCES["frozen"] and "mac_wait" in cu.SENTENCES["handoff_open"])
+    H.replies["status"] = {"ok": True, "status": "ok", "result": {"caller": {"kind": "in_tab", "ai": "claude", "verified": True}, "session": None}}
+    H.replies.pop("ask_human", None)
+    H.replies["wait"] = lambda req: ({"ok": True, "status": "still_waiting", "result": {"approval_id": "ap-1"}} if req["args"].get("approval_id") == "ap-1"
+                                     else {"ok": False, "status": "unknown_approval", "error": "No such approval."})
+
     r = u.call("click", {})
     check("a tool that is not in the table is an error", r["isError"] is True and "unknown tool" in text_of(r))
     H.replies["status"] = {"ok": True, "status": "ok", "result": {"caller": {"ai": "pi", "verified": False}, "session": None}}
