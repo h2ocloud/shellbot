@@ -49,10 +49,10 @@
       '把某個 App 限制給某一種 AI 用，對 Claude Code、Codex、Grok、Antigravity 是硬性檢查；對 pi 和 opencode 只是標示。'),
     t('Two known gaps until ShellBot is signed with a Team ID: a fake app that uses ShellBot\'s identifier, or an edited install, could pass the tab check.',
       'ShellBot 還沒有用 Team ID 簽章，所以有兩個已知缺口：冒用 ShellBot 識別碼的假 App，或被改過的安裝檔，可能通過分頁檢查。'),
-    t('The tab check stops mistakes and a misled AI. It does not stop someone who attacks on purpose from the same account and knows tmux.',
-      '分頁檢查擋得住誤觸，也擋得住被誘導的 AI；擋不住在同一個帳號下、懂 tmux、又刻意攻擊的人。'),
-    t('Your look at the ShellBot Computer window is the last line. A window that covers it while you read and moves away just before your click is not caught, so read first, then click.',
-      '最後一道防線是你看過「ShellBot Computer」視窗。如果有視窗在你閱讀時蓋住它、點下去前才移開，系統抓不到，所以請先看清楚再按。'),
+    t('The tab check stops mistakes and casual misuse. A program on the same account that attacks on purpose can still use the known gaps above, and an AI that was misled into following attack steps counts as one. The real last line is your own click, by hand, in the ShellBot Computer window, every time.',
+      '分頁檢查擋得住誤觸和一般的冒用；同一個帳號下刻意攻擊的程式，還是可以利用上面這些已知缺口，被誘導、照著攻擊步驟做的 AI 也算在內。真正的最後一道，是每次都要你在「ShellBot Computer」視窗親手按。'),
+    t('A window that covers the ShellBot Computer window while you read and moves away just before your click is not caught, so read it first, then click.',
+      '如果有視窗在你閱讀時蓋住「ShellBot Computer」視窗、點下去前才移開，系統抓不到，所以請先看清楚再按。'),
   ];
 
   // ---- the page -----------------------------------------------------------------------------------------------------
@@ -140,7 +140,7 @@
           `<div class="sfcu-line sfcu-note">${esc(t('In the list, switch on “ShellBot Computer”. Opening the page does not ask macOS for anything.', '在清單裡把「ShellBot Computer」打開。打開設定頁本身不會向 macOS 要求任何權限。'))}</div>` +
         '</li>' +
         `<li class="sfcu-step" data-step="3"><div class="sfcu-sh"><b>${esc(t('3. Try it', '3. 試一下'))}</b></div>` +
-          `<div class="sfcu-line">${statusOf(known ? (ready ? true : null) : null, known ? (ready ? t('Ready', '準備好了') : t('Finish steps 1 and 2 first', '先完成步驟 1 和 2')) : t('Checking…', '檢查中…'))}</div>` +
+          `<div class="sfcu-line">${statusOf(known && ready && enabledOn() ? true : null, !known ? t('Checking…', '檢查中…') : !ready ? t('Finish steps 1 and 2 first', '先完成步驟 1 和 2') : enabledOn() ? t('Ready', '準備好了') : t('The switch above is off', '上面的開關還沒開'))}</div>` +
           `<div class="sfcu-line">${esc(t('Ask an AI tab: “use mac_status to check the state of operating this computer”.', '去問一個 AI 分頁：「用 mac_status 看看操作電腦的狀態」。'))}</div>` +
           (enabledOn() ? '' : `<div class="sfcu-line sfcu-note">${esc(t('The switch above is off, so AI tabs are told this feature is off.', '上面的開關還沒打開，AI 分頁會被告知這個功能是關閉的。'))}</div>`) +
         '</li>' +

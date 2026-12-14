@@ -35,9 +35,10 @@ What the page tells the person, in plain words:
   only a label.
 - Two known gaps until ShellBot is signed with a Team ID: a fake app with ShellBot's identifier, or an edited install,
   could pass the tab check.
-- The tab check stops mistakes and a misled AI. It does not stop someone who knows tmux and deliberately attacks from the
-  same account. Your look at the window is the last line, and a cover that is removed after you read the window but
-  before you click is not stopped either.
+- The tab check stops mistakes and casual misuse. A program on the same account that attacks on purpose can still use
+  the known gaps above, and an AI that was misled into following attack steps counts as one: it runs as the same account
+  too. The real last line is the person's own click in the ShellBot Computer window, every time. A cover that is removed
+  after the person read the window but before the click is not caught either.
 
 ## The tools
 

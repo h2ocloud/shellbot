@@ -127,18 +127,24 @@ def set_state(page, state, wait_for):
 
 
 def shot(page, name, engine, part="steps"):
-    """The settings window with the warnings at its top (part="top") or the three steps in view (part="steps")."""
+    """The settings window: the switches at its top (part="top"), the whole warning box (part="warnings") or the three steps
+    (part="steps") in view."""
     if engine != "chromium":
         return
-    page.locator("#sfcu-flag" if part == "top" else "#sfcu-panel .sfcu-steps").scroll_into_view_if_needed()
+    page.locator({"top": "#sfcu-flag", "warnings": "#sfcu-panel .sfcu-warn"}.get(part, "#sfcu-panel .sfcu-steps")).scroll_into_view_if_needed()
     if part == "steps":
         page.evaluate("document.querySelector('#sfcu-panel .sfcu-steps').scrollIntoView({block: 'start'})")
+    if part == "warnings":
+        page.evaluate("document.querySelector('#sfcu-panel .sfcu-warn').scrollIntoView({block: 'center'})")
     page.wait_for_timeout(250)
     page.locator("#modal-settings .modal").screenshot(path=str(SHOTS / name))
 
 
+# What the page may claim follows the residual list R1-R9 (design §9.7 item 6): nothing is blocked for good, and an AI
+# that was misled is not something the tab check stops (it runs as the same account, like a deliberate attacker).
 BAD_CLAIMS = re.compile(r"cannot be impersonated|can't be impersonated|impossible to impersonate|fully blocked|completely blocked|"
-                        r"impersonation is blocked|完全擋|完全阻擋|無法冒充|不可能冒充|なりすましは完全|なりすましを防")
+                        r"impersonation is blocked|完全擋|完全阻擋|無法冒充|不可能冒充|なりすましは完全|なりすましを防|"
+                        r"(stops|blocks|stop|block)[^.]{0,40}misled AI|擋得住[^。；]{0,20}被誘導|防げる[^。]{0,30}だまされたAI|止められる[^。]{0,30}だまされた")
 
 
 def run(browser, base, engine):
@@ -232,6 +238,7 @@ def run(browser, base, engine):
     if shot_on:
         shot(page, "computer-use-settings-not-installed-zh.png", engine)
         shot(page, "computer-use-settings-top-zh.png", engine, "top")
+        shot(page, "computer-use-settings-warnings-zh.png", engine, "warnings")
     set_state(page, NOT_RUNNING, "未啟動")
     s1_, s2_ = step_text(page, 1), step_text(page, 2)
     check("installed, not running: step 1 installed, step 2 「未啟動（第一次有 AI 用到時會自動開）」, the command is gone",
@@ -245,15 +252,21 @@ def run(browser, base, engine):
     page.click('#sfcu-panel [data-act="recheck"]')
     page.wait_for_function("document.getElementById('sfcu-panel').innerText.includes('輔助使用: 已允許')", timeout=5000)
     check("one permission given: it shows allowed, the other still not", "螢幕錄製: 還沒允許" in step_text(page, 2) and "輔助使用: 已允許" in step_text(page, 2))
-    set_state(page, READY, "準備好了")
+    set_state(page, READY, "上面的開關還沒開")
     s2_, s3_ = step_text(page, 2), step_text(page, 3)
-    check("ready: both allowed, step 3 ready", "輔助使用: 已允許" in s2_ and "螢幕錄製: 已允許" in s2_ and "準備好了" in s3_
-          and "上面的開關還沒打開" in s3_, (s2_, s3_))
+    step3_badge = "document.querySelector('#sfcu-panel [data-step=\"3\"] .sfcu-st').className"
+    check("test_step3_not_ready_while_switch_off: both allowed but the section's switch off: step 3 says the switch is off, not ready, not green",
+          "輔助使用: 已允許" in s2_ and "螢幕錄製: 已允許" in s2_ and "上面的開關還沒開" in s3_ and "準備好了" not in s3_
+          and "上面的開關還沒打開" in s3_ and " ok" not in page.evaluate(step3_badge), (s2_, s3_, page.evaluate(step3_badge)))
     if shot_on:
         shot(page, "computer-use-settings-ready-zh.png", engine)
     page.click("#setting-computer-use-enabled")
     page.wait_for_timeout(300)
-    check("with the section's switch on, the 'switch is off' note in step 3 goes", "上面的開關還沒打開" not in step_text(page, 3))
+    s3_ = step_text(page, 3)
+    check("test_step3_ready_only_with_both_switches: switch on: step 3 says ready in green, and the 'switch is off' note goes",
+          "準備好了" in s3_ and "上面的開關還沒" not in s3_ and page.evaluate(step3_badge).endswith(" ok"), (s3_, page.evaluate(step3_badge)))
+    if shot_on:
+        shot(page, "computer-use-settings-ready-on-zh.png", engine)
     set_state(page, {"ok": True, "supported": True, "installed": True, "helper": "error", "build_cmd": CMD}, "沒有回應")
     check("a helper that did not answer is said so, nothing is claimed about the permissions", "它沒有回應，請稍後再試一次。" in step_text(page, 2)
           and "要等輔助程式執行後才讀得到" in step_text(page, 2), step_text(page, 2))
@@ -317,20 +330,23 @@ def run(browser, base, engine):
         if lang != "zh-TW" and shot_on:
             shot(page, f"computer-use-settings-{'ja' if lang == 'ja' else 'en'}.png", engine)
             shot(page, f"computer-use-settings-top-{'ja' if lang == 'ja' else 'en'}.png", engine, "top")
+            shot(page, f"computer-use-settings-warnings-{'ja' if lang == 'ja' else 'en'}.png", engine, "warnings")
         page.close()
     zh, en, ja = texts["zh-TW"][0], texts["en"][0], texts["ja"][0]
     check("six warnings in each language", len(zh) == len(en) == len(ja) == 6, (len(zh), len(en), len(ja)))
     check("zh: provider named, cannot turn off, hard check vs label, the two gaps, the last line",
           "Anthropic、OpenAI、xAI" in zh[0] and "沒辦法關掉" in zh[1] and "對 pi 和 opencode 只是標示" in zh[2] and "冒用 ShellBot 識別碼的假 App" in zh[3]
-          and "被改過的安裝檔" in zh[3] and "擋不住" in zh[4] and "懂 tmux" in zh[4] and "最後一道防線" in zh[5], zh)
+          and "被改過的安裝檔" in zh[3] and "一般的冒用" in zh[4] and "被誘導、照著攻擊步驟做的 AI 也算在內" in zh[4] and "親手按" in zh[4]
+          and "點下去前才移開" in zh[5], zh)
     check("en: the same six", "Anthropic, OpenAI, xAI" in en[0] and "You cannot turn that off" in en[1] and "For pi and opencode it is only a label" in en[2]
-          and "a fake app that uses ShellBot's identifier" in en[3] and "an edited install" in en[3] and "does not stop someone who attacks on purpose" in en[4]
-          and "knows tmux" in en[4] and "last line" in en[5], en)
+          and "a fake app that uses ShellBot's identifier" in en[3] and "an edited install" in en[3] and "can still use the known gaps" in en[4]
+          and "misled into following attack steps counts as one" in en[4] and "by hand" in en[4] and "just before your click" in en[5], en)
     check("ja: translated (no English sentence left, and not the English text)", all(a != b for a, b in zip(ja, en)) and not any(re.search(r"[A-Za-z]{4,} [a-z]{3,} [a-z]{3,}", w.replace("ShellBot Computer", "")) for w in ja)
-          and "Anthropic、OpenAI、xAI" in ja[0] and "最後の砦" in ja[5] and "tmux" in ja[4] and "pi" in ja[2], ja)
+          and "Anthropic、OpenAI、xAI" in ja[0] and "最後の砦" in ja[4] and "だまされて" in ja[4] and "直前" in ja[5] and "pi" in ja[2], ja)
     for lang in ("zh-TW", "en", "ja"):
         full = texts[lang][1]
-        check(f"{lang}: nothing says impersonation is blocked for good", not BAD_CLAIMS.search(full), BAD_CLAIMS.findall(full))
+        check(f"{lang}: test_page_claims_follow_the_residual_list: nothing says impersonation or a misled AI is blocked",
+              not BAD_CLAIMS.search(full), BAD_CLAIMS.findall(full))
     check("ja: the section's own words are Japanese (step titles, buttons)", "ヘルパーをインストールする" in texts["ja"][1] and "アクセシビリティの設定を開く" in texts["ja"][1]
           and "操作這台電腦" not in texts["ja"][1], texts["ja"][1][:300])
     check("en: the section's own words", "1. The helper is installed" in texts["en"][1] and "Open the Screen Recording settings" in texts["en"][1]
