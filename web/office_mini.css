@@ -2,7 +2,9 @@
  *
  * It floats inside #terminal-wrap over the terminal's right edge, just above the microphone button (#mic-fab: right 16px,
  * 34px tall, bottom 14px), and takes no width or height from the terminal (position: absolute: the terminal is never
- * resized). Move it with the two variables below. The chat view has its own composer down there: the view is the terminal's only.
+ * resized). The two variables below are its default place; the person can drag it anywhere in the pane (office_mini.js keeps
+ * that place in the config and sets left/right/top/bottom inline). The chat view has its own composer down there: the view is
+ * the terminal's only.
  *
  * Motion is CSS only and only whole elements move (transform / opacity: the compositor does it; an animation inside an SVG
  * makes WebKit repaint the page every frame, see web/bots.css). The face keeps its own state loop (bots.css, by the busy-dot
@@ -24,6 +26,9 @@
   transition: opacity .15s;
 }
 #omini[hidden] { display: none !important; }
+#omini { touch-action: none; -webkit-user-select: none; user-select: none; }
+#omini.om-dragging { cursor: grabbing; opacity: 1; transition: none; box-shadow: 0 6px 18px rgba(0, 0, 0, .45); }
+#sfo-mini #setting-office-mini-reset { margin-top: 6px; }
 #omini:hover, #omini:focus-visible, #omini[data-st="decision"] { opacity: 1; }
 #omini:focus-visible { outline: 2px solid #7aa2f7; outline-offset: 1px; }
 #omini[data-st="decision"] { border-color: #f7768e; }

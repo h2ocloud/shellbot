@@ -15,6 +15,10 @@ me into its office area; it can be turned off in Settings." Checked:
   - a click opens the office with that person followed (the floor's `following()` is that bot's key); Enter and Space on the focused
     button do the same and write nothing to the terminal; the click does not reach the terminal
   - no animation runs with the window hidden, under "reduce motion", and the script asks for no animation frame and polls no js_api
+  - drag (asked for: "it sits in the bottom-right and covers the conversation; let me drag it"): it goes where it is dropped and
+    stays inside the pane; the drag opens nothing and writes nothing; a 2 px press is still a click; the place is saved in
+    settings.office_mini_pos (other settings kept), a new window shows it there, a saved place outside a smaller pane is pulled
+    back in, and Settings → Office 「放回右下角」 puts it back above the microphone
   - the chat view does not show it (the composer is down there)
   - Japanese words exist; no page error
 Demo data only. Headless Chromium, and WebKit when playwright has it. Screenshots (Chromium): qa-shots/office-mini-*.png.
@@ -63,6 +67,7 @@ def new_page(browser, errors, lang="zh-TW", settings=None, width=1280, height=80
     cfg = copy.deepcopy(H.CFG)
     cfg["settings"].update({"experimental_office": True, "language": lang, "stt_mic_button": True, "ui_style": "cli"})   # the terminal view (the default is chat)
     cfg["settings"].pop("office_mini", None)
+    cfg["settings"].pop("office_mini_pos", None)
     cfg["settings"].update(settings or {})
     H.CFG = cfg
     H.TASKS = copy.deepcopy(H.EMPTY)
@@ -288,6 +293,95 @@ def run(browser, base, engine):
     page.keyboard.press("a")
     page.wait_for_timeout(300)
     check("focused, Esc and a letter write nothing to the terminal (no Esc reaches the agent)", H.calls(page, "write_input") == w0 and not page.evaluate("SFOffice.isOpen()"), (w0, H.calls(page, "write_input")))
+    page.close()
+
+    # ── drag it out of the way ─────────────────────────────────────────────
+    print(f"{tag} drag it out of the way: kept in the config, pulled back inside, a drag is not a click")
+    page = new_page(browser, errors, scale=2 if shoot else 1)
+    start(page, base)
+    waitst(page, "working")
+    m0, wrap = mini(page), rect(page, "#terminal-wrap")
+    w0, rz0 = H.calls(page, "write_input"), H.calls(page, "resize")
+    cx, cy = (m0["l"] + m0["r"]) / 2, (m0["t"] + m0["b"]) / 2
+    tx, ty = wrap["l"] + 140, wrap["t"] + 110
+
+    def drag_to(x0, y0, x1, y1, steps=10):
+        page.mouse.move(x0, y0)
+        page.mouse.down()
+        for i in range(1, steps + 1):
+            page.mouse.move(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)
+        page.mouse.up()
+        page.wait_for_timeout(400)
+
+    drag_to(cx, cy, tx, ty)
+    m1 = mini(page)
+    check("it moved to where it was dropped (its centre within 3 px)",
+          abs((m1["l"] + m1["r"]) / 2 - tx) <= 3 and abs((m1["t"] + m1["b"]) / 2 - ty) <= 3, (m1, tx, ty))
+    check("the drag did not open the office", not page.evaluate("SFOffice.isOpen()"))
+    check("the drag wrote nothing to the terminal and resized nothing", H.calls(page, "write_input") == w0 and H.calls(page, "resize") == rz0,
+          (w0, H.calls(page, "write_input"), rz0, H.calls(page, "resize")))
+    saved = page.evaluate("window.__cfg.settings")
+    pos = saved.get("office_mini_pos") or {}
+    check("the place is saved in settings.office_mini_pos by the nearest corner (top-left), the other settings kept",
+          pos.get("x") == "left" and pos.get("y") == "top" and abs(pos.get("dx", -99) - (m1["l"] - wrap["l"])) <= 2
+          and abs(pos.get("dy", -99) - (m1["t"] - wrap["t"])) <= 2 and saved.get("experimental_office") is True and saved.get("language") == "zh-TW",
+          (pos, m1, wrap))
+    if shoot:
+        page.screenshot(path=str(SHOTS / "office-mini-dragged-zh.png"))
+    page.click("#omini")
+    try:
+        page.wait_for_function("SFOffice.isOpen()", timeout=8000)
+        ok = True
+    except Exception:
+        ok = False
+    check("after a drag, a plain click still opens the office", ok)
+    page.evaluate("SFOffice.isOpen() && SFOffice.close()")
+    page.wait_for_timeout(300)
+    m2 = mini(page)
+    drag_to((m2["l"] + m2["r"]) / 2, (m2["t"] + m2["b"]) / 2, (m2["l"] + m2["r"]) / 2 + 2, (m2["t"] + m2["b"]) / 2 + 1, steps=2)
+    try:
+        page.wait_for_function("SFOffice.isOpen()", timeout=8000)
+        ok = True
+    except Exception:
+        ok = False
+    check("a press that moves 2 px is still a click: the office opens", ok)
+    page.evaluate("SFOffice.isOpen() && SFOffice.close()")
+    page.wait_for_timeout(300)
+    m3 = mini(page)
+    drag_to((m3["l"] + m3["r"]) / 2, (m3["t"] + m3["b"]) / 2, wrap["r"] + 400, wrap["b"] + 400)
+    m4, wrap4 = mini(page), rect(page, "#terminal-wrap")
+    check("dragged past the pane's corner, it stops inside the pane", m4["r"] <= wrap4["r"] + .5 and m4["b"] <= wrap4["b"] + .5
+          and m4["l"] >= wrap4["l"] - .5 and m4["t"] >= wrap4["t"] - .5, (m4, wrap4))
+    page.evaluate("""() => { const s = window.__sfHost.cfg().settings; s.office_mini_pos = {x: 'left', y: 'top', dx: 5000, dy: 5000}; window.dispatchEvent(new Event('resize')); }""")
+    page.wait_for_timeout(300)
+    m5, wrap5 = mini(page), rect(page, "#terminal-wrap")
+    check("a saved place outside the pane (a window made smaller) is pulled back inside", m5["r"] <= wrap5["r"] + .5 and m5["b"] <= wrap5["b"] + .5, (m5, wrap5))
+    page.close()
+
+    print(f"{tag} the place survives a restart; Settings puts it back in its corner")
+    keep = {"x": "left", "y": "top", "dx": 60, "dy": 40}
+    page = new_page(browser, errors, settings={"office_mini_pos": dict(keep)})
+    start(page, base)
+    waitst(page, "working")
+    m6, wrap6 = mini(page), rect(page, "#terminal-wrap")
+    check("a new window shows it at the saved place (60, 40 from the pane's top-left)",
+          abs(m6["l"] - wrap6["l"] - 60) <= 2 and abs(m6["t"] - wrap6["t"] - 40) <= 2, (m6, wrap6))
+    page.click("#btn-settings")
+    page.click('#settings-tabs-bar [data-tab="office"]')
+    page.wait_for_timeout(300)
+    rb = rect(page, "#setting-office-mini-reset")
+    word = page.evaluate("(document.getElementById('setting-office-mini-reset') || {}).textContent || ''")
+    check("Settings → 辦公室 has 「放回右下角」 while it has a saved place", bool(rb and rb["vis"]) and word == "放回右下角", (rb, word))
+    page.click("#setting-office-mini-reset")
+    page.wait_for_timeout(300)
+    saved = page.evaluate("window.__cfg.settings")
+    check("the saved place is gone, the other settings kept", "office_mini_pos" not in saved and saved.get("experimental_office") is True, saved.get("office_mini_pos"))
+    rb2 = rect(page, "#setting-office-mini-reset")
+    check("the button goes away once it is in its corner", not (rb2 and rb2["vis"]), rb2)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+    m7, mic7 = mini(page), rect(page, "#btn-mic")
+    check("back in its corner: just above the microphone again", mic7 and 0 <= mic7["t"] - m7["b"] <= 24 and abs(m7["r"] - mic7["r"]) <= 24, (m7, mic7))
     page.close()
 
     # ── the window hidden, reduced motion, the idle cost ───────────────────
