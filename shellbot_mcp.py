@@ -269,6 +269,7 @@ def _text_result(text: str, error: bool = False) -> dict:
 class Upstream:
     """One connected service behind the gateway. `name` prefixes its tools (`<name>_<tool>`)."""
     name = ""
+    hidden_when_unsupported = False       # True: on a system it cannot run on it is not "broken", it is simply absent
 
     def available(self) -> str:
         """'' when it can be used now, else a code: no_token | unsupported | auth | unreachable."""
@@ -472,7 +473,7 @@ class Gateway:
                         code = "unreachable"
                         log(f"{up.name} tools/list crashed: {type(e).__name__}")
                 self.reasons[up.name] = code
-                broken = broken or bool(code)
+                broken = broken or (bool(code) and not (code == "unsupported" and up.hidden_when_unsupported))
             with self._lock:
                 self._exposed = exposed
             if broken or not self.upstreams:
@@ -491,6 +492,8 @@ class Gateway:
                 except Exception:
                     code = "unreachable"
             self.reasons[up.name] = code
+            if code == "unsupported" and up.hidden_when_unsupported:
+                continue
             state = None if code else up.state_text()
             lines.append(f"{up.name}: " + (up.why(code) if code else state if state is not None else _words("connected", "已連結")))
         return "\n".join(lines) or _words("No service is connected.", "沒有連結任何服務。")

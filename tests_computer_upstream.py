@@ -72,6 +72,7 @@ class FakeHelper:
         self.replies = replies or {}
         self.silent = silent
         self.requests = []
+        self.connections = 0
         self.dir = tempfile.mkdtemp(prefix="h-", dir=TMP)
         self.path = os.path.join(self.dir, "h.sock")
         outer = self
@@ -93,6 +94,11 @@ class FakeHelper:
 
         class S(socketserver.ThreadingUnixStreamServer):
             daemon_threads = True
+
+            def get_request(self):
+                got = super().get_request()
+                outer.connections += 1
+                return got
 
         self.server = S(self.path, H)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -401,8 +407,8 @@ check("initialize while on carries the whole guide and not the off line", cu.AI_
 g_un = mcp.Gateway([up(platform="linux")])
 init = g_un.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]["instructions"]
 check("initialize does not carry the guide when the upstream is unsupported", cu.AI_GUIDE not in init and "ShellBot's connected services." in init)
-check("unsupported is a broken upstream: shellbot_status is offered and says why",
-      [t["name"] for t in g_un.tools()] == ["shellbot_status"] and "only available on macOS" in g_un.status_text())
+check("unsupported is not broken: nothing is listed, no shellbot_status, no mac line",
+      g_un.tools() == [] and "mac" not in g_un.status_text() and g_un.reasons["mac"] == "unsupported", (g_un.tools(), g_un.status_text()))
 fup = fake.Upstream()
 b = secrets.MemoryBackend()
 b.set("github", "token", fake.FAKE_TOKEN)
@@ -415,6 +421,81 @@ check("build_gateway adds no mac upstream while tests run (so the other gateway 
       [x.name for x in mcp.build_gateway(backend=b, github_url=fup.url).upstreams] == ["github"]
       and [x.name for x in mcp.build_gateway(backend=b, github_url=fup.url, mac=False).upstreams] == ["github"])
 fup.stop()
+
+print("── test_off_status_reveals_nothing")
+cfg_off = {"enabled": False, "extra": "x"}
+if HAVE_UNIX:
+    HO = FakeHelper({"status": {"ok": True, "status": "ok", "result": {"caller": {"ai": "claude"}, "session": {"id": "s"}, "apps": ["a"]}}})
+    uo = up(HO, settings=cfg_off)
+else:
+    HO = None
+    uo = up(settings=cfg_off)
+go = mcp.Gateway([uo])
+results = [uo.call("status", {}), uo.call("status", {"anything": 1}), go.call_tool("mac_status", {})]
+results += [uo.call(t, {"apps": ["com.apple.Notes"], "approval_id": "x"}) for t in STAGE1[1:]]
+WORDS = ("caller", "session", "verified", "accessibility", "screen_recording", "pending_approval", "claude", "codex", "bundle", "pane", "tab ")
+check("test_off_status_reveals_nothing: the answer is one text part that equals the off text exactly",
+      all(len(r["content"]) == 1 and r["content"][0]["text"] == cu.TEXT_OFF for r in results[:3]), results[0])
+check("test_off_status_reveals_nothing: no helper state, app list, tab, session, caller or AI kind in it",
+      not any(w in text_of(r).lower() for r in results for w in WORDS) and all("{" not in text_of(r) for r in results), text_of(results[0]))
+check("test_off_status_reveals_nothing: every other tool says the same thing, as an error",
+      all(r["isError"] is True and text_of(r) == cu.TEXT_OFF for r in results[3:]) and results[0]["isError"] is False)
+if HO:
+    time.sleep(0.2)
+    check("test_off_status_reveals_nothing: the helper is never contacted (zero connections, zero requests)",
+          HO.connections == 0 and HO.requests == [], (HO.connections, HO.requests))
+    HO.stop()
+init = go.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]["instructions"]
+check("test_off_status_reveals_nothing: the off initialize line is only the fixed one-line text",
+      init == mcp.Gateway([]).instructions() + "\n\n" + cu.GUIDE_OFF and not any(w in cu.GUIDE_OFF.lower() for w in WORDS), init)
+check("test_off_status_reveals_nothing: the shellbot_status line is only the fixed off text",
+      go.status_text() == "mac: " + uo.state_text() and not any(w in uo.state_text().lower() for w in WORDS), go.status_text())
+
+print("── test_mac_not_listed_off_macos")
+import sf_config  # noqa: E402
+fup2 = fake.Upstream()
+b2 = secrets.MemoryBackend()
+b2.set("github", "token", fake.FAKE_TOKEN)
+real_platform, real_guard = sys.platform, sf_config._running_tests
+GITHUB_ONLY = ["github_list_issues", "github_get_me"]
+try:
+    for plat in ("win32", "linux"):
+        try:
+            sys.platform = plat
+            sf_config._running_tests = lambda: False
+            gp = mcp.build_gateway(backend=b2, github_url=fup2.url)
+        finally:
+            sys.platform, sf_config._running_tests = real_platform, real_guard
+        names = [t["name"] for t in gp.tools()]
+        init = gp.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]["instructions"]
+        check(f"test_mac_not_listed_off_macos: {plat}: only GitHub, no mac_* tool, no shellbot_status, no mac line, no mac text in initialize",
+              [x.name for x in gp.upstreams] == ["github"] and names == GITHUB_ONLY and "mac" not in gp.status_text().lower()
+              and "mac" not in init.lower().replace("macos", "") and cu.GUIDE_OFF not in init and cu.AI_GUIDE not in init, (names, init))
+        gp.close()
+        try:
+            sys.platform = plat
+            sf_config._running_tests = lambda: False
+            gx = mcp.build_gateway(backend=b2, github_url=fup2.url, mac=cu.MacUpstream(settings=ON, platform=plat))
+        finally:
+            sys.platform, sf_config._running_tests = real_platform, real_guard
+        init = gx.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]["instructions"]
+        check(f"test_mac_not_listed_off_macos: {plat}: a MacUpstream passed in explicitly stays silent too (hidden_when_unsupported)",
+              [t["name"] for t in gx.tools()] == GITHUB_ONLY and "mac" not in gx.status_text().lower() and "mac" not in init.lower().replace("macos", ""),
+              ([t["name"] for t in gx.tools()], gx.status_text()))
+        gx.close()
+    try:
+        sys.platform = "darwin"
+        sf_config._running_tests = lambda: False
+        gd = mcp.build_gateway(backend=b2, github_url=fup2.url)
+    finally:
+        sys.platform, sf_config._running_tests = real_platform, real_guard
+    check("test_mac_not_listed_off_macos: darwin with the test guard off does add a MacUpstream (only its type is checked; config.json is not read)",
+          [x.name for x in gd.upstreams] == ["github", "mac"] and isinstance(gd.upstreams[1], cu.MacUpstream))
+    gd.close()
+finally:
+    sys.platform, sf_config._running_tests = real_platform, real_guard
+fup2.stop()
+check("test_mac_not_listed_off_macos: the patches are put back", sys.platform == real_platform and sf_config._running_tests is real_guard)
 
 print("── sfctl computer")
 code = None

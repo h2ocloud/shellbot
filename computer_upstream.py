@@ -173,6 +173,7 @@ GUIDE_OFF = ("mac_* (operate this Mac) is off. Only if the person asks you to op
 
 class MacUpstream(Upstream):
     name = "mac"
+    hidden_when_unsupported = True          # off macOS nothing about it shows: no tool, no status line
 
     def __init__(self, settings=None, socket_path=None, app_path=None, opener=None, platform=sys.platform,
                  timeout: float = 40.0, start_wait: float = START_WAIT_S):
