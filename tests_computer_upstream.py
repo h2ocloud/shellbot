@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""computer_upstream.py: the `mac_*` tools of the gateway, against a fake helper (a Unix socket server in a temp folder).
+
+Proven: the feature is off by default and then only `mac_status` is offered, in two languages; with it on the
+stage-1 tools are exactly status, request, wait, stop, apps; `request` is sent as `session_request`, a `mode` from
+the AI is never forwarded, nor anything off the schema; waiting_for_person tells the AI to call mac_wait; every
+status the helper returns has a sentence and the right isError; a helper that is not running is started once (not
+when its app is missing); a helper that never answers ends in an error within the timeout; not macOS is
+"unsupported"; the gateway's `initialize` carries the guide only when the upstream is usable and `shellbot_status`
+does not call an off feature broken; `sfctl computer help` prints the guide; the default opener and the default
+socket refuse while tests run. Nothing real is started, opened or connected to.
+
+Run: .venv/bin/python tests_computer_upstream.py
+"""
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+os.environ.setdefault("SHELLFRAME_TESTS", "1")
+os.environ["SHELLFRAME_PROMPT_LANG"] = "en"
+import _mcp_fake_upstream as fake  # noqa: E402
+import computer_upstream as cu  # noqa: E402
+import shellbot_mcp as mcp  # noqa: E402
+from connectors import secrets  # noqa: E402
+
+passed = failed = 0
+HAVE_UNIX = hasattr(socket, "AF_UNIX")
+TMP = tempfile.mkdtemp(prefix="cu-")
+
+
+def check(name, ok, detail=""):
+    global passed, failed
+    if ok:
+        passed += 1
+        print(f"  [PASS] {name}")
+    else:
+        failed += 1
+        print(f"  [FAIL] {name}  {str(detail)[:400]}")
+
+
+ON = {"enabled": True}
+OFF = {"enabled": False}
+STAGE1 = ["status", "request", "wait", "stop", "apps"]
+
+
+def text_of(res):
+    return "\n".join(c["text"] for c in res["content"])
+
+
+def json_of(res):
+    return json.loads(res["content"][1]["text"])
+
+
+class FakeHelper:
+    """Answers one NDJSON line with a canned reply (`replies[tool]`, else ok). `silent`: never answers."""
+
+    def __init__(self, replies=None, silent=False):
+        self.replies = replies or {}
+        self.silent = silent
+        self.requests = []
+        self.dir = tempfile.mkdtemp(prefix="h-", dir=TMP)
+        self.path = os.path.join(self.dir, "h.sock")
+        outer = self
+
+        class H(socketserver.StreamRequestHandler):
+            def handle(self):
+                line = self.rfile.readline()
+                try:
+                    req = json.loads(line)
+                except ValueError:
+                    return
+                outer.requests.append(req)
+                if outer.silent:
+                    time.sleep(3)
+                    return
+                body = outer.replies.get(req.get("tool"), {"ok": True, "status": "ok", "result": {}})
+                body = body(req) if callable(body) else body
+                self.wfile.write((json.dumps({"id": req.get("id"), **body}) + "\n").encode())
+
+        class S(socketserver.ThreadingUnixStreamServer):
+            daemon_threads = True
+
+        self.server = S(self.path, H)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def up(helper=None, settings=ON, **kw):
+    kw.setdefault("socket_path", helper.path if helper else os.path.join(TMP, "none.sock"))
+    kw.setdefault("app_path", os.path.join(TMP, "no-such.app"))
+    kw.setdefault("opener", lambda p: (_ for _ in ()).throw(AssertionError("the opener must not run")))
+    kw.setdefault("platform", "darwin")
+    kw.setdefault("timeout", 5.0)
+    kw.setdefault("start_wait", 0.3)
+    return cu.MacUpstream(settings=settings, **kw)
+
+
+print("── pure parts")
+g = cu.AI_GUIDE
+check("the guide is at most 25 lines, plain text", len(g.splitlines()) <= 25 and g.isascii(), len(g.splitlines()))
+check("the guide names the first call, the wait loop, background mode, approvals, the stop key and the 15 minutes",
+      all(w in g for w in ("mac_status first", "mac_wait", "still_waiting", "Background mode", "commit", "Ctrl+Option+Esc", "15 minutes")))
+doc = (HERE / "docs" / "computer-use-for-ai.md").read_text(encoding="utf-8")
+check("docs/computer-use-for-ai.md holds the guide word for word", g in doc)
+check("the doc says plainly that pi and opencode are only a label",
+      "For pi and opencode it is only a label: any program could claim to be them." in doc)
+check("docs/architecture.md lists computer_upstream.py and links the doc",
+      "`computer_upstream.py`" in (HERE / "docs" / "architecture.md").read_text(encoding="utf-8")
+      and "computer-use-for-ai.md" in (HERE / "docs" / "architecture.md").read_text(encoding="utf-8"))
+tools = [t["name"] for t in cu.TOOLS]
+check("one table: the stage-1 tools, each with a tier, a title and an object schema",
+      tools == STAGE1 and all(t["tier"] and t["annotations"]["title"] and t["inputSchema"]["type"] == "object"
+                              and t["inputSchema"]["additionalProperties"] is False for t in cu.TOOLS))
+check("readOnlyHint only on status, wait and apps",
+      [t["name"] for t in cu.TOOLS if t["annotations"].get("readOnlyHint")] == ["status", "wait", "apps"])
+req = next(t for t in cu.TOOLS if t["name"] == "request")
+check("request has no mode in its schema", "mode" not in req["inputSchema"]["properties"] and req["inputSchema"]["required"] == ["apps"])
+check("not macOS: available() is unsupported and says so",
+      up(platform="linux").available() == "unsupported" and "only available on macOS" in up(platform="linux").why("unsupported")
+      and up(platform="win32").available() == "unsupported" and up().available() == "")
+check("every status the helper returns has a sentence",
+      all(c in cu.SENTENCES for c in ("ai_mismatch bad_args bad_request busy cooldown denied expired foreground_not_allowed frozen line_too_long "
+                                      "needs_approval no_peer no_session not_implemented not_in_tab not_shellbot_tab not_shellbot_tmux not_your_approval "
+                                      "rate_limited session_expired stop_key_unavailable tab_check_failed unknown_ai unknown_approval").split()))
+check("the tab-only sentence says not to start your own tmux", all("own tmux" in cu.SENTENCES[c] for c in ("not_in_tab", "not_shellbot_tmux", "not_shellbot_tab")))
+
+print("── feature off")
+u = up(settings=OFF)
+check("off: list_tools is only status", [t["name"] for t in u.list_tools()] == ["status"])
+check("the default (no computer_use in config.json) is off", [t["name"] for t in up(settings=None).list_tools()] == ["status"])
+check("a truthy string is not on", [t["name"] for t in up(settings={"enabled": "true"}).list_tools()] == ["status"])
+r = u.call("status", {})
+check("off: mac_status is not an error and tells the person how to turn it on, in English and Chinese",
+      r["isError"] is False and "turned off" in text_of(r) and "Operate this computer" in text_of(r) and re.search(r"[一-鿿]", text_of(r)), text_of(r))
+r2 = u.call("request", {"apps": ["com.apple.Notes"]})
+check("off: another tool is an error with the same text", r2["isError"] is True and text_of(r2) == text_of(r))
+check("off: even with the app present the opener (which would raise) is not called",
+      up(settings=OFF, app_path=TMP).call("apps", {})["isError"] is True)
+
+print("── a default opener and socket refuse while tests run")
+launched = []
+orig_run = cu.subprocess.run
+cu.subprocess.run = lambda *a, **k: launched.append(a)
+try:
+    try:
+        cu.default_opener(TMP)
+        refused = False
+    except RuntimeError:
+        refused = True
+    check("the default opener refuses in test mode and runs nothing", refused and not launched)
+    r = cu.MacUpstream(settings=ON, socket_path=os.path.join(TMP, "none.sock"), app_path=TMP, start_wait=0.2).call("status", {})
+    check("a test that forgets to inject an opener launches nothing: the call fails cleanly", r["isError"] is True and not launched, text_of(r))
+finally:
+    cu.subprocess.run = orig_run
+r = cu.MacUpstream(settings=ON).call("status", {})
+check("the default socket is not used in test mode", r["isError"] is True and "not used while tests run" in text_of(r), text_of(r))
+check("the default socket is under the account's home, from the password database, in .config/shellframe/computer-use/helper.sock",
+      cu.default_socket().as_posix().endswith("/.config/shellframe/computer-use/helper.sock"))
+
+print("── helper not running")
+r = up(app_path=os.path.join(TMP, "missing.app")).call("status", {})
+check("app_path missing: the not-installed text, in two languages, and the opener never runs (it would raise)",
+      r["isError"] is True and "not installed" in text_of(r) and re.search(r"[一-鿿]", text_of(r)), text_of(r))
+if HAVE_UNIX:
+    app = os.path.join(TMP, "present.app")
+    os.makedirs(app, exist_ok=True)
+    opened = []
+    t0 = time.monotonic()
+    r = up(app_path=app, opener=lambda p: opened.append(str(p))).call("status", {})
+    check("app present, nothing listening: the opener runs exactly once with the app path, then the call fails after the retry window",
+          opened == [app] and r["isError"] is True and "did not start" in text_of(r) and time.monotonic() - t0 < 3, f"{opened} {text_of(r)}")
+    started = []
+    late_dir = tempfile.mkdtemp(prefix="l-", dir=TMP)
+    late_path = os.path.join(late_dir, "h.sock")
+    holder = []
+
+    def opener(p):
+        started.append(str(p))
+
+        class H(socketserver.StreamRequestHandler):
+            def handle(self):
+                req = json.loads(self.rfile.readline())
+                self.wfile.write((json.dumps({"id": req["id"], "ok": True, "status": "ok", "result": {}}) + "\n").encode())
+
+        class S(socketserver.ThreadingUnixStreamServer):
+            daemon_threads = True
+        srv = S(late_path, H)
+        holder.append(srv)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    r = up(socket_path=late_path, app_path=app, opener=opener, start_wait=2.0).call("status", {})
+    check("the opener starts the helper: the call connects on the retry and succeeds", started == [app] and r["isError"] is False, text_of(r))
+    for s in holder:
+        s.shutdown()
+        s.server_close()
+
+print("── feature on, fake helper up")
+if not HAVE_UNIX:
+    print("  (no AF_UNIX here: the socket cases are skipped)")
+else:
+    H = FakeHelper({
+        "status": {"ok": True, "status": "ok", "result": {"caller": {"kind": "in_tab", "ai": "claude", "verified": True}, "session": None}},
+        "session_request": {"ok": True, "status": "waiting_for_person", "result": {"approval_id": "ap-1"}},
+        "wait": lambda req: ({"ok": True, "status": "still_waiting", "result": {"approval_id": "ap-1"}} if req["args"].get("approval_id") == "ap-1"
+                             else {"ok": False, "status": "unknown_approval", "error": "No such approval."}),
+        "apps": {"ok": True, "status": "ok", "result": {"apps": [{"name": "Notes", "bundle_id": "com.apple.Notes", "pid": 1, "active": False}]}},
+        "stop": {"ok": True, "status": "stopped", "result": {"had_session": False}},
+    })
+    u = up(H)
+    check("on: the tool list is exactly the stage-1 set, each with a title", [t["name"] for t in u.list_tools()] == STAGE1
+          and all(t["annotations"]["title"] for t in u.list_tools()) and all("tier" not in t for t in u.list_tools()))
+    cu._guide_sent = False
+    r = u.call("status", {})
+    j = json_of(r)
+    check("status: sentence, then the helper's JSON, with the guide the first time", r["isError"] is False and "seen as claude" in text_of(r)
+          and j["status"] == "ok" and j["guide"] == cu.AI_GUIDE and j["id"] == H.requests[-1]["id"], text_of(r))
+    r = u.call("status", {})
+    check("status: no guide the second time", "guide" not in json_of(r))
+    check("the request line is {id, tool, args}, with a uuid id", set(H.requests[-1]) == {"id", "tool", "args"} and uuid.UUID(H.requests[-1]["id"]))
+    r = u.call("request", {"apps": ["com.apple.Notes"], "reason": "take a note", "mode": "foreground", "commit": True, "junk": 1})
+    sent = H.requests[-1]
+    check("request is sent as session_request", sent["tool"] == "session_request", sent)
+    check("mode_not_forwarded: a mode (and anything off the schema) from the AI is dropped",
+          sent["args"] == {"apps": ["com.apple.Notes"], "reason": "take a note"} and "mode" not in json.dumps(sent), sent)
+    check("waiting_for_person is not an error and tells the AI to call mac_wait with the approval_id",
+          r["isError"] is False and "mac_wait" in text_of(r).split("\n")[0] and "ap-1" in text_of(r).split("\n")[0]
+          and json_of(r)["status"] == "waiting_for_person", text_of(r))
+    r = u.call("wait", {"approval_id": "ap-1"})
+    check("still_waiting is not an error and says to call mac_wait again",
+          r["isError"] is False and "mac_wait again" in text_of(r) and H.requests[-1]["args"] == {"approval_id": "ap-1"}, text_of(r))
+    r = u.call("wait", {"approval_id": "nope"})
+    check("wait with an unknown id is an error with its sentence", r["isError"] is True and cu.SENTENCES["unknown_approval"] in text_of(r))
+    r = u.call("apps", {})
+    check("apps passes the list through", r["isError"] is False and json_of(r)["result"]["apps"][0]["bundle_id"] == "com.apple.Notes")
+    r = u.call("stop", {})
+    check("stop is stopped, not an error", r["isError"] is False and "Stopped" in text_of(r))
+    r = u.call("click", {})
+    check("a tool that is not in the table is an error", r["isError"] is True and "unknown tool" in text_of(r))
+    H.replies["status"] = {"ok": True, "status": "ok", "result": {"caller": {"ai": "pi", "verified": False}, "session": None}}
+    r = u.call("status", {})
+    check("an unverified caller (pi, opencode) is said so in the AI's sentence",
+          "not verified" in text_of(r).split("\n")[0] and "only a label" in text_of(r).split("\n")[0], text_of(r))
+    H.replies["wait"] = {"ok": True, "status": "approved", "result": {"approval_id": "ap-1", "session": {"mode": "background", "seconds_left": 900, "foreground_allowed": False}}}
+    r = u.call("wait", {"approval_id": "ap-1"})
+    check("approved says the mode and the time", r["isError"] is False and "background mode" in text_of(r) and "900" in text_of(r) and "not allowed" in text_of(r), text_of(r))
+
+    print("── every refusal code")
+    bad = []
+    for code in sorted(cu.SENTENCES):
+        H.replies["apps"] = {"ok": False, "status": code, "error": "helper words"}
+        r = u.call("apps", {})
+        first, rest = r["content"][0]["text"], r["content"][1]["text"]
+        if not (r["isError"] is True and first == cu.SENTENCES[code] and json.loads(rest)["status"] == code and json.loads(rest)["error"] == "helper words"):
+            bad.append(code)
+    check(f"{len(cu.SENTENCES)} codes: isError true, its sentence, then the helper's JSON", not bad, bad)
+    H.replies["apps"] = {"ok": False, "status": "brand_new_code", "error": "x"}
+    r = u.call("apps", {})
+    check("an unknown code is passed through", r["isError"] is True and "brand_new_code" in text_of(r) and json_of(r)["status"] == "brand_new_code")
+    H.replies["apps"] = {"ok": False, "status": "denied", "error": "x"}
+    r = u.call("apps", {})
+    check("denied says stop and do not try another way", "do not try another way" in text_of(r))
+    H.replies["apps"] = {"ok": True, "status": "ok", "result": {"unicode": "給人看"}}
+    check("the JSON part keeps non-ASCII text as it is (ensure_ascii false)", "給人看" in text_of(u.call("apps", {})))
+
+    print("── an answer that is not an answer")
+    H.replies["apps"] = lambda req: {"id": "other", "ok": True, "status": "ok"}
+    r = u.call("apps", {})
+    check("a reply with another id is refused cleanly", r["isError"] is True and "could not be read" in text_of(r), text_of(r))
+    H.stop()
+
+    print("── timeout")
+    S = FakeHelper(silent=True)
+    t0 = time.monotonic()
+    r = up(S, timeout=0.6).call("status", {})
+    took = time.monotonic() - t0
+    check("a helper that never answers: isError within the timeout, with a plain sentence",
+          r["isError"] is True and "did not answer in time" in text_of(r) and took < 2.5, f"{took:.2f}s {text_of(r)}")
+    S.stop()
+
+    print("── the gateway, with the helper")
+    H2 = FakeHelper({"session_request": {"ok": True, "status": "waiting_for_person", "result": {"approval_id": "ap-9"}}})
+    g2 = mcp.Gateway([up(H2)])
+    names = [t["name"] for t in g2.tools()]
+    check("mac_ tools come out prefixed, and no shellbot_status while all is well", names == ["mac_" + n for n in STAGE1], names)
+    r = g2.call_tool("mac_request", {"apps": ["com.apple.Notes"], "mode": "foreground"})
+    check("a call through the gateway reaches the helper without a mode",
+          r["isError"] is False and H2.requests[-1]["args"] == {"apps": ["com.apple.Notes"]} and g2.call_tool("mac_nope", {}).get("error"), str(r))
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = cu.cli("request", '{"apps": ["com.apple.Notes"], "mode": "foreground"}', gateway=mcp.Gateway([up(H2)]))
+    out = json.loads(buf.getvalue())
+    check("sfctl computer <tool> is call mac <tool>: exit 0, the answer as JSON, no mode sent",
+          code == 0 and out["ok"] and out["data"]["status"] == "waiting_for_person" and H2.requests[-1]["args"] == {"apps": ["com.apple.Notes"]}, buf.getvalue())
+    H2.stop()
+
+print("── the tool list follows the switch")
+cfg = {"enabled": False}
+mu = up(settings=cfg, app_path=os.path.join(TMP, "missing.app"))
+gl = mcp.Gateway([mu])
+notices = []
+gl.notify = notices.append
+check("listing_changed is False before anything was listed", mu.listing_changed() is False)
+check("off: the list is only mac_status", [t["name"] for t in gl.tools()] == ["mac_status"] and mu.listing_changed() is False)
+cfg["enabled"] = True
+check("flipped on: the upstream says its listing changed", mu.listing_changed() is True)
+r = gl.call_tool("mac_status", {})
+check("calling mac_status after the flip sends one list_changed notice", notices == [{"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}], notices)
+check("and the list now has mac_request (the call itself ran with the feature on)",
+      sorted(gl._exposed) == sorted("mac_" + n for n in STAGE1) and "turned off" not in text_of(r), (sorted(gl._exposed), text_of(r)))
+gl.call_tool("mac_status", {})
+check("another call with no change sends no notice", len(notices) == 1)
+cfg["enabled"] = False
+r = gl.call_tool("mac_status", {})
+check("flipped back off: one more notice, the list is only mac_status again, and the answer is the off text",
+      len(notices) == 2 and sorted(gl._exposed) == ["mac_status"] and "turned off" in text_of(r), (notices, sorted(gl._exposed)))
+
+
+class Stub(mcp.Upstream):
+    name = "stub"
+
+    def __init__(self):
+        self.listed = 0
+
+    def available(self):
+        return ""
+
+    def list_tools(self):
+        self.listed += 1
+        return [{"name": "x", "description": "", "inputSchema": {"type": "object"}}]
+
+    def call(self, tool, arguments):
+        return mcp._text_result("ok")
+
+
+stub = Stub()
+cfg2 = {"enabled": False}
+g3 = mcp.Gateway([stub, up(settings=cfg2)])
+g3.tools()
+n = stub.listed
+g3.call_tool("stub_x", {})
+check("a call to an upstream that did not change does not list anything again", stub.listed == n, (stub.listed, n))
+cfg2["enabled"] = True
+g3.call_tool("mac_status", {})
+check("a change in one upstream lists all again (the rare path)", stub.listed == n + 1)
+
+print("── guide once per process, and not used up while off")
+cu._guide_sent = False
+cfg3 = {"enabled": False}
+u3 = up(settings=cfg3)
+u3.call("status", {})
+check("a mac_status made while off does not use up the once-per-process flag", cu._guide_sent is False)
+if HAVE_UNIX:
+    H3 = FakeHelper({"status": {"ok": True, "status": "ok", "result": {"caller": {"ai": "claude", "verified": True}, "session": None}}})
+    u3 = up(H3, settings=cfg3)
+    cfg3["enabled"] = True
+    r = u3.call("status", {})
+    check("the first mac_status after it was turned on carries the whole guide", json_of(r)["guide"] == cu.AI_GUIDE and cu._guide_sent is True)
+    check("the next one does not", "guide" not in json_of(u3.call("status", {})))
+    check("a helper answer has two content parts: the sentence, then the JSON alone",
+          len(r["content"]) == 2 and json.loads(r["content"][1]["text"])["status"] == "ok" and "\n{" not in r["content"][0]["text"])
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = cu.cli("status", "", gateway=mcp.Gateway([up(H3, settings=ON)]))
+    out = json.loads(buf.getvalue())
+    check("cli_call fills data from the JSON part", code == 0 and out["data"]["status"] == "ok" and len(out["content"]) == 2, buf.getvalue())
+    H3.stop()
+
+print("── shellbot_mcp")
+g_off = mcp.Gateway([up(settings=OFF)])
+names = [t["name"] for t in g_off.tools()]
+check("off is not broken: mac_status alone, no shellbot_status, reason empty", names == ["mac_status"] and g_off.reasons["mac"] == "", f"{names} {g_off.reasons}")
+check("shellbot_status says mac is off, not connected, and not broken",
+      "mac: off (the person can turn it on in ShellBot settings)" in g_off.status_text() and "connected" not in g_off.status_text(), g_off.status_text())
+check("state_text is None when the feature is on and starts with off when it is off",
+      up(settings=ON).state_text() is None and up(settings=OFF).state_text().startswith("off"))
+check("an upstream without state_text still reads connected", mcp.Upstream().state_text() is None and mcp.Upstream().listing_changed() is False)
+init = g_off.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]["instructions"]
+check("initialize while off carries one short line, not the guide, and that line points at mac_status",
+      cu.AI_GUIDE not in init and cu.GUIDE_OFF in init and "mac_status" in cu.GUIDE_OFF and len(cu.GUIDE_OFF.splitlines()) == 1
+      and init.startswith("ShellBot's connected services.") and len(init) < 500, init)
+g_on = mcp.Gateway([up(settings=ON)])
+init = g_on.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]["instructions"]
+check("initialize while on carries the whole guide and not the off line", cu.AI_GUIDE in init and cu.GUIDE_OFF not in init)
+g_un = mcp.Gateway([up(platform="linux")])
+init = g_un.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]["instructions"]
+check("initialize does not carry the guide when the upstream is unsupported", cu.AI_GUIDE not in init and "ShellBot's connected services." in init)
+check("unsupported is a broken upstream: shellbot_status is offered and says why",
+      [t["name"] for t in g_un.tools()] == ["shellbot_status"] and "only available on macOS" in g_un.status_text())
+fup = fake.Upstream()
+b = secrets.MemoryBackend()
+b.set("github", "token", fake.FAKE_TOKEN)
+gw_both = mcp.build_gateway(backend=b, github_url=fup.url, mac=up(settings=OFF))
+names = [t["name"] for t in gw_both.tools()]
+check("build_gateway(mac=…) adds the upstream after GitHub; no shellbot_status when only the feature is off",
+      names == ["github_list_issues", "github_get_me", "mac_status"], names)
+gw_both.close()
+check("build_gateway adds no mac upstream while tests run (so the other gateway tests are not changed)",
+      [x.name for x in mcp.build_gateway(backend=b, github_url=fup.url).upstreams] == ["github"]
+      and [x.name for x in mcp.build_gateway(backend=b, github_url=fup.url, mac=False).upstreams] == ["github"])
+fup.stop()
+
+print("── sfctl computer")
+code = None
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    code = cu.cli("help")
+check("computer help prints the guide and the doc path", code == 0 and cu.AI_GUIDE in buf.getvalue() and "computer-use-for-ai.md" in buf.getvalue())
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    code = cu.cli("request", "", gateway=mcp.Gateway([up(settings=OFF)]))
+out = json.loads(buf.getvalue())
+check("computer <tool> while off: exit 2 and a hint to turn it on", code == 2 and out["code"] == "unknown_tool" and "turned on" in out["message"], buf.getvalue())
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    code = cu.cli("status", "", gateway=mcp.Gateway([up(settings=OFF)]))
+out = json.loads(buf.getvalue())
+check("computer status while off: exit 0, the off text", code == 0 and out["ok"] and "turned off" in out["content"][0]["text"], buf.getvalue())
+env = {**os.environ, "SHELLFRAME_TESTS": "1", "SHELLFRAME_CONFIG_DIR": tempfile.mkdtemp(prefix="c-", dir=TMP), "PYTHONDONTWRITEBYTECODE": "1"}
+p = subprocess.run([sys.executable, str(HERE / "sfctl.py"), "computer", "help"], capture_output=True, text=True, timeout=60, env=env, stdin=subprocess.DEVNULL)
+check("the real sfctl: computer help prints the guide, exit 0", p.returncode == 0 and cu.AI_GUIDE in p.stdout, p.stdout[:200] + p.stderr[:300])
+p = subprocess.run([sys.executable, str(HERE / "sfctl.py"), "computer", "status"], capture_output=True, text=True, timeout=60, env=env, stdin=subprocess.DEVNULL)
+check("the real sfctl: computer status (feature off by default, no socket touched) answers with the off text",
+      p.returncode == 0 and "turned off" in p.stdout, p.stdout[:300] + p.stderr[:300])
+
+shutil.rmtree(TMP, ignore_errors=True)
+print(f"\nResults: {passed} passed, {failed} failed")
+sys.exit(1 if failed else 0)

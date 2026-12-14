@@ -5,6 +5,7 @@ An AI program starts it (`<install>/.venv/bin/python <install>/shellbot_mcp.py`,
 Connect page) and talks newline-delimited JSON-RPC 2.0 to it. Behind it sit "upstreams": a service ShellBot has
 connected, reached with the login ShellBot keeps in the system key store. This build has one, GitHub's own remote
 MCP server (https://api.githubcopilot.com/mcp/, Streamable HTTP). Its tools come out with a `github_` prefix.
+On macOS a second one, `computer_upstream.MacUpstream`, carries the `mac_*` tools to the native helper.
 
   * The token is read from the key store when the gateway starts (`connectors/secrets.py`, service "github",
     name "token"). It is never in an argument list, an environment, an AI program's settings file, a log or any
@@ -285,6 +286,14 @@ class Upstream:
         """What to tell the AI (and so the person) for an `available()` code."""
         return code
 
+    def state_text(self):
+        """For `shellbot_status`, when it is usable: a line saying more than "connected" (None: say connected)."""
+        return None
+
+    def listing_changed(self) -> bool:
+        """True when the tools it offers changed since its last `list_tools()` (checked after one of its calls)."""
+        return False
+
     def close(self) -> None:
         pass
 
@@ -482,7 +491,8 @@ class Gateway:
                 except Exception:
                     code = "unreachable"
             self.reasons[up.name] = code
-            lines.append(f"{up.name}: " + (_words("connected", "已連結") if not code else up.why(code)))
+            state = None if code else up.state_text()
+            lines.append(f"{up.name}: " + (up.why(code) if code else state if state is not None else _words("connected", "已連結")))
         return "\n".join(lines) or _words("No service is connected.", "沒有連結任何服務。")
 
     def call_tool(self, name: str, arguments: dict = None) -> dict:
@@ -491,9 +501,7 @@ class Gateway:
         if name == STATUS_TOOL:
             before = set(self._exposed)
             text = self.status_text()
-            self.tools()
-            if set(self._exposed) != before and self.notify:
-                self.notify({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+            self._relist(before)
             return self.clean(_text_result(text))
         with self._lock:
             target = self._exposed.get(name)
@@ -505,10 +513,22 @@ class Gateway:
             return {"error": f"unknown tool: {name}"}
         up, raw = target
         try:
-            return self.clean(up.call(raw, arguments))
+            res = self.clean(up.call(raw, arguments))
         except Exception as e:
             log(f"{up.name} call crashed: {type(e).__name__}")
             return _text_result(f"{up.name}: {type(e).__name__}", True)
+        try:
+            if up.listing_changed():                    # rare: only this upstream asks, and then everything is listed again
+                self._relist(set(self._exposed))
+        except Exception as e:
+            log(f"{up.name} relist crashed: {type(e).__name__}")
+        return res
+
+    def _relist(self, before: set) -> None:
+        """List the tools again; tell the client when the set differs from `before`."""
+        self.tools()
+        if set(self._exposed) != before and self.notify:
+            self.notify({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
 
     def resolve(self, service: str, tool: str) -> str:
         """The prefixed name for `sfctl call <service> <tool>`; the tool may already carry the prefix."""
@@ -520,6 +540,13 @@ class Gateway:
                 up.close()
             except Exception:
                 pass
+
+    def instructions(self) -> str:
+        """The `initialize` text: the base lines, plus the `guide` of each upstream that is usable now."""
+        parts = ["ShellBot's connected services. Tools are named <service>_<tool> (github_…). "
+                 "GitHub is read-only unless the person turned writing on in ShellBot."]
+        parts += [up.guide for up in self.upstreams if getattr(up, "guide", "") and not up.available()]
+        return "\n\n".join(parts)
 
     def handle(self, msg):
         """One JSON-RPC message in, the response dict out (None for a notification)."""
@@ -536,8 +563,7 @@ class Gateway:
             return _rpc_result(ident, {"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[1],
                                        "capabilities": {"tools": {"listChanged": True}},
                                        "serverInfo": {"name": SERVER_NAME, "title": "ShellBot", "version": _version()},
-                                       "instructions": "ShellBot's connected services. Tools are named <service>_<tool> (github_…). "
-                                                       "GitHub is read-only unless the person turned writing on in ShellBot."})
+                                       "instructions": self.instructions()})
         if method == "ping":
             return _rpc_result(ident, {})
         if method == "tools/list":
@@ -561,9 +587,18 @@ def _rpc_error(ident, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": message}}
 
 
-def build_gateway(backend=None, github_url: str = GITHUB_URL, settings: dict = None, opener=None) -> Gateway:
-    """The gateway as this computer is set up: the key store's token, config.json's settings."""
-    return Gateway([GithubUpstream(backend=backend, url=github_url, settings=settings, opener=opener)])
+def build_gateway(backend=None, github_url: str = GITHUB_URL, settings: dict = None, opener=None, mac=None) -> Gateway:
+    """The gateway as this computer is set up: the key store's token, config.json's settings. `mac`: an upstream
+    for operating this computer; None adds the real one on macOS (never while tests run), False adds none."""
+    ups = [GithubUpstream(backend=backend, url=github_url, settings=settings, opener=opener)]
+    if mac is None and sys.platform == "darwin":
+        import sf_config
+        if not sf_config._running_tests():
+            from computer_upstream import MacUpstream
+            mac = MacUpstream()
+    if mac:
+        ups.append(mac)
+    return Gateway(ups)
 
 
 def cli_call(service: str, tool: str, args_json: str = "", list_only: bool = False, gateway: Gateway = None) -> tuple:
@@ -598,9 +633,9 @@ def cli_call(service: str, tool: str, args_json: str = "", list_only: bool = Fal
             return 2, {"ok": False, "code": "unknown_tool", "message": f"{res['error']} (see `sfctl call --list`)"}
         out = {"ok": not res.get("isError"), "isError": bool(res.get("isError")), "content": res.get("content") or []}
         texts = [c.get("text") for c in out["content"] if isinstance(c, dict) and c.get("type") == "text"]
-        if len(texts) == 1:
+        if texts:                                                     # the JSON is the last text part (an upstream may put a sentence first)
             try:
-                out["data"] = json.loads(texts[0])
+                out["data"] = json.loads(texts[-1])
             except (ValueError, TypeError):
                 pass
         return (1 if out["isError"] else 0), out
