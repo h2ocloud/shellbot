@@ -1,0 +1,87 @@
+import AppKit
+import Carbon.HIToolbox
+import Foundation
+
+// Wiring only. The helper reads no environment variables and no command-line arguments.
+
+nonisolated(unsafe) var stopKeyAction: (() -> Void)?
+
+/// Carbon hot key: Ctrl+Option+Esc. Needs no permission. Returns false if it cannot be registered.
+func registerStopKey() -> Bool {
+    var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    let handler: EventHandlerUPP = { _, _, _ in
+        stopKeyAction?()
+        return noErr
+    }
+    guard InstallEventHandler(GetApplicationEventTarget(), handler, 1, &spec, nil, nil) == noErr else { return false }
+    var ref: EventHotKeyRef?
+    let id = EventHotKeyID(signature: OSType(0x5342_5A43), id: 1)
+    let status = RegisterEventHotKey(UInt32(kVK_Escape), UInt32(controlKey | optionKey), id,
+                                     GetApplicationEventTarget(), 0, &ref)
+    return status == noErr && ref != nil
+}
+
+func runHelper() -> Never {
+    guard Paths.prepare() else { exit(1) }
+
+    // Single instance: a second copy exits quietly when the first holds the lock.
+    let lockFd = open(Paths.lock, O_CREAT | O_RDWR, 0o600)
+    guard lockFd >= 0 else { exit(1) }
+    if flock(lockFd, LOCK_EX | LOCK_NB) != 0 { exit(0) }
+
+    let log = AuditLog(dir: Paths.logDir)
+    let policy = PolicyEngine()
+    let services = RealServices()
+    let tabs = TabVerifier(inspector: SystemTabInspector())
+    let broker = Broker(policy: policy, services: services, log: log, tabs: tabs)
+    let server = SocketServer(path: Paths.socket, broker: broker, table: SystemProcessTable())
+
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+
+    services.stopKeyOK = registerStopKey()
+    stopKeyAction = { broker.endAll(reason: "stop_key", personDenied: true) }
+
+    // Sleep, display sleep, fast user switch and screen lock end every session.
+    let ws = NSWorkspace.shared.notificationCenter
+    for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                 NSWorkspace.sessionDidResignActiveNotification] {
+        ws.addObserver(forName: name, object: nil, queue: .main) { n in
+            broker.endAll(reason: n.name.rawValue, personDenied: false)
+        }
+    }
+    DistributedNotificationCenter.default().addObserver(
+        forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
+        broker.endAll(reason: "screen_locked", personDenied: false)
+    }
+
+    guard server.start() else { exit(1) }
+    log.record(caller: nil, tool: "helper", tier: nil, decision: "started:stop_key_ok=\(services.stopKeyOK)",
+               session: nil, approval: nil, apps: [])
+    log.logChainHead()
+
+    // Once a second: expire approvals and sessions; idle exit after 600 s of nothing.
+    var lastBusy = Date()
+    var headDay = Calendar.current.component(.day, from: Date())
+    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+        broker.tick()
+        if server.connectionCount > 0 || broker.isBusy { lastBusy = Date() }
+        if Date().timeIntervalSince(lastBusy) >= 600 {
+            server.stop()
+            exit(0)
+        }
+        let day = Calendar.current.component(.day, from: Date())
+        if day != headDay {
+            headDay = day
+            log.logChainHead()
+        }
+    }
+    app.run()
+    exit(0)
+}
+
+#if SELFTEST
+exit(SelfTest.run())
+#else
+runHelper()
+#endif

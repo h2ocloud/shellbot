@@ -1,0 +1,279 @@
+import Foundation
+
+struct Reply {
+    var id: Any?
+    var ok: Bool
+    var status: String
+    var result: [String: Any]?
+    var error: String?
+
+    static func fail(_ id: Any?, _ status: String, _ message: String) -> Reply {
+        Reply(id: id, ok: false, status: status, result: nil, error: message)
+    }
+
+    func data() -> Data {
+        var obj: [String: Any] = ["id": id ?? NSNull(), "ok": ok, "status": status]
+        if let result = result { obj["result"] = result }
+        if let error = error { obj["error"] = error }
+        let body = (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes]))
+            ?? Data("{\"ok\":false,\"status\":\"internal_error\"}".utf8)
+        return body + Data("\n".utf8)
+    }
+}
+
+/// Turns one request line plus the helper's own identification of the caller into a reply.
+/// The tier of every tool is fixed here; nothing the caller writes can change it.
+typealias Out = (Reply, Tier?, String?, String?, [String])
+
+final class Broker {
+    static let version = "0.1.0"
+    static let bundleIDPattern = "^[A-Za-z0-9._-]{1,255}$"
+    static let maxApps = 20
+    static let knownTools: Set<String> = ["status", "session_request", "wait", "apps", "stop"]
+
+    let policy: PolicyEngine
+    let services: Services
+    let log: AuditLog?
+    let tabs: TabVerifier
+    private let now: () -> TimeInterval
+    /// How long `wait` blocks. 30 s in the product; a test can shorten it.
+    var waitLimit: TimeInterval = 30
+
+    init(policy: PolicyEngine, services: Services, log: AuditLog?, tabs: TabVerifier,
+         now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 }) {
+        self.policy = policy
+        self.services = services
+        self.log = log
+        self.tabs = tabs
+        self.now = now
+    }
+
+    var isBusy: Bool { policy.sessionCount > 0 || policy.hasAnyPending }
+
+    // MARK: entry point
+
+    func handle(line: Data, caller: CallerInfo) -> Reply {
+        guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
+            let r = Reply.fail(nil, "bad_request", "The request is not a JSON object.")
+            log?.record(caller: caller, tool: "?", tier: nil, decision: "refused:bad_request", session: nil, approval: nil, apps: [])
+            return r
+        }
+        let id = obj["id"]
+        guard let tool = obj["tool"] as? String else {
+            let r = Reply.fail(id, "bad_request", "The request has no \"tool\".")
+            log?.record(caller: caller, tool: "?", tier: nil, decision: "refused:bad_request", session: nil, approval: nil, apps: [])
+            return r
+        }
+        let args = obj["args"] as? [String: Any] ?? [:]
+        // A "mode" in args is never read: the mode of a session is decided by the person, in the panel.
+        // Only the five known tool names reach the log; anything else is one fixed token, so no free
+        // text from the caller is ever written down.
+        let logTool = Broker.knownTools.contains(tool) ? tool : "unknown_tool"
+        let out: Out
+        switch tool {
+        case "status": out = (status(id, caller), .L0, nil, nil, [])
+        case "session_request": out = sessionRequest(id, caller, args)
+        case "wait": out = wait(id, caller, args)
+        case "apps": out = appsTool(id, caller)
+        case "stop": out = stop(id, caller)
+        default: out = (Reply.fail(id, "not_implemented", "This tool is not available yet."), nil, nil, nil, [])
+        }
+        let (reply, tier, session, approval, apps) = out
+        var refusal = reply.status
+        if refusal == "not_in_tab", let note = caller.refusalNote { refusal = note }
+        let decision = reply.ok ? reply.status : "refused:" + refusal
+        log?.record(caller: caller, tool: logTool, tier: tier?.description, decision: decision,
+                    session: session, approval: approval, apps: apps)
+        return reply
+    }
+
+    // MARK: tools
+
+    private func summary(_ s: Session) -> [String: Any] {
+        ["id": s.id, "ai": s.ai.rawValue, "verified": s.verified, "apps": s.apps, "mode": s.mode.rawValue,
+         "foreground_allowed": s.foregroundAllowed,
+         "seconds_left": max(0, Int(s.expiresAt - now()))]
+    }
+
+    private func status(_ id: Any?, _ caller: CallerInfo) -> Reply {
+        let session = policy.session(for: caller.pane)
+        var pending: Any = NSNull()
+        if let pane = caller.pane {
+            pending = policy.pendingApprovals().first { $0.pane == pane }?.id ?? NSNull()
+        }
+        let result: [String: Any] = [
+            "version": Broker.version,
+            "accessibility": services.accessibility,
+            "screen_recording": services.screenRecording,
+            "stop_key_ok": services.stopKeyOK,
+            "caller": ["kind": caller.kind.rawValue, "ai": caller.ai.rawValue, "verified": caller.verified],
+            "session": session.map { summary($0) } ?? NSNull(),
+            "pending_approval": pending,
+        ]
+        return Reply(id: id, ok: true, status: "ok", result: result, error: nil)
+    }
+
+    private func sessionRequest(_ id: Any?, _ caller: CallerInfo, _ args: [String: Any])
+        -> Out {
+        func refuse(_ code: String, _ msg: String, _ apps: [String] = []) -> Out {
+            (Reply.fail(id, code, msg), .L0, nil, nil, apps)
+        }
+        guard let pane = caller.pane, caller.kind == .inTab else {
+            return refuse("not_in_tab", "This request does not come from a ShellBot tab.")
+        }
+        if caller.ai == .unknown {
+            return refuse("unknown_ai", "The helper could not recognise the AI program in this tab.")
+        }
+        guard let rawApps = args["apps"] as? [Any], !rawApps.isEmpty, rawApps.count <= Broker.maxApps else {
+            return refuse("bad_args", "\"apps\" must be a list of 1 to \(Broker.maxApps) bundle ids.")
+        }
+        var apps: [String] = []
+        for item in rawApps {
+            guard let s = item as? String, s.range(of: Broker.bundleIDPattern, options: .regularExpression) != nil else {
+                return refuse("bad_args", "\"apps\" must hold bundle ids such as com.apple.Notes.")
+            }
+            if !apps.contains(s) { apps.append(s) }
+        }
+        var reason = ""
+        if let r = args["reason"] {
+            guard let s = r as? String else { return refuse("bad_args", "\"reason\" must be a string.", apps) }
+            reason = s
+        }
+        // The program must be in a session of a real ShellBot tab, not one an AI opened itself.
+        // Fresh lookup: a request that fails here does not use up the hourly limit.
+        var sessionName = ""
+        switch tabs.verify(caller, fresh: true) {
+        case .ok(let name): sessionName = name
+        case .notShellBotTab: return refuse("not_shellbot_tab", "This program is not in a ShellBot tab.", apps)
+        case .unavailable: return refuse("tab_check_failed", "The helper could not check this tab with tmux.", apps)
+        }
+        switch policy.requestSession(pane: pane, ai: caller.ai, verified: caller.verified, apps: apps, reason: reason) {
+        case .refused(let code, let message):
+            return refuse(code, message, apps)
+        case .created(let approval):
+            // Everything on the panel comes from the helper's own lookups. The caller's strings are
+            // used for exactly one thing: the "AI says" box.
+            let model = PanelModel.make(caller: caller, paneFacts: services.paneFacts(for: caller), sessionName: sessionName,
+                                        apps: services.lookupApps(bundleIDs: apps), reason: reason,
+                                        languages: services.languages())
+            services.presentPanel(approvalId: approval.id, model: model, onResult: { [weak self] result in
+                self?.applyPanelResult(approvalId: approval.id, result: result, caller: caller)
+            }, onIgnored: { [weak self] why in
+                self?.log?.record(caller: caller, tool: "panel", tier: nil, decision: "ignored:" + why,
+                                  session: nil, approval: approval.id, apps: apps)
+            })
+            let reply = Reply(id: id, ok: true, status: "waiting_for_person",
+                              result: ["approval_id": approval.id], error: nil)
+            return (reply, .L0, nil, approval.id, apps)
+        }
+    }
+
+    /// The only way a session is born. `foreground` can only come from the panel's checkbox.
+    func applyPanelResult(approvalId: String, result: PanelResult, caller: CallerInfo?) {
+        let outcome: PanelOutcome
+        switch result {
+        case .allow(let fg): outcome = .allow(foreground: fg)
+        case .deny: outcome = .deny
+        }
+        let approval = policy.approval(approvalId)
+        let session = policy.resolve(approvalId: approvalId, outcome: outcome)
+        guard let a = approval else { return }
+        let decision = session != nil ? "approved" : (outcome == .deny ? "denied" : "ignored")
+        log?.record(caller: caller, tool: "panel", tier: nil, decision: decision,
+                    session: session?.id, approval: approvalId, apps: a.apps)
+    }
+
+    private func wait(_ id: Any?, _ caller: CallerInfo, _ args: [String: Any])
+        -> Out {
+        guard let approvalId = args["approval_id"] as? String else {
+            return (Reply.fail(id, "bad_args", "\"approval_id\" is required."), .L0, nil, nil, [])
+        }
+        switch policy.wait(approvalId: approvalId, pane: caller.pane, timeout: waitLimit) {
+        case .notFound:
+            return (Reply.fail(id, "unknown_approval", "No such approval."), .L0, nil, nil, [])
+        case .forbidden:
+            return (Reply.fail(id, "not_your_approval", "Only the tab that asked can wait on this approval."), .L0, nil, approvalId, [])
+        case .stillWaiting:
+            return (Reply(id: id, ok: true, status: "still_waiting", result: ["approval_id": approvalId], error: nil),
+                    .L0, nil, approvalId, [])
+        case .approved(let session):
+            var result: [String: Any] = ["approval_id": approvalId]
+            if let s = session { result["session"] = summary(s) }
+            return (Reply(id: id, ok: true, status: "approved", result: result, error: nil), .L0, session?.id, approvalId, [])
+        case .denied:
+            return (Reply.fail(id, "denied", "The person denied the request. Stop; do not try another way."), .L0, nil, approvalId, [])
+        case .expired:
+            return (Reply.fail(id, "expired", "Nobody answered in time. The request is void."), .L0, nil, approvalId, [])
+        }
+    }
+
+    private func appsTool(_ id: Any?, _ caller: CallerInfo) -> Out {
+        func refuse(_ code: String, _ msg: String, _ sid: String? = nil) -> Out {
+            (Reply.fail(id, code, msg), .L1, sid, nil, [])
+        }
+        if !services.stopKeyOK {
+            return refuse("stop_key_unavailable", "The stop key could not be registered, so nothing past L0 is allowed.")
+        }
+        guard caller.kind == .inTab, caller.pane != nil else {
+            return refuse("not_in_tab", "This request does not come from a ShellBot tab.")
+        }
+        guard let session = policy.session(for: caller.pane) else {
+            return refuse("no_session", "This tab has no live session. Use session_request first.")
+        }
+        switch tabs.verify(caller, fresh: false) {
+        case .ok: break
+        case .notShellBotTab:
+            policy.stop(pane: session.pane)
+            return refuse("not_shellbot_tab", "This program is no longer in a ShellBot tab. The session is over.", session.id)
+        case .unavailable: return refuse("tab_check_failed", "The helper could not check this tab with tmux.", session.id)
+        }
+        if caller.ai != session.ai { return refuse("ai_mismatch", "The AI program in this tab is not the one the session was given to.", session.id) }
+        switch policy.allowed(tier: .L1, session: session, mode: session.mode) {
+        case .allow: break
+        case .refuse(let why): return refuse(why, "Refused.", session.id)
+        case .frozen: return refuse("frozen", "An approval is pending.", session.id)
+        case .needsApproval: return refuse("needs_approval", "Needs approval.", session.id)
+        }
+        let running = services.runningApps(bundleIDs: Set(session.apps))
+        let list: [[String: Any]] = running.map {
+            ["name": $0.name, "bundle_id": $0.bundleID, "pid": Int($0.pid), "active": $0.active]
+        }
+        return (Reply(id: id, ok: true, status: "ok", result: ["apps": list], error: nil), .L1, session.id, nil, session.apps)
+    }
+
+    private func stop(_ id: Any?, _ caller: CallerInfo) -> Out {
+        guard let pane = caller.pane, caller.kind == .inTab else {
+            return (Reply.fail(id, "not_in_tab", "This request does not come from a ShellBot tab."), .L0, nil, nil, [])
+        }
+        let sid = policy.session(for: pane)?.id
+        let pending = policy.pendingApprovals().filter { $0.pane == pane }
+        let had = policy.stop(pane: pane)
+        for a in pending { services.dismissPanel(approvalId: a.id) }
+        return (Reply(id: id, ok: true, status: "stopped", result: ["had_session": had], error: nil), .L0, sid, nil, [])
+    }
+
+    // MARK: lifecycle events
+
+    /// Stop key, sleep, screen lock.
+    func endAll(reason: String, personDenied: Bool) {
+        let pending = policy.pendingApprovals()
+        let ended = policy.endAll(personDenied: personDenied)
+        for a in pending { services.dismissPanel(approvalId: a.id) }
+        log?.record(caller: nil, tool: "end_all", tier: nil,
+                    decision: "\(reason):sessions=\(ended.sessions),approvals=\(ended.approvals)",
+                    session: nil, approval: nil, apps: [])
+    }
+
+    /// About once a second: expire approvals and sessions, close panels that timed out.
+    func tick() {
+        for event in policy.tick() {
+            switch event {
+            case .approvalExpired(let id):
+                services.dismissPanel(approvalId: id)
+                log?.record(caller: nil, tool: "panel", tier: nil, decision: "expired", session: nil, approval: id, apps: [])
+            case .sessionExpired(let sid):
+                log?.record(caller: nil, tool: "session", tier: nil, decision: "expired", session: sid, approval: nil, apps: [])
+            }
+        }
+    }
+}

@@ -1,0 +1,26 @@
+import Foundation
+
+// Everything under Paths.base. Shared by the production and the test build.
+extension Paths {
+    static var socket: String { base + "/helper.sock" }
+    static var lock: String { base + "/helper.lock" }
+    static var logDir: String { base + "/log" }
+
+    /// Creates the base folder and the log folder with mode 0700 (and fixes the mode of existing ones).
+    static func prepare() -> Bool {
+        for dir in [base, logDir] {
+            if !makeDirs(dir) { return false }
+            chmod(dir, 0o700)
+        }
+        return true
+    }
+
+    static func makeDirs(_ path: String) -> Bool {
+        var current = ""
+        for part in path.split(separator: "/") {
+            current += "/" + part
+            if mkdir(current, 0o700) != 0 && errno != EEXIST { return false }
+        }
+        return true
+    }
+}
