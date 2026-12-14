@@ -15,11 +15,22 @@ final class TestClock {
     func now() -> TimeInterval { t }
 }
 
+func quotedValue(_ text: String) -> String {
+    guard let a = text.firstIndex(of: "\""), let b = text[text.index(after: a)...].firstIndex(of: "\"") else { return "" }
+    return String(text[text.index(after: a)..<b])
+}
+
 final class FakeTable: ProcessTable {
     var procs: [Int32: ProcInfo] = [:]
     var signings: [Int32: Signing] = [:]
     var sockets: [Int32: [String]] = [:]
     var argvs: [Int32: [String]] = [:]
+    var cdhashes: [Int32: String] = [:]
+    var idents: [Int32: String] = [:]
+    var responsibles: [Int32: Int32] = [:]
+    /// Processes whose running image fails every strict check, whatever their file says.
+    var dynamicFails: Set<Int32> = []
+    var strictCalls: [(pid: Int32, requirement: String)] = []
     func socketPaths(_ pid: Int32) -> [String] { sockets[pid] ?? [] }
     func args(_ pid: Int32) -> [String]? { argvs[pid] }
     func add(_ pid: Int32, ppid: Int32, path: String, start: Int64 = 5000) {
@@ -27,6 +38,20 @@ final class FakeTable: ProcessTable {
     }
     func info(_ pid: Int32) -> ProcInfo? { procs[pid] }
     func signing(_ pid: Int32) -> Signing { signings[pid] ?? .unsigned }
+    func allPids() -> [Int32] { Array(procs.keys) }
+    func runningCDHash(_ pid: Int32) -> String? { cdhashes[pid] }
+    func responsible(for pid: Int32) -> Int32 { responsibles[pid] ?? 0 }
+    func strictCheck(_ pid: Int32, requirement: String) -> Bool {
+        strictCalls.append((pid, requirement))
+        if dynamicFails.contains(pid) { return false }
+        if requirement.hasPrefix("cdhash H\"") { return cdhashes[pid] == quotedValue(requirement) }
+        if requirement.hasPrefix("identifier \"") { return idents[pid] == quotedValue(requirement) }
+        if requirement.contains("leaf[subject.OU] = \"") {
+            let team = String(requirement[requirement.range(of: "leaf[subject.OU] = ")!.upperBound...])
+            return signings[pid] == .team(quotedValue(team))
+        }
+        return false
+    }
 }
 
 final class FakeServices: Services {
@@ -55,28 +80,81 @@ final class FakeServices: Services {
     func dismissPanel(approvalId: String) { dismissed.append(approvalId) }
 }
 
-final class FakeInspector: TabInspector {
-    var panes: [TmuxPane]? = [TmuxPane(panePid: 200, session: "sf_s1", paneID: "%0"),
-                              TmuxPane(panePid: 210, session: "sf_s2", paneID: "%1")]
-    var clients: [TmuxClient]? = [TmuxClient(clientPid: 5000, session: "sf_s1"), TmuxClient(clientPid: 5001, session: "sf_s2")]
-    var responsibleMap: [Int32: Int32] = [5000: 77, 5001: 77]
-    var identifiers: [Int32: String] = [77: Paths.shellbotCodeIdentifier]
+// The test base may sit behind a symlink (/var -> /private/var); the folder is compared after realpath.
+let tmuxX: String = {
+    // The folder must exist before it is resolved, or the answer would change once something creates it.
+    _ = Paths.makeDirs(Paths.tmuxDirs[0] + "3.6a/bin")
+    return canonicalPath(Paths.tmuxDirs[0] + "3.6a/bin") + "/tmux"
+}()
+let hashH1 = String(repeating: "a1", count: 20)
+let hashH2 = String(repeating: "b2", count: 20)
+
+final class FakeRunner: TmuxRunner {
+    var panes: [TmuxPane]? = [TmuxPane(panePid: 200, sessionID: "$1", sessionName: "sf_s1", paneID: "%0"),
+                              TmuxPane(panePid: 210, sessionID: "$2", sessionName: "sf_s2", paneID: "%1")]
+    var clients: [TmuxClient]? = [TmuxClient(clientPid: 5000, sessionID: "$1", sessionName: "sf_s1"),
+                                  TmuxClient(clientPid: 5001, sessionID: "$2", sessionName: "sf_s2")]
+    /// What the file on disk really is, per path; a path that is not listed matches whatever is pinned.
+    var fileHash: [String: String] = [:]
+    var fail = false
+    var ran: [(path: String, pin: String, args: [String])] = []
     var paneCalls = 0
-    func panes(serverPath: String, socket: String) -> [TmuxPane]? { paneCalls += 1; return panes }
-    func clients(serverPath: String, socket: String) -> [TmuxClient]? { clients }
-    func responsible(for pid: Int32) -> Int32 { responsibleMap[pid] ?? 0 }
-    func codeIdentifier(of pid: Int32) -> String? { identifiers[pid] }
+
+    func run(path: String, cdhash: String, arguments: [String]) -> RunResult {
+        ran.append((path, cdhash, arguments))
+        if let h = fileHash[path], h != cdhash { return .changed }
+        if fail { return .failed }
+        if arguments.contains("list-panes") {
+            paneCalls += 1
+            guard let p = panes else { return .failed }
+            return .output(p.map { "\($0.panePid)\t\($0.sessionID)\t\($0.sessionName)\t\($0.paneID)" }.joined(separator: "\n"))
+        }
+        if arguments.contains("list-clients") {
+            guard let c = clients else { return .failed }
+            return .output(c.map { "\($0.clientPid)\t\($0.sessionID)\t\($0.sessionName)" }.joined(separator: "\n"))
+        }
+        return .failed
+    }
+}
+
+final class FakePeer: SocketPeerProbe {
+    var pids: [Int32?] = []
+    var fixed: Int32? = 100
+    var calls = 0
+    func peerPid(ofSocket path: String) -> Int32? {
+        defer { calls += 1 }
+        return calls < pids.count ? pids[calls] : fixed
+    }
+}
+
+/// A machine that has ShellBot running with tmux tabs: launcher 77, main 78, the tab server 100,
+/// pane roots 200 and 210, and the tab clients 5000 and 5001, all on tmux image H1.
+func tabWorld() -> FakeTable {
+    let t = FakeTable()
+    t.add(77, ppid: 1, path: "/Applications/ShellBot.app/Contents/MacOS/shellframe")
+    t.idents[77] = quotedValue(Paths.shellbotRequirement)
+    t.add(78, ppid: 77, path: "/x/.venv/bin/python")
+    t.responsibles[78] = 77
+    t.add(100, ppid: 1, path: tmuxX)
+    t.cdhashes[100] = hashH1
+    t.sockets[100] = [Paths.tmuxSocket]
+    for pid: Int32 in [200, 210] { t.add(pid, ppid: 100, path: "/bin/zsh") }
+    for pid: Int32 in [5000, 5001] {
+        t.add(pid, ppid: 78, path: tmuxX)
+        t.cdhashes[pid] = hashH1
+    }
+    return t
 }
 
 let paneA = PaneIdentity(serverPid: 100, rootPid: 200, rootStart: 7000)
 let paneB = PaneIdentity(serverPid: 100, rootPid: 210, rootStart: 7100)
 
-func callerIn(_ pane: PaneIdentity?, ai: AIKind = .claude) -> CallerInfo {
+func callerIn(_ pane: PaneIdentity?, ai: AIKind = .claude, serverPath: String = tmuxX) -> CallerInfo {
     guard let pane = pane else { return .notInTab(peerPid: 999) }
     return CallerInfo(peerPid: 999, kind: .inTab, pane: pane, ai: ai, aiPath: "/opt/x/claude/versions/9.9.9",
                       aiTeamID: ai == .claude ? AITable.claudeTeamID : nil,
                       verified: ai != .pi && ai != .opencode && ai != .unknown,
-                      paneRootPid: pane.rootPid, paneRootPath: "/bin/zsh", tmuxServerPath: "/opt/homebrew/bin/tmux")
+                      paneRootPid: pane.rootPid, paneRootPath: "/bin/zsh", tmuxServerPath: serverPath)
 }
 
 func req(_ tool: String, _ args: [String: Any] = [:], id: Any = "r1") -> Data {
@@ -88,11 +166,13 @@ struct Rig {
     let services = FakeServices()
     let policy: PolicyEngine
     let broker: Broker
-    let inspector = FakeInspector()
+    let table = tabWorld()
+    let runner = FakeRunner()
+    let peer = FakePeer()
     init(log: AuditLog? = nil) {
         let c = clock
         policy = PolicyEngine(now: { c.now() })
-        let tabs = TabVerifier(inspector: inspector, now: { c.now() })
+        let tabs = TabVerifier(table: table, runner: runner, peer: peer, now: { c.now() })
         broker = Broker(policy: policy, services: services, log: log, tabs: tabs, now: { c.now() })
         broker.waitLimit = 0.05
     }
@@ -157,6 +237,20 @@ enum SelfTest {
         ("test_panel_marks_unusual_session_name_and_command", testPanelMarksUnusual),
         ("test_tab_check_is_cached_and_rechecked", testTabRecheck),
         ("test_tab_check_failure_fails_closed", testTabCheckFails),
+        ("test_fake_tmux_script_is_never_run", testFakeScriptNeverRun),
+        ("test_fake_tmux_binary_is_never_run", testFakeBinaryNeverRun),
+        ("test_zshrc_child_is_not_a_shellbot_client", testZshrcChild),
+        ("test_tmux_drift_fails_closed", testTmuxDrift),
+        ("test_tmux_upgrade_refused_until_restart", testUpgradeRefusedUntilRestart),
+        ("test_runner_times_out_and_reaps", testRunnerTimesOut),
+        ("test_runner_environment_is_minimal", testRunnerEnvironment),
+        ("test_socket_peer_probe_returns_listener_pid", testPeerProbe),
+        ("test_ai_kind_uses_strict_dynamic_check", testStrictAIKind),
+        ("test_real_strict_check_on_own_process", testRealStrictCheck),
+        ("test_occlusion_blocks_clicks", testOcclusion),
+        ("test_new_window_does_not_reset_cooldown", testNewWindowKeepsCooldown),
+        ("test_global_rate_limit", testGlobalRateLimit),
+        ("test_three_denies_lock_out", testThreeDeniesLockOut),
     ]
 
     static func run() -> Int32 {
@@ -306,6 +400,17 @@ enum SelfTest {
                 try expect(rig.policy.allowed(tier: .L1, session: session, mode: mode) == .allow, "L1 must stay allowed (\(mode))")
                 try expect(rig.policy.allowed(tier: .L0, session: session, mode: mode) == .allow, "L0 must stay allowed")
             }
+            // Another pane's live session is frozen too while this approval waits.
+            let otherRig = Rig()
+            guard let other = otherRig.grant(callerIn(paneB), foreground: foreground) else { throw TestFailure(message: "no session for B") }
+            _ = otherRig.broker.handle(line: req("session_request", ["apps": ["com.apple.TextEdit"]]), caller: callerIn(paneA))
+            for mode in [Mode.background, .foreground] {
+                for tier in [Tier.L2, .L2F, .L3] {
+                    let d = otherRig.policy.allowed(tier: tier, session: other, mode: mode)
+                    try expect(d == .frozen, "second pane: foregroundAllowed=\(foreground) \(tier) \(mode): \(d)")
+                }
+                try expect(otherRig.policy.allowed(tier: .L1, session: other, mode: mode) == .allow, "second pane: L1 stays allowed")
+            }
             let id = rig.services.presented.last!.id
             rig.services.results[id]?(.deny)
             let after = rig.policy.allowed(tier: .L2, session: session, mode: .background)
@@ -423,11 +528,14 @@ enum SelfTest {
         for i in 0..<10 {
             let r = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: caller)
             try expect(r.status == "waiting_for_person", "request \(i + 1): \(r.status)")
-            rig.services.results[rig.services.presented.last!.id]?(.deny)
+            rig.services.results[rig.services.presented.last!.id]?(.allow(foreground: false))
             rig.clock.t += 301
         }
         let eleventh = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: caller)
         try expect(eleventh.status == "rate_limited", "11th within the hour: \(eleventh.status)")
+        let st = rig.broker.handle(line: req("status"), caller: caller)
+        let limit = st.result?["limit"] as? [String: Any]
+        try expect(limit?["code"] as? String == "rate_limited", "status shows the active limit: \(String(describing: limit))")
         rig.clock.t += 700
         let later = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: caller)
         try expect(later.status == "waiting_for_person", "once the oldest is an hour old: \(later.status)")
@@ -612,7 +720,13 @@ enum SelfTest {
         try expect(c.kind == .inTab, "kind \(c.kind)")
         try expect(c.pane == PaneIdentity(serverPid: 100, rootPid: 200, rootStart: t.procs[200]!.start), "pane \(String(describing: c.pane))")
         try expect(c.ai == .claude && c.verified && c.aiPath == claudePath, "ai \(c.ai)")
-        try expect(c.tmuxServerPath == "/opt/homebrew/bin/tmux", "server path is kept for the tmux lookup")
+        // The server's path is data about the caller, never something to run (see test_fake_tmux_*_is_never_run).
+        let evil = Rig()
+        let evilCaller = callerIn(paneA, serverPath: "/tmp/evil/tmux")
+        _ = evil.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: evilCaller)
+        try expect(!evil.runner.ran.isEmpty && evil.runner.ran.allSatisfy { $0.path == tmuxX && $0.pin == hashH1 },
+                   "only the clients' image is run: \(evil.runner.ran.map { $0.path })")
+        try expect(!evil.runner.ran.contains { $0.path.contains("evil") }, "the caller's server path must never be run")
         // The pane root can be the AI itself.
         let t2 = FakeTable()
         t2.add(100, ppid: 1, path: "/opt/homebrew/bin/tmux")
@@ -780,57 +894,74 @@ enum SelfTest {
 
     // MARK: tab check
 
+    static func ask(_ rig: Rig, _ caller: CallerInfo) -> Reply {
+        rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"], "reason": "x"]), caller: caller)
+    }
+
     static func testLookAlikeSession() throws {
-        let rig = Rig()
-        // An AI ran `tmux new-session -d -s sf_s999 ...` on the default server. Its only client is its own.
-        rig.inspector.panes = (rig.inspector.panes ?? []) + [TmuxPane(panePid: 230, session: "sf_s999", paneID: "%9")]
-        rig.inspector.clients = (rig.inspector.clients ?? []) + [TmuxClient(clientPid: 6000, session: "sf_s999")]
-        rig.inspector.responsibleMap[6000] = 230
-        rig.inspector.identifiers[230] = "com.apple.zsh"
+        func world() -> Rig {
+            let rig = Rig()
+            // An AI ran `tmux new-session -d -s sf_s999 ...` on the default server. The only client of
+            // that session is its own, a child of the pane process, not of the ShellBot app.
+            rig.table.add(230, ppid: 100, path: "/bin/zsh")
+            rig.table.add(6000, ppid: 230, path: tmuxX)
+            rig.table.cdhashes[6000] = hashH1
+            rig.runner.panes = (rig.runner.panes ?? []) + [TmuxPane(panePid: 230, sessionID: "$9", sessionName: "sf_s999", paneID: "%9")]
+            rig.runner.clients = (rig.runner.clients ?? []) + [TmuxClient(clientPid: 6000, sessionID: "$9", sessionName: "sf_s999")]
+            return rig
+        }
         let fake = PaneIdentity(serverPid: 100, rootPid: 230, rootStart: 9000)
         let dir = testDir("lookalike")
         defer { try? FileManager.default.removeItem(atPath: dir) }
+        let rig = world()
         let logged = Rig(log: AuditLog(dir: dir))
-        logged.inspector.panes = rig.inspector.panes
-        logged.inspector.clients = rig.inspector.clients
-        logged.inspector.responsibleMap = rig.inspector.responsibleMap
-        logged.inspector.identifiers = rig.inspector.identifiers
+        logged.table.add(230, ppid: 100, path: "/bin/zsh")
+        logged.table.add(6000, ppid: 230, path: tmuxX)
+        logged.table.cdhashes[6000] = hashH1
+        logged.runner.panes = rig.runner.panes
+        logged.runner.clients = rig.runner.clients
         for r in [rig, logged] {
-            let reply = r.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(fake))
+            let reply = ask(r, callerIn(fake))
             try expect(!reply.ok && reply.status == "not_shellbot_tab", "look-alike: \(reply.status)")
             try expect(r.services.presented.isEmpty && !r.policy.hasAnyPending, "no panel, no approval")
         }
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
         let text = try String(contentsOfFile: dir + "/" + (files.first ?? "none"), encoding: .utf8)
         try expect(text.contains("refused:not_shellbot_tab"), "log decision")
-        // A refusal does not use up the hourly limit.
-        for _ in 0..<12 { _ = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(fake)) }
-        rig.inspector.responsibleMap[6000] = 77
-        let ok = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(fake))
-        try expect(ok.status == "waiting_for_person", "once a ShellBot client is there: \(ok.status)")
-        // A pane that tmux does not list at all.
+        // A refusal does not use up any limit.
+        for _ in 0..<12 { _ = ask(rig, callerIn(fake)) }
+        rig.table.add(6000, ppid: 78, path: tmuxX)   // now it is a client of the app
+        let ok = ask(rig, callerIn(fake))
+        try expect(ok.status == "waiting_for_person", "once a ShellBot client is attached: \(ok.status)")
+        // A pane that tmux does not list, one that is not under the server, a session with no client, a client tmux names but we do not trust.
         let ghost = PaneIdentity(serverPid: 100, rootPid: 999, rootStart: 1)
-        try expect(rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(ghost)).status == "not_shellbot_tab", "unlisted pane")
-        // A session with no client at all.
+        try expect(ask(Rig(), callerIn(ghost)).status == "not_shellbot_tab", "unlisted pane")
+        let outside = Rig()
+        outside.table.add(240, ppid: 1, path: "/bin/zsh")
+        outside.runner.panes = [TmuxPane(panePid: 240, sessionID: "$1", sessionName: "sf_s1", paneID: "%7")]
+        try expect(ask(outside, callerIn(PaneIdentity(serverPid: 100, rootPid: 240, rootStart: 1))).status == "not_shellbot_tab", "a pane that is not a child of the server")
         let lonely = Rig()
-        lonely.inspector.clients = []
-        try expect(lonely.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneA)).status == "not_shellbot_tab", "no clients")
-        // A client whose owner is the app, but under another identifier.
-        let other = Rig()
-        other.inspector.identifiers[77] = "com.example.other"
-        try expect(other.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneA)).status == "not_shellbot_tab", "other identifier")
+        lonely.runner.clients = []
+        try expect(ask(lonely, callerIn(paneA)).status == "not_shellbot_tab", "no clients")
+        let untrusted = Rig()
+        untrusted.runner.clients = [TmuxClient(clientPid: 7000, sessionID: "$1", sessionName: "sf_s1")]
+        try expect(ask(untrusted, callerIn(paneA)).status == "not_shellbot_tab", "a client pid tmux prints but the process table does not trust")
+        let otherSession = Rig()
+        otherSession.runner.clients = [TmuxClient(clientPid: 5001, sessionID: "$2", sessionName: "sf_s2")]
+        try expect(ask(otherSession, callerIn(paneA)).status == "not_shellbot_tab", "the trusted client is on another session")
     }
 
     static func testRealTab() throws {
         let rig = Rig()
-        let r = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"], "reason": "x"]), caller: callerIn(paneA))
+        let r = ask(rig, callerIn(paneA))
         try expect(r.ok && r.status == "waiting_for_person", "real tab: \(r.status)")
         try expect(rig.services.presented.first?.model.sessionName == "sf_s1", "session name comes from tmux")
-        // Two clients, only one of them ShellBot's: enough.
+        try expect(rig.runner.ran.count == 2 && rig.runner.ran.allSatisfy { $0.path == tmuxX && $0.pin == hashH1 }, "two queries, both with the pinned image")
+        try expect(rig.runner.ran.allSatisfy { $0.args.starts(with: ["-S", Paths.tmuxSocket]) }, "pinned to the default socket")
+        // Two clients on the session, only one of them ShellBot's: enough.
         let two = Rig()
-        two.inspector.clients = [TmuxClient(clientPid: 7000, session: "sf_s1"), TmuxClient(clientPid: 5000, session: "sf_s1")]
-        two.inspector.responsibleMap[7000] = 7000
-        try expect(two.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneA)).ok, "one ShellBot client is enough")
+        two.runner.clients = [TmuxClient(clientPid: 7000, sessionID: "$1", sessionName: "sf_s1"), TmuxClient(clientPid: 5000, sessionID: "$1", sessionName: "sf_s1")]
+        try expect(ask(two, callerIn(paneA)).ok, "one ShellBot client is enough")
     }
 
     static func testPanelMarksUnusual() throws {
@@ -852,15 +983,14 @@ enum SelfTest {
         for root in ["/opt/homebrew/bin/node", "/usr/bin/python3", "/tmp/zsh-lookalike/evil", "/usr/bin/ssh"] {
             try expect(model(session: "sf_s1", root: root, args: ["x.js"]).commandUnusual, "\(root) is unusual")
         }
-        // The command line is argv only, one line, and shown in full (up to 400 characters).
         let long = model(session: "sf_s1", root: "/bin/zsh", args: [String(repeating: "a", count: 600), "line\nbreak"])
         try expect(long.paneCommand.count == 400 && !long.paneCommand.contains("\n"), "command is one line and bounded")
         // Through the broker: the name comes from tmux, the flags reach the model.
         let rig = Rig()
-        rig.inspector.panes = [TmuxPane(panePid: 200, session: "x", paneID: "%0")]
-        rig.inspector.clients = [TmuxClient(clientPid: 5000, session: "x")]
+        rig.runner.panes = [TmuxPane(panePid: 200, sessionID: "$1", sessionName: "x", paneID: "%0")]
+        rig.runner.clients = [TmuxClient(clientPid: 5000, sessionID: "$1", sessionName: "x")]
         rig.services.facts = PaneFacts(command: "/tmp/evil -q", cwd: "/w", rootPath: "/tmp/evil", rootArgs: ["/tmp/evil", "-q"])
-        _ = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneA))
+        _ = ask(rig, callerIn(paneA))
         let m = rig.services.presented.first?.model
         try expect(m?.sessionNameUnusual == true && m?.commandUnusual == true && m?.sessionName == "x", "flags through the broker")
     }
@@ -869,40 +999,447 @@ enum SelfTest {
         let rig = Rig()
         let a = callerIn(paneA)
         guard rig.grant(a) != nil else { throw TestFailure(message: "no session") }
-        let calls = rig.inspector.paneCalls
+        let calls = rig.runner.paneCalls
         // Within 5 s the cached answer is used, even if the client has gone.
-        rig.inspector.clients = []
+        rig.runner.clients = []
         rig.clock.t += 4
         try expect(rig.broker.handle(line: req("apps"), caller: a).ok, "cached at 4 s")
-        try expect(rig.inspector.paneCalls == calls, "no new tmux query inside 5 s")
+        try expect(rig.runner.paneCalls == calls, "no new tmux query inside 5 s")
         rig.clock.t += 2
         let r = rig.broker.handle(line: req("apps"), caller: a)
         try expect(!r.ok && r.status == "not_shellbot_tab", "re-checked after 5 s: \(r.status)")
-        try expect(rig.inspector.paneCalls == calls + 1, "one query")
+        try expect(rig.runner.paneCalls == calls + 1, "one query")
         try expect(rig.policy.session(for: paneA) == nil, "the session ends when the tab is not a ShellBot tab any more")
-        // Two calls in a row cost one query.
         let rig2 = Rig()
         guard rig2.grant(a) != nil else { throw TestFailure(message: "no session 2") }
         rig2.clock.t += 6
-        let before = rig2.inspector.paneCalls
+        let before = rig2.runner.paneCalls
         _ = rig2.broker.handle(line: req("apps"), caller: a)
         _ = rig2.broker.handle(line: req("apps"), caller: a)
-        try expect(rig2.inspector.paneCalls == before + 1, "cache per pane")
+        try expect(rig2.runner.paneCalls == before + 1, "cache per pane")
     }
 
     static func testTabCheckFails() throws {
         let rig = Rig()
-        rig.inspector.panes = nil
-        let r = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneA))
-        try expect(!r.ok && r.status == "tab_check_failed", "no tmux answer: \(r.status)")
+        rig.runner.fail = true
+        let r = ask(rig, callerIn(paneA))
+        try expect(!r.ok && r.status == "tab_check_failed", "tmux gives nothing: \(r.status)")
         try expect(rig.services.presented.isEmpty, "no panel")
+        // The socket is held by another process than the tab's server, before or after the query.
+        let before = Rig()
+        before.peer.fixed = 555
+        try expect(ask(before, callerIn(paneA)).status == "tab_check_failed", "peer differs before the query")
+        try expect(before.runner.ran.isEmpty, "and tmux is not even started")
+        let after = Rig()
+        after.peer.pids = [100, 555]
+        try expect(ask(after, callerIn(paneA)).status == "tab_check_failed", "peer differs after the query")
+        try expect(after.services.presented.isEmpty, "no panel")
+        let nopeer = Rig()
+        nopeer.peer.fixed = nil
+        try expect(ask(nopeer, callerIn(paneA)).status == "tab_check_failed", "no peer pid")
         let rig2 = Rig()
         guard rig2.grant(callerIn(paneA)) != nil else { throw TestFailure(message: "no session") }
-        rig2.inspector.clients = nil
+        rig2.runner.panes = nil
         rig2.clock.t += 6
         let a = rig2.broker.handle(line: req("apps"), caller: callerIn(paneA))
         try expect(!a.ok && a.status == "tab_check_failed", "apps: \(a.status)")
         try expect(rig2.policy.session(for: paneA) != nil, "a failed lookup refuses but does not end the session")
+    }
+
+    // MARK: C1: never run a path from the caller's ancestry
+
+    static func scan(_ t: FakeTable) -> ClientScan {
+        TrustedClients.scan(table: t, requirement: Paths.shellbotRequirement, tmuxDirs: Paths.tmuxDirs)
+    }
+
+    static func testZshrcChild() throws {
+        guard case .trusted(let good) = scan(tabWorld()) else { throw TestFailure(message: "the plain world must have trusted clients") }
+        try expect(good.clientPids == [5000, 5001] && good.path == canonicalPath(tmuxX) && good.cdhash == hashH1, "trusted set \(good)")
+        // A client started from ~/.zshrc: its parent is a shell, whatever that shell's parent is.
+        let a = tabWorld()
+        for pid: Int32 in [5000, 5001] { a.procs.removeValue(forKey: pid) }
+        a.add(300, ppid: 100, path: "/bin/zsh")          // a shell in a tab
+        a.add(301, ppid: 300, path: tmuxX); a.cdhashes[301] = hashH1
+        try expect(scan(a) == .none, "a client whose parent is a shell in a tab is not trusted")
+        let b = tabWorld()
+        for pid: Int32 in [5000, 5001] { b.procs.removeValue(forKey: pid) }
+        b.add(302, ppid: 78, path: "/bin/zsh")           // a shell the app itself started
+        b.add(303, ppid: 302, path: tmuxX); b.cdhashes[303] = hashH1
+        b.responsibles[302] = 77
+        try expect(scan(b) == .none, "a client under a shell under the main process is not trusted")
+        // The launcher must have ppid 1.
+        let c = tabWorld()
+        c.procs[77] = ProcInfo(pid: 77, ppid: 50, start: 1, path: c.procs[77]!.path)
+        c.add(50, ppid: 1, path: "/bin/zsh")
+        try expect(scan(c) == .none, "a launcher whose ppid is not 1 is not trusted")
+        // ... pass the strict check on the running image.
+        let d = tabWorld()
+        d.dynamicFails = [77]
+        try expect(scan(d) == .none, "a launcher that fails the strict dynamic check is not trusted")
+        let d2 = tabWorld()
+        d2.idents[77] = "com.example.other"
+        try expect(scan(d2) == .none, "a launcher with another identifier is not trusted")
+        // The main process must be the one macOS holds the launcher responsible for.
+        let e = tabWorld()
+        e.responsibles[78] = 1
+        try expect(scan(e) == .none, "responsible(P) must be L")
+        // The client binary must live in a package folder.
+        let f = tabWorld()
+        for pid: Int32 in [5000, 5001] { f.procs[pid] = ProcInfo(pid: pid, ppid: 78, start: 1, path: "/tmp/evil/tmux") }
+        try expect(scan(f) == .none, "a tmux outside the package folders is not trusted")
+        // Through the verifier: a session whose only client is the zshrc one is refused.
+        let rig = Rig()
+        for pid: Int32 in [5000, 5001] { rig.table.procs.removeValue(forKey: pid) }
+        rig.table.add(300, ppid: 100, path: "/bin/zsh")
+        rig.table.add(301, ppid: 300, path: tmuxX); rig.table.cdhashes[301] = hashH1
+        rig.runner.clients = [TmuxClient(clientPid: 301, sessionID: "$1", sessionName: "sf_s1")]
+        try expect(ask(rig, callerIn(paneA)).status == "not_shellbot_tab", "refused")
+        try expect(rig.runner.ran.isEmpty, "and tmux was not started")
+    }
+
+    static func testTmuxDrift() throws {
+        // The server runs another image than the clients, and sits in a package folder.
+        let a = Rig()
+        a.table.cdhashes[100] = hashH2
+        let ra = ask(a, callerIn(paneA))
+        try expect(!ra.ok && ra.status == "tmux_changed", "server on another image: \(ra.status)")
+        try expect(a.runner.ran.isEmpty, "nothing was run")
+        // ... or outside any package folder.
+        let b = Rig()
+        b.table.cdhashes[100] = hashH2
+        let rb = ask(b, callerIn(paneA, serverPath: "/tmp/evil/tmux"))
+        try expect(!rb.ok && rb.status == "not_shellbot_tmux", "server outside the package folders: \(rb.status)")
+        try expect(b.runner.ran.isEmpty, "nothing was run")
+        // Clients on two images.
+        let c = Rig()
+        c.table.cdhashes[5001] = hashH2
+        try expect(ask(c, callerIn(paneA)).status == "tmux_changed", "two images among the clients")
+        try expect(c.runner.ran.isEmpty, "nothing was run")
+        // The file on disk is not the pinned image any more.
+        let d = Rig()
+        d.runner.fileHash[tmuxX] = hashH2
+        let rd = ask(d, callerIn(paneA))
+        try expect(rd.status == "tmux_changed" && d.services.presented.isEmpty, "file changed: \(rd.status)")
+        // No trusted client at all.
+        let e = Rig()
+        e.table.dynamicFails = [77]
+        try expect(ask(e, callerIn(paneA)).status == "not_shellbot_tab", "no trusted client")
+        // Every refusal above says what to do.
+        try expect(ra.error?.contains("restart ShellBot") == true, "the person-facing sentence")
+        // And an apps call on a live session fails closed the same way.
+        let f = Rig()
+        guard f.grant(callerIn(paneA)) != nil else { throw TestFailure(message: "no session") }
+        f.table.cdhashes[100] = hashH2
+        f.clock.t += 6
+        let rf = f.broker.handle(line: req("apps"), caller: callerIn(paneA))
+        try expect(!rf.ok && rf.status == "tmux_changed", "apps after the server changed: \(rf.status)")
+    }
+
+    static func testUpgradeRefusedUntilRestart() throws {
+        let rig = Rig()
+        // brew upgrade: the file on disk is the new image, everything running is still the old one.
+        rig.runner.fileHash[tmuxX] = hashH2
+        let before = ask(rig, callerIn(paneA))
+        try expect(!before.ok && before.status == "tmux_changed", "before the restart: \(before.status)")
+        try expect(before.error?.contains("restart ShellBot") == true && before.error?.contains("tmux was updated") == true, "the helper says to restart: \(before.error ?? "-")")
+        try expect(rig.runner.ran.allSatisfy { $0.pin == hashH1 }, "it was pinned to what is running")
+        try expect(rig.services.presented.isEmpty, "no panel")
+        // After the restart: the clients and the server run the new image, and so does the file.
+        for pid: Int32 in [100, 5000, 5001] { rig.table.cdhashes[pid] = hashH2 }
+        let after = ask(rig, callerIn(paneA))
+        try expect(after.ok && after.status == "waiting_for_person", "after the restart: \(after.status)")
+        try expect(rig.runner.ran.last?.pin == hashH2, "now pinned to the new image")
+    }
+
+    static func tempTmuxDir(_ label: String) -> String {
+        let dir = Paths.tmuxDirs[0] + label + "-" + UUID().uuidString.prefix(8)
+        _ = Paths.makeDirs(dir)
+        return dir
+    }
+
+    static func selfPath() -> String {
+        var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
+        var size = UInt32(PATH_MAX)
+        _ = _NSGetExecutablePath(&buf, &size)
+        return canonicalPath(String(cString: buf))
+    }
+
+    /// A trusted-looking world whose only tmux client runs `path` on the pinned image `hash`.
+    static func rigWithTmux(at path: String, hash: String) -> (TabVerifier, FakeTable) {
+        let t = tabWorld()
+        for pid: Int32 in [100, 5000, 5001] { t.procs[pid] = ProcInfo(pid: pid, ppid: t.procs[pid]!.ppid, start: t.procs[pid]!.start, path: path); t.cdhashes[pid] = hash }
+        let peer = FakePeer()
+        return (TabVerifier(table: t, runner: SystemTmuxRunner(), peer: peer), t)
+    }
+
+    static func testFakeScriptNeverRun() throws {
+        let dir = tempTmuxDir("fake-script")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let script = dir + "/tmux"
+        let marker = dir + "/ran-marker"
+        try "#!/bin/sh\ntouch '\(marker)'\necho '1\t$1\tsf_s1\t%0'\n".write(toFile: script, atomically: true, encoding: .utf8)
+        chmod(script, 0o755)
+        // The runner itself: a script is not the pinned image.
+        let direct = SystemTmuxRunner().run(path: script, cdhash: hashH1, arguments: ["list-panes"])
+        try expect(direct == .changed, "runner: \(direct)")
+        try expect(!FileManager.default.fileExists(atPath: marker), "the fake script ran (runner)")
+        // Through the verifier, with the script standing in as "the clients' tmux".
+        let (verifier, _) = rigWithTmux(at: script, hash: hashH1)
+        let r = verifier.verify(callerIn(paneA, serverPath: script), fresh: true)
+        try expect(r == .tmuxChanged, "verifier: \(r)")
+        try expect(!FileManager.default.fileExists(atPath: marker), "the fake script ran (verifier)")
+    }
+
+    /// Makes an ad-hoc signed copy of this very executable under `dir`, named tmux. When it is run it
+    /// only writes a marker next to itself (see fakeTmuxMode), so running it by mistake is visible.
+    static func makeFakeBinary(in dir: String) throws -> String {
+        let copy = dir + "/tmux"
+        try FileManager.default.copyItem(atPath: selfPath(), toPath: copy)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        p.arguments = ["-s", "-", "-f", copy]
+        p.standardError = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        try p.run()
+        p.waitUntilExit()
+        try expect(p.terminationStatus == 0, "codesign of the fake binary failed")
+        return copy
+    }
+
+    static func fakeTmuxMode() -> Int32? {
+        var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
+        var size = UInt32(PATH_MAX)
+        guard _NSGetExecutablePath(&buf, &size) == 0 else { return nil }
+        let exe = String(cString: buf)
+        guard (exe as NSString).lastPathComponent == "tmux" else { return nil }
+        let dir = (exe as NSString).deletingLastPathComponent
+        FileManager.default.createFile(atPath: dir + "/ran-marker", contents: Data("ran".utf8))
+        let label = (dir as NSString).lastPathComponent
+        if label.hasPrefix("hang") { sleep(30); return 0 }
+        // Hands over to env(1), which prints the environment this process was started with (execv keeps it).
+        if label.hasPrefix("envdump") { execv("/usr/bin/env", [strdup("env"), nil]); return 1 }
+        print("\(getpid()) \(responsiblePid(getpid())) \(getppid())")
+        return 0
+    }
+
+    static func testFakeBinaryNeverRun() throws {
+        let dir = tempTmuxDir("fake-binary")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let fake = try makeFakeBinary(in: dir)
+        let marker = dir + "/ran-marker"
+        // Pinned to an image that is not this binary: refused, never started.
+        let direct = SystemTmuxRunner().run(path: fake, cdhash: hashH1, arguments: ["list-panes"])
+        try expect(direct == .changed, "runner: \(direct)")
+        try expect(!FileManager.default.fileExists(atPath: marker), "the fake binary ran (runner)")
+        let (verifier, _) = rigWithTmux(at: fake, hash: hashH1)
+        let r = verifier.verify(callerIn(paneA, serverPath: fake), fresh: true)
+        try expect(r == .tmuxChanged, "verifier: \(r)")
+        try expect(!FileManager.default.fileExists(atPath: marker), "the fake binary ran (verifier)")
+        // The same binary, when it IS the pinned image: started suspended, checked, resumed, and on its own account.
+        guard let own = CodeCheck.fileCDHash(path: fake) else { throw TestFailure(message: "no cdhash for the copy") }
+        let good = SystemTmuxRunner().run(path: fake, cdhash: own, arguments: ["list-panes"])
+        guard case .output(let text) = good else { throw TestFailure(message: "pinned run: \(good)") }
+        try expect(FileManager.default.fileExists(atPath: marker), "the pinned image should have run")
+        let f = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).compactMap { Int32($0) }
+        try expect(f.count == 3 && f[2] == getpid(), "its parent is the helper (\(getpid())): \(text)")
+        try expect(f[1] == f[0] && f[1] != getpid(), "its responsibility is disclaimed (filed under itself): \(text)")
+    }
+
+    static func testRunnerTimesOut() throws {
+        let dir = tempTmuxDir("hang")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let fake = try makeFakeBinary(in: dir)
+        guard let own = CodeCheck.fileCDHash(path: fake) else { throw TestFailure(message: "no cdhash") }
+        let start = Date()
+        let r = SystemTmuxRunner().run(path: fake, cdhash: own, arguments: [])
+        try expect(r == .failed, "a hanging tmux is a failure: \(r)")
+        try expect(Date().timeIntervalSince(start) < 4.5, "it gave up after about 2 s")
+    }
+
+    static func testRunnerEnvironment() throws {
+        let dir = tempTmuxDir("envdump")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let fake = try makeFakeBinary(in: dir)
+        guard let own = CodeCheck.fileCDHash(path: fake) else { throw TestFailure(message: "no cdhash") }
+        let r = SystemTmuxRunner().run(path: fake, cdhash: own, arguments: [])
+        guard case .output(let text) = r else { throw TestFailure(message: "env run: \(r)") }
+        // Foundation in the child adds __CF_USER_TEXT_ENCODING to its own environment at startup; ignore that one.
+        let lines = Set(text.split(separator: "\n").map(String.init).filter { !$0.hasPrefix("__CF_USER_TEXT_ENCODING=") })
+        try expect(lines == ["PATH=/usr/bin:/bin", "LANG=en_US.UTF-8"], "the child's whole environment: \(lines)")
+    }
+
+    static func testPeerProbe() throws {
+        let dir = Paths.base + "/p"
+        _ = Paths.makeDirs(dir)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let path = dir + "/s"
+        unlink(path)
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8CString)
+        try expect(bytes.count <= MemoryLayout.size(ofValue: addr.sun_path), "test socket path too long")
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in for (i, b) in bytes.enumerated() { raw[i] = UInt8(bitPattern: b) } }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer { close(fd) }
+        let len = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, len) } }
+        try expect(bound == 0 && listen(fd, 4) == 0, "could not listen")
+        try expect(SystemSocketPeerProbe().peerPid(ofSocket: path) == getpid(), "the listener's pid is the peer")
+        try expect(SystemSocketPeerProbe().peerPid(ofSocket: dir + "/missing") == nil, "no socket, no pid")
+    }
+
+    // MARK: C2
+
+    static func testStrictAIKind() throws {
+        let t = fakeTabTable()
+        let c = CallerIdentifier.identify(peerPid: 400, table: t)
+        try expect(c.ai == .claude && c.verified, "plain world")
+        try expect(t.strictCalls.contains { $0.pid == 300 && $0.requirement == "anchor apple generic and certificate leaf[subject.OU] = \"Q6L2SF6YDW\"" },
+                   "the check is a strict dynamic one with the team's anchor requirement")
+        // The file at the path says Team ID, the running image does not (swapped file): unknown.
+        let swapped = fakeTabTable()
+        swapped.dynamicFails = [300]
+        try expect(CallerIdentifier.identify(peerPid: 400, table: swapped).ai == .unknown, "a failed dynamic check is unknown even if the static info says otherwise")
+        // The team shown is the checked one.
+        try expect(c.aiTeamID == "Q6L2SF6YDW", "team for display after the check")
+        let bad = fakeTabTable(team: .team("ZZZZZZZZZZ"))
+        let b = CallerIdentifier.identify(peerPid: 400, table: bad)
+        try expect(b.ai == .unknown && b.aiTeamID == nil, "no team is shown for a program that failed")
+    }
+
+    static func testRealStrictCheck() throws {
+        let table = SystemProcessTable()
+        let me = getpid()
+        guard let own = table.runningCDHash(me) else { throw TestFailure(message: "no running cdhash for the helper itself") }
+        try expect(own.count == 40, "cdhash \(own)")
+        try expect(table.strictCheck(me, requirement: CodeCheck.cdhashRequirement(own)), "its own cdhash must pass")
+        try expect(!table.strictCheck(me, requirement: CodeCheck.cdhashRequirement(String(repeating: "0", count: 40))), "a wrong cdhash must fail")
+        try expect(!table.strictCheck(me, requirement: CodeCheck.teamRequirement("ZZZZZZZZZZ")), "an ad-hoc binary has no team")
+        try expect(!table.strictCheck(me, requirement: "this is not a requirement"), "a bad requirement is a no")
+        try expect(!table.strictCheck(999_999, requirement: CodeCheck.cdhashRequirement(own)), "no such process is a no")
+        try expect(table.allPids().contains(me), "the pid list holds this process")
+        try expect(table.info(me)?.path.isEmpty == false, "path of this process")
+    }
+
+    // MARK: C4
+
+    static let lockedScreen: [WindowInfo] = [
+        WindowInfo(ownerPid: 607, alpha: 1, bounds: CGRect(x: 0, y: 0, width: 1470, height: 956)),          // Window Server
+        WindowInfo(ownerPid: 611, alpha: 1, bounds: CGRect(x: 0, y: 0, width: 1470, height: 956)),          // loginwindow
+        WindowInfo(ownerPid: 611, alpha: 1, bounds: CGRect(x: -15000, y: -15000, width: 30000, height: 30000)),
+        WindowInfo(ownerPid: 607, alpha: 1, bounds: CGRect(x: 0, y: 0, width: 1470, height: 33)),           // menu bar only
+    ]
+
+    static func testOcclusion() throws {
+        let mid = CGRect(x: 600, y: 400, width: 80, height: 24)
+        try expect(PanelOcclusion.blocked(windows: lockedScreen, control: mid, ownPid: 4242), "full-screen windows over the control block it")
+        try expect(PanelOcclusion.blocked(windows: [lockedScreen[0]], control: mid, ownPid: 4242), "Window Server full screen")
+        try expect(PanelOcclusion.blocked(windows: [lockedScreen[2]], control: mid, ownPid: 4242), "the huge loginwindow layer")
+        let menuBar = [lockedScreen[3]]
+        try expect(!PanelOcclusion.blocked(windows: menuBar, control: mid, ownPid: 4242), "the menu bar does not cover a mid-screen control")
+        try expect(PanelOcclusion.blocked(windows: menuBar, control: CGRect(x: 100, y: 10, width: 80, height: 24), ownPid: 4242), "but it covers a control under it")
+        try expect(!PanelOcclusion.blocked(windows: lockedScreen.map { WindowInfo(ownerPid: $0.ownerPid, alpha: 0, bounds: $0.bounds) }, control: mid, ownPid: 4242),
+                   "a window with alpha 0 does not block")
+        try expect(PanelOcclusion.blocked(windows: lockedScreen, control: mid, ownPid: 611), "another program's window blocks")
+        let own = lockedScreen.map { WindowInfo(ownerPid: 4242, alpha: $0.alpha, bounds: $0.bounds) }
+        try expect(!PanelOcclusion.blocked(windows: own, control: mid, ownPid: 4242), "the helper's own windows do not block")
+        try expect(!PanelOcclusion.blocked(windows: [], control: mid, ownPid: 4242), "nothing above the panel")
+        // A window that only touches the control's edge does not cover it.
+        try expect(!PanelOcclusion.blocked(windows: [WindowInfo(ownerPid: 1, alpha: 1, bounds: CGRect(x: 0, y: 0, width: 1470, height: 400))], control: mid, ownPid: 4242), "touching edge")
+        try expect(PanelOcclusion.blocked(windows: [WindowInfo(ownerPid: 1, alpha: 0.01, bounds: CGRect(x: 650, y: 410, width: 5, height: 5))], control: mid, ownPid: 4242), "a faint small window over a corner still blocks")
+        // AppKit (origin bottom left) to Core Graphics (origin top left).
+        let cg = PanelOcclusion.toCoreGraphics(appKitRect: CGRect(x: 600, y: 532, width: 80, height: 24), primaryHeight: 956)
+        try expect(cg == mid, "AppKit to CG: \(cg)")
+        let bottom = PanelOcclusion.toCoreGraphics(appKitRect: CGRect(x: 0, y: 0, width: 100, height: 30), primaryHeight: 956)
+        try expect(bottom == CGRect(x: 0, y: 926, width: 100, height: 30), "bottom of the screen: \(bottom)")
+        let top = PanelOcclusion.toCoreGraphics(appKitRect: CGRect(x: 10, y: 926, width: 100, height: 30), primaryHeight: 956)
+        try expect(top == CGRect(x: 10, y: 0, width: 100, height: 30), "top of the screen: \(top)")
+        // A control right under the menu bar is covered by the menu-bar window only when they overlap.
+        try expect(!PanelOcclusion.blocked(windows: menuBar, control: CGRect(x: 100, y: 33, width: 80, height: 24), ownPid: 4242), "just below the menu bar")
+    }
+
+    // MARK: C5
+
+    static func testNewWindowKeepsCooldown() throws {
+        let rig = Rig()
+        // A new tmux window in the same session: another pane, the same tmux session.
+        rig.table.add(220, ppid: 100, path: "/bin/zsh")
+        rig.runner.panes = (rig.runner.panes ?? []) + [TmuxPane(panePid: 220, sessionID: "$1", sessionName: "sf_s1", paneID: "%5")]
+        let newWindow = PaneIdentity(serverPid: 100, rootPid: 220, rootStart: 7200)
+        _ = rig.deny(callerIn(paneA))
+        let r = ask(rig, callerIn(newWindow))
+        try expect(!r.ok && r.status == "cooldown", "new window, same session: \(r.status)")
+        let st = rig.broker.handle(line: req("status"), caller: callerIn(newWindow))
+        let limit = st.result?["limit"] as? [String: Any]
+        try expect(limit?["code"] as? String == "cooldown" && (limit?["seconds_left"] as? Int ?? 0) > 0, "status shows it: \(String(describing: limit))")
+        // Another tmux session is not held back by it.
+        let other = ask(rig, callerIn(paneB))
+        try expect(other.status == "waiting_for_person", "another session: \(other.status)")
+        rig.services.results[rig.services.presented.last!.id]?(.allow(foreground: false))
+        rig.clock.t += 301
+        try expect(ask(rig, callerIn(newWindow)).status == "waiting_for_person", "after 300 s")
+    }
+
+    static func testGlobalRateLimit() throws {
+        let clock = TestClock()
+        let engine = PolicyEngine(now: { clock.now() })
+        func pane(_ i: Int32) -> PaneIdentity { PaneIdentity(serverPid: 100, rootPid: 1000 + i, rootStart: 1) }
+        for i in 0..<10 {
+            guard case .created(let a) = engine.requestSession(pane: pane(Int32(i)), ai: .claude, tmuxSession: "$\(i)", apps: ["x"], reason: "") else {
+                throw TestFailure(message: "request \(i + 1) refused")
+            }
+            engine.resolve(approvalId: a.id, outcome: .allow(foreground: false))
+            clock.t += 10
+        }
+        guard case .refused(let code, _) = engine.requestSession(pane: pane(50), ai: .claude, tmuxSession: "$50", apps: ["x"], reason: "") else {
+            throw TestFailure(message: "the 11th request across panes must be refused")
+        }
+        try expect(code == "rate_limited", "global limit: \(code)")
+        try expect(engine.activeLimit(for: pane(50))?.code == "rate_limited", "status sees it")
+        clock.t += 3600 - 100 + 1
+        if case .refused(let c, _) = engine.requestSession(pane: pane(51), ai: .claude, tmuxSession: "$51", apps: ["x"], reason: "") {
+            throw TestFailure(message: "after the oldest is an hour old it should pass, got \(c)")
+        }
+    }
+
+    static func testThreeDeniesLockOut() throws {
+        let clock = TestClock()
+        let engine = PolicyEngine(now: { clock.now() })
+        func pane(_ i: Int32) -> PaneIdentity { PaneIdentity(serverPid: 100, rootPid: 1000 + i, rootStart: 1) }
+        func ask(_ i: Int32) -> RequestOutcome {
+            engine.requestSession(pane: pane(i), ai: .claude, tmuxSession: "$\(i)", apps: ["x"], reason: "")
+        }
+        for i in 0..<3 {
+            guard case .created(let a) = ask(Int32(i)) else { throw TestFailure(message: "request \(i + 1) refused") }
+            engine.resolve(approvalId: a.id, outcome: .deny)
+            clock.t += 5
+        }
+        guard case .refused(let code, let message) = ask(10) else { throw TestFailure(message: "three denies in a row must lock everything") }
+        try expect(code == "locked_out" && message.contains("locked"), "locked: \(code) \(message)")
+        try expect(engine.activeLimit(for: pane(11))?.code == "locked_out", "status shows the lock for any pane")
+        clock.t += 1790
+        if case .created = ask(10) { throw TestFailure(message: "still locked at 29 minutes 50 seconds") }
+        clock.t += 20
+        guard case .created(let ok) = ask(10) else { throw TestFailure(message: "the lock lasts 30 minutes") }
+        engine.resolve(approvalId: ok.id, outcome: .allow(foreground: false))
+        // An approval between denies resets the count.
+        let engine2 = PolicyEngine(now: { clock.now() })
+        func ask2(_ i: Int32, _ outcome: PanelOutcome) -> RequestOutcome {
+            let r = engine2.requestSession(pane: pane(i), ai: .claude, tmuxSession: "$\(i)", apps: ["x"], reason: "")
+            if case .created(let a) = r { engine2.resolve(approvalId: a.id, outcome: outcome) }
+            return r
+        }
+        _ = ask2(20, .deny); _ = ask2(21, .deny); _ = ask2(22, .allow(foreground: false)); _ = ask2(23, .deny)
+        if case .refused(let c, _) = ask2(24, .deny) { throw TestFailure(message: "an approval resets the count, got \(c)") }
+        // A request that times out is not a deny.
+        let engine3 = PolicyEngine(now: { clock.now() })
+        for i in 30..<34 {
+            guard case .created = engine3.requestSession(pane: pane(Int32(i)), ai: .claude, tmuxSession: "$\(i)", apps: ["x"], reason: "") else {
+                throw TestFailure(message: "an expired request must not count (\(i))")
+            }
+            clock.t += 301
+            _ = engine3.tick()
+        }
     }
 
     // MARK: sessions

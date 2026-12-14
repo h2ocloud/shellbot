@@ -145,6 +145,23 @@ check("every status the helper returns has a sentence",
       all(c in cu.SENTENCES for c in ("ai_mismatch bad_args bad_request busy cooldown denied expired foreground_not_allowed frozen line_too_long "
                                       "needs_approval no_peer no_session not_implemented not_in_tab not_shellbot_tab not_shellbot_tmux not_your_approval "
                                       "rate_limited session_expired stop_key_unavailable tab_check_failed unknown_ai unknown_approval").split()))
+def helper_statuses():
+    """Every status string the Swift sources can return, found by pattern in the sources."""
+    src = "\n".join(re.sub(r"//.*", "", f.read_text(encoding="utf-8")) for f in sorted((HERE / "macos" / "computer_helper").glob("*.swift"))
+                    if f.name != "SelfTest.swift")
+    found = set(re.findall(r'(?:refuse\(|Reply\.fail\(\w+, |code: |status: |\.refuse\(|\.refused\(code: )"([a-z_]+)"', src))
+    found |= set(re.findall(r'return \("([a-z_]+)", "', src))     # the limit table in the policy engine
+    found |= set(re.findall(r'Note = "([a-z_]+)"', src))
+    return found - {"ok", "approved", "stopped", "still_waiting", "waiting_for_person"}
+
+
+statuses = helper_statuses()
+check("the status scan finds the known codes", {"tmux_changed", "locked_out", "cooldown", "rate_limited", "busy", "not_shellbot_tab"} <= statuses, sorted(statuses))
+check("every status in the Swift sources has a sentence", statuses <= set(cu.SENTENCES), sorted(statuses - set(cu.SENTENCES)))
+check("tmux_changed says to restart ShellBot, in the gateway and in the helper's own message",
+      "restart ShellBot" in cu.SENTENCES["tmux_changed"]
+      and "restart ShellBot" in (HERE / "macos" / "computer_helper" / "Broker.swift").read_text(encoding="utf-8"))
+check("locked_out has its own sentence", "locked" in cu.SENTENCES["locked_out"])
 check("the tab-only sentence says not to start your own tmux", all("own tmux" in cu.SENTENCES[c] for c in ("not_in_tab", "not_shellbot_tmux", "not_shellbot_tab")))
 
 print("── feature off")

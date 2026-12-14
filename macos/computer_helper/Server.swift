@@ -140,7 +140,7 @@ final class SocketServer {
                     return
                 case .line(let line):
                     // Identify the caller on every request, not only on connect.
-                    guard let pid = peerPid(of: fd) else {
+                    guard let pid = socketPeerPid(of: fd) else {
                         _ = send(fd, Reply.fail(nil, "no_peer", "Could not identify the caller.").data())
                         return
                     }

@@ -37,7 +37,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/sf-computer-build.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 # Fixed order; main.swift last.
-FILES=(PathsCommon Log Policy Caller Tab Panel Services Broker Server)
+FILES=(PathsCommon Log Policy CodeCheck Caller Tab Panel Services Broker Server)
 SWIFT_FILES=()
 FLAGS=(-O -swift-version 5)
 
@@ -56,7 +56,8 @@ import Foundation
 enum Paths {
     static let base = "$TEST_BASE"
     static let tmuxSocket = "$TEST_BASE/tmux-test/default"
-    static let shellbotCodeIdentifier = "test.shellbot.app"
+    static let shellbotRequirement = #"identifier "test.shellbot.app""#
+    static let tmuxDirs = ["$TEST_BASE/tmux-dirs/"]
 }
 SWIFT
   SWIFT_FILES+=("$WORK/TestPaths.swift")

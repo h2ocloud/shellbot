@@ -32,9 +32,10 @@ func runHelper() -> Never {
     let log = AuditLog(dir: Paths.logDir)
     let policy = PolicyEngine()
     let services = RealServices()
-    let tabs = TabVerifier(inspector: SystemTabInspector())
+    let table = SystemProcessTable()
+    let tabs = TabVerifier(table: table, runner: SystemTmuxRunner(), peer: SystemSocketPeerProbe())
     let broker = Broker(policy: policy, services: services, log: log, tabs: tabs)
-    let server = SocketServer(path: Paths.socket, broker: broker, table: SystemProcessTable())
+    let server = SocketServer(path: Paths.socket, broker: broker, table: table)
 
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
@@ -81,6 +82,8 @@ func runHelper() -> Never {
 }
 
 #if SELFTEST
+// The unit tests copy this executable under another name to play a fake tmux; see SelfTest.fakeTmuxMode.
+if let code = SelfTest.fakeTmuxMode() { exit(code) }
 exit(SelfTest.run())
 #else
 runHelper()

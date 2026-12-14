@@ -166,6 +166,8 @@ struct Approval {
     let apps: [String]
     let reason: String
     let createdAt: TimeInterval
+    /// The tmux session id (`$N`) the helper found for the pane; the limits are also kept per tmux session.
+    let tmuxSession: String?
     var state: ApprovalState
     var deniedByPerson: Bool
     var sessionId: String?
@@ -207,6 +209,11 @@ struct Limits {
     var cooldownAfterDeny: TimeInterval = 300
     var maxRequestsPerHour = 10
     var sessionTTL: TimeInterval = 900
+    /// Across all panes and sessions.
+    var maxGlobalRequestsPerHour = 10
+    /// This many denies in a row (no approval between them) lock every request.
+    var lockoutDenies = 3
+    var lockoutSeconds: TimeInterval = 1800
     var approvalRetention: TimeInterval = 3600
 }
 
@@ -218,6 +225,11 @@ final class PolicyEngine {
     private var approvals: [String: Approval] = [:]
     private var lastDeny: [PaneIdentity: TimeInterval] = [:]
     private var requestTimes: [PaneIdentity: [TimeInterval]] = [:]
+    private var lastDenyBySession: [String: TimeInterval] = [:]
+    private var globalRequestTimes: [TimeInterval] = []
+    private var consecutiveDenies = 0
+    private var lockedUntil: TimeInterval = 0
+    private var tmuxSessionOfPane: [PaneIdentity: String] = [:]
 
     init(now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 }, limits: Limits = Limits()) {
         self.now = now
@@ -231,7 +243,9 @@ final class PolicyEngine {
     // MARK: requests
 
     /// The caller's pane and AI kind come from the helper's own lookup, never from the request.
-    func requestSession(pane: PaneIdentity?, ai: AIKind, verified: Bool = true, apps: [String], reason: String) -> RequestOutcome {
+    /// The limits are kept per pane, per tmux session (a new window does not reset them) and globally.
+    func requestSession(pane: PaneIdentity?, ai: AIKind, verified: Bool = true, tmuxSession: String? = nil,
+                        apps: [String], reason: String) -> RequestOutcome {
         cond.lock(); defer { cond.unlock() }
         let t = now()
         expireLocked(t)
@@ -241,23 +255,61 @@ final class PolicyEngine {
         if ai == .unknown {
             return .refused(code: "unknown_ai", message: "The helper could not recognise the AI program in this tab.")
         }
-        if let denied = lastDeny[pane], t - denied < limits.cooldownAfterDeny {
-            let left = Int((limits.cooldownAfterDeny - (t - denied)).rounded(.up))
-            return .refused(code: "cooldown", message: "The person denied the last request. Do not ask again for \(left) seconds.")
-        }
-        let recent = (requestTimes[pane] ?? []).filter { t - $0 < 3600 }
-        requestTimes[pane] = recent
-        if recent.count >= limits.maxRequestsPerHour {
-            return .refused(code: "rate_limited", message: "Too many requests from this tab in the last hour.")
+        if let session = tmuxSession { tmuxSessionOfPane[pane] = session }
+        if let limit = activeLimitLocked(pane: pane, tmuxSession: tmuxSession, at: t) {
+            return .refused(code: limit.code, message: limit.message)
         }
         if approvals.values.contains(where: { $0.state == .pending }) {
             return .refused(code: "busy", message: "Another approval is waiting for the person. Try again later.")
         }
-        requestTimes[pane] = recent + [t]
+        requestTimes[pane] = (requestTimes[pane] ?? []).filter { t - $0 < 3600 } + [t]
+        globalRequestTimes = globalRequestTimes.filter { t - $0 < 3600 } + [t]
         let approval = Approval(id: newID("a"), pane: pane, ai: ai, verified: verified, apps: apps, reason: reason,
-                                createdAt: t, state: .pending, deniedByPerson: false, sessionId: nil)
+                                createdAt: t, tmuxSession: tmuxSession, state: .pending, deniedByPerson: false, sessionId: nil)
         approvals[approval.id] = approval
         return .created(approval)
+    }
+
+    private func activeLimitLocked(pane: PaneIdentity, tmuxSession: String?, at t: TimeInterval)
+        -> (code: String, message: String, secondsLeft: Int)? {
+        if lockedUntil > 0 && t >= lockedUntil { lockedUntil = 0; consecutiveDenies = 0 }
+        if t < lockedUntil {
+            let left = Int((lockedUntil - t).rounded(.up))
+            return ("locked_out", "The person denied \(limits.lockoutDenies) requests in a row. Every request is locked for \(left) more seconds.", left)
+        }
+        var cooldownEnds: TimeInterval = 0
+        if let d = lastDeny[pane] { cooldownEnds = max(cooldownEnds, d + limits.cooldownAfterDeny) }
+        let session = tmuxSession ?? tmuxSessionOfPane[pane]
+        if let s = session, let d = lastDenyBySession[s] { cooldownEnds = max(cooldownEnds, d + limits.cooldownAfterDeny) }
+        if t < cooldownEnds {
+            let left = Int((cooldownEnds - t).rounded(.up))
+            return ("cooldown", "The person denied the last request. Do not ask again for \(left) seconds.", left)
+        }
+        let paneRecent = (requestTimes[pane] ?? []).filter { t - $0 < 3600 }
+        let globalRecent = globalRequestTimes.filter { t - $0 < 3600 }
+        if paneRecent.count >= limits.maxRequestsPerHour || globalRecent.count >= limits.maxGlobalRequestsPerHour {
+            let oldest = (paneRecent.count >= limits.maxRequestsPerHour ? paneRecent : globalRecent).min() ?? t
+            let left = max(1, Int((oldest + 3600 - t).rounded(.up)))
+            return ("rate_limited", "Too many session requests in the last hour.", left)
+        }
+        return nil
+    }
+
+    /// Which limit stops this pane from asking right now (for `status`), if any.
+    func activeLimit(for pane: PaneIdentity?) -> (code: String, secondsLeft: Int)? {
+        guard let pane = pane else { return nil }
+        cond.lock(); defer { cond.unlock() }
+        let t = now()
+        expireLocked(t)
+        guard let l = activeLimitLocked(pane: pane, tmuxSession: nil, at: t) else { return nil }
+        return (l.code, l.secondsLeft)
+    }
+
+    private func recordDenyLocked(_ approval: Approval, at t: TimeInterval) {
+        lastDeny[approval.pane] = t
+        if let s = approval.tmuxSession { lastDenyBySession[s] = t }
+        consecutiveDenies += 1
+        if consecutiveDenies >= limits.lockoutDenies { lockedUntil = t + limits.lockoutSeconds }
     }
 
     /// Settles a pending approval. Only the panel result can say "foreground": the request never could.
@@ -271,7 +323,7 @@ final class PolicyEngine {
         case .deny:
             approval.state = .denied
             approval.deniedByPerson = true
-            lastDeny[approval.pane] = t
+            recordDenyLocked(approval, at: t)
             approvals[approvalId] = approval
             return nil
         case .allow(let foreground):
@@ -280,6 +332,7 @@ final class PolicyEngine {
                                   foregroundAllowed: foreground,
                                   startedAt: t, expiresAt: t + limits.sessionTTL)
             sessions[approval.pane] = session
+            consecutiveDenies = 0
             approval.state = .approved
             approval.sessionId = session.id
             approvals[approvalId] = approval
@@ -370,7 +423,7 @@ final class PolicyEngine {
         for (id, var a) in approvals where a.state == .pending {
             a.state = .denied
             a.deniedByPerson = personDenied
-            if personDenied { lastDeny[a.pane] = t }
+            if personDenied { recordDenyLocked(a, at: t) }
             approvals[id] = a
             denied += 1
         }
@@ -415,7 +468,8 @@ final class PolicyEngine {
             return .refuse("session_expired")
         }
         if tier == .L0 || tier == .L1 { return .allow }
-        if approvals.values.contains(where: { $0.pane == live.pane && $0.state == .pending }) {
+        // One approval waiting anywhere freezes every session's actions, not only the asking pane's.
+        if approvals.values.contains(where: { $0.state == .pending }) {
             return .frozen
         }
         if tier == .L2F && !live.foregroundAllowed { return .refuse("foreground_not_allowed") }

@@ -15,6 +15,10 @@ enum Paths {
     /// on any other socket (`tmux -L name`, `-S path`) is not a tab, whoever started it.
     static let tmuxSocket: String = "/private/tmp/tmux-\(getuid())/default"
 
-    /// Code-signing identifier of the ShellBot app. A tab's tmux client must be filed under a process that carries it.
-    static let shellbotCodeIdentifier = "com.h2ocloud.shellframe"
+    /// What the ShellBot launcher must satisfy, as a code requirement (not a string compare), checked
+    /// with a strict dynamic check on the running process. A Team ID can be added here later.
+    static let shellbotRequirement = #"identifier "com.h2ocloud.shellframe""#
+
+    /// Folders the trusted tmux client may live in (after realpath). Package-manager install folders only.
+    static let tmuxDirs = ["/opt/homebrew/Cellar/tmux/", "/usr/local/Cellar/tmux/", "/opt/local/bin/"]
 }

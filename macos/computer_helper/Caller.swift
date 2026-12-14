@@ -101,6 +101,14 @@ protocol ProcessTable {
     func socketPaths(_ pid: Int32) -> [String]
     /// argv of the process (not its environment), or nil.
     func args(_ pid: Int32) -> [String]?
+    /// Every pid on the machine.
+    func allPids() -> [Int32]
+    /// Strict dynamic check of the running process against a code requirement.
+    func strictCheck(_ pid: Int32, requirement: String) -> Bool
+    /// The cdhash of the image the process is running.
+    func runningCDHash(_ pid: Int32) -> String?
+    /// The process macOS holds responsible for `pid`, or 0.
+    func responsible(for pid: Int32) -> Int32
 }
 
 /// Compares two paths after realpath (/tmp is a symlink to /private/tmp). A path that does not exist
@@ -186,15 +194,16 @@ enum CallerIdentifier {
         for p in chain {
             guard let m = AITable.match(path: p.path, args: { table.args(p.pid) }) else { continue }
             aiPath = m.display
-            let signing = table.signing(p.pid)
-            if case .team(let t) = signing { teamID = t }
             if let required = m.rule.teamID {
-                if signing == .team(required) {
+                // A strict dynamic check of the running image; any failure or error is "unknown".
+                if table.strictCheck(p.pid, requirement: CodeCheck.teamRequirement(required)) {
                     ai = m.rule.kind
                     verified = true
+                    teamID = required
                 }
             } else {
                 ai = m.rule.kind
+                if case .team(let t) = table.signing(p.pid) { teamID = t }   // display only
             }
             break
         }
@@ -223,7 +232,7 @@ struct SystemProcessTable: ProcessTable {
     func signing(_ pid: Int32) -> Signing {
         var cfInfo: CFDictionary?
         var staticCode: SecStaticCode?
-        guard let guest = guestCode(pid),
+        guard let guest = CodeCheck.guest(pid),
               SecCodeCopyStaticCode(guest, SecCSFlags(rawValue: 0), &staticCode) == errSecSuccess,
               let sc = staticCode else { return .lookupFailed }
         let status = SecCodeCopySigningInformation(sc, SecCSFlags(rawValue: kSecCSSigningInformation), &cfInfo)
@@ -234,26 +243,20 @@ struct SystemProcessTable: ProcessTable {
     }
 }
 
-func guestCode(_ pid: Int32) -> SecCode? {
-    var code: SecCode?
-    let attrs = [kSecGuestAttributePid as String: Int(pid)] as CFDictionary
-    guard SecCodeCopyGuestWithAttributes(nil, attrs, SecCSFlags(rawValue: 0), &code) == errSecSuccess else { return nil }
-    return code
-}
-
-/// The signing information of a running process (identifier, Team ID, ...), or nil.
-func copySigningInfo(_ pid: Int32) -> [String: Any]? {
-    var staticCode: SecStaticCode?
-    var cfInfo: CFDictionary?
-    guard let guest = guestCode(pid),
-          SecCodeCopyStaticCode(guest, SecCSFlags(rawValue: 0), &staticCode) == errSecSuccess,
-          let sc = staticCode,
-          SecCodeCopySigningInformation(sc, SecCSFlags(rawValue: kSecCSSigningInformation), &cfInfo) == errSecSuccess
-    else { return nil }
-    return cfInfo as? [String: Any]
-}
-
 extension SystemProcessTable {
+    func allPids() -> [Int32] {
+        let n = proc_listallpids(nil, 0)
+        guard n > 0 else { return [] }
+        var pids = [Int32](repeating: 0, count: Int(n) + 64)
+        let got = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<Int32>.stride))
+        guard got > 0 else { return [] }
+        return pids.prefix(Int(got)).filter { $0 > 0 }
+    }
+
+    func strictCheck(_ pid: Int32, requirement: String) -> Bool { CodeCheck.dynamicPasses(pid: pid, requirement: requirement) }
+    func runningCDHash(_ pid: Int32) -> String? { CodeCheck.runningCDHash(pid: pid) }
+    func responsible(for pid: Int32) -> Int32 { responsiblePid(pid) }
+
     func socketPaths(_ pid: Int32) -> [String] {
         let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
         guard bytes > 0 else { return [] }
@@ -298,7 +301,7 @@ extension SystemProcessTable {
 }
 
 /// Peer pid of a connected unix socket (LOCAL_PEERPID).
-func peerPid(of fd: Int32) -> Int32? {
+func socketPeerPid(of fd: Int32) -> Int32? {
     var pid: pid_t = 0
     var len = socklen_t(MemoryLayout<pid_t>.size)
     guard getsockopt(fd, 0 /* SOL_LOCAL */, 0x002 /* LOCAL_PEERPID */, &pid, &len) == 0, pid > 0 else { return nil }

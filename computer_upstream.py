@@ -81,6 +81,7 @@ SENTENCES = {
     "expired": "Nobody answered in time, so the request is void. Tell the person; ask again only if they want it.",
     "foreground_not_allowed": "The person did not allow foreground mode in this session. Use background mode only.",
     "frozen": "An approval is waiting for the person, so everything is paused. Do not act until it is answered.",
+    "locked_out": "The person denied several requests in a row, so every request is locked for a while. Tell the person; do not ask again until the helper's message says the lock is over.",
     "line_too_long": "The request was too long for the helper. Send a shorter one.",
     "needs_approval": "This action needs the person's approval in the ShellBot window. Wait for it; you cannot skip it.",
     "no_peer": "The helper could not tell who is calling. Tell the person; do not try to work around it.",
@@ -94,6 +95,8 @@ SENTENCES = {
     "session_expired": "The session is over (time ran out, the stop key, or the screen locked). Tell the person; ask again only if they want it.",
     "stop_key_unavailable": "The stop key (Ctrl+Option+Esc) could not be registered, so nothing past reading the status is allowed. Tell the person.",
     "tab_check_failed": "The helper could not check this tab with tmux. Tell the person; try once more later.",
+    "tmux_changed": ("tmux was updated or replaced and ShellBot has not been restarted since. Tell the person to restart "
+                     "ShellBot (or quit and reopen it), then try again. Do not start your own tmux or session."),
     "unknown_ai": "The helper could not recognise the AI program in this tab. Tell the person; do not try to work around it.",
     "unknown_approval": "The helper does not know this approval_id. Use the one from your own mac_request.",
 }

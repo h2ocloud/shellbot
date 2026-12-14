@@ -29,6 +29,8 @@ final class Broker {
     static let version = "0.1.0"
     static let bundleIDPattern = "^[A-Za-z0-9._-]{1,255}$"
     static let maxApps = 20
+    static let tmuxChangedMessage = "tmux was updated or replaced and ShellBot has not been restarted since; "
+        + "restart ShellBot (or quit and reopen it) and try again."
     static let knownTools: Set<String> = ["status", "session_request", "wait", "apps", "stop"]
 
     let policy: PolicyEngine
@@ -109,8 +111,15 @@ final class Broker {
             "caller": ["kind": caller.kind.rawValue, "ai": caller.ai.rawValue, "verified": caller.verified],
             "session": session.map { summary($0) } ?? NSNull(),
             "pending_approval": pending,
+            "limit": limitInfo(caller.pane),
         ]
         return Reply(id: id, ok: true, status: "ok", result: result, error: nil)
+    }
+
+    /// Which limit holds this pane back right now, or null.
+    private func limitInfo(_ pane: PaneIdentity?) -> Any {
+        guard let l = policy.activeLimit(for: pane) else { return NSNull() }
+        return ["code": l.code, "seconds_left": l.secondsLeft] as [String: Any]
     }
 
     private func sessionRequest(_ id: Any?, _ caller: CallerInfo, _ args: [String: Any])
@@ -142,12 +151,16 @@ final class Broker {
         // The program must be in a session of a real ShellBot tab, not one an AI opened itself.
         // Fresh lookup: a request that fails here does not use up the hourly limit.
         var sessionName = ""
+        var tmuxSession = ""
         switch tabs.verify(caller, fresh: true) {
-        case .ok(let name): sessionName = name
+        case .ok(let name, let sid): sessionName = name; tmuxSession = sid
         case .notShellBotTab: return refuse("not_shellbot_tab", "This program is not in a ShellBot tab.", apps)
+        case .notShellBotTmux: return refuse("not_shellbot_tmux", "This tab is not served by ShellBot's tmux.", apps)
+        case .tmuxChanged: return refuse("tmux_changed", Broker.tmuxChangedMessage, apps)
         case .unavailable: return refuse("tab_check_failed", "The helper could not check this tab with tmux.", apps)
         }
-        switch policy.requestSession(pane: pane, ai: caller.ai, verified: caller.verified, apps: apps, reason: reason) {
+        switch policy.requestSession(pane: pane, ai: caller.ai, verified: caller.verified, tmuxSession: tmuxSession,
+                                     apps: apps, reason: reason) {
         case .refused(let code, let message):
             return refuse(code, message, apps)
         case .created(let approval):
@@ -225,6 +238,8 @@ final class Broker {
         case .notShellBotTab:
             policy.stop(pane: session.pane)
             return refuse("not_shellbot_tab", "This program is no longer in a ShellBot tab. The session is over.", session.id)
+        case .notShellBotTmux: return refuse("not_shellbot_tmux", "This tab is not served by ShellBot's tmux.", session.id)
+        case .tmuxChanged: return refuse("tmux_changed", Broker.tmuxChangedMessage, session.id)
         case .unavailable: return refuse("tab_check_failed", "The helper could not check this tab with tmux.", session.id)
         }
         if caller.ai != session.ai { return refuse("ai_mismatch", "The AI program in this tab is not the one the session was given to.", session.id) }

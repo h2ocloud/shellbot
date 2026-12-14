@@ -148,6 +148,32 @@ enum PanelHit {
     }
 }
 
+/// One entry of the on-screen window list, in Core Graphics coordinates (origin at the top left of the primary display).
+struct WindowInfo: Equatable {
+    let ownerPid: Int32
+    let alpha: Double
+    let bounds: CGRect
+}
+
+/// Is a control covered by another program's window? The list holds the windows above the panel.
+enum PanelOcclusion {
+    /// A window above the panel blocks the control when another program owns it, it is not fully
+    /// transparent, and it overlaps the control. `control` is in the same (Core Graphics) coordinates.
+    static func blocked(windows: [WindowInfo], control: CGRect, ownPid: Int32) -> Bool {
+        windows.contains { w in
+            guard w.ownerPid != ownPid, w.alpha > 0 else { return false }
+            let overlap = w.bounds.intersection(control)
+            return !overlap.isNull && overlap.width > 0 && overlap.height > 0
+        }
+    }
+
+    /// AppKit screen coordinates have their origin at the bottom left of the primary display; Core
+    /// Graphics window bounds have it at the top left. `primaryHeight` is the primary display's height.
+    static func toCoreGraphics(appKitRect r: CGRect, primaryHeight: CGFloat) -> CGRect {
+        CGRect(x: r.origin.x, y: primaryHeight - (r.origin.y + r.size.height), width: r.size.width, height: r.size.height)
+    }
+}
+
 // MARK: - AppKit
 
 /// Never becomes key or main: the app the person is typing in keeps the keyboard, and no key press
@@ -291,19 +317,42 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         return cg.getIntegerValueField(.eventSourceUnixProcessID) == 0
     }
 
-    /// The foreground box is a control like the buttons: a toggle that is not a hardware click is
-    /// undone and logged, so only the person can tick it.
+    /// The panel must be visible and no other program's window may sit over the control: otherwise a
+    /// transparent window drawn on top could show something else while the click lands here.
+    private func isUncovered(_ control: NSView?) -> Bool {
+        guard let control = control, let panel = panel, panel.occlusionState.contains(.visible) else { return false }
+        let inScreen = panel.convertToScreen(control.convert(control.bounds, to: nil))
+        let primary = NSScreen.screens.first?.frame.height ?? 0
+        let rect = PanelOcclusion.toCoreGraphics(appKitRect: inScreen, primaryHeight: primary)
+        let raw = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(panel.windowNumber)) as? [[String: Any]] ?? []
+        let windows: [WindowInfo] = raw.compactMap { w in
+            guard let pid = w[kCGWindowOwnerPID as String] as? Int,
+                  let dict = w[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict) else { return nil }
+            return WindowInfo(ownerPid: Int32(pid), alpha: (w[kCGWindowAlpha as String] as? Double) ?? 1, bounds: bounds)
+        }
+        return !PanelOcclusion.blocked(windows: windows, control: rect, ownPid: getpid())
+    }
+
+    /// A click counts only if it is a hardware click on this control and the control is not covered.
+    private func accepts(_ control: NSView?, _ name: String) -> Bool {
+        guard isHardwareClick(on: control) else { onIgnored("\(name)_click_not_hardware"); return false }
+        guard isUncovered(control) else { onIgnored("\(name)_click_occluded"); return false }
+        return true
+    }
+
+    /// The foreground box is a control like the buttons: a toggle that is not accepted is undone and
+    /// logged, so only the person can tick it.
     @objc private func foregroundToggled() {
         guard !finished, let box = foregroundBox else { return }
-        if !isHardwareClick(on: box) {
+        if !accepts(box, "foreground") {
             box.state = (box.state == .on) ? .off : .on
-            onIgnored("foreground_toggle_not_hardware")
         }
     }
 
     @objc private func allowClicked() {
         guard !finished else { return }
-        guard isHardwareClick(on: allowButton) else { onIgnored("allow_click_not_hardware"); return }
+        guard accepts(allowButton, "allow") else { return }
         guard Date().timeIntervalSince(shownAt) >= ApprovalPanelController.allowDelay else {
             onIgnored("allow_click_too_early")
             return
@@ -313,7 +362,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
 
     @objc private func denyClicked() {
         guard !finished else { return }
-        guard isHardwareClick(on: denyButton) else { onIgnored("deny_click_not_hardware"); return }
+        guard accepts(denyButton, "deny") else { return }
         finish(.deny)
     }
 

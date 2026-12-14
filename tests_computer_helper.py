@@ -69,6 +69,13 @@ try:
     # ---- source rules: no environment, no arguments, nothing prompting -------
     sources = {p.name: p.read_text(encoding="utf-8") for p in SRC.glob("*.swift")}
     code = "\n".join(re.sub(r"//.*", "", t) for t in sources.values())
+    # No Process()/NSTask: a Foundation child inherits the helper's attribution; only the disclaiming spawn in Tab.swift may start programs.
+    check("helper source never uses Process() or NSTask outside the self-test", not re.search(
+        r"\bProcess\(\)|\bNSTask\b",
+        "\n".join(re.sub(r"//.*", "", t) for n, t in sources.items() if n != "SelfTest.swift")))
+    check("only Tab.swift spawns, and it disclaims responsibility and starts suspended", all(
+        "posix_spawn(" not in t or n == "Tab.swift" for n, t in sources.items()) and "POSIX_SPAWN_START_SUSPENDED" in sources["Tab.swift"]
+        and "responsibility_spawnattrs_setdisclaim" in sources["Tab.swift"] and "popen(" not in code and "system(" not in code)
     for pattern in (r"getenv|setenv|environ\b|processInfo\.environment\b", r"CommandLine", r"processInfo\.arguments\b",
                     r"AXIsProcessTrustedWithOptions", r"CGRequestScreenCaptureAccess", r"NSHomeDirectory|homeDirectoryForCurrentUser"):
         check(f"helper source has no {pattern}", not re.search(pattern, code))
@@ -96,6 +103,13 @@ try:
                      "test_read_actions_never_reach_l3", "test_session_without_shellbot_client_is_refused",
                      "test_real_tab_with_shellbot_client_is_accepted", "test_panel_marks_unusual_session_name_and_command",
                      "test_tab_check_is_cached_and_rechecked", "test_tab_check_failure_fails_closed",
+                     "test_fake_tmux_script_is_never_run", "test_fake_tmux_binary_is_never_run",
+                     "test_zshrc_child_is_not_a_shellbot_client", "test_tmux_drift_fails_closed",
+                     "test_tmux_upgrade_refused_until_restart", "test_runner_times_out_and_reaps",
+                     "test_runner_environment_is_minimal", "test_socket_peer_probe_returns_listener_pid",
+                     "test_ai_kind_uses_strict_dynamic_check", "test_real_strict_check_on_own_process",
+                     "test_occlusion_blocks_clicks", "test_new_window_does_not_reset_cooldown",
+                     "test_global_rate_limit", "test_three_denies_lock_out",
                      "test_rate_limit_one_pending_approval_globally", "test_rate_limit_300_seconds_after_deny",
                      "test_rate_limit_ten_requests_per_hour", "test_pane_identity_mismatch_refused", "test_not_in_tab_refused",
                      "test_unknown_ai_refused", "test_line_limit_64kib", "test_commit_words_in_three_languages",
