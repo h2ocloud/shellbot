@@ -12,6 +12,7 @@ Run: .venv/bin/python tests_account_switch_rmw.py
 """
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -57,14 +58,24 @@ def _manager(td):
                           profile_keychain_reader=lambda d: {})
 
 
+SANDBOXES = []                 # every temp folder this run made: each test removes its own (fake credential files inside)
+
+
 def _sandbox():
-    """main pointed at a temp config.json and a temp account manager."""
+    """main pointed at a temp config.json and a temp account manager. Undo with _unsandbox."""
     td = tempfile.mkdtemp(prefix="sf-acct-rmw-")
-    saved = (main.CONFIG_FILE, main.ACCOUNT_MANAGER)
+    SANDBOXES.append(td)
+    saved = (main.CONFIG_FILE, main.ACCOUNT_MANAGER, td)
     main.CONFIG_FILE = Path(td) / "config.json"
     main.CONFIG_FILE.write_text(json.dumps(dict(main.DEFAULT_CONFIG)), encoding="utf-8")
     main.ACCOUNT_MANAGER = _manager(td)
     return saved
+
+
+def _unsandbox(saved):
+    """main back as it was, and the temp folder (its fake .credentials.json files included) removed."""
+    main.CONFIG_FILE, main.ACCOUNT_MANAGER, td = saved
+    shutil.rmtree(td, ignore_errors=True)
 
 
 def _read():
@@ -110,7 +121,7 @@ def test_capture_login_keeps_a_concurrent_write():
               (cfg.get("accounts", {}).get("profiles") or {}).get("claude"),
               str(cfg.get("accounts")))
     finally:
-        main.CONFIG_FILE, main.ACCOUNT_MANAGER = saved
+        _unsandbox(saved)
 
 
 def test_switch_global_still_switches():
@@ -131,7 +142,7 @@ def test_switch_global_still_switches():
               _read()["accounts"]["global"]["claude"] == ref_b,
               str(_read()["accounts"]["global"]))
     finally:
-        main.CONFIG_FILE, main.ACCOUNT_MANAGER = saved
+        _unsandbox(saved)
 
 
 def test_switch_session_still_switches():
@@ -176,7 +187,7 @@ def test_switch_session_still_switches():
               created.get("s") and created["s"].account_refs.get("claude") == ref_b,
               str(created))
     finally:
-        main.CONFIG_FILE, main.ACCOUNT_MANAGER = saved
+        _unsandbox(saved)
 
 
 if __name__ == "__main__":
@@ -184,6 +195,8 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             print(name)
             fn()
+    check("test_sandboxes_are_removed: no temp folder (and no fake credential file) is left behind",
+          bool(SANDBOXES) and not any(os.path.exists(td) for td in SANDBOXES), str(SANDBOXES))
     print()
     if FAILED:
         print(f"{len(FAILED)} failed")
