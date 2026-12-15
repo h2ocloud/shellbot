@@ -46,6 +46,7 @@ import agent_model
 import agent_prompts
 import sf_lang
 import tab_delivery
+import term_text
 import delay_queue
 import agent_status
 import launch_cmd
@@ -3951,7 +3952,10 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         terminal apps one coherent paste event; Enter is sent only after that
         paste has completed.
         """
-        text = str(text or "")
+        # Words only: no ESC, C1 or other control (they could end the bracketed paste and arrive as typed keys), and
+        # a carriage return inside them is a newline (where there is no bracketed paste it would be an Enter). The
+        # Enter that submits is written below on its own; keys meant as keys never come through here (term_text).
+        text = term_text.paste_safe(text)
         if text:
             now = time.time()
             s._startup_trust_pending = False

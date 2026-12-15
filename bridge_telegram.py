@@ -21,6 +21,7 @@ import urllib.request
 from dataclasses import dataclass
 
 import sf_config as _sf_config
+import term_text
 import tmux_sessions
 from usage_probe import detect_ai as _detect_ai
 
@@ -4911,6 +4912,9 @@ class TelegramBridge(BridgeBase):
                 visible_payload = framed
                 track.append(SYSTEM_DIRECTIVE_START)
                 track.append(SYSTEM_DIRECTIVE_END)
+        # Pasted as words between ESC[200~ and ESC[201~ below: no ESC, C1 or other control inside (an ESC[201~ in a
+        # message would end the paste early), a carriage return a newline (term_text.paste_safe).
+        visible_payload = term_text.paste_safe(visible_payload)
 
         self._begin_turn(slot, marker, track)
 
