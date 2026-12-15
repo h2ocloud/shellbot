@@ -2,6 +2,7 @@
 
 js_api: bots_state, bots_set_avatar, bots_bind_tab, bots_save, bots_delete, bots_open,
         bots_close, bots_skill_catalog, bots_open_folder, bots_external_info, bots_external_send,
+        bots_external_chat,
         bots_rename.
 Hooks main.py and a2a_host call: _bots_first_prompt (delegate opened a bot's tab),
 _bots_divert_close (close_session for a bot tab), _bots_rename_via_tab (rename_session
@@ -28,6 +29,7 @@ import bot_names
 import bots
 import bots_primary
 import dot_local
+import ext_turns
 import bridge_home
 import grok_link
 import sf_config
@@ -1464,9 +1466,16 @@ class BotsApiMixin:
         return json.dumps({"success": True, "routine": routine,
                            "log": log[-20:][::-1]}, ensure_ascii=False)
 
-    def bots_external_send(self, role: str, text: str) -> str:
+    def bots_external_chat(self, role: str, rev: str = "") -> str:
+        """The panel's conversation with an external bot (ext_turns.view); this window only, no HTTP or phone route."""
+        if not bots.is_external((_cfg().get("agent_roster") or {}).get(role)):
+            return json.dumps({"success": False, "message": _(f'"{role}" is not an external bot', f"「{role}」不是外部 bot")})
+        return json.dumps(dict(ext_turns.view(role, rev or ""), success=True), ensure_ascii=False)
+
+    def bots_external_send(self, role: str, text: str, retry_of: str = "") -> str:
         """The user writes to an external bot from the panel: straight to its webhook,
-        recorded in the A2A log so both directions read as one thread."""
+        recorded in the A2A log so both directions read as one thread, and kept as a turn of its conversation
+        (a failed one too; `retry_of` is the failed turn this sends again)."""
         text = (text or "").strip()
         if not text:
             return json.dumps({"success": False, "message": _("Nothing to send", "內容是空的")})
@@ -1477,6 +1486,7 @@ class BotsApiMixin:
                                      from_label=_("the user (ShellBot)", "使用者（ShellBot）"))
         res = self._bots_external_deliver(role, {"kind": "send", "id": msg_id, "text": text,
                                                  "from_label": _("the user (ShellBot)", "使用者（ShellBot）"), "from_sid": "ui"})
+        ext_turns.append_you(role, text, msg_id, res.get("success"), res.get("message"), retry_of or "")
         try:
             agent_link.record({"kind": "message" if res.get("success") else "failed",
                                "reason": "" if res.get("success") else res.get("message"),

@@ -717,6 +717,28 @@ def main():
           rec and rec.get("answered") is True and agent_link.report_result(
               fake, early_id, "again", from_sid="ext:Grok")["message"] == "result already delivered")
 
+    # ── an answer to a message the owner sent from the bot's panel (origin "ui") is kept for that panel ──
+    import ext_turns
+    reset()
+    fake.sent.clear()
+    agent_link.remember_outbound("ui-1", origin_sid="ui", target="Grok", from_label="user")
+    ui = agent_link.report_result(fake, "ui-1", "panel answer", from_sid="ext:Grok", from_label="Grok")
+    mine = [(t["who"], t["text"], t["a2a_id"]) for t in ext_turns.view("Grok")["turns"]]
+    check("an outside bot's answer to a panel message is kept for the panel, and still reports `recorded`",
+          ui["success"] and mine == [("bot", "panel answer", "ui-1")] and fake.sent == [])
+    agent_link.remember_outbound("ui-2", origin_sid="ui", target="Grok", from_label="user")
+    agent_link.report_result(fake, "ui-2", "not from the bot", from_sid="sB", from_label="Coding")
+    check("…a local tab answering a panel message is not the bot's words: not kept",
+          [t["text"] for t in ext_turns.view("Grok")["turns"]] == ["panel answer"])
+    reset()
+    fake.sent.clear()
+    fake.deliver_external = lambda role, payload: {"success": True}
+    ask = agent_link.dispatch(fake, target="Grok", text="from a tab", from_sid="sA", from_label="研究")
+    agent_link.report_result(fake, ask["details"]["id"], "to the tab", from_sid="ext:Grok", from_label="Grok")
+    check("…the bot's answer to a tab goes to that tab and is not kept for the panel",
+          any(sid == "sA" and "to the tab" in t for sid, t in fake.sent)
+          and [t["text"] for t in ext_turns.view("Grok")["turns"]] == ["panel answer"])
+
     # ── external bot: the send raises (reading the bot's key, building its payload) ──
     reset()
     fake.sent.clear()

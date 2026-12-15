@@ -534,6 +534,56 @@ r = a2a_host.handle(api, "a2a_send", {"target": "總管", "text": "在嗎", "fro
 check("no webhook yet: a clear refusal, not a stuck tab",
       not r.get("success") and "webhook" in r.get("message", "") and len(api.sessions) == n)
 
+# ── 8b. the panel's conversation with an external bot (ext_turns) ──────────
+print("external panel conversation")
+import ext_turns  # noqa: E402
+
+fresh_config()
+reset_a2a()
+HITS.clear()
+api = make_api()
+api.sessions["s1"] = FakeSession("s1", "claude", "Coding-CLD")
+check("the panel conversation of a local bot is refused", not json.loads(api.bots_external_chat("Coding")).get("success"))
+check("…an external bot starts with an empty one", json.loads(api.bots_external_chat("總管")).get("turns") == [])
+r = json.loads(api.bots_external_send("總管", "  面板上問一句  "))
+pid = HITS[-1]["body"].get("id", "")
+v = json.loads(api.bots_external_chat("總管"))
+check("a message sent from the panel is kept as a waiting turn with its A2A id",
+      r.get("success") and [(t["who"], t["text"], t["status"], t["a2a_id"]) for t in v["turns"]] == [("you", "面板上問一句", "waiting", pid)]
+      and v["waiting"], v)
+check("…the same rev says unchanged", json.loads(api.bots_external_chat("總管", v["rev"])).get("unchanged") is True)
+r = a2a_host.handle(api, "a2a_result", {"id": pid, "text": "面板上的回覆，完整的一句話。", "as": "總管", "from_sid": ""})
+v = json.loads(api.bots_external_chat("總管"))
+check("the bot's reply to it is stored whole, as the bot's, and the question reads answered",
+      r.get("success") and [(t["who"], t["text"], t["status"]) for t in v["turns"]]
+      == [("you", "面板上問一句", "answered"), ("bot", "面板上的回覆，完整的一句話。", "answered")] and v["waiting"] is None, (r, v))
+check("…an answer to a message from the panel is still not typed into any tab",
+      not any("面板上的回覆" in t for _, t in api.sent))
+
+n_before = len(ext_turns.view("總管")["turns"])
+r = a2a_host.handle(api, "a2a_send", {"target": "總管", "text": "分頁問的", "from_sid": "s1"})
+tab_id = HITS[-1]["body"].get("id", "")
+r = a2a_host.handle(api, "a2a_result", {"id": tab_id, "text": "給分頁的回覆", "as": "總管", "from_sid": ""})
+check("a tab's own exchange with the bot goes to the tab and never into the panel conversation",
+      r.get("success") and any(s == "s1" and "給分頁的回覆" in t for s, t in api.sent)
+      and len(ext_turns.view("總管")["turns"]) == n_before)
+
+fresh_config({"總管": {"label": "總管-外部", "cmd": "zsh", "coordinator": True,
+                       "bot": {"external": {"kind": "webhook", "url": "", "auth": ""}}}})
+r = json.loads(api.bots_external_send("總管", "送不出去的"))
+v = json.loads(api.bots_external_chat("總管"))
+bad_turns = [t for t in v["turns"] if t["status"] == "failed"]
+check("a send that could not go out is kept as a failed turn, with the reason",
+      not r.get("success") and len(bad_turns) == 1 and bad_turns[0]["text"] == "送不出去的" and "webhook" in bad_turns[0]["reason"], v)
+fresh_config()
+json.loads(api.bots_external_send("總管", "送不出去的", bad_turns[0]["id"]))
+v = json.loads(api.bots_external_chat("總管"))
+check("sending it again (retry_of) replaces the failed turn instead of repeating it",
+      [t["status"] for t in v["turns"] if t["text"] == "送不出去的"] == ["waiting"], v)
+srcs = {f: (HERE / f).read_text(encoding="utf-8") for f in ("api_server.py", "api_link.py", "api_remote.py", "relay_server.py")}
+check("no HTTP, phone or remote route names the panel conversation",
+      not any("bots_external" in t or "ext_turns" in t for t in srcs.values()))
+
 # ── 9. the local HTTP API speaks the same A2A ──────────────────────────────
 print("http /a2a")
 import urllib.error  # noqa: E402

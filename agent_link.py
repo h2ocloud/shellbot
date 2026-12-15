@@ -45,6 +45,7 @@ import uuid
 from pathlib import Path
 
 import a2a_ssh
+import ext_turns
 import sf_config
 import sf_lang
 import term_text
@@ -1135,11 +1136,24 @@ def dispatch(ctx, *, target: str, text: str, from_sid: str = "", from_label: str
     return _ok(f"已交給 {target}", details)
 
 
+def _keep_panel_reply(ctx, rec: dict, text: str, hid: str):
+    """ext_turns keeps it for the panel's conversation; a failed write never fails the reply."""
+    try:
+        dest = rec.get("target") or ""
+        role = ctx.role_key(dest) if dest and hasattr(ctx, "role_key") else dest
+        if role:
+            ext_turns.append_bot(role, text, hid)
+    except Exception:
+        pass
+
+
 def _inject_result(ctx, rec: dict, text: str, from_label: str, hid: str = "", external: bool = False) -> dict:
     sid = rec.get("origin_sid") or ""
     if not sid:
         return {"success": False, "message": "missing origin"}
     if sid == "ui":
+        if external:        # an outside bot's answer to what the owner sent from its panel: kept there, as its words
+            _keep_panel_reply(ctx, rec, text, hid)
         return {"success": True, "message": "recorded"}
     if sid.startswith("ext:") and getattr(ctx, "deliver_external", None):
         return ctx.deliver_external(sid[4:], {"kind": "result", "id": hid, "text": text,
