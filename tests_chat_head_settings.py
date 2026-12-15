@@ -77,6 +77,16 @@ SMALL_SHOWN = "(() => { const c = document.getElementById('sfb-convo'); return !
 POP_OPEN = "(() => { const p = document.querySelector('.sfb-pop'); return !!p && p.getClientRects().length > 0; })()"
 
 
+def pop_is(page, want, ms=3000):
+    """Wait up to `ms` for the settings panel to be open (want True) or closed (want False), instead of a
+    fixed pause: in WebKit the panel sometimes took longer than 300 ms after Enter (about 1 run in 30)."""
+    try:
+        page.wait_for_function(POP_OPEN if want else "!" + POP_OPEN, timeout=ms)
+        return True
+    except Exception:
+        return False
+
+
 def open_page(browser, bots_on):
     page = browser.new_page(viewport={"width": 1100, "height": 800})
     errors = []
@@ -105,8 +115,7 @@ def run(browser, engine):
 
     print(f"[{engine}] 2. clicking it")
     face.click()
-    page.wait_for_timeout(300)
-    check("the conversation's settings open", page.evaluate(POP_OPEN))
+    check("the conversation's settings open", pop_is(page, True))
     near = page.evaluate(f"""() => {{ const p = document.querySelector('.sfb-pop').getBoundingClientRect();
       const f = document.querySelector('{FACE}').getBoundingClientRect();
       return p.left >= f.right && p.left - f.right < 24 && p.top <= f.bottom && p.bottom >= f.top; }}""")
@@ -116,14 +125,12 @@ def run(browser, engine):
     if engine == "chromium":
         page.screenshot(path=str(HERE / "qa-shots" / "chat-head-settings.png"))
     page.mouse.click(700, 400)
-    page.wait_for_timeout(200)
-    check("a click elsewhere closes them", not page.evaluate(POP_OPEN))
+    check("a click elsewhere closes them", pop_is(page, False))
 
     print(f"[{engine}] 3. the keyboard")
     face.focus()
     page.keyboard.press("Enter")
-    page.wait_for_timeout(300)
-    check("Enter on the face opens them too", page.evaluate(POP_OPEN))
+    check("Enter on the face opens them too", pop_is(page, True))
     page.mouse.click(700, 400)
 
     print(f"[{engine}] 4. back to the terminal")
@@ -132,8 +139,7 @@ def run(browser, engine):
     check("chat style: the terminal's header has the face, not the gutter",
           not page.evaluate(SMALL_SHOWN) and page.locator("#term-head [data-sfb-settings]").count() == 1)
     page.locator("#term-head [data-sfb-settings]").click()
-    page.wait_for_timeout(300)
-    check("…and it opens the settings too", page.evaluate(POP_OPEN))
+    check("…and it opens the settings too", pop_is(page, True))
     page.mouse.click(700, 400)
     page.evaluate("window.SFChat.setStyle('cli')")
     page.wait_for_timeout(400)
