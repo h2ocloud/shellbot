@@ -11,6 +11,7 @@ A test never sends one (`sf_config._running_tests()`): the call is recorded in `
 test can check that a notification was asked for without a banner on the person's screen. `send` never raises
 and never waits for the program: it runs it on a thread with a time limit and the call returns at once.
 """
+import itertools
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,11 @@ LIMIT_S = 5.0
 COOLDOWN_S = 20.0
 SENT = []
 BOUNCED = []
-_LAST = {}                       # key -> time.monotonic() of the last notice sent for it
+_LAST = {}                       # key -> (time.monotonic(), stamp) of the last notice sent for it
+# A stamp tells one recorded notice from another. Not the time: Windows' clock moves in ~15.6 ms steps, so two notices
+# recorded in the same step had equal times and the later one passed for the earlier (desk_turns read a notice from the
+# Telegram bridge as its own).
+_STAMPS = itertools.count(1)
 _LAST_LOCK = threading.Lock()
 
 
@@ -71,25 +76,27 @@ def recently(key, within_s=None) -> bool:
     if not key:
         return False
     with _LAST_LOCK:
-        at = _LAST.get(key)
-    return at is not None and time.monotonic() - at < (COOLDOWN_S if within_s is None else within_s)
+        rec = _LAST.get(key)
+    return rec is not None and time.monotonic() - rec[0] < (COOLDOWN_S if within_s is None else within_s)
 
 
 def note(key):
     """Record that a notice keyed *key* went out now, by whatever path sent it; returns the stamp (None without a
-    key), which `last` gives back until another notice for the key is recorded."""
+    key), which `last` gives back until another notice for the key is recorded. Each call gets its own stamp."""
     if not key:
         return None
     now = time.monotonic()
     with _LAST_LOCK:
-        _LAST[key] = now
-    return now
+        stamp = next(_STAMPS)
+        _LAST[key] = (now, stamp)
+    return stamp
 
 
 def last(key):
     """The stamp of the last notice recorded for *key*, or None."""
     with _LAST_LOCK:
-        return _LAST.get(key)
+        rec = _LAST.get(key)
+    return rec[1] if rec else None
 
 
 def send(title, text, subtitle="", sound="", key="") -> bool:

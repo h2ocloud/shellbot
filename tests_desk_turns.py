@@ -167,7 +167,7 @@ r.pass_(s8="working")
 r.pass_(s8="done")
 check("after the monitor's banner, recently() tells the bridge to stay quiet",
       len(r.sent) == 1 and desktop_notify.recently("s8") and not desktop_notify.recently("s9"), r.sent)
-desktop_notify._LAST["s8"] = time.monotonic() - desktop_notify.COOLDOWN_S - 1
+desktop_notify._LAST["s8"] = (time.monotonic() - desktop_notify.COOLDOWN_S - 1, desktop_notify._LAST["s8"][1])
 check("…for COOLDOWN_S only", not desktop_notify.recently("s8"))
 r = Rig()
 r.tab("s11")
@@ -254,6 +254,29 @@ desktop_notify.BOUNCED.clear()
 check("in a test nothing reaches the screen: send records, bounce records",
       desktop_notify.send("t", "x", key="k") is False and desktop_notify.SENT == [("t", "x")]
       and desktop_notify.bounce() is False and len(desktop_notify.BOUNCED) == 1 and desktop_notify.recently("k"))
+
+print("10. a coarse clock (Windows: time.monotonic moves in ~15.6 ms steps)")
+_real_monotonic = time.monotonic
+time.monotonic = lambda: int(_real_monotonic() / 0.015625) * 0.015625
+try:
+    a = desktop_notify.note("c1")
+    b = desktop_notify.note("c1")                  # recorded in the same clock step
+    check("two notices recorded in one clock step get different stamps", a != b and desktop_notify.last("c1") == b,
+          (a, b))
+    r = Rig()
+    r.tab("s12")
+    r.pass_(s12="idle")
+    r.enter("s12")
+    r.pass_(s12="working")
+    r.pass_(s12="done")
+    r.enter("s12")
+    r.pass_(s12="working")
+    desktop_notify.note("s12")                     # the bridge announces the next turn, in the same clock step
+    r.pass_(s12="done")
+    check("with a coarse clock a turn the bridge announced still stays one banner (one for the first turn only)",
+          len(r.sent) == 1, r.sent)
+finally:
+    time.monotonic = _real_monotonic
 
 print(f"\nResults: {passed} passed, {failed} failed")
 if failed:
