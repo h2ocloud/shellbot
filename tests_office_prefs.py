@@ -45,5 +45,7 @@ check("the task board's view and the table's unsent answers survive a save (the 
 r, got = roundtrip({"seats": {}, "boardView": "table", "boardSheet": "p3", "boardActs": {"15": "done"}})
 check("the table's last sheet and the rows set to 我做好了 survive a save too (a key not listed is silently dropped)",
       r["success"] and got.get("boardSheet") == "p3" and got.get("boardActs") == {"15": "done"}, got)
+r, got = roundtrip({"seats": {}, "tidyDays": 43200})
+check("the task board's 整理 range (tidyDays, in seconds) survives a save: the choice outlives an app restart", r["success"] and got.get("tidyDays") == 43200, got)
 print(f"\nResults: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
