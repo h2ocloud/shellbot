@@ -475,7 +475,10 @@ def run(browser, base, engine):
     hb0 = fake(page)["live"]
     page.wait_for_timeout(1200)
     hb1 = fake(page)["live"]
-    check("a heartbeat: `live` true again on its timer (not a flood)", 2 <= len(hb1) - len(hb0) + 1 and len(hb1) < 12 and all(c == ["ops", True] for c in hb1), (len(hb0), len(hb1)))
+    # Count only what came in during the 1.2 s (hb 350 ms: about 3). The total since opening also holds the calls made
+    # while the steps above ran, which on a busy machine reached 12 and failed a "< 12" bound (v0.75.2 too).
+    new_hb = len(hb1) - len(hb0)
+    check("a heartbeat: `live` true again on its timer (not a flood)", 1 <= new_hb <= 6 and all(c == ["ops", True] for c in hb1), (len(hb0), len(hb1), new_hb))
 
     # patching: a changed table row shows up; a field in focus is not rebuilt
     def bump(v):
