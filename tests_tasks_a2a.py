@@ -97,6 +97,32 @@ a2a_host.handle(app, "a2a_result", {"id": "other-id", "text": "x", "from_sid": "
 a2a_host.handle(app, "a2a_result", {"id": "msg-unknown", "text": "x", "from_sid": "s2"})
 check("a result for a hand-off no task asked for changes nothing", len(ss.get(N)["events"]) == before)
 
+print("the result of an outside bot: its name in front, where no A2A header goes")
+import sf_lang  # noqa: E402
+from unittest.mock import patch  # noqa: E402
+pushed = []
+app._push_a2a_result = lambda sid, label, text: pushed.append((sid, label, text))
+app._bots_external_label = lambda role: {"示範外部": "示範外部"}.get(role, "")
+for lang, prefix in (("en", 'External bot "示範外部": '), ("zh", "外部 bot「示範外部」：")):
+    with patch.object(sf_lang, "prompt_lang", return_value=lang):
+        a2a_host.handle(app, "a2a_handoff", {"target": "示範外部", "text": "查一下", "from_sid": "s1", "for_task": str(N)})
+        hid = f"msg{len(sent)}"
+        pushed.clear()
+        r = a2a_host.handle(app, "a2a_result", {"id": hid, "text": "資料在這裡", "as": "示範外部"})
+    ev = [e for e in ss.get(N)["events"] if e["kind"] == "result" and e["ref"] == hid]
+    check(f"the task's note starts with the outside bot's name ({lang})",
+          r["success"] and len(ev) == 1 and ev[0]["text"] == prefix + "資料在這裡", ev)
+    check(f"…and so does the phone push ({lang})", pushed == [("ext:示範外部", "示範外部", prefix + "資料在這裡")], pushed)
+pushed.clear()
+t = ss.add("另一件事", actor="示範助理", owner="示範助理")
+a2a_host.handle(app, "a2a_handoff", {"target": "示範秘書", "text": "寄信", "from_sid": "s1", "for_task": str(t["id"])})
+hid = f"msg{len(sent)}"
+a2a_host.handle(app, "a2a_result", {"id": hid, "text": "寄好了", "from_sid": "s2"})
+check("a bot on this computer is not prefixed, in the note or the push",
+      [e["text"] for e in ss.get(t["id"])["events"] if e["kind"] == "result"] == ["寄好了"]
+      and pushed == [("s2", "示範秘書", "寄好了")], pushed)
+del app._push_a2a_result
+
 print("another computer")
 r = a2a_host.handle(app, "a2a_handoff", {"target": "示範電腦/示範工程師", "text": "跑一次測試", "from_sid": "s1", "for_task": f"#{N}"})
 t = ss.get(N)

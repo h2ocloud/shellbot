@@ -162,6 +162,14 @@ def _from(api, args: dict):
     return sid, label
 
 
+def _sourced(sid: str, label: str, text: str) -> str:
+    """Where an outside bot's reply lands with no A2A header (the phone's push, the task card's note) its name
+    goes in front, so it is never read as written by this computer's own bots or by the user."""
+    if not text or not agent_link.is_external_sender(sid):
+        return text
+    return sf_lang.pick(f'External bot "{label}": ', f"外部 bot「{label}」：") + text
+
+
 def annotate_delegate(result, task):
     """delegate 的成功訊息維持原樣，只多一路由建議。"""
     return agent_route.annotate(result, task, _readings())
@@ -200,10 +208,11 @@ def handle(api, cmd: str, args: dict) -> dict:
             res = agent_link.report_result(
                 ctx, args.get("id") or "", args.get("text") or "",
                 from_sid=sid, from_label=label, diff=bool(args.get("diff")))
+            shown = _sourced(sid, label, args.get("text") or "")
             if (res or {}).get("success") and hasattr(api, "_push_a2a_result"):
-                api._push_a2a_result(sid, label, args.get("text") or "")
+                api._push_a2a_result(sid, label, shown)
             if hasattr(api, "_tasks_link_result"):
-                api._tasks_link_result(args.get("id") or "", sid, label, args.get("text") or "", res)
+                api._tasks_link_result(args.get("id") or "", sid, label, shown, res)
             return res
         if cmd == "a2a_next":
             task = args.get("text") or args.get("task") or ""

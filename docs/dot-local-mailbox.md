@@ -10,13 +10,18 @@ create the role yourself; there is no switch to flip.
 1. You create an external bot (Bots, then add, then External) and type `shellbot://dot-local` in the
    Webhook field. Leave Auth empty. A role with any other address is unaffected.
 2. A tab or bot that sends to that role (`sfctl a2a-send <role> "..."`), or you in the role's panel,
-   puts the message in a private file on this Mac. Nothing is sent to a URL.
+   puts the message in a private file on this Mac. The request is not sent to any URL.
 3. In your own chat with Dot, on this Mac, you ask it to pick up the next ShellBot request. Dot runs
    `sfctl dot-inbox <role>`, which prints the oldest unanswered request for that role (or `null`).
 4. Dot answers with `sfctl dot-reply <role> <id>`, plain text on stdin (up to 4,000 characters).
    ShellBot checks that the ID belongs to that role and still waits for an answer, then hands the
    answer to the tab (or the role's panel) that asked. Check `success` in the JSON it prints; do not
    retry blindly after an unclear result, look at the inbox first.
+
+Only the request side stays on this Mac. The reply is handled like any other bot's reply, so it may
+reach your paired phone as a push notification (sent through Apple's push service, if you set push up)
+and is written on the matching task card. Both places have no A2A header, so ShellBot puts the sender
+in front of the text: `External bot "<role>": ` (in Chinese `外部 bot「<role>」：`).
 
 ## What the tab sees: an outside bot, not you
 

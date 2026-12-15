@@ -1,9 +1,9 @@
 """Opt-in local mailbox for an external role whose webhook is `shellbot://dot-local`.
 
-No listener, no credentials, nothing leaves this Mac. A message for the role is parked in a private
-file; the owner's own assistant (Dot, in ChatGPT, using this Mac's `sfctl`) reads it with `dot-inbox`
-and answers with `dot-reply`. The answer enters ShellBot through the ordinary A2A result path, so it
-is marked as a message from an outside bot, not from the user (docs/dot-local-mailbox.md)."""
+No listener, no credentials, no URL: a request for the role is parked in a private file on this Mac; the owner's own
+assistant (Dot, in ChatGPT, using this Mac's `sfctl`) reads it with `dot-inbox` and answers with `dot-reply`. Only that
+request side stays here: the answer enters through A2A's ordinary result path as an outside bot's words and, like any
+bot's reply, may reach the paired phone as a push and is written on the task card, named as an outside bot (docs/dot-local-mailbox.md)."""
 import json
 import os
 import stat
