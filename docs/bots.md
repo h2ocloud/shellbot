@@ -54,7 +54,7 @@
 | Bot | A roster role with a `bot` block: face, skills, its own memory | `bots.py`, `api_bots.py` |
 | Primary bot | The card on top of the sidebar (up to two, side by side); the first stop for everyday work, routes the rest | `bots.primary_roles`, `bots_primary.py` |
 | Sleeping bots | Bots without a tab; one click wakes them with their memory | `web/bots.js` |
-| External bot | A bot that lives elsewhere (a cloud bot behind a webhook) | `agent_link.deliver`, `api_bots._bots_external_deliver` |
+| External bot | A bot that lives elsewhere (a cloud bot behind a webhook) | `agent_link.deliver`, `api_bots_external._bots_external_deliver` |
 
 A bot is deliberately **a roster role**, not a second registry. A2A, groups and
 `delegate` already address roles, so a bot is reachable the moment it exists,

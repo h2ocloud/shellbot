@@ -75,7 +75,8 @@ Tables are grouped by domain. `*` after a test name means "and its `_ui` sibling
 
 | Module | Owns | Entry points / tests |
 |---|---|---|
-| `bots.py`, `api_bots.py` | Bots (`experimental_bots`): identity, per-bot memory folder, persona put in the CLI's system prompt at launch (`with_persona`), wake-up brief, close-time summary, external bots over A2A, the phone's bot view (`/link/bots`) | [`bots.md`](bots.md); `tests_bots*.py`, `tests_bot_persona.py` |
+| `bots.py`, `api_bots.py` | Bots (`experimental_bots`): identity, per-bot memory folder, persona put in the CLI's system prompt at launch (`with_persona`), wake-up brief, close-time summary, the phone's bot view (`/link/bots`) | [`bots.md`](bots.md); `tests_bots*.py`, `tests_bot_persona.py` |
+| `api_bots_external.py` | The bots that live outside ShellBot, split out of `api_bots.py`: `bots_external_info` / `_chat` / `_send` for the panel, and `_bots_external_target` / `_label` / `_deliver` (the webhook POST, or the local Dot mailbox) that A2A calls | [`bots.md`](bots.md); `tests_bots.py`, `tests_ext_turns.py`, `tests_ext_chat_ui.py`, `tests_grok_link.py`, `tests_dot_local.py` |
 | `api_bot_memory.py`, `bot_memory.py` | A bot's persona on every start; its own skills; the thread that asks an open bot to save memory after real work and a quiet spell (sent through `tab_delivery.deliver(queue=False)`) | `tests_bot_memory.py`, `tests_bot_skills.py` |
 | `bot_skills.py`, `bot_names.py` | A bot's own skills folder (create, copy, delete; paths kept inside it); the one way to find a bot or tab by name, alias or unique prefix | `tests_bot_skills.py`, `tests_bot_names.py` |
 | `bots_primary.py`, `api_bots_primary.py` | Which bots are primary (up to two, first and second): pure place/remove/swap rules, plus the mixin that exposes them | `tests_two_primary*.py`, `tests_plan_a_*.py` |

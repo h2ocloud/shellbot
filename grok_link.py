@@ -174,7 +174,7 @@ class Card:
     """`cfg()` loads config (read-only: the card and the listener's polls never write it; main.load_config_readonly),
     `update(mutator)` saves it, `save_bot(role, data)` / `delete_bot(role)` are the bot editor's
     save and delete (each answers a dict with `success`), `deliver(role, payload)` posts to the bot's webhook
-    (api_bots._bots_external_deliver), `agent_link` is A2A's module (a replacement in tests), `quota()` reads the Grok
+    (api_bots_external._bots_external_deliver), `agent_link` is A2A's module (a replacement in tests), `quota()` reads the Grok
     weekly pool, `clipboard(text)` copies, `listener_status()` and `poke()` are a2a_reply.Listener's."""
 
     def __init__(self, cfg, update, save_bot, delete_bot, deliver, agent_link, quota, clipboard, clipboard_ok=lambda: True,

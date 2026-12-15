@@ -2,7 +2,7 @@
 
 One private file per external role under `<config_dir>/ext-chat/`: the folder 0700, each file 0600, written
 atomically (`sf_config.write_private_atomic`), read with O_NOFOLLOW and refused unless it is a regular file of
-this user with no group/other bits. Only what the owner types in the panel (`api_bots.bots_external_send`) and the
+this user with no group/other bits. Only what the owner types in the panel (`api_bots_external.bots_external_send`) and the
 reply to exactly that message (`agent_link._inject_result`, origin "ui") land here; the A2A traffic between a tab
 and an external bot goes to the tab, never into this store.
 

@@ -571,7 +571,7 @@ print("nothing outside the app's own window reaches the card")
 METHODS = sorted(n for n in dir(api_grok.GrokLinkApiMixin) if n.startswith("grok_link_"))
 public = sorted(n for n in vars(api_grok.GrokLinkApiMixin) if not n.startswith("_") and callable(vars(api_grok.GrokLinkApiMixin)[n]))
 check("the mixin's public methods are exactly the card's twelve-or-fewer js_api methods", public == METHODS and 8 <= len(METHODS) <= 12, public)
-allowed = {"api_grok.py", "grok_link.py", "api_bots.py", "a2a_reply.py", "link_secrets.py", "main.py"}
+allowed = {"api_grok.py", "grok_link.py", "api_bots.py", "api_bots_external.py", "a2a_reply.py", "link_secrets.py", "main.py"}
 hits = []
 for p in sorted(HERE.glob("*.py")):
     if p.name.startswith(("tests_", "test_")) or p.name in allowed:
