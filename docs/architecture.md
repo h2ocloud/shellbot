@@ -265,7 +265,7 @@ and tests. (Fixed in 0.38.1: the two Telegram lost-reply races and unlocked conf
   ad-hoc RPC calls and polling.
 - xterm.js, its add-ons and the QR generator are loaded from a CDN (pinned versions, no integrity hash, no local
   copy), so the window cannot draw a terminal offline.
-- The late-bound `main.<name>` seam (`api_host`) is still imported by 27 modules besides `main.py`, which binds it; 3 of them are not Api mixins
+- The late-bound `main.<name>` seam (`api_host`) is still imported by 28 modules besides `main.py`, which binds it; 3 of them are not Api mixins
   (`a2a_host`, `bridge_home`, `connect_tabs`), so `tests_architecture.py`'s seam cap does not see them.
 
 ## 7. Adding an office object
@@ -314,7 +314,7 @@ root; 153 modules at v0.74.0). Arrows point to what a layer may import. Nothing 
   "import in the function to avoid the cycle" and each hides a missing leaf module (see V2 to V4).
 - **Most imported:** `sf_lang` (52 importers), `sf_config` (35), `sf_log` (32), `api_host` (28), `agent_status` (24), `agent_link` (14),
   `bots` (14), `connectors` (13), `tab_delivery` (11), `office_objects` (10), `usage_probe` (10).
-- **Widest fan-out:** `main` (57), `api_bots` (20), `api_remote` (19), `api_connect` (13), `bridge_telegram` (13), `api_tasks` (12).
+- **Widest fan-out:** `main` (57), `api_remote` (19), `api_bots` (16), `api_connect` (13), `bridge_telegram` (13), `api_tasks` (12).
 
 ### 8.2 Violations and near-violations
 
@@ -328,7 +328,7 @@ root; 153 modules at v0.74.0). Arrows point to what a layer may import. Nothing 
 | N1 | `a2a_host`, `bridge_home`, `connect_tabs` use `from api_host import main` | The late-bound seam is used by three non-mixin modules, which `tests_architecture.py`'s `SEAM_MAX` does not see | Extend the seam count to every module, or move the few names they use out of `main.py` |
 | N2 | `api_bots` → `api_bots_primary`, `api_tasks` → `api_bots`, `api_office_objects` → `api_office` | Mixins import other mixins | Acceptable for shared pure helpers; do not add more |
 | N3 | `frame_link`, `bridge_telegram` → `api_server` (function-level) | The event bus lives in the HTTP server module | Move `EVENT_BUS` to its own leaf (`event_bus.py`) |
-| N4 | `main.py` (57 imports), `api_bots` (20), `api_remote` (19) | The widest fan-outs are also the files that grow | Split along the seams in §9 |
+| N4 | `main.py` (57 imports), `api_remote` (19), `api_bots` (16) | The widest fan-outs are also the files that grow | Split along the seams in §9 |
 
 Rule of thumb for a new module: if it imports `bridge_telegram`, `agent_status`, `frame_link` or any `api_*` it belongs
 in layer 3 or above; a layer-1 leaf imports only the standard library, `sf_config`, `sf_log` and `sf_lang`.

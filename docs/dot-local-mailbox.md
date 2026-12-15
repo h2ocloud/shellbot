@@ -61,7 +61,7 @@ asserts the header on the text injected into the asking tab.
 
 ## Where each guard is (for a security review)
 
-Line numbers are of the commit that last changed `dot_local.py` or `a2a_host.py`; update them with the code. `tests_dot_local.py` has a case for each.
+Line numbers are of the commit that last changed `dot_local.py` or `a2a_host.py`; update them with the code. `tests_dot_local.py` has a case for each (the sender's name on the push and the task card: `tests_tasks_a2a.py`).
 
 | Guard | Where | What it does |
 |---|---|---|
