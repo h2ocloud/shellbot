@@ -29,6 +29,10 @@ PY=".venv/bin/python"
 GUARD_SNAP="$SHELLFRAME_TEST_ROOT/user-files.json"
 GUARD=""                      # only where the script is (tests_runner_self runs a copy of this file without it)
 if [ -f scripts/user_files_guard.py ] && python3 scripts/user_files_guard.py snapshot "$GUARD_SNAP" 2>/dev/null; then GUARD=1; fi
+# SF_TEST_LOG_DIR=<folder>: each test's whole output goes to <folder>/<test file>.txt (the screen keeps the last
+# 20 lines of a failure). The folder is made if missing.
+LOG_DIR="${SF_TEST_LOG_DIR:-}"
+if [ -n "$LOG_DIR" ]; then mkdir -p "$LOG_DIR" || exit 2; fi
 fails=0
 skips=0
 flaky=0
@@ -43,6 +47,7 @@ run() {
   out=$("$@" 2>&1)
   rc=$?
   last=$(printf '%s\n' "$out" | tail -1)
+  [ -n "$LOG_DIR" ] && printf '%s\n' "$out" > "$LOG_DIR/$name.txt"   # the whole output, not only the last 20 lines
   if [ "$rc" -ne 0 ] && [ -n "${CI:-}" ]; then
     # GitHub Actions only: a shared, slow machine fails timing checks at random (a different file each run).
     # A failed file runs once more; passing then, it is listed as flaky, apart from both passes and failures,
@@ -50,6 +55,7 @@ run() {
     local again rc2
     again=$("$@" 2>&1)
     rc2=$?
+    [ -n "$LOG_DIR" ] && printf '%s\n' "$again" > "$LOG_DIR/$name.again.txt"
     if [ "$rc2" -eq 0 ]; then
       flaky=$((flaky + 1))
       flaky_names="$flaky_names $name"

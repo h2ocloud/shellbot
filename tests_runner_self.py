@@ -38,8 +38,9 @@ def check(name, ok, detail=""):
         print(f"  [FAIL] {name}  {detail}")
 
 
-def sandbox(files):
-    """把 runner 複製到臨時目錄，只放指定的假測試，回傳 (returncode, stdout)."""
+def sandbox(files, env=None, keep=None):
+    """把 runner 複製到臨時目錄，只放指定的假測試，回傳 (returncode, stdout).
+    env: extra environment; keep(tmp) runs before the folder is removed."""
     tmp = Path(tempfile.mkdtemp(prefix="sf-runner-self-"))
     try:
         shutil.copy2(RUNNER, tmp / "run_tests.sh")
@@ -49,7 +50,9 @@ def sandbox(files):
             p.chmod(0o755)
         r = subprocess.run(["bash", str(tmp / "run_tests.sh")],
                            capture_output=True, text=True, timeout=120,
-                           cwd=str(tmp))
+                           cwd=str(tmp), env={**os.environ, **(env or {})})
+        if keep:
+            keep(tmp)
         return r.returncode, r.stdout + r.stderr
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -108,6 +111,19 @@ singular = sorted(p.name for p in HERE.glob("test_*.py")
                   if not p.name.startswith("tests_"))
 check("repo 裡的單數命名測試會被收集", "test_init_prompt.py" in singular,
       str(singular))
+
+LONG_FAIL = '#!/usr/bin/env python3\nfor i in range(40):\n    print(f"line {i}")\nprint("  [FAIL] the first check")\nraise SystemExit(1)\n'
+seen = {}
+rc, out = sandbox({"tests_fake_long.py": LONG_FAIL, "tests_fake_ok.py": GENUINE_PASS},
+                  env={"SF_TEST_LOG_DIR": "logs/run1"},
+                  keep=lambda tmp: seen.update({p.name: p.read_text(encoding="utf-8") for p in (tmp / "logs/run1").glob("*")}))
+check("SF_TEST_LOG_DIR: every test's whole output is saved, one file per test (the screen shows only the last 20 lines)",
+      rc != 0 and set(seen) == {"tests_fake_long.py.txt", "tests_fake_ok.py.txt"}
+      and "line 0" in seen["tests_fake_long.py.txt"] and "[FAIL] the first check" in seen["tests_fake_long.py.txt"]
+      and "line 0" not in out and "ALL PASS" in seen["tests_fake_ok.py.txt"], (rc, sorted(seen), out[-400:]))
+seen.clear()
+rc, out = sandbox({"tests_fake_ok.py": GENUINE_PASS}, keep=lambda tmp: seen.update({"logs": (tmp / "logs").exists()}))
+check("without SF_TEST_LOG_DIR nothing is written", rc == 0 and seen == {"logs": False}, (rc, seen))
 
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else f"{failed} FAILED")

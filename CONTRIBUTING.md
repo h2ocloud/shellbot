@@ -42,6 +42,7 @@ unless you set `SHELLFRAME_CONFIG_DIR`; the tests never touch it (see below).
 
 ```bash
 ./run_tests.sh                          # everything: tests_*.py, test_*.py and tests_*.js. Must stay green
+SF_TEST_LOG_DIR=/tmp/sf-logs ./run_tests.sh   # the same, and each test's whole output saved as <folder>/<test file>.txt
 .venv/bin/python tests_architecture.py  # one file; every test file is a plain script that exits non-zero on failure
 node tests_ime_dedup.js                 # a JS test; the function under test is extracted from web/ so there is no copy
 ```
