@@ -82,9 +82,9 @@ print("tours and settings tabs")
 html = (HERE / "web" / "index.html").read_text(encoding="utf-8")
 tabs = set(re.findall(r'class="settings-tab[^"]*" data-tab="([a-z]+)"', html)) | set(
     re.findall(r"tab\.dataset\.tab = '([a-z]+)'", web))          # a tab a module adds (bots.js)
-bad = [f["id"] for f in features if f.get("open") and (not re.fullmatch(r"settings:([a-z]+)", f["open"])
-                                                       or f["open"].split(":")[1] not in tabs)]
-check(f"every `open` is a settings tab that exists ({sorted(tabs)})", not bad, bad)
+bad = [f["id"] for f in features if f.get("open") and f["open"] != "external:local-dot" and (
+    not re.fullmatch(r"settings:([a-z]+)", f["open"]) or f["open"].split(":")[1] not in tabs)]
+check(f"every `open` is a settings tab that exists ({sorted(tabs)}) or the local Dot mailbox (external:local-dot)", not bad, bad)
 tours = data.get("tours") or {}
 tour_ids = [i for name, t in tours.items() if not name.startswith("app_") for i in t]
 bad = [i for i in tour_ids if i not in {f["id"] for f in desktop}]

@@ -293,6 +293,22 @@
       }
     },
     {
+      "id": "dot-local-mailbox",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.75.3",
+      "title": {
+        "en": "Local Dot mailbox",
+        "zh": "Dot 本機收件匣"
+      },
+      "body": {
+        "en": "Set an external bot’s webhook field to shellbot://dot-local, with no key. Ask Dot in ChatGPT to pick up the next request on the connected Mac; no automatic wake.",
+        "zh": "將外部 bot 的 Webhook 欄位填為 shellbot://dot-local，不填金鑰。在 ChatGPT 請 Dot 從已連線的 Mac 取件，不會自動喚醒。"
+      },
+      "open": "external:local-dot"
+    },
+    {
       "id": "entry-office",
       "surfaces": [
         "desktop"

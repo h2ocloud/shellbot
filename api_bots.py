@@ -27,6 +27,7 @@ import bot_memory
 import bot_names
 import bots
 import bots_primary
+import dot_local
 import bridge_home
 import grok_link
 import sf_config
@@ -1413,6 +1414,8 @@ class BotsApiMixin:
         label = self._bots_external_label(role) or role
         if not ext:
             return {"success": False, "message": _(f'"{label}" is not an external bot', f"「{label}」不是外部 bot")}
+        if ext.get("url") == dot_local.URI:     # the local Dot mailbox: parked on this Mac, nothing is POSTed
+            return dot_local.enqueue(role, payload)
         if not ext.get("url"):
             return {"success": False,
                     "message": _(f'"{label}" lives outside ShellBot and has no webhook yet '
@@ -1453,7 +1456,12 @@ class BotsApiMixin:
                     log.append({k: x.get(k) for k in ("kind", "from_label", "from_sid", "target", "text", "reason")})
         except Exception:
             _swallow("bots:external_log")
-        return json.dumps({"success": True, "routine": grok_link.editor_routine(role, label, _cfg()) or bots.routine_instruction(role, label),
+        if (self._bots_external_target(role) or {}).get("url") == dot_local.URI:
+            routine = _("Ask Dot in ChatGPT to read the local ShellBot mailbox; no webhook or key is needed.",
+                        "請在 ChatGPT 對話中叫 Dot 來讀本機 ShellBot 收件匣，不用 webhook 或金鑰。")
+        else:
+            routine = grok_link.editor_routine(role, label, _cfg()) or bots.routine_instruction(role, label)
+        return json.dumps({"success": True, "routine": routine,
                            "log": log[-20:][::-1]}, ensure_ascii=False)
 
     def bots_external_send(self, role: str, text: str) -> str:

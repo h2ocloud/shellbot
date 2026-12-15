@@ -225,6 +225,8 @@ def normalize_external(raw, previous=None):
     prev = previous if isinstance(previous, dict) else {}
     url = prev.get("url", "") if raw.get("url") is None else str(raw.get("url") or "").strip()
     auth = prev.get("auth", "") if raw.get("auth") is None else str(raw.get("auth") or "").strip()
+    if url == "shellbot://dot-local":      # the local Dot mailbox (dot_local.py): no network, no key
+        return {"kind": "local-dot", "url": url, "auth": ""}
     if url and not _valid_url(url):
         raise ValueError(sf_lang.pick("The webhook must start with http:// or https://",
                                       "webhook 要是 http:// 或 https:// 開頭的網址"))

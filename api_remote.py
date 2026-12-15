@@ -19,6 +19,7 @@ from pathlib import Path
 
 import agent_cursor
 import cmd_poll
+import dot_local
 import agent_grok
 import agent_pi
 import agent_status
@@ -163,9 +164,13 @@ class RemoteApiMixin:
             main._dlog("sfctl", f"watcher started cmd_file={self._CMD_FILE} cmd_dir={self._CMD_DIR}")
             watch = cmd_poll.FolderWatch(self._CMD_DIR, self._CMD_FILE)
             stop = getattr(self, "_cmd_watcher_stop", None)       # an Event a test sets; the app never does
+            dot_next = 0.0
             while not (stop is not None and stop.is_set()):
                 try:
                     time.sleep(cmd_poll.TICK_S)
+                    if time.monotonic() >= dot_next:
+                        dot_next = time.monotonic() + 1.0
+                        dot_local.poll(self)
                     if not watch.due():
                         continue
                     watch.listing_started()

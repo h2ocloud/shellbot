@@ -74,7 +74,13 @@ window.pywebview = { api: new Proxy({}, { get: (t, prop) => {
         if (args[0]) window.__guide.state.tour = args[0];
         if (args[1]) window.__guide.state.seen = window.__guide.state.version;
         return R({success: true, changed: true, state: window.__guide.state});
-      default: return R('{}');
+      case 'bots_state': return R({enabled: true, roster: window.__cfg.agent_roster, sessions: {}});
+      case 'bots_external_info': case 'bots_edit_options':
+        window.__calls.push([prop, ...args]);
+        return R({success: true, log: []});
+      default:
+        if (prop === 'bots_external_send') window.__calls.push([prop, ...args]);
+        return R('{}');
     }
   };
 }})};
@@ -335,6 +341,48 @@ def run(browser, engine):
     check("the count it shows is the steps it shows (one that went away is taken off)",
           shown >= 5 and totals[-1] == shown, (shown, totals))
     check("it ends, nothing left over the page", not page.query_selector(".sfg-layer"))
+    check("no page errors", not errors, errors)
+    page.close()
+
+
+    print(f"[{engine}] 6. Show me reaches the local Dot mailbox panel and sends nothing")
+    page = browser.new_page(viewport={"width": 1100, "height": 720})
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.add_init_script(stub("zh-TW", "skip", VERSION, DEMO_TAB, {"sidebar_open": True}) + '''
+    window.__cfg.agent_roster = {
+      "Local inbox": {label: "Local inbox", bot: {external: {kind: "local-dot"}}}
+    };
+    ''')
+    page.goto((HERE / "web" / "index.html").as_uri())
+    page.wait_for_function("window.SFBots && SFBots.state().roster['Local inbox']")
+    page.locator("#btn-guide").evaluate("(button) => button.click()")
+    page.locator('[data-show="dot-local-mailbox"]').first.click(timeout=5000)
+    page.locator(".sfg-card").wait_for()
+    page.wait_for_timeout(350)
+    check("local guide opens the mailbox panel and highlights its note",
+          spot_on(page, '.sfb-modal [data-guide="dot-local-mailbox"]'))
+    shot(page, engine, "guide-show-me-dot-local.png")
+    page.locator(".sfg-card .sfg-btn.primary").click()
+    page.locator('.sfb-modal button[data-act="close"]').click()
+    check("the guide sent nothing and changed no bot",
+          all(c[0] not in {"bots_external_send", "bots_edit_options"} for c in page.evaluate("window.__calls")))
+    check("no page errors", not errors, errors)
+    page.close()
+
+    print(f"[{engine}] 7. Show me with no local Dot role says how to add one")
+    page = browser.new_page(viewport={"width": 1100, "height": 720})
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.add_init_script(stub("zh-TW", "skip", VERSION, DEMO_TAB, {"sidebar_open": True}) + "window.__cfg.agent_roster = {};")
+    page.goto((HERE / "web" / "index.html").as_uri())
+    page.wait_for_function("window.SFBots")
+    page.locator("#btn-guide").evaluate("(button) => button.click()")
+    page.locator('[data-show="dot-local-mailbox"]').first.click(timeout=5000)
+    page.locator(".sfg-card").wait_for()
+    check("no role: the card tells where to set one up and nothing opens",
+          "shellbot://dot-local" in page.locator(".sfg-body").inner_text() and not page.locator(".sfb-modal").count())
+    page.locator(".sfg-card .sfg-btn.primary").click()
     check("no page errors", not errors, errors)
     page.close()
 

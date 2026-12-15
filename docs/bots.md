@@ -415,6 +415,8 @@ routine. Rules: `--as` works only outside a ShellFrame tab and only as a role
 marked external; `delegate` to an external bot is refused (it has no tab here);
 an external bot with no webhook yet is refused with a clear message instead of
 opening a placeholder tab. The local HTTP API offers the same as `POST /a2a`.
+An external role whose webhook is `shellbot://dot-local` posts nothing: its messages wait in a private
+mailbox on this Mac for an assistant you run yourself to read (see [`dot-local-mailbox.md`](dot-local-mailbox.md)).
 
 Security: allowing a cloud bot to run local commands means its inputs (web
 pages, mail, webhooks) can reach your shell. Allow only `sfctl …`, prefer

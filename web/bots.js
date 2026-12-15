@@ -988,7 +988,7 @@
         <div id="sfb-ed-extbox" style="grid-column:1/-1;display:${ext ? 'grid' : 'none'};grid-template-columns:74px 1fr;gap:8px 10px;align-items:center">
           <label>Webhook</label><input type="text" id="sfb-ed-url" value="${esc(ext && ext.url_set ? keepMark : '')}" placeholder="${esc(t('The webhook URL of the Grok Bot routine', 'Grok Bot routine 的 webhook URL'))}">
           <label>${t('Auth', '授權')}</label><input type="text" id="sfb-ed-auth" value="${esc(ext && ext.auth_set ? keepMark : '')}" placeholder="Bearer <key>">
-          <div class="hint" style="grid-column:2">${t("The URL and key stay in this machine's config and are masked in the page and in logs.", 'URL 和 key 只存在這台的設定檔，畫面與 log 都會遮住。')}</div>
+          <div class="hint" style="grid-column:2">${t("The URL and key stay in this machine's config and are masked in the page and in logs.", 'URL 和 key 只存在這台的設定檔，畫面與 log 都會遮住。')} ${t('For a local Dot mailbox, use shellbot://dot-local with no key.', 'Dot 本機收件匣請填 shellbot://dot-local，不填金鑰。')}</div>
         </div>
       </div>
       ${existing ? '' : `<p class="sfb-note sfb-where">${esc(whereWords())}</p>`}
@@ -1264,6 +1264,18 @@
     return true;
   }
 
+  // The guide's "Show me" for the local Dot mailbox: opens the panel of an existing local-dot role; sends nothing.
+  async function openGuideDot(kind) {
+    if (!enabled || kind !== 'local-dot') return false;
+    const find = () => Object.keys(st.roster || {}).find(
+      role => rosterEntry(role)?.bot?.external?.kind === kind);
+    let role = find();
+    if (!role) { await refresh(); role = find(); }
+    if (!role) return false;
+    if (!document.querySelector('.sfb-modal [data-guide="dot-local-mailbox"]')) await openExternal(role);
+    return true;
+  }
+
   async function openExternal(role) {
     let info = {};
     try { info = JSON.parse(await api().bots_external_info(role)); } catch (_) { info = {}; }
@@ -1279,10 +1291,12 @@
     const code = s => `<code>${esc(s)}</code>`;
     ov.innerHTML = `<div class="modal" style="width:480px">
       <h2><span class="sfb-avatar">${faceSvg(e.bot && e.bot.avatar, { seed: role, primary: isPrimary(role) })}</span>${esc(botName(role))}<span class="sfb-tag">${t('external', '外部')}</span></h2>
+      ${ext.kind === 'local-dot' ? `<p class="sfb-note" data-guide="dot-local-mailbox">${t('Messages stay on this Mac until you ask Dot in ChatGPT to pick them up. Dot is not woken automatically.', '訊息會留在這台 Mac，請在 ChatGPT 叫 Dot 來收件。不會自動喚醒 Dot。')}</p>` : `
       <p class="sfb-note">${t(`This bot is not in ShellBot. When a tab reaches it with ${code(`sfctl a2a-send ${role} "…"`)}, ShellBot POSTs its webhook; to answer or hand work off, it runs ${code(`sfctl a2a-send --as ${role} …`)} on this Mac (local execution).`,
         `這個 bot 不在 ShellBot 裡。分頁用 ${code(`sfctl a2a-send ${role} "…"`)} 找它時，ShellBot 會 POST 到它的 webhook；它要回覆或派工，就在這台 Mac 用「本機執行」跑 ${code(`sfctl a2a-send --as ${role} …`)}。`)}</p>
       <p class="sfb-note">Webhook${t(': ', '：')}${ext.url_set ? `<b style="color:#9ece6a">${t('set', '已設定')}</b> (${esc(ext.url_mask || '')})`
         : `<b style="color:#f7768e">${t('not set', '還沒設定')}</b>${t(": paste the routine's webhook URL and key under Edit", '：到「編輯」貼上 routine 的 webhook URL 和 key')}`}</p>
+`}
       <textarea id="sfb-x-text" placeholder="${esc(t('Send it a message (sent as the user)', '傳一則訊息給它（會以「使用者」身分送出）'))}" style="width:100%;box-sizing:border-box;min-height:56px;margin-top:8px;background:#24283b;border:1px solid #3b4261;border-radius:4px;color:#c0caf5;padding:6px;font-size:12px"></textarea>
       <div class="sfb-row" style="justify-content:flex-end">
         <button class="btn btn-ghost" data-act="routine" title="${esc(t('Paste it into the Grok Bot routine', '複製貼到 Grok Bot routine 的指令'))}">${t('Copy routine instructions', '複製 routine 指令')}</button>
@@ -1832,7 +1846,7 @@
     faceSvg, defaultAvatar, SHAPES, PALETTE, STATES,
     enabled: () => enabled, setEnabled,
     newBot: () => openEditor(null, { primary: true }),
-    editBot: role => openEditor(role),
+    editBot: role => openEditor(role), openGuideDot,
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => boot(0));
   else boot(0);

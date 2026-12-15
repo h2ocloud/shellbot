@@ -58,7 +58,13 @@
     const m = document.getElementById('modal-settings');
     return !!(m && m.classList.contains('open'));
   }
-  function reveal(f) {
+  async function reveal(f) {
+    if (f.open === 'external:local-dot') {          // the panel of an existing local Dot role; sends nothing
+      const sidebar = document.getElementById('sidebar');
+      if (sidebar?.classList.contains('collapsed')) document.getElementById('btn-sidebar')?.click();
+      await window.SFBots?.openGuideDot('local-dot');
+      return;
+    }
     const m = /^settings:([a-z]+)$/.exec(f.open || '');
     if (!m) return;
     if (!settingsOpen()) {
@@ -197,7 +203,7 @@
       while (i >= 0 && i < steps.length) {
         const f = steps[i];
         if (noTab()) launcher(f.id === 'new-tab');
-        if (f.open) reveal(f); else unreveal();
+        if (f.open) await reveal(f); else unreveal();
         const el = await reach(f.id, f.open ? 1500 : 600);
         if (mine !== turn) return;
         if (!el) {
@@ -221,21 +227,29 @@
     go(1);
   }
 
-  function point(id) {
+  async function point(id) {
     const f = byId(id);
     if (!f) return;
     const back = help ? helpBack : document.activeElement;
     closeHelp();
-    reveal(f);
-    setTimeout(() => {
-      const el = anchor(f.id);
+    await reveal(f);
+    const external = /^external:/.test(f.open || '');
+    const el = external ? await reach(f.id, 1500) : null;
+    const run = () => {
+      const target = external ? el : anchor(f.id);
       const done = () => {
         clear();
-        if (settingsOpen() && /^settings:/.test(f.open || '')) { openedSettings = false; linger(el); focusInSettings(el); }
-        else { unreveal(); linger(el); refocusLater(back); }
+        if (settingsOpen() && /^settings:/.test(f.open || '')) { openedSettings = false; linger(target); focusInSettings(target); }
+        else { unreveal(); linger(target); refocusLater(back); }
       };
-      show(f, el, '', [{ label: t('Got it', '知道了'), primary: true, run: done }], done);
-    }, f.open ? 120 : 0);
+      // No local Dot role on this Mac: say so instead of pointing at nothing.
+      const card = !target && external ? {...f, body: {
+        en: 'No local Dot mailbox is set up on this Mac. Add an external bot with the webhook shellbot://dot-local first.',
+        zh: '這台 Mac 還沒設定 Dot 本機收件匣。請先新增一個外部 bot，Webhook 填 shellbot://dot-local。',
+      }} : f;
+      show(card, target, '', [{ label: t('Got it', '知道了'), primary: true, run: done }], done);
+    };
+    if (external) run(); else setTimeout(run, f.open ? 120 : 0);
   }
 
   let help = null, helpBack = null;

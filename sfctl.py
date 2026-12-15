@@ -899,6 +899,11 @@ def build_parser():
     p_res.add_argument("--as", dest="as_role", default="", help=as_help)
     p_res.add_argument("--now", action="store_true", help=now_help)
     p_res.add_argument("--ttl", type=float, default=None, help=ttl_help)
+    p_dot = sub.add_parser("dot-inbox", help="Read the oldest pending local Dot request for one exact role")
+    p_dot.add_argument("role")
+    p_dot_reply = sub.add_parser("dot-reply", help="Reply to an exact local Dot request; read plain text from stdin")
+    p_dot_reply.add_argument("role")
+    p_dot_reply.add_argument("id")
     sub.add_parser("bots", help="List bots: who is awake, sleeping or external (experimental_bots)")
     p_con = sub.add_parser("connect", help="Connections to services (mail, files, chat…): list; status|start|step|test|disconnect <service>. "
                                            "start begins or goes on, and says which step is next; step <service> check|act|done|back [--action ID] "
@@ -1242,6 +1247,15 @@ def main():
             "as": args.as_role, "now": bool(args.now), "ttl": args.ttl,
             "from_sid": os.environ.get("SF_SID", ""),
         }, timeout=30))
+    elif args.cmd in ("dot-inbox", "dot-reply"):
+        values = {"role": args.role, "from_sid": os.environ.get("SF_SID", "")}
+        if args.cmd == "dot-reply":
+            values.update(id=args.id, text=sys.stdin.read(4001))
+        import dot_local
+        response = dot_local.rpc(args.cmd.replace("-", "_"), values)
+        print(json.dumps(response, ensure_ascii=False))
+        if not response.get("success"):
+            sys.exit(1)
     elif args.cmd == "a2a-next":
         _print_result(_rpc("a2a_next", {
             "id": args.id, "task": args.task,

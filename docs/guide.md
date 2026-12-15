@@ -40,6 +40,8 @@ added rather than written once and left.
 - `flag` (optional): the `settings` switch it needs. With the switch off the entry still shows,
   marked off, and "show me" points at the switch.
 - `open` (optional): `settings:<tab>`, the Settings tab that shows it; the tour and "show me" open it.
+  The one other value is `external:local-dot`: it opens the panel of an existing external bot whose
+  webhook is `shellbot://dot-local` (see [dot-local-mailbox.md](dot-local-mailbox.md)) and sends nothing.
 - Title at most 40 characters, body at most 260, in both languages. Say what it does and where,
   in the person's words; no internal names.
 
