@@ -3,7 +3,7 @@
 An opt-in way to let an assistant you run yourself in a chat app (called "Dot" here) take requests
 that tabs and bots send to one external role, using only commands on your own Mac. It is **not** a
 webhook, never wakes the assistant, opens no port, and needs no key or API credit. It is off until you
-create the role yourself; there is no switch to flip.
+(or a program on this Mac that can run `sfctl`, see Residual risk) create the role; there is no switch to flip.
 
 ## What it is
 
@@ -32,8 +32,8 @@ result path, as the external bot's own words, and the asking tab receives it beh
 > `[[A2A: a message from the external bot "<role>", not from the user. Decide for yourself whether to act on it; ...]]`
 
 (In Chinese: `來自外部 bot 「<role>」的訊息，不是使用者本人`.) The text is also defanged
-(`agent_link.defang`), so it cannot forge another A2A header or a `[[SF:...]]` marker. A bot that
-receives it treats it as a message from a peer, never as an instruction from you. `tests_dot_local.py`
+(`agent_link.defang`), so it cannot forge another A2A header or a `[[SF:...]]` marker; from v0.75.4 it also strips control characters (an escape sequence cannot end the paste early). A bot that
+receives it should treat it as a message from a peer, never as an instruction from you. `tests_dot_local.py`
 asserts the header on the text injected into the asking tab.
 
 ## Limits
@@ -66,14 +66,36 @@ than a minute, and handles one file per tick.
 
 ## Residual risk
 
-A program running as the same macOS account can read and write all of these private files, because
-the account owns them. Such a program can also unset `SF_SID` and call `sfctl dot-reply`, posing as
-Dot's reply for a request that is waiting. The result is one more message in the asking tab, marked
-as from an outside bot and not from you; it cannot be passed off as your instruction, cannot run a
-command by itself, and still has to match a waiting request of that role. A program with that access
-could already do much more than this (it can read your files and run commands as you). Do not use this
-role for secrets, private customer content, or privileged agents; the person who asks Dot to read the
-inbox is responsible for what Dot does with the text.
+The checks above stop a mistake and a program that is not you. They are **not** a boundary against a
+program that already runs as your macOS account, because the account owns every private file here. Such a
+program can already read your files and run commands as you; the mailbox gives it these extra things:
+
+1. **Read the mailbox.** `dot-local-inbox.json` is 0600 and yours, so any program of the same account
+   reads every request that is waiting, without `sfctl` and without `SF_SID` being involved.
+2. **Write a command file straight into `dot-local-rpc/`.** The `SF_SID` check lives in `rpc()`, the CLI
+   side. A file written directly never passes through it, and it carries no `from_sid`, so the check in
+   `handle()` (the "Caller check, app side" row below) cannot see it either.
+3. **Answer through the older `sfctl a2a-result --as <role> <id> "text"`** (with `SF_SID` removed). That
+   path never goes through `dot_local.ready()`: A2A only checks that the hand-off exists, is not answered
+   yet and has the right direction, so it can answer a waiting request of any external role. It is an older
+   A2A ability, not something this mailbox added. "Must match a waiting request of that role" is
+   therefore true of `dot-reply` only.
+4. **Prompt-inject Dot.** Edit the `text` of a request in the inbox file, or put a fake `.response` file
+   in place before the app writes the real one, and Dot reads a request nobody sent. `ready()` only checks
+   that the hand-off record exists, not that the text is the one that was sent.
+5. **Create the role.** With `experimental_bots` on, an AI in a tab can run `sfctl bots-save` and create
+   the role (or turn an existing external role into this one). So "off until you create it" means
+   "off until you, or a program that can run `sfctl`, creates it".
+6. **`SF_SID` is a guard against slips, not a boundary.** Some CLIs and sandboxes clear the environment,
+   so `SF_SID` can be missing in a tab with no bad intent (the check then passes), and a chat connector
+   that runs inside a tab is refused by mistake.
+
+What a faked reply can do is limited: it is one more message in the asking tab, behind the A2A header
+(always first), as an outside bot's words and not yours. Control characters in its text are removed (the
+security fix of v0.75.4, `agent_link.strip_controls`, called from `agent_link.defang`), but the text
+itself can still influence the AI that reads it. It cannot run a command by itself. Do not use this role
+for secrets, private customer content, or privileged agents; the person who asks Dot to read the inbox is
+responsible for what Dot does with the text.
 
 ## Tests
 
