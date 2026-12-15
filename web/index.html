@@ -2766,8 +2766,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       const rb = row.getBoundingClientRect();
       const wb = el.parentElement.getBoundingClientRect();
       if (!rb.height) return;
-      el.style.top = Math.round(
-        rb.top - wb.top + (rb.height - el.offsetHeight) / 2) + 'px';
+      // Centred on the cursor's row, but kept inside the pane and below the face button at its
+      // top-left (#sfb-convo): with the cursor on the first rows (a new shell, after `clear`) the
+      // centred label went above the pane and over the tab bar.
+      const h = el.offsetHeight, room = el.parentElement.clientHeight;
+      const face = document.getElementById('sfb-convo');
+      const below = face && !face.hidden && face.offsetParent === el.parentElement
+        ? face.offsetTop + face.offsetHeight + 2 : 0;
+      const top = Math.round(rb.top - wb.top + (rb.height - h) / 2);
+      el.style.top = Math.max(below, Math.min(top, room - h)) + 'px';
     } catch (_) { }
   }
   window.updateTabHint = updateTabHint;

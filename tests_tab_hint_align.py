@@ -142,6 +142,44 @@ with sync_playwright() as pw:
     check("dblclick 有接到 renameSession(activeId)",
           "renameSession(activeId)" in html and "bindTabHintRename" in html)
     pg.screenshot(path=str(SP / "cursor_align.png"))
+
+    # v0.75.4: with the cursor on the first rows (a new shell, after `clear`) the label, centred on
+    # that row, went above the pane and over the tab bar. It stays inside the pane and below the face
+    # button at the pane's top-left (#sfb-convo, its real CSS from bots.css); away from the edges it is
+    # still centred on the cursor's row.
+    face_css = re.search(r"#sfb-convo \{.*?\}", (pathlib.Path(__file__).resolve().parent / "web" / "bots.css").read_text(encoding="utf-8"), re.S).group(0)
+    pg.add_style_tag(content=face_css)
+    pg.evaluate("""() => { const f = document.createElement('button'); f.id = 'sfb-convo';
+      document.getElementById('terminal-wrap').appendChild(f); window.ready = false;
+      const el = document.getElementById('tab-hint'); el.textContent = '影片處理';
+      window.sessions.s1.term.reset(); window.sessions.s1.term.write('$ ', () => { window.ready = true; }); }""")
+    pg.wait_for_function("() => window.ready === true")
+    pg.wait_for_timeout(200)
+    measure = """() => { const el = document.getElementById('tab-hint'); window.positionTabHint();
+      const wb = document.getElementById('terminal-wrap').getBoundingClientRect(), hb = el.getBoundingClientRect();
+      const f = document.getElementById('sfb-convo'), fb = f.getBoundingClientRect();
+      const t = window.sessions.s1.term, rows = document.querySelector('.xterm-rows'), rb = rows.children[t.buffer.active.cursorY].getBoundingClientRect();
+      return { y: t.buffer.active.cursorY, top: hb.top - wb.top, bottom: hb.bottom - wb.top, room: wb.height,
+               faceBottom: f.hidden ? 0 : fb.bottom - wb.top, centre: ((hb.top + hb.bottom) - (rb.top + rb.bottom)) / 2 }; }"""
+    r4 = pg.evaluate(measure)
+    check("cursor on row 0: the label does not go above the pane (over the tab bar)", r4["y"] == 0 and r4["top"] >= 0, str(r4))
+    check("cursor on row 0: the label is below the face button, not under it", r4["top"] >= r4["faceBottom"], str(r4))
+    pg.screenshot(path=str(SP / "cursor_row0.png"))
+    pg.evaluate("() => { document.getElementById('sfb-convo').hidden = true; }")
+    r5 = pg.evaluate(measure)
+    check("cursor on row 0, no face button: the label starts at the pane's top", abs(r5["top"]) <= 1, str(r5))
+    pg.evaluate("""() => { document.getElementById('sfb-convo').hidden = false; window.ready = false;
+      window.sessions.s1.term.write('\\r\\n'.repeat(8) + '> mid', () => { window.ready = true; }); }""")
+    pg.wait_for_function("() => window.ready === true")
+    pg.wait_for_timeout(200)
+    r6 = pg.evaluate(measure)
+    check("cursor further down: still centred on its row (within 1 px)", r6["y"] == 8 and abs(r6["centre"]) <= 1, str(r6))
+    pg.evaluate("""() => { window.ready = false; const t = window.sessions.s1.term;
+      t.write('\\r\\n'.repeat(t.rows + 5) + '> last', () => { window.ready = true; }); }""")
+    pg.wait_for_function("() => window.ready === true")
+    pg.wait_for_timeout(200)
+    r7 = pg.evaluate(measure)
+    check("cursor on the last row: the label stays inside the pane's bottom", r7["bottom"] <= r7["room"] + .5, str(r7))
     b.close()
     print("\nALL PASS" if not sum(nonlocal_fails) else f"\n{sum(nonlocal_fails)} FAILED")
     sys.exit(1 if sum(nonlocal_fails) else 0)
