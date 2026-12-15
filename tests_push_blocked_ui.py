@@ -6,6 +6,7 @@
   - it is the same sentence the phone gets from /link/push/status, with Apple's reason in it
   - it never names a key id, team id, key path or topic (the page is never given them)
   - it is absent when nothing is blocked, and when no phone is paired
+  - it appears and goes away by itself while the page is open (a send being refused raises no link event)
 Demo data only. Run: SHELLFRAME_TEST_ROOT=$(mktemp -d) .venv/bin/python tests_push_blocked_ui.py
 Screenshots: qa-shots/push-key-blocked-{zh,en}-{chromium,webkit}.png
 """
@@ -71,7 +72,7 @@ def stub(lang, peers, reason):
 def open_page(browser, errors, lang, peers=PEERS, reason="TopicDisallowed"):
     page = browser.new_page(viewport={"width": 380, "height": 640}, device_scale_factor=2)
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.add_init_script(stub(lang, peers, reason))
+    page.add_init_script("window.SF_PUSH_POLL_MS = 300;" + stub(lang, peers, reason))
     page.goto((HERE / "web" / "index.html").as_uri())
     page.wait_for_function("document.querySelectorAll('#sidebar-sessions .sb-mobile-head').length === 1"
                            " || document.querySelectorAll('#sidebar-sessions .sb-peer-head').length >= 1", timeout=30000)
@@ -106,6 +107,16 @@ def run(browser, engine):
     page.close()
     page = open_page(browser, errors, "zh-TW", reason="")
     check("nothing blocked: no warning", page.locator("#sidebar-sessions .sb-push-blocked").count() == 0)
+    page.close()
+    page = open_page(browser, errors, "zh-TW", reason="")
+    page.evaluate("window.__link = {...window.__link, push_key_blocked: 'BadEnvironmentKeyInToken'}")
+    page.wait_for_selector("#sidebar-sessions .sb-push-blocked", timeout=5000)
+    check("a refusal that happens while the page is open shows up by itself, with its own reason",
+          "BadEnvironmentKeyInToken" in page.locator("#sidebar-sessions .sb-push-blocked").inner_text())
+    page.evaluate("window.__link = {...window.__link, push_key_blocked: ''}")
+    page.wait_for_function("document.querySelectorAll('#sidebar-sessions .sb-push-blocked').length === 0", timeout=5000)
+    check("…and goes away by itself once push-setup (or a good send) clears it",
+          page.locator("#sidebar-sessions .sb-push-blocked").count() == 0)
     page.close()
     page = open_page(browser, errors, "zh-TW", peers=PEERS[:1])
     check("blocked but no phone paired: no warning (there is nobody to tell)",

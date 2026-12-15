@@ -4368,6 +4368,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     refreshLinkStatus(false);
   }
 
+  // Apple refusing the push key happens in a send, which raises no link event, and push-setup runs in another
+  // process: look again now and then, and redraw only when that one fact changed.
+  setInterval(async () => {
+    if (!linkState || !(linkState.peers || []).length) return;
+    try {
+      const st = JSON.parse(await pywebview.api.link_status());
+      if ((st.push_key_blocked || '') === (linkState.push_key_blocked || '')) return;
+      linkState = st;
+      renderSidebar();
+    } catch (e) {}
+  }, window.SF_PUSH_POLL_MS || 20000);
+
   document.getElementById('btn-sidebar').addEventListener('click', () => {
     const sb = document.getElementById('sidebar');
     sb.classList.toggle('collapsed');
