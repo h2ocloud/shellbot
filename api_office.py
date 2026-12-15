@@ -35,7 +35,7 @@ PREF_KEYS = ("seats", "items", "mode", "legendMin", "panelTab",
              "calMode",
              "boardView", "boardDrafts",
              "boardSheet", "boardActs",
-             "arrange")
+             "arrange", "tidyDays")
 PREFS_MAX = 256 * 1024
 _PREFS_LOCK = threading.Lock()
 

@@ -15,8 +15,14 @@ the ones already resolved.
     it stays after the store's own answer (tasks_overview.tidy) arrives; a refusal shows the backend's words
     and leaves the button usable; a request from 40 minutes ago does not disable it
   - the demo page (no host) does the same against its own demo host, in English too
+  - the range (asked for: "do not hard-code three days; I often create many cards in one burst and want to tidy them the same
+    day"): the confirm offers 全部 / 1 小時以上 / 半天以上 / 1 天以上 / 3 天以上 / 7 天以上, each with how many open tasks it covers;
+    the message, the count and what the host is asked (task_tidy(days), days a fraction for hours) follow the choice; a range
+    with no task says so and cannot be sent; the last choice is remembered (the office prefs `tidyDays`, localStorage on the
+    standalone demo page) across a reload; first time: 3 days, or 全部 when no task is 3 days quiet; arrow keys move the choice;
+    Esc and 取消 still close only the confirm; the confirm reads in Japanese too
 Demo data only (made-up names). Headless Chromium, and WebKit when playwright has it.
-Screenshots (Chromium, zh-TW): qa-shots/board_tidy_*.png.
+Screenshots (Chromium): qa-shots/board_tidy_*.png (the range confirm: board_tidy_range_zh.png, board_tidy_range_en.png, board_tidy_range_empty.png).
 Needs playwright; SKIP without it. Run: .venv/bin/python tests_board_tidy_ui.py
 """
 import json
@@ -55,6 +61,17 @@ YOUNG = task(14, "示範單元測試", "doing", "eng", "chief", ago=300)
 AGED = {"success": True, "decisions": [dict(A3, idle_s=9 * DAY)], "stuck": [dict(A1, idle_s=5 * DAY), dict(A2, idle_s=4 * DAY)],
         "open": [A1, A2, A3, YOUNG]}
 NONE = H.TASKS                                  # the youngest of its stuck ones is 25 h
+R2H = task(60, "示範：兩小時前開的卡", "doing", "eng", "chief", ago=2 * 3600)
+R13H = task(61, "示範：十三小時前開的卡", "todo", "res", "user", ago=13 * 3600)
+R2D = task(62, "示範：前天開的卡", "doing", "eng", "chief", ago=2 * DAY)
+R4D = task(63, "示範：四天前開的卡", "waiting", "res", "eng", "eng", "等資料", None, 4 * DAY)
+RANGED = {"success": True, "decisions": [], "stuck": [dict(R4D, idle_s=4 * DAY), dict(R2D, idle_s=2 * DAY)], "open": [R2H, R13H, R2D, R4D]}
+RANGE_ZH = [("全部", 4), ("1 小時以上", 4), ("半天以上", 3), ("1 天以上", 2), ("3 天以上", 1), ("7 天以上", 0)]
+# the stand-in's prefs, kept in the page's localStorage so they survive a reload the way office.json survives a restart
+PERSIST = [("      case 'office_prefs': return R({success: true, prefs: {mode: 'iso'}});\n",
+            "      case 'office_prefs': return R({success: true, prefs: Object.assign({mode: 'iso'}, JSON.parse(localStorage.getItem('__prefs') || '{}'))});\n"),
+           ("      case 'office_prefs_save': return R({success: true});\n",
+            "      case 'office_prefs_save': localStorage.setItem('__prefs', args[0]); return R({success: true});\n")]
 BLURB = "請 示範秘書長 檢查 3 件 3 天以上沒動的任務：做完的關掉、還在做的補上進度。等你決定的不會被關掉。"
 # Points of the open confirm, on a 7×5 grid inset 4px from its edges, where what is drawn is not the confirm: [x, y, what is there]
 COVERED = """() => { const p = document.querySelector('#vTidy .wtpop'); if (!p) return ['no confirm'];
@@ -86,6 +103,200 @@ if (window.top === window && window.pywebview) {
 def shot_dir():
     H.SHOTS.mkdir(exist_ok=True)
     return H.SHOTS
+
+
+def persistent_stub():
+    st = H.stub()
+    for old, new in PERSIST:
+        assert old in st, old
+        st = st.replace(old, new)
+    return st
+
+
+def run_ranges(browser, base, engine):
+    shoot = engine == "chromium"
+    print(f"[{engine}] the range: all / 1 h / 12 h / 1 day / 3 days / 7 days, with counts; the choice is remembered")
+    ctx = browser.new_context(locale="zh-TW", viewport={"width": 1280, "height": 800})
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(f"pageerror {e}"))
+    page.on("console", lambda m: errors.append(f"console {m.text}") if m.type == "error" else None)
+    page.add_init_script(persistent_stub())
+    page.add_init_script(TIDY_STUB)
+
+    def start():
+        page.goto(base + "/index.html")
+        page.wait_for_selector("#sb-footer-row", timeout=20000)
+        page.wait_for_function("window.SFOffice && window.SFBots && SFBots.enabled()", timeout=20000)
+
+    def board(tasks):
+        fr = H.open_office(page, tasks)
+        fr.evaluate("__office.openView('board')")
+        page.wait_for_selector("#sfo-overlay iframe", timeout=5000)
+        fr.wait_for_selector("#vBody .wb", timeout=5000)
+        page.wait_for_timeout(500)
+        return fr
+
+    def pop(fr):
+        return fr.evaluate("""() => { const p = document.querySelector('#vTidy .wtpop'); if (!p) return null;
+            return {opts: [...p.querySelectorAll('.wtopt')].map(l => [l.querySelector('span').firstChild.textContent, +l.querySelector('b').textContent]),
+                    checked: (p.querySelector('input:checked') || {}).value === undefined ? null : +p.querySelector('input:checked').value,
+                    msg: p.querySelector('.wtmsg').textContent, ok: p.querySelector('[data-act=tidyok]').disabled, okText: p.querySelector('[data-act=tidyok]').textContent.trim(),
+                    title: document.querySelector('#vTidy [data-act=tidy]').title,
+                    focus: document.activeElement && (document.activeElement.dataset.act || document.activeElement.id),
+                    group: p.querySelector('[role=radiogroup]').getAttribute('aria-label'),
+                    names: [...p.querySelectorAll('input')].map(i => i.getAttribute('aria-label'))}; }""")
+
+    def pick(fr, label):
+        fr.locator("#vTidy .wtopt", has_text=label).first.click()
+        page.wait_for_timeout(150)
+
+    start()
+    fr = board(RANGED)
+    fr.click('#vTidy [data-act="tidy"]')
+    p = pop(fr)
+    check("the confirm offers six ranges with the number of open tasks each covers (全部 4, 1 小時以上 4, 半天以上 3, 1 天以上 2, 3 天以上 1, 7 天以上 0)",
+          p and p["opts"] == [list(x) for x in RANGE_ZH], p and p["opts"])
+    check("…they are a radio group with a label, and each radio's name says its range and count", p["group"] == "沒動了多久以上" and p["names"][2] == "半天以上：3 件", (p["group"], p["names"]))
+    check("…first time: 3 days is selected (as before), the message and the title follow it",
+          p["checked"] == 3 * DAY and "請 示範秘書長 檢查 1 件 3 天以上沒動的任務：做完的關掉" in p["msg"] and p["title"] == "請 示範秘書長 檢查 1 件 3 天以上沒動的任務", p)
+    check("…send is enabled and focus is on it", not p["ok"] and p["okText"] == "送出" and p["focus"] == "tidyok", p)
+    if shoot:
+        page.screenshot(path=str(shot_dir() / "board_tidy_range_zh.png"))
+    pick(fr, "半天以上")
+    p = pop(fr)
+    check("choosing 半天以上: its radio is on, the message counts 3 tasks quiet for 12 hours, the button's tooltip too",
+          p["checked"] == 12 * 3600 and "請 示範秘書長 檢查 3 件 12 小時以上沒動的任務：" in p["msg"] and p["title"] == "請 示範秘書長 檢查 3 件 12 小時以上沒動的任務" and not p["ok"], p)
+    check("…the confirm stays open and focus stays on the choice", p["focus"] == "tidyr" and fr.evaluate("!!document.querySelector('#vTidy .wtpop')"), p["focus"])
+    pick(fr, "1 小時以上")
+    p = pop(fr)
+    check("choosing 1 小時以上: 4 tasks, 「1 小時以上」", p["checked"] == 3600 and "檢查 4 件 1 小時以上沒動的任務" in p["msg"], p["msg"])
+    pick(fr, "1 天以上")
+    check("choosing 1 天以上: 2 tasks", "檢查 2 件 1 天以上沒動的任務" in pop(fr)["msg"])
+    pick(fr, "全部")
+    p = pop(fr)
+    check("choosing 全部: the 'check all N open tasks' wording, the button reads 全部檢查",
+          p["checked"] == 0 and "把開著的 4 件全部檢查一次" in p["msg"] and "目前沒有" not in p["msg"] and p["okText"] == "全部檢查" and p["title"] == "請 示範秘書長 把開著的 4 件全部檢查一次", p)
+    pick(fr, "7 天以上")
+    p = pop(fr)
+    check("a range that covers nothing (7 天以上) says so plainly and cannot be sent; the choice is not switched for them",
+          p["checked"] == 7 * DAY and "沒有 7 天以上沒動的任務（最久 4 天沒動）。請在上面換個範圍。" in p["msg"] and p["ok"] is True, p)
+    check("…the button's title says so too", p["title"].startswith("沒有 7 天以上沒動的任務"), p["title"])
+    if shoot:
+        page.screenshot(path=str(shot_dir() / "board_tidy_range_empty.png"))
+    fr.evaluate("document.querySelector('#vTidy [data-act=tidyok]').click()")
+    page.wait_for_timeout(300)
+    check("…a click on the disabled send asks nobody and keeps the confirm open", H.calls(page, "task_tidy") == 0 and pop(fr) is not None)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(250)
+    check("Esc closes only the confirm, focus back on the button", pop(fr) is None and fr.evaluate("__office.view()") == "board"
+          and fr.evaluate("document.activeElement.dataset.act") == "tidy" and H.calls(page, "task_tidy") == 0)
+    check("…the choice was kept for the next time the confirm opens in this board (7 天以上 still on)", (fr.click('#vTidy [data-act="tidy"]'), pop(fr)["checked"])[1] == 7 * DAY)
+    fr.click('#vTidy [data-act="tidyno"]')
+    check("取消 closes it", pop(fr) is None and H.calls(page, "task_tidy") == 0)
+
+    print(f"[{engine}] keys: arrows move the choice")
+    fr.click('#vTidy [data-act="tidy"]')
+    fr.focus('#vTidy input[data-act="tidyr"]:checked')
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_timeout(200)
+    p = pop(fr)
+    check("ArrowLeft from 7 天以上 selects 3 天以上, focus stays on the radios", p["checked"] == 3 * DAY and p["focus"] == "tidyr" and "檢查 1 件 3 天以上" in p["msg"], p)
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_timeout(200)
+    check("…two more: 半天以上", pop(fr)["checked"] == 12 * 3600, pop(fr))
+    if engine == "webkit":                  # WebKit's Tab skips buttons unless the system's "full keyboard access" is on; the other engine checks the order
+        fr.focus('#vTidy [data-act="tidyok"]')
+    else:
+        page.keyboard.press("Tab")
+        check("…Tab leaves the group for 送出", pop(fr)["focus"] == "tidyok", pop(fr)["focus"])
+    page.keyboard.press("Enter")
+    page.wait_for_function("window.__calls.filter(c => c === 'task_tidy').length >= 1", timeout=5000)
+    args = page.evaluate("window.__args.filter(a => a[0] === 'task_tidy').map(a => a[1])")
+    check("Enter on 送出 asks the host once, with half a day: task_tidy(0.5)", len(args) == 1 and args[0] == [0.5], args)
+    page.wait_for_timeout(400)
+
+    print(f"[{engine}] remembered across a reload (office.json in the app; the stand-in keeps it in localStorage)")
+    saved = page.evaluate("JSON.parse(localStorage.getItem('__prefs') || '{}')")
+    check("the choice was written to the office prefs as tidyDays (seconds)", saved.get("tidyDays") == 12 * 3600, saved)
+    start()
+    fr = board(RANGED)
+    s = fr.evaluate("__office.tidyState()")
+    check("after a reload the button's title follows the remembered choice (12 小時以上)",
+          fr.evaluate("document.querySelector('#vTidy [data-act=tidy]').title") == "請 示範秘書長 檢查 3 件 12 小時以上沒動的任務" and s["sel"] == 12 * 3600, s)
+    fr.click('#vTidy [data-act="tidy"]')
+    check("…and the confirm opens on 半天以上", pop(fr)["checked"] == 12 * 3600, pop(fr))
+    pick(fr, "1 小時以上")
+    fr.click('#vTidy [data-act="tidyok"]')
+    page.wait_for_function("window.__calls.filter(c => c === 'task_tidy').length >= 1", timeout=5000)
+    args = page.evaluate("window.__args.filter(a => a[0] === 'task_tidy').map(a => a[1])")
+    check("sending 1 小時以上 asks the host with an hour as a fraction of a day (1/24)", len(args) == 1 and abs(args[0][0] - 1 / 24) < 1e-9, args)
+    check("…the toast says 已請 示範秘書長 整理 3 件 (what the host answered)", "已請 示範秘書長 整理 3 件" in fr.inner_text("#toast"), fr.inner_text("#toast"))
+    page.wait_for_timeout(700)               # the office writes its prefs 0.4 s after the last change
+    start()
+    fr = board(RANGED)
+    check("…and 1 小時以上 is what the next page load offers", fr.evaluate("__office.tidyState().sel") == 3600)
+
+    print(f"[{engine}] a remembered range is kept even when it covers nothing; no choice yet falls back to 全部 when 3 days is empty")
+    page.evaluate("localStorage.setItem('__prefs', JSON.stringify({tidyDays: 604800}))")
+    start()
+    fr = board(RANGED)
+    s = fr.evaluate("__office.tidyState()")
+    check("remembered 7 天以上 with nothing in it: still selected (not silently switched), the button is usable to change it", s["sel"] == 604800 and s["n"] == 0 and not s["off"] and not s["fallback"], s)
+    page.evaluate("localStorage.setItem('__prefs', JSON.stringify({tidyDays: 12345}))")
+    start()
+    fr = board(NONE)
+    s = fr.evaluate("__office.tidyState()")
+    check("a stored value that is not one of the ranges is ignored: nothing in 3 days, so 全部 (as before)", s["sel"] == 0 and s["fallback"] and s["n"] == s["all"], s)
+    fr.click('#vTidy [data-act="tidy"]')
+    p = pop(fr)
+    check("…the confirm explains it (no task is 3 days quiet, the quietest) and 全部 is on", p["checked"] == 0 and "目前沒有 3 天以上沒動的任務" in p["msg"] and "最久" in p["msg"], p)
+    pick(fr, "1 小時以上")
+    pick(fr, "全部")
+    p = pop(fr)
+    check("…once 全部 is picked on purpose the 'no task is 3 days quiet' preface goes", "目前沒有" not in p["msg"] and "全部檢查一次" in p["msg"], p["msg"])
+    fr.click('#vTidy [data-act="tidyno"]')
+
+    print(f"[{engine}] English, Japanese")
+    page.evaluate("localStorage.clear()")
+    page.close()
+    ctx.close()
+    ctx = browser.new_context(locale="en-US", viewport={"width": 1280, "height": 800})
+    page = ctx.new_page()
+    page.add_init_script(persistent_stub())
+    page.add_init_script(TIDY_STUB)
+    page.add_init_script("if (window.top === window) window.__cfg.settings.language = 'en';")
+    start()
+    fr = board(RANGED)
+    fr.click('#vTidy [data-act="tidy"]')
+    p = pop(fr)
+    check("English: All / 1 h+ / 12 h+ / 1 day+ / 3 days+ / 7 days+ with counts", p["opts"] == [["All", 4], ["1 h+", 4], ["12 h+", 3], ["1 day+", 2], ["3 days+", 1], ["7 days+", 0]], p["opts"])
+    check("…the message and title say 3+ days", p["msg"].startswith("Ask 示範秘書長 to check 1 tasks quiet for 3+ days: close the ones") and p["title"] == "Ask 示範秘書長 to check the 1 tasks quiet for 3+ days", p)
+    check("…the radio group is labelled, a radio's name has its count", p["group"] == "Quiet for at least" and p["names"][2] == "12 h+: 3 tasks", (p["group"], p["names"]))
+    pick(fr, "12 h+")
+    p = pop(fr)
+    check("…12 h+: 「quiet for 12+ hours」", "check 3 tasks quiet for 12+ hours: close" in p["msg"] and p["title"].endswith("the 3 tasks quiet for 12+ hours"), p)
+    if shoot:
+        page.screenshot(path=str(shot_dir() / "board_tidy_range_en.png"))
+    pick(fr, "7 days+")
+    check("…7 days+ with nothing: 「No task has been quiet for 7+ days」 and send disabled",
+          pop(fr)["msg"].startswith("No task has been quiet for 7+ days (the quietest: 4 d). Pick another range above.") and pop(fr)["ok"] is True, pop(fr))
+    pick(fr, "All")
+    check("…All: the check-all wording", "Ask 示範秘書長 to check all 4 open tasks once: close the ones" in pop(fr)["msg"] and pop(fr)["okText"] == "Check all", pop(fr)["msg"])
+    pick(fr, "1 h+")
+    fr.evaluate("window.__sfLang = () => 'ja-JP'")
+    page.keyboard.press("Escape")
+    fr.click('#vTidy [data-act="tidy"]')
+    p = pop(fr)
+    check("Japanese: option labels, the message and the title are Japanese, no placeholder left",
+          [o[0] for o in p["opts"]] == ["すべて", "1時間以上", "12時間以上", "1日以上", "3日以上", "7日以上"] and "1時間以上更新のないタスク4件" in p["msg"] and "{" not in p["msg"] + p["title"] + "".join(p["names"])
+          and "1時間以上更新のないタスク4件" in p["title"] and p["group"] == "更新がない期間" and p["names"][2] == "12時間以上：3件", p)
+    pick(fr, "7日以上")
+    check("…and the empty range in Japanese", "7日以上更新のないタスクはありません" in pop(fr)["msg"] and "{" not in pop(fr)["msg"], pop(fr)["msg"])
+    check("no error from the page or the office", not errors, errors[:5])
+    page.close()
+    ctx.close()
 
 
 def run(browser, base, engine):
@@ -301,7 +512,7 @@ def run_demo(browser, base, engine):
     page.evaluate("(b) => __office.setBoard(JSON.parse(b))", json.dumps({"decisions": [], "stuck": [], "open": [dict(YOUNG, owner_key="b:eng", requester_key="b:chief", waiting_key="")]}))
     page.wait_for_timeout(400)
     s = page.evaluate("__office.tidyState()")
-    check("with only a young task it offers that one: 全部檢查", s["off"] == "" and s["n"] == 0 and s["all"] == 1
+    check("with only a young task it offers that one: 全部檢查", s["off"] == "" and s["fallback"] and s["sel"] == 0 and s["n"] == 1 and s["all"] == 1
           and page.evaluate("document.querySelector('#vTidy [data-act=tidy]').title").endswith("把開著的 1 件全部檢查一次"), s)
     page.evaluate("(b) => __office.setBoard(JSON.parse(b))", aged())
     page.wait_for_timeout(400)
@@ -338,9 +549,10 @@ def run_demo(browser, base, engine):
     check("English: the button reads Tidy, with a title in English",
           page.inner_text('#vTidy [data-act="tidy"]').strip() == "Tidy" and page.evaluate("document.querySelector('#vTidy [data-act=tidy]').title") == f"Ask {st['name']} to check the 2 tasks quiet for 3+ days", st)
     page.click('#vTidy [data-act="tidy"]')
-    pop = page.inner_text("#vTidy .wtpop").replace("\n", " ")
+    pop = page.inner_text("#vTidy .wtmsg").replace("\n", " ")
     check("…the confirm is in English too, with Send / Cancel", pop.startswith(f"Ask {st['name']} to check 2 tasks quiet for 3+ days: close the ones that are done")
-          and "Tasks waiting for your decision are not closed." in pop and pop.rstrip().endswith("Send Cancel"), pop)
+          and "Tasks waiting for your decision are not closed." in pop
+          and page.evaluate("[...document.querySelectorAll('#vTidy .wtpop .wtact button')].map(b => b.textContent.trim())") == ["Send", "Cancel"], pop)
     page.keyboard.press("Escape")
     page.click('#vTidy [data-act="tidy"]')
     page.click('#vTidy [data-act="tidyok"]')
@@ -370,6 +582,7 @@ with H.sync_playwright() as pw:
                 continue
             try:
                 run(browser, base, engine)
+                run_ranges(browser, base, engine)
                 run_demo(browser, base, engine)
             finally:
                 browser.close()

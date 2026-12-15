@@ -11,14 +11,15 @@ the next session, another bot or the person can see it without reading a convers
   sfctl task note N "text"     something happened, nothing changed
   sfctl task done N ["result"] / drop N ["why"]
   sfctl task stuck             open tasks nothing has happened to for too long
-  sfctl task tidy [--days N] [--dry-run] [--force]   ask the primary bot to check the idle ones and close what is resolved
+  sfctl task tidy [--days N] [--dry-run] [--force]   (N may be fractional: 0.5 = 12 hours) ask the primary bot to check the idle ones and close what is resolved
 
 Who acts is the calling tab (SF_SID), never an argument: its bot's roster name, else the tab's
 title, else the sid (the rule A2A uses). An owner given by name is matched to a bot by any of
 its names (bot_names); `user` is the person. The status monitor calls `_tasks_tick` on every
 pass; once a day a thread backs the store up and drops tasks closed a year ago.
 
-Tidy (the board's 「整理」 button, `sfctl task tidy`): open tasks nothing happened to for TIDY_IDLE_S are handed in one
+Tidy (the board's 「整理」 button, `sfctl task tidy`): open tasks nothing happened to for TIDY_IDLE_S (3 days by default; the board's range
+choice and `--days` may pick another, fractions allowed) are handed in one
 message to the primary bot, which checks each and closes what is already resolved. Asking writes nothing on the tasks
 (a note would reset their idle time and hide them); the last request is kept in memory (`_tidy_last`) so a second one
 within TIDY_COOLDOWN_S is refused unless forced, and `tasks_overview` carries it for the board's header.
@@ -37,6 +38,7 @@ person told once (`_budget_check`, `_budget_scan` from the status monitor's tick
 
 import hashlib
 import json
+import math
 import threading
 import time
 from datetime import datetime
@@ -301,7 +303,7 @@ class TasksApiMixin:
 
     def task_tidy(self, days=3) -> str:
         """The board's 「整理」: ask the primary bot to check every open task nothing happened to for `days` days
-        and close the ones already resolved. JSON {success, code, message, count, to}; code is "sent" / "queued"
+        (a number, fractions allowed: 1/24 = an hour; 0 = every open task) and close the ones already resolved. JSON {success, code, message, count, to}; code is "sent" / "queued"
         / "waking" on success, else why not: no_primary, nothing, recent, send_failed, invalid."""
         try:
             r = self._task_tidy(days, False, False)
@@ -311,7 +313,19 @@ class TasksApiMixin:
             r = {"success": False, "code": e.code, "message": _(e.en, e.zh)}
         return json.dumps({k: r.get(k) for k in ("success", "code", "message", "count", "to")}, ensure_ascii=False)
 
-    def _tidy_text(self, tasks: list, days: int) -> str:
+    @staticmethod
+    def _tidy_span(days) -> tuple:
+        """(English, 中文) for an idle range: 'N+ days' from one day up, hours under a day, minutes under an hour."""
+        if days >= 1:
+            n = f"{round(days, 2):g}"
+            return f"{n}+ days", f"{n} 天以上"
+        if days * 24 >= 1:
+            n = f"{round(days * 24, 2):g}"
+            return f"{n}+ hours", f"{n} 小時以上"
+        n = max(1, round(days * 1440))
+        return f"{n}+ minutes", f"{n} 分鐘以上"
+
+    def _tidy_text(self, tasks: list, days) -> str:
         shown = tasks[:TIDY_MAX]
         rows = []
         for t in shown:
@@ -323,10 +337,11 @@ class TasksApiMixin:
         more = len(tasks) - len(shown)
         tail = (_(f"\n{more} more tasks are not listed; they come with the next request.\n",
                   f"\n另外還有 {more} 件沒有列進來，下一輪再處理。\n") if more else "")
+        en_span, zh_span = self._tidy_span(days) if days else ("", "")
         head = (_(f"(Board tidy) These are all {len(tasks)} open tasks. Please check where each one stands:\n",
                   f"（看板整理）以下是開著的 {len(tasks)} 件任務，請逐件確認現況：\n") if not days else
-                _(f"(Board tidy) These {len(tasks)} tasks have had no activity for {days}+ days. Please check where each one stands:\n",
-                  f"（看板整理）以下 {len(tasks)} 件任務 {days} 天以上沒有動靜，請逐件確認現況：\n"))
+                _(f"(Board tidy) These {len(tasks)} tasks have had no activity for {en_span}. Please check where each one stands:\n",
+                  f"（看板整理）以下 {len(tasks)} 件任務 {zh_span}沒有動靜，請逐件確認現況：\n"))
         return (head +
                 "\n".join(rows) + "\n" + tail + _(
             "\nHow:\n"
@@ -353,19 +368,28 @@ class TasksApiMixin:
         def refuse(code, en, zh):
             return {"success": False, "code": code, "message": _(en, zh)}
 
-        days = TIDY_IDLE_S // 86400 if days in (None, "") else int(days)
-        if not 0 <= days <= 365:
-            raise ValueError(_("--days: 0 (every open task) to 365", "--days：0（全部開著的）到 365"))
+        days = TIDY_IDLE_S // 86400 if days in (None, "") else days
+        try:
+            if isinstance(days, bool):
+                raise ValueError
+            days = float(days)
+        except (TypeError, ValueError):
+            days = math.nan
+        if not 0 <= days <= 365:               # also false for NaN
+            raise ValueError(_("--days: 0 (every open task) to 365, fractions allowed (0.5 = 12 hours)",
+                               "--days：0（全部開著的）到 365，可以用小數（0.5 = 12 小時）"))
+        days = int(days) if days == int(days) else days
         now = time.time() if now is None else now
         role, sid, label = self._bots_primary_tab()
         if not role:
             return refuse("no_primary", "There is no primary bot to hand them to. Make one in the bots list first.",
                           "還沒有主要 bot，沒有人可以接手整理。先在 bot 清單裡指定一位。")
-        lim = days * 86400
+        lim = round(days * 86400)
         tasks = ss.stuck(now, limits={"todo": lim, "doing": lim, "waiting": lim})
         if not tasks:
+            en_span, zh_span = self._tidy_span(days) if days else ("", "")
             return (refuse("nothing", "There are no open tasks.", "沒有開著的任務。") if not days else
-                    refuse("nothing", f"No task has been quiet for {days}+ days.", f"沒有 {days} 天以上沒動的任務。"))
+                    refuse("nothing", f"No task has been quiet for {en_span}.", f"沒有 {zh_span}沒動的任務。"))
         text = self._tidy_text(tasks, days)
         base = {"count": len(tasks), "to": label}
         if dry_run:

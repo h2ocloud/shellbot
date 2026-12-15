@@ -407,7 +407,17 @@ button.who:hover{background:rgba(122,162,247,.28)}
 .wtb svg{width:15px;height:15px;flex:none}
 .wtb:disabled{opacity:.55;cursor:default}
 .wtb:disabled:hover{border-color:#a9b1c4;color:#46506f}
-.wtpop{position:absolute;top:calc(100% + 8px);left:0;z-index:6;width:min(340px,72vw);box-sizing:border-box;background:#fff;border:1.5px solid rgba(31,36,51,.5);border-radius:12px;box-shadow:0 12px 30px rgba(0,0,0,.28);padding:12px 14px;color:#1f2433;font:15px/1.55 var(--font);text-align:left}
+.wtpop{position:absolute;top:calc(100% + 8px);left:0;z-index:6;width:min(420px,80vw);box-sizing:border-box;background:#fff;border:1.5px solid rgba(31,36,51,.5);border-radius:12px;box-shadow:0 12px 30px rgba(0,0,0,.28);padding:12px 14px;color:#1f2433;font:15px/1.55 var(--font);text-align:left}
+.wtpop .wtrange{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.wtopt{position:relative;display:inline-flex}
+.wtopt input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.wtopt span{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;border:1px solid #a9b1c4;background:#fff;color:#46506f;font:600 14px/1.5 var(--font);white-space:nowrap}
+.wtopt b{font:700 12px/1.5 var(--font);min-width:18px;text-align:center;padding:0 5px;border-radius:999px;background:rgba(31,36,51,.09)}
+.wtopt.zero span{opacity:.6}
+.wtopt:hover span{border-color:#1f4aa8;color:#1f4aa8}
+.wtopt input:checked+span{background:#1f4aa8;border-color:#1f4aa8;color:#fff}
+.wtopt input:checked+span b{background:rgba(255,255,255,.26)}
+.wtopt input:focus-visible+span{outline:3px solid #1f4aa8;outline-offset:2px}
 .wtpop .wtmsg{margin:0 0 10px;white-space:normal;overflow-wrap:anywhere}
 .wtpop .wtact{display:flex;gap:8px;justify-content:flex-end}
 .wtpop .wa{padding:6px 14px;font-size:14.5px}
@@ -2456,7 +2466,7 @@ const OPS = OfficeOps.create({
 });
 const NOTE_MAX = 7;
 const SCHED = { data: null, at: 0, busy: false, ver: 0, every: 60000, calls: 0, json: '' };
-const vstate = { open: new Set(), detail: new Map(), ver: 0, sig: '', dsig: '', tick: 0, act: null, tidy: null, tidyPop: false, tidyBusy: false };
+const vstate = { open: new Set(), detail: new Map(), ver: 0, sig: '', dsig: '', tick: 0, act: null, tidy: null, tidyPop: false, tidyBusy: false, tidyPick: undefined };
 const boardHost = () => (HOST ? (HOST.board || null) : (typeof DEMO_BOARD !== 'undefined' ? DEMO_BOARD : null));
 const listOf = v => (Array.isArray(v) ? v.filter(x => x && x.id != null) : []);
 function setBoard(b) {
@@ -2724,32 +2734,54 @@ function boardNote() {
 }
 function syncNote() { const n = $('#vNote'), t = boardNote(); if (n.textContent !== t) n.textContent = t; n.hidden = !t; }
 const TIDY_IDLE = 3 * 86400, TIDY_COOL = 1800;
+// The ranges the confirm offers, as idle seconds; 0 = every open task. The last one chosen is kept in the office prefs (tidyDays).
+const TIDY_RANGES = [0, 3600, 12 * 3600, 86400, 3 * 86400, 7 * 86400];
+const trf = (en, zh, ...v) => SFJa.fill(tr(en, zh), v);
 const tidyInfo = () => { const a = M.board && M.board.tidy, b = vstate.tidy; return b && (!a || b.at > a.at) ? b : a || null; };
+function tidyPicked() {
+  if (vstate.tidyPick === undefined) { const v = store.get('tidyDays', null); vstate.tidyPick = typeof v === 'number' && TIDY_RANGES.includes(v) ? v : null; }
+  return vstate.tidyPick;
+}
+const tidySpan = s => s >= 86400 ? trf('{}+ days', '{} 天以上', +(s / 86400).toFixed(2)) : trf('{}+ hours', '{} 小時以上', +(s / 3600).toFixed(2));
+function tidyRangeLabel(s) {
+  return s === 0 ? tr('All', '全部') : s === 3600 ? tr('1 h+', '1 小時以上') : s === 12 * 3600 ? tr('12 h+', '半天以上') : s === 86400 ? tr('1 day+', '1 天以上')
+    : s === 3 * 86400 ? tr('3 days+', '3 天以上') : tr('7 days+', '7 天以上');
+}
 function tidyState() {
   const h = boardHost();
   if (APP || view !== 'board' || viewPeer() || !h || typeof h.tidy !== 'function') return null;
-  const B = M.board, all = B ? B.all.length : 0, n = B ? B.all.filter(t => idleOf(t, B) >= TIDY_IDLE).length : 0, pe = M.primaryId ? M.ents.get('b:' + M.primaryId) : null, name = pe && !pe.gone ? pe.who.name : '';
+  const B = M.board, all = B ? B.all.length : 0, count = s => !B ? 0 : s ? B.all.filter(t => idleOf(t, B) >= s).length : all;
+  const pe = M.primaryId ? M.ents.get('b:' + M.primaryId) : null, name = pe && !pe.gone ? pe.who.name : '';
+  const ranges = TIDY_RANGES.map(s => ({ s, n: count(s) })), picked = tidyPicked();
+  const fallback = picked == null && count(TIDY_IDLE) === 0, sel = picked != null ? picked : fallback ? 0 : TIDY_IDLE, n = count(sel);
   const ti = tidyInfo(), cool = !!ti && nowS() - ti.at < TIDY_COOL;
   const oldest = B && all ? Math.max(...B.all.map(t => idleOf(t, B))) : 0;
-  return { n, all, oldest, mode: n ? 'quiet' : 'all', name, ti, off: vstate.tidyBusy ? 'busy' : cool ? 'cool' : !name ? 'nobot' : !all ? 'none' : '' };
+  return { n, all, oldest, mode: sel ? 'quiet' : 'all', sel, fallback, ranges, name, ti, off: vstate.tidyBusy ? 'busy' : cool ? 'cool' : !name ? 'nobot' : !all ? 'none' : '' };
 }
-const tidySig = () => { const s = tidyState(); if (!s) return ''; if (s.off && vstate.tidyPop) vstate.tidyPop = false; return [s.n, s.all, s.name, s.off, s.ti ? s.ti.at : 0, vstate.tidyPop].join(':'); };
+const tidySig = () => { const s = tidyState(); if (!s) return ''; if (s.off && vstate.tidyPop) vstate.tidyPop = false; return [s.n, s.all, s.sel, s.ranges.map(r => r.n).join(','), s.name, s.off, s.ti ? s.ti.at : 0, vstate.tidyPop].join(':'); };
 function tidyHtml() {
   const s = tidyState(); if (!s) return '';
-  const when = s.ti ? hhmm(s.ti.at * 1000) : '', who = (s.ti && s.ti.to) || s.name;
+  const when = s.ti ? hhmm(s.ti.at * 1000) : '', who = (s.ti && s.ti.to) || s.name, span = s.sel ? tidySpan(s.sel) : '';
   const title = s.off === 'busy' ? tr('Sending…', '正在送出…') : s.off === 'cool' ? tr(`Asked ${who} at ${when}; no need to ask again for 30 minutes`, `${when} 已請 ${who} 整理，30 分鐘內不用再請`)
     : s.off === 'nobot' ? tr('There is no primary bot yet', '還沒有主要 bot') : s.off === 'none' ? tr('No open tasks', '沒有開著的任務')
     : s.mode === 'all' ? tr(`Ask ${s.name} to check all ${s.all} open tasks`, `請 ${s.name} 把開著的 ${s.all} 件全部檢查一次`)
-    : tr(`Ask ${s.name} to check the ${s.n} tasks quiet for 3+ days`, `請 ${s.name} 檢查 ${s.n} 件 3 天以上沒動的任務`);
+    : !s.n ? trf('No task has been quiet for {} (open this to pick another range)', '沒有 {}沒動的任務（打開可以換個範圍）', span)
+    : trf('Ask {} to check the {} tasks quiet for {}', '請 {} 檢查 {} 件 {}沒動的任務', s.name, s.n, span);
   const label = s.off === 'busy' || s.off === 'cool' ? tr('Tidying', '整理中') : tr('Tidy', '整理');
   const quiet = s.oldest >= 2 * 86400 ? tr(`${Math.floor(s.oldest / 86400)} d`, `${Math.floor(s.oldest / 86400)} 天`) : tr(`${Math.max(1, Math.round(s.oldest / 3600))} h`, `${Math.max(1, Math.round(s.oldest / 3600))} 小時`);
-  const msg = s.mode === 'all'
+  const msg = s.fallback
     ? tr(`No task has been quiet for 3 days (the quietest: ${quiet}). Ask ${s.name} to check all ${s.all} open tasks once: close the ones that are done, add progress to the ones still going. Tasks waiting for your decision are not closed.`,
          `目前沒有 3 天以上沒動的任務（最久 ${quiet}沒動）。要請 ${s.name} 把開著的 ${s.all} 件全部檢查一次嗎？做完的關掉、還在做的補上進度。等你決定的不會被關掉。`)
-    : tr(`Ask ${s.name} to check ${s.n} tasks quiet for 3+ days: close the ones that are done, add progress to the ones still going. Tasks waiting for your decision are not closed.`,
-         `請 ${s.name} 檢查 ${s.n} 件 3 天以上沒動的任務：做完的關掉、還在做的補上進度。等你決定的不會被關掉。`);
-  const pop = vstate.tidyPop && !s.off ? `<div class="wtpop" role="dialog" aria-label="${esc(tr('Confirm tidy', '確認整理'))}"><div class="wtmsg">${esc(msg)}</div>` +
-    `<div class="wtact"><button type="button" class="wa ok" data-act="tidyok">${s.mode === 'all' ? tr('Check all', '全部檢查') : tr('Send', '送出')}</button><button type="button" class="wa" data-act="tidyno">${tr('Cancel', '取消')}</button></div></div>` : '';
+    : s.mode === 'all'
+      ? trf('Ask {} to check all {} open tasks once: close the ones that are done, add progress to the ones still going. Tasks waiting for your decision are not closed.',
+            '要請 {} 把開著的 {} 件全部檢查一次嗎？做完的關掉、還在做的補上進度。等你決定的不會被關掉。', s.name, s.all)
+      : !s.n ? trf('No task has been quiet for {} (the quietest: {}). Pick another range above.', '沒有 {}沒動的任務（最久 {}沒動）。請在上面換個範圍。', span, quiet)
+      : trf('Ask {} to check {} tasks quiet for {}: close the ones that are done, add progress to the ones still going. Tasks waiting for your decision are not closed.',
+            '請 {} 檢查 {} 件 {}沒動的任務：做完的關掉、還在做的補上進度。等你決定的不會被關掉。', s.name, s.n, span);
+  const opts = s.ranges.map(r => { const lb = tidyRangeLabel(r.s);
+    return `<label class="wtopt${r.n ? '' : ' zero'}"><input type="radio" name="tidyr" value="${r.s}" data-act="tidyr"${r.s === s.sel ? ' checked' : ''} aria-label="${esc(trf('{}: {} tasks', '{}：{} 件', lb, r.n))}"><span>${esc(lb)}<b>${r.n}</b></span></label>`; }).join('');
+  const pop = vstate.tidyPop && !s.off ? `<div class="wtpop" role="dialog" aria-label="${esc(tr('Confirm tidy', '確認整理'))}"><div class="wtrange" role="radiogroup" aria-label="${esc(tr('Quiet for at least', '沒動了多久以上'))}">${opts}</div><div class="wtmsg">${esc(msg)}</div>` +
+    `<div class="wtact"><button type="button" class="wa ok" data-act="tidyok"${s.n ? '' : ' disabled'}>${s.mode === 'all' ? tr('Check all', '全部檢查') : tr('Send', '送出')}</button><button type="button" class="wa" data-act="tidyno">${tr('Cancel', '取消')}</button></div></div>` : '';
   return `<span class="wtidy"><button type="button" class="wsc wtb" data-act="tidy" title="${esc(title)}" aria-label="${esc(label + '：' + title)}"${s.off ? ' disabled' : ''} aria-haspopup="dialog" aria-expanded="${!!pop}">${SFIcons.html('sparkle')}${label}</button>${pop}</span>`;
 }
 function closeTidyPop(focusBtn) {
@@ -2757,9 +2789,9 @@ function closeTidyPop(focusBtn) {
   if (focusBtn) { const b = $('#vTidy [data-act="tidy"]'); try { (b && !b.disabled ? b : $('#vClose')).focus({ preventScroll: true }); } catch (e) {} }
 }
 async function tidySubmit() {
-  const h = boardHost(), s = tidyState(); if (!h || typeof h.tidy !== 'function' || !s || s.off) return;
+  const h = boardHost(), s = tidyState(); if (!h || typeof h.tidy !== 'function' || !s || s.off || !s.n) return;
   vstate.tidyPop = false; vstate.tidyBusy = true; syncHead();
-  let r; try { r = await h.tidy(s.mode === 'all' ? 0 : 3); } catch (e) { r = { success: false, message: String(e) }; }
+  let r; try { r = await h.tidy(s.sel / 86400); } catch (e) { r = { success: false, message: String(e) }; }
   vstate.tidyBusy = false;
   if (r && r.success) { const to = r.to || s.name, n = r.count != null ? r.count : s.n; vstate.tidy = { at: nowS(), to, count: n, seen: nowS() }; toast(tr(`Asked ${to} to tidy ${n}`, `已請 ${to} 整理 ${n} 件`)); }
   else toast((r && r.message) || tr('Could not send the tidy request.', '沒辦法送出整理的請求。'));
@@ -2769,9 +2801,13 @@ function tidyClick(act) {
   if (act === 'tidy') {
     const s = tidyState(); if (!s || s.off) return;
     if (vstate.tidyPop) { closeTidyPop(true); return; }
-    vstate.tidyPop = true; syncHead(); const ok = $('#vTidy [data-act="tidyok"]'); try { ok.focus({ preventScroll: true }); } catch (e) {}
+    vstate.tidyPop = true; syncHead(); const ok = $('#vTidy [data-act="tidyok"]:not(:disabled)') || $('#vTidy input[data-act="tidyr"]:checked'); try { ok.focus({ preventScroll: true }); } catch (e) {}
   } else if (act === 'tidyno') closeTidyPop(true);
   else if (act === 'tidyok') tidySubmit();
+}
+function tidyChoose(sec) {
+  if (!TIDY_RANGES.includes(sec)) return; vstate.tidyPick = sec; store.set('tidyDays', sec); syncHead();
+  const r = $('#vTidy input[data-act="tidyr"]:checked'); if (r) { try { r.focus({ preventScroll: true }); } catch (e) {} }   // WebKit does not focus a clicked radio: the arrow keys would have nowhere to start
 }
 function peerTail(pe) {
   const k = pe.primaryKey, e = k ? personEnt(k) : null, can = !BOARD_ONLY && !!(e && tellChat() && tellChat().has(k));
@@ -3300,7 +3336,7 @@ function syncHead() {
   if (hs === CAL.headSig) return; CAL.headSig = hs;
   const hx = $('#vHeadX'), tx = $('#vTidy'), act = document.activeElement, was = view === 'board' && (hx.contains(act) || tx.contains(act)) && act.dataset ? act.dataset.act : '';
   hx.innerHTML = view === 'cal' ? calHead() : headRow() + scopeBar(); tx.innerHTML = view === 'board' ? tidyHtml() : ''; syncNote();
-  if (was) { const t = hx.querySelector(`[data-act="${was}"]`) || tx.querySelector(`[data-act="${was}"]`) || tx.querySelector('[data-act="tidyok"], [data-act="tidy"]'); if (t && !t.disabled) { try { t.focus({ preventScroll: true }); } catch (e) {} } }
+  if (was) { const t = (was === 'tidyr' && tx.querySelector('input[data-act="tidyr"]:checked')) || hx.querySelector(`[data-act="${was}"]`) || tx.querySelector(`[data-act="${was}"]`) || tx.querySelector('[data-act="tidyok"], [data-act="tidy"]'); if (t && !t.disabled) { try { t.focus({ preventScroll: true }); } catch (e) {} } }
 }
 function renderView(force) {
   if (!view) return;
@@ -3414,7 +3450,8 @@ $('#vHeadX').addEventListener('click', ev => {
   const m = view === 'board' && BT && ev.target.closest('[data-act="bmode"]');
   if (m && BT.setMode(m.dataset.mode)) { CAL.headSig = ''; vstate.sig = ''; renderView(true); const f = $(`#vHeadX [data-act="bmode"][data-mode="${m.dataset.mode}"]`); if (f) { try { f.focus({ preventScroll: true }); } catch (e) {} } }
 });
-$('#vTidy').addEventListener('click', ev => { const t = view === 'board' && ev.target.closest('[data-act^="tidy"]'); if (t && !t.disabled) tidyClick(t.dataset.act); });
+$('#vTidy').addEventListener('click', ev => { const t = view === 'board' && ev.target.closest('[data-act^="tidy"]'); if (t && !t.disabled && t.dataset.act !== 'tidyr') tidyClick(t.dataset.act); });
+$('#vTidy').addEventListener('change', ev => { const t = view === 'board' && ev.target.closest('input[data-act="tidyr"]'); if (t && t.checked) tidyChoose(Number(t.value)); });
 $('#calPop').addEventListener('click', calClick); $('#calPop').addEventListener('input', calInput); $('#calPop').addEventListener('change', calInput);
 $('#vClose').onclick = () => closeView();
 $('#wall').addEventListener('click', ev => { if (ev.target === ev.currentTarget) closeView(); });
@@ -4116,8 +4153,8 @@ const DEMO_BOARD = {
     DEMO_ACT.log.push({ action: 'tidy' }); if (DEMO_ACT.delay) await new Promise(r => setTimeout(r, DEMO_ACT.delay)); if (DEMO_ACT.fail) return { success: false, code: 'send_failed', message: DEMO_ACT.fail };
     const s = tidyState(), name = s && s.name;
     if (!name) return { success: false, code: 'no_primary', message: '還沒有主要 bot，沒有人可以接手整理。先在 bot 清單裡指定一位。' };
-    const n = days === 0 ? s.all : s.n;
-    if (!n) return { success: false, code: 'nothing', message: days === 0 ? '沒有開著的任務。' : '沒有 3 天以上沒動的任務。' };
+    const sec = Math.round(days * 86400), n = (s.ranges.find(r => r.s === sec) || { n: s.n }).n;
+    if (!n) return { success: false, code: 'nothing', message: days === 0 ? '沒有開著的任務。' : `沒有 ${days >= 1 ? days + ' 天' : Math.round(days * 24) + ' 小時'}以上沒動的任務。` };
     DEMO_ACT.log[DEMO_ACT.log.length - 1].days = days;
     DB.board = Object.assign({}, DB.board, { tidy: { at: nowS(), to: name, count: n } }); setBoard(DB.board); kick();
     return { success: true, code: 'sent', message: `已請 ${name} 整理 ${n} 件。`, count: n, to: name };
@@ -4230,7 +4267,7 @@ window.__office = {
   frames: () => frames, busyFrames: () => busyFrames, busyWhy: () => ({ papers: papers.length, rings: rings.length, walking: [...M.ents.values()].filter(e => e.walk).map(e => e.key + ':' + e.walk.dir), cam: camMoving(), morph: V.k < 1, rooms: [...M.rooms.values()].filter(r => r.alpha < 1 || Math.abs(r.tx - r.x) > .01 || Math.abs(r.ty - r.y) > .01 || Math.abs(r.th - r.h) > .01).map(r => r.id) }), counts, highlighted: () => counted().filter(e => hl && matches(hl, e)).length,
   following: () => follow, panelOpen: () => $('#panel').classList.contains('open'),
   notePriority, prio: () => PRIO.slice(1).map(x => x.col), lanes: () => boardLanes(nowS()).map(l => ({ p: l.p, ids: l.items.map(i => i.t.id), why: l.items.map(i => i.r.why) })),
-  tidyState: () => { const s = tidyState(); return s && { n: s.n, all: s.all, oldest: s.oldest, mode: s.mode, name: s.name, off: s.off, ti: s.ti }; }, tidyPop: () => vstate.tidyPop,
+  tidyState: () => { const s = tidyState(); return s && { n: s.n, all: s.all, oldest: s.oldest, mode: s.mode, sel: s.sel, fallback: s.fallback, ranges: s.ranges, name: s.name, off: s.off, ti: s.ti }; }, tidyPop: () => vstate.tidyPop,
   said: () => DEMO_SAID.map(x => ({ ...x })), acted: () => DEMO_ACT.log.map(x => ({ ...x })), actOpts: o => Object.assign(DEMO_ACT, o), setBoard: b => { DB.board = b; setBoard(b); kick(); }, snap: () => { update(DB); kick(); },
   view: () => view, openView: k => openView(k), closeView: () => closeView(), board: () => (M.board ? JSON.parse(M.boardJson) : null), notes: () => [...M.notes], loops: () => JSON.parse(M.loopsJson || '[]'),
   wallPoint: k => {

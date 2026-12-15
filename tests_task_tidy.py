@@ -4,7 +4,8 @@
 Asked for: many tasks sit idle for days; one click hands them to the primary bot, which checks each and
 closes the ones already resolved.
   - eligible = open tasks nothing happened to for 3 days (state_store.stuck with one limit for all
-    three open statuses); closed ones and younger ones are not; --days changes the limit, below 1 is refused
+    three open statuses); closed ones and younger ones are not; --days changes the limit (fractions allowed:
+    1/24 = an hour, 0.5 = 12 hours), negative / NaN / over 365 is refused; the text says hours under a day
   - the message names every eligible task, how many days each did not move, and carries the rules
     (done / drop / note / update --next, a decision that waits for the user is not closed without the
     user's own words, a resting bot is not woken for it); at most 40 tasks, longest idle first, and it
@@ -269,9 +270,65 @@ check("--days -1 is refused as a bad argument", not res["success"] and res["deta
 res = app._tasks_sfctl({"action": "tidy", "from_sid": "", "days": 0, "dry_run": True})
 check("--days 0 reaches the app: every open task", res["success"] and res["details"]["count"] == 5, res.get("details"))
 
+print("a range in hours or fractions of a day")
+app = App()
+H2, H13 = mk("示範：兩小時前", 2 / 24), mk("示範：十三小時前", 13 / 24)
+FIVE = {T_OLD, T_EDGE, T_TODO, T_DEC, T_NEW}
+ids_of = lambda d: set(tidy(app, d, dry=True)["ids"])
+check("1/24 (an hour): all seven open tasks", ids_of(1 / 24) == FIVE | {H2, H13}, ids_of(1 / 24))
+check("0.5 (12 hours): not the one from 2 h ago", ids_of(0.5) == FIVE | {H13}, ids_of(0.5))
+check("1 day: not the ones from hours ago", ids_of(1) == FIVE, ids_of(1))
+check("2 days: the day-old one drops out", ids_of(2) == FIVE - {T_NEW}, ids_of(2))
+check("3 days (a number, a float, the string the command line sends): the same four", ids_of(3) == ids_of(3.0) == ids_of("3") == FIVE - {T_NEW}, ids_of("3"))
+check("0: every open task, the hours-old ones too; the closed one never", ids_of(0) == FIVE | {H2, H13}, ids_of(0))
+check("'0.5' as a string works like 0.5", ids_of("0.5") == ids_of(0.5))
+check("365 and a tiny range are accepted", tidy(app, 365, dry=True)["code"] == "nothing" and tidy(app, 0.0001, dry=True)["success"])
+first = lambda d: tidy(app, d, dry=True)["text"].splitlines()[0]
+check("the message says hours under a day: 「1 小時以上」「12 小時以上」", "1 小時以上沒有動靜" in first(1 / 24) and "12 小時以上沒有動靜" in first(0.5), (first(1 / 24), first(0.5)))
+check("…days from one day up, a whole number without '.0', a fraction kept",
+      "1 天以上沒有動靜" in first(1) and "3 天以上沒有動靜" in first(3.0) and "1.5 天以上沒有動靜" in first(1.5), (first(1), first(3.0), first(1.5)))
+check("…under an hour: minutes", "30 分鐘以上沒有動靜" in first(30 / 1440), first(30 / 1440))
+check("…a task from 2 hours ago is listed with its hours", "2 小時沒動" in tidy(app, 1 / 24, dry=True)["text"])
+check("nothing in range: refused in the range's words (days)", (lambda r: r["code"] == "nothing" and "沒有 30 天以上沒動的任務" in r["message"])(tidy(app, 30, dry=True)))
+api_tasks._ = lambda en, zh: en
+tt = lambda d: api_tasks.TasksApiMixin._tidy_text(app, [dict(ss.get(T_NEW, events=False), idle_s=7200)], d).splitlines()[0]
+check("English: 1+ hours, 12+ hours, 3+ days, 1.5+ days, all", all(x in y for x, y in (
+    ("no activity for 1+ hours.", tt(1 / 24)), ("no activity for 12+ hours.", tt(0.5)), ("no activity for 3+ days.", tt(3)),
+    ("no activity for 1.5+ days.", tt(1.5)), ("These are all 1 open tasks", tt(0)))), [tt(1 / 24), tt(0.5), tt(3), tt(1.5), tt(0)])
+api_tasks._ = lambda en, zh: zh
+for bad in (float("nan"), "nan", float("inf"), "inf", -0.5, 365.5, "1/2", [1], True):
+    try:
+        tidy(app, bad)
+        check(f"days {bad!r} is refused", False)
+    except (ValueError, TypeError):
+        check(f"days {bad!r} is refused", True)
+r = json.loads(App().task_tidy(float("nan")))
+check("…through the page method, NaN: invalid, no crash", r["code"] == "invalid" and r["success"] is False, r)
+r = json.loads(App().task_tidy(0.5))
+check("…0.5 through the page method: sent to the bot, seven tasks minus the 2-hour one", r["success"] and r["count"] == 6, r)
+res = App()._tasks_sfctl({"action": "tidy", "from_sid": "", "days": 0.5, "dry_run": True})
+check("sfctl days 0.5 reaches the app", res["success"] and res["details"]["count"] == 6 and "12 小時以上" in res["message"], res)
+
+# the empty-range refusal with an hours range, in both languages: close everything first
+ss.update(H2, actor="示範工程師", status="done"), ss.update(H13, actor="示範工程師", status="done")
+for t in FIVE:
+    ss.update(t, actor="示範工程師", status="done")
+api_tasks._ = lambda en, zh: en
+check("English: nothing for an hours range", "No task has been quiet for 12+ hours." in tidy(app, 0.5, dry=True)["message"], tidy(app, 0.5, dry=True))
+api_tasks._ = lambda en, zh: zh
+check("…and in 中文", "沒有 12 小時以上沒動的任務" in tidy(app, 0.5, dry=True)["message"])
+
 import sfctl  # noqa: E402
 sent = {}
 sfctl._rpc = lambda cmd, args=None, timeout=15.0: sent.update(cmd=cmd, args=args) or {"success": True, "message": "ok"}
+sys.argv = ["sfctl", "task", "tidy", "--days", "0.5"]
+with redirect_stdout(io.StringIO()):
+    rc = sfctl.main()
+check("sfctl task tidy --days 0.5: the parser sends a float", rc == 0 and sent["args"]["days"] == 0.5, sent)
+sys.argv = ["sfctl", "task", "tidy", "--days", "0"]
+with redirect_stdout(io.StringIO()):
+    sfctl.main()
+check("…--days 0 stays 0 (all)", sent["args"]["days"] == 0, sent)
 sys.argv = ["sfctl", "task", "tidy", "--days", "5", "--dry-run", "--force"]
 with redirect_stdout(io.StringIO()):
     rc = sfctl.main()

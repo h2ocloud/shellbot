@@ -938,7 +938,7 @@ def build_parser():
     p_task.add_argument("--closed", action="store_true", help="list: only closed ones")
     p_task.add_argument("--decisions", action="store_true", help="list: the decisions waiting for the person")
     p_task.add_argument("--limit", type=int, default=50)
-    p_task.add_argument("--days", type=int, default=None, help="tidy: how many idle days make a task worth a look (default 3; 0 = every open task)")
+    p_task.add_argument("--days", type=float, default=None, help="tidy: how many idle days make a task worth a look (default 3; fractions allowed: 0.5 = 12 hours; 0 = every open task)")
     p_task.add_argument("--dry-run", dest="dry_run", action="store_true", help="tidy: show who would be asked and the message, send nothing")
     p_task.add_argument("--force", action="store_true", help="tidy: ask again within 30 minutes of the last request")
     p_task.add_argument("--json", action="store_true", help="Print the answer as JSON")
