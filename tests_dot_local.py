@@ -128,15 +128,12 @@ class DotMailboxTests(unittest.TestCase):
         self.assertIn("［［A2A: a message from", body)
         self.assertIn("second line", body)
         self.assertIn("third line", body)
-        # needs the control-character fix (v0.75.4, agent_link.strip_controls, called from defang)
-        if hasattr(agent_link, "strip_controls"):
-            bad = [hex(ord(c)) for c in injected
-                   if c != "\n" and (ord(c) < 32 or 0x7f <= ord(c) <= 0x9f or c in "  ")]
-            self.assertEqual(bad, [])
-            self.assertNotIn("\x1b[201~", injected)
-            self.assertIn("second line\nthird line", body)
-        else:
-            print("[SKIP] needs v0.75.4 strip_controls")
+        # the control-character fix (v0.75.4: defang -> strip_controls -> term_text) is in this branch: always checked
+        bad = [hex(ord(c)) for c in injected
+               if c != "\n" and (ord(c) < 32 or 0x7f <= ord(c) <= 0x9f or c in "  ")]
+        self.assertEqual(bad, [])
+        self.assertNotIn("\x1b[201~", injected)
+        self.assertIn("second line\nthird line", body)
 
     # -- the real sfctl.py, a subprocess pointed at this test's config folder; the app side is polled by the test --
 
