@@ -210,13 +210,26 @@ _PASTE_WHOLE = re.compile(r"\s*<pasted_content(?:\s[^>]*)?>\n?(.*?)\n?</pasted_c
 
 
 _TG_ANGLE = re.compile(r"<<(?=/?TG_REPLY_)")
+# C0 controls but the newline, DEL, C1 controls and the Unicode line/paragraph separators (even_live.sanitize keeps
+# the same set out of the glasses' text). ESC is the one that matters: a tab gets our text as one bracketed paste
+# (tmux paste-buffer -p, or ESC[200~ … ESC[201~ written by hand), and an ESC[201~ inside it would end the paste early.
+_CONTROLS = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f  ]")
+
+
+def strip_controls(text: str) -> str:
+    """Text with no terminal control in it: a carriage return becomes a newline (\\r\\n one newline), a tab a space,
+    and every other control character (ESC included) is dropped. Newlines and all printable text stay."""
+    t = str(text or "").replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
+    return _CONTROLS.sub("", t)
 
 
 def defang(text: str) -> str:
     """The words of a bot that lives outside ShellBot (it reads web pages and mail), made inert before they go into a
-    tab: `[[` / `]]` become full-width ［［ / ］］ and a `<<TG_REPLY_…` opener 《《, so a fake [[A2A…]] header, an
-    [[SF:…]] marker or a Telegram reply mark inside it is never read as ours. Everything else is left as written."""
-    t = str(text or "").replace("[[", "［［").replace("]]", "］］")
+    tab: control characters are dropped (strip_controls: an ESC[201~ would end the bracketed paste and what follows
+    would reach the tab as if typed by the person, with no header), `[[` / `]]` become full-width ［［ / ］］ and a
+    `<<TG_REPLY_…` opener 《《, so a fake [[A2A…]] header, an [[SF:…]] marker or a Telegram reply mark inside it is
+    never read as ours. Everything else is left as written."""
+    t = strip_controls(text).replace("[[", "［［").replace("]]", "］］")
     return _TG_ANGLE.sub("《《", t)
 
 
