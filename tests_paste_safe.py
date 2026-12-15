@@ -195,7 +195,7 @@ def real_tmux(texts):
                               f"f = open({str(raw)!r}, 'ab', buffering=0)\n"
                               "while True:\n    b = os.read(0, 4096)\n    if not b: break\n    f.write(b)\n")
             tname = f"t{i}"
-            subprocess.run(["tmux", "new-session", "-d", "-s", tname, "-x", "200", "-y", "50",
+            subprocess.run(["tmux", "-L", sock, "new-session", "-d", "-s", tname, "-x", "200", "-y", "50",
                             f"'{sys.executable}' -I '{script}'"], check=True, capture_output=True, timeout=10)
             if not _wait(ready.exists):
                 check(f"{name}: the pane came up", False)
@@ -208,7 +208,7 @@ def real_tmux(texts):
             expect_one_paste(name, raw.read_bytes().decode(errors="replace"), "tmux")
             check(f"[tmux] {name}: nothing was written to the tab directly", tab.writes == [], tab.writes)
     finally:
-        subprocess.run(["tmux", "kill-server"], capture_output=True, timeout=5)  # the shim: our private server
+        subprocess.run(["tmux", "-L", sock, "kill-server"], capture_output=True, timeout=5)  # our private server only
         os.environ["PATH"] = old_path
         shutil.rmtree(work, ignore_errors=True)
 
