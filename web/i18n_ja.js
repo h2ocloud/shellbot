@@ -869,6 +869,7 @@ window.SF_JA = {
   "Not checked on a live tab yet: ShellBot reads the result and says if it could not confirm.": "このモデル切り替えは、実際のタブではまだ検証されていません。ShellBotが切り替え結果を読み取り、確認できなかった場合はお知らせします。",
   "Not checked yet": "未確認",
   "Not connected (the app fetches queued items when open)": "未接続（アプリを開くと受信待ちの項目を取得します）",
+  "The push key cannot be used (Apple: {reason}): get a key that can push this app from the Apple developer site, then run sfctl push-setup again": "プッシュ通知のキーが使えません（Apple：{reason}）：Apple Developer サイトでこのアプリに通知を送れるキーに取り替え、もう一度 sfctl push-setup を実行してください",
   "Not kept": "保存できませんでした。",
   "Not now": "あとで",
   "Not on this computer": "このコンピューターでは利用できません",

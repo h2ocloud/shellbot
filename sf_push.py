@@ -23,10 +23,15 @@ question (the `decision` /link/bots shows), a tab stopping on a dialog or a
 [[SF:YELLOW]] (stuck), a finished turn of the primary bot or a delegated task
 (done), and `sfctl notify` (info). Nothing here depends on the Telegram bridge.
 
+When Apple refuses the key itself (TopicDisallowed, BadEnvironmentKeyInToken) push.json gets a top-level
+`key_blocked` {reason, at, key: fingerprint} and nothing more is sent until the key or topic changes, push-setup
+runs, or any send (the test button included, which is never blocked) gets a 200.
+
 Leaf module: no `import main`. The app injects its log and redaction.
 """
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -148,8 +153,35 @@ def tools():
         return _tools["pair"]
 
 
-def availability(cfg=None) -> str:
-    """'' when this computer can send; otherwise why not (the phone shows it)."""
+# Apple answers that refuse the KEY itself (not a phone, not a moment): every later send would get the
+# same answer, so after one of these push stops until the key or the topic changes.
+KEY_BLOCK_REASONS = ("TopicDisallowed", "BadEnvironmentKeyInToken")
+
+
+def key_fingerprint(cfg: dict) -> str:
+    """Which key and which topic(s) a refusal was about: the first 16 hex digits of a sha256 over key path,
+    key id, team id and the topics a send would use (a phone brings its own, the file's is the fallback).
+    Never the key's contents; and never shown anywhere, only compared."""
+    topics = {(d.get("topic") or cfg.get("topic") or "") for d in (cfg.get("devices") or {}).values()
+              if isinstance(d, dict)} or {cfg.get("topic") or ""}
+    raw = "\n".join([str(cfg.get("key_path") or ""), str(cfg.get("key_id") or ""),
+                     str(cfg.get("team_id") or ""), ",".join(sorted(topics))])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def key_blocked_reason(cfg=None) -> str:
+    """Apple's reason (TopicDisallowed, ...) while the key that was refused is still the one in use, else ''."""
+    cfg = load() if cfg is None else cfg
+    blocked = cfg.get("key_blocked")
+    if not isinstance(blocked, dict) or blocked.get("key") != key_fingerprint(cfg):
+        return ""
+    reason = str(blocked.get("reason") or "")
+    return reason if reason in KEY_BLOCK_REASONS else ""
+
+
+def availability(cfg=None, ignore_block=False) -> str:
+    """'' when this computer can send; otherwise why not (the phone shows it).
+    `ignore_block`: the test button still sends while the key is blocked, so a fix can be tried."""
     cfg = load() if cfg is None else cfg
     if os.name == "nt":
         return sf_lang.pick("Push is not available on Windows yet (it needs openssl and an HTTP/2 curl)",
@@ -162,6 +194,12 @@ def availability(cfg=None) -> str:
                             "這台電腦還沒設定 APNs key（sfctl push-setup）")
     if not os.path.isfile(os.path.expanduser(cfg["key_path"])):
         return sf_lang.pick("The APNs key file is missing", "找不到 APNs key 檔")
+    reason = "" if ignore_block else key_blocked_reason(cfg)
+    if reason:
+        return sf_lang.pick(f"The push key cannot be used (Apple: {reason}): get a key that can push this app "
+                            "from the Apple developer site, then run sfctl push-setup again",
+                            f"推播 key 不能用（Apple：{reason}）：請到 Apple 後台換一把能推這個 App 的 key，"
+                            "再重跑 sfctl push-setup")
     return ""
 
 
@@ -185,6 +223,7 @@ def setup(key_path: str, key_id: str, team_id: str, topic: str = "") -> dict:
         cfg.update(key_path=path, key_id=key_id, team_id=team_id)
         if topic:
             cfg["topic"] = topic
+        cfg.pop("key_blocked", None)        # even the same key: its settings at Apple may have changed
     update(fn)
     drop_jwt()
     return {"success": True, "message": "saved"}
@@ -570,7 +609,7 @@ class Pusher:
         """/link/push/test: one info to this phone now, and Apple's answer. (ok, message)."""
         cfg = load()
         dev = (cfg.get("devices") or {}).get(peer_id)
-        why = availability(cfg)
+        why = availability(cfg, ignore_block=True)
         if why:
             return False, why
         if not dev:
@@ -615,6 +654,7 @@ class Pusher:
         code, reason = 0, ""
         try:
             cfg = load()
+            fp = key_fingerprint(cfg)
             dest = f"{mask_token(dev.get('token'))} ({dev.get('env')})"
             try:
                 bearer = jwt_for(cfg, sign=self._sign)
@@ -626,7 +666,7 @@ class Pusher:
             url = f"{HOSTS.get(dev.get('env'), HOSTS['sandbox'])}/3/device/{dev.get('token')}"
             body = json.dumps(payload, ensure_ascii=False).encode()
             code, reason = self._transport(url, dict(headers, authorization=f"bearer {bearer}"), body)
-            self._answer(peer_id, dev, code, reason, f"{tag} -> {dest}")
+            self._answer(peer_id, dev, code, reason, f"{tag} -> {dest}", fp)
         except Exception as e:
             reason = reason or type(e).__name__
             self._log(f"failed {tag}: {type(e).__name__}")
@@ -634,10 +674,27 @@ class Pusher:
             self._slots.release()
         return code, reason
 
-    def _answer(self, peer_id, dev, code, reason, tag):
+    def _block_key(self, reason, fp) -> bool:
+        """Remember that Apple refused this key; True the first time (the caller logs once, not per cue)."""
+        now = self._clock()
+
+        def fn(cfg):
+            old = cfg.get("key_blocked")
+            if isinstance(old, dict) and old.get("key") == fp and old.get("reason") == reason:
+                return False
+            cfg["key_blocked"] = {"reason": reason, "at": now, "key": fp}
+            return True
+        return update(fn)
+
+    def _unblock_key(self):
+        if "key_blocked" in load():
+            update(lambda cfg: cfg.pop("key_blocked", None))
+
+    def _answer(self, peer_id, dev, code, reason, tag, fp=None):
         now = self._clock()
         if code == 200:
             self._backoff.pop(peer_id, None)
+            self._unblock_key()
             self._note(peer_id, ok=True)
             self._log(f"sent {tag}")
             return
@@ -654,6 +711,12 @@ class Pusher:
             return
         if code == 403 and reason in ("InvalidProviderToken", "ExpiredProviderToken"):
             drop_jwt()
+        if code in (400, 403) and reason in KEY_BLOCK_REASONS:
+            fresh = self._block_key(reason, fp or key_fingerprint(load()))
+            self._note(peer_id, error=why)
+            if fresh:
+                self._log(f"failed {tag}: {why}; push stopped until the key or topic changes (sfctl push-setup)")
+            return
         if code == 429:
             wait = min(3600, max(60, self._backoff.get(peer_id, (0, 30))[1] * 2))
             self._backoff[peer_id] = (now + wait, wait)

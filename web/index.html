@@ -644,6 +644,7 @@
   .sb-remote { padding-left: 26px; color: #787c99; cursor: pointer; }
   .sb-remote:hover { color: #c0caf5; }
   .sb-remote-hint { padding: 2px 12px 4px 26px; font-size: 10px; color: #3b4261; }
+  .sb-push-blocked { color: #e0af68; line-height: 1.4; white-space: normal; padding-left: 12px; padding-right: 12px; }
   .sb-remote-hint [data-pact] { display: inline-flex; align-items: center; height: 18px; line-height: 18px; }
   .sb-item { cursor: grab; -webkit-user-select: none; user-select: none; }
   .sb-item:active { cursor: grabbing; }
@@ -3146,6 +3147,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
             `<span class="sb-label" style="pointer-events:none">${SFIcons.html('phone', { cls: 'sfi-lead' })} ${t('mobileDevices')}</span>` +
             `<span class="sb-mobile-count">${mobiles.length}${on ? ` · ${tf('mobileOnline', {count: on})}` : ''}</span>`;
           container.appendChild(head);
+          if (linkState && linkState.push_key_blocked) {
+            const warn = document.createElement('div');
+            warn.className = 'sb-remote-hint sb-push-blocked';
+            warn.setAttribute('role', 'status');
+            warn.textContent = tf('pushKeyBlocked', { reason: linkState.push_key_blocked });
+            container.appendChild(warn);
+          }
           if (open) mobiles.forEach(m => {
             const row = document.createElement('div');
             row.className = 'sb-item sb-mobile-row';

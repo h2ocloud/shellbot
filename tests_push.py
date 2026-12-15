@@ -9,6 +9,7 @@ Run: .venv/bin/python tests_push.py
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -301,6 +302,161 @@ check("a real send refused for its topic keeps the phone's registration (the key
       bool(dev), str(P.devices()))
 check("…and the error says why, for the app's settings page", "may not push" in dev.get("last_error", ""),
       dev.get("last_error"))
+
+
+print("a key Apple refuses stops the pushing, and mends itself")
+KEY_ID, TEAM_ID, TOPIC = "TESTKEY001", "TESTTEAM01", "com.example.keyblock"
+SECRETS = (KEY_ID, TEAM_ID, str(KEY), TOPIC, KEY.name)
+AVAIL_ZH = "推播 key 不能用（Apple：TopicDisallowed）：請到 Apple 後台換一把能推這個 App 的 key，再重跑 sfctl push-setup"
+AVAIL_EN = ("The push key cannot be used (Apple: TopicDisallowed): get a key that can push this app from the "
+            "Apple developer site, then run sfctl push-setup again")
+
+
+def fresh_phone(topic=TOPIC):
+    P.unregister("phone")
+    P.unregister("ipad")
+    P.register("phone", {"token": TOKEN_A, "env": "sandbox", "topic": topic})
+
+
+def blocked():
+    return P.load().get("key_blocked")
+
+
+def cue(tag, **kw):
+    now[0] += 120                      # clear of the per-device hourly cap and the backoff
+    return push.send("info", sid=tag, bot="b", frame_id=FRAME, **kw)
+
+
+os.environ["SHELLFRAME_PROMPT_LANG"] = "zh"
+P.setup(str(KEY), KEY_ID, TEAM_ID, TOPIC)
+fresh_phone()
+now[0] += 7200
+fake.calls.clear()
+fake.replies = [(400, "TopicDisallowed")]
+logs.clear()
+check("before any refusal push is available", P.availability() == "" and not blocked())
+check("the cue goes out once", cue("kb1") == 1 and len(fake.calls) == 1)
+kb = blocked() or {}
+check("TopicDisallowed is recorded at the top level: reason, time, a 16-hex fingerprint of the key",
+      set(kb) == {"reason", "at", "key"} and kb["reason"] == "TopicDisallowed" and kb["at"] == now[0]
+      and re.fullmatch(r"[0-9a-f]{16}", kb["key"]) and kb["key"] == P.key_fingerprint(P.load()), str(kb))
+check("…and what is stored holds no key id, team id, path or topic",
+      not any(x in json.dumps(kb) for x in SECRETS), json.dumps(kb))
+check("availability says so in Chinese, with Apple's reason", P.availability() == AVAIL_ZH, P.availability())
+os.environ["SHELLFRAME_PROMPT_LANG"] = "en"
+check("…and in English", P.availability() == AVAIL_EN, P.availability())
+phone_status = P.status("phone")
+print("  /link/push/status while blocked:", json.dumps(phone_status, ensure_ascii=False, sort_keys=True))
+check("/link/push/status shows it to the phone: not enabled, the same text as the reason",
+      phone_status["enabled"] is False and phone_status["reason"] == AVAIL_EN and phone_status["registered"])
+for lang in ("zh", "en"):
+    os.environ["SHELLFRAME_PROMPT_LANG"] = lang
+    check(f"the {lang} text carries no key id, team id, key path or topic",
+          not any(x in P.availability() for x in SECRETS), P.availability())
+os.environ["SHELLFRAME_PROMPT_LANG"] = "zh"
+n_logs = len(logs)
+check("the first refusal wrote one line, and says push stopped",
+      sum("push stopped" in m for m in logs) == 1 and not any(x in " ".join(logs) for x in SECRETS), str(logs))
+fake.calls.clear()
+check("a second cue sends nothing: the transport is not called",
+      cue("kb2") == 0 and cue("kb3", options=[]) == 0 and not fake.calls)
+check("…nor does a withdraw", push.withdraw(["q.kb"], frame_id=FRAME) == 0 and not fake.calls)
+check("…and the log has no line per cue", len(logs) == n_logs, str(logs[n_logs:]))
+check("the Telegram stays loud while push is blocked", not P.telegram_quiet(now=now[0]))
+check("the registration is kept (the key is wrong, not the phone)", "phone" in P.devices())
+
+print("  a changed key or topic is a way out")
+P.update(lambda c: c.update(key_id="TESTKEY002"))
+check("another key id: available again, no clearing needed", P.availability() == "" and bool(blocked()))
+P.update(lambda c: c.update(key_id=KEY_ID))
+check("…the old key back: blocked again", P.availability() == AVAIL_ZH)
+P.register("phone", {"token": TOKEN_A, "env": "sandbox", "topic": "com.example.other"})
+check("the phone registering another topic: available again", P.availability() == "")
+P.register("phone", {"token": TOKEN_A, "env": "sandbox", "topic": TOPIC})
+check("…the same topic again: blocked again", P.availability() == AVAIL_ZH)
+P.update(lambda c: c.update(team_id="TESTTEAM02"))
+check("another team id: available again", P.availability() == "")
+P.update(lambda c: c.update(team_id=TEAM_ID))
+P.unregister("phone")
+P.update(lambda c: c.update(topic="com.example.one"))
+P.register("phone", {"token": TOKEN_A, "env": "sandbox"})
+fp_one = P.key_fingerprint(P.load())
+P.update(lambda c: c.update(topic="com.example.two"))
+check("with no topic of the phone's own, the file's topic counts: changed topic, another fingerprint",
+      P.key_fingerprint(P.load()) != fp_one)
+P.update(lambda c: c.pop("topic"))
+fresh_phone()
+check("the same settings give the same fingerprint every time", P.key_fingerprint(P.load()) == blocked()["key"])
+bad = dict(P.load(), key_blocked={"reason": "SomethingElse\nx", "at": 1, "key": P.key_fingerprint(P.load())})
+check("a tampered record is no block", P.availability(bad) == "")
+
+print("  what clears it")
+P.setup(str(KEY), KEY_ID, TEAM_ID, TOPIC)
+check("push-setup clears it, even for the very same key", not blocked() and P.availability() == "")
+fresh_phone()
+fake.replies = [(403, "BadEnvironmentKeyInToken")]
+cue("kb4")
+check("BadEnvironmentKeyInToken blocks too, with its own reason",
+      (blocked() or {}).get("reason") == "BadEnvironmentKeyInToken" and "BadEnvironmentKeyInToken" in P.availability())
+fake.calls.clear()
+fake.replies = [(400, "TopicDisallowed")]
+n_logs = len(logs)
+now[0] += 120
+ok, msg = push.test("phone", frame_id=FRAME, frame_name="Mac", text="t")
+check("the test button still sends while blocked, and says Apple's answer when it fails",
+      not ok and len(fake.calls) == 1 and "TopicDisallowed" in msg, f"{ok} {msg}")
+check("…a different refusal replaces the record, with one line saying so",
+      (blocked() or {}).get("reason") == "TopicDisallowed" and sum("push stopped" in m for m in logs[n_logs:]) == 1,
+      str(logs[n_logs:]))
+n_logs = len(logs)
+now[0] += 120
+fake.replies = [(400, "TopicDisallowed")]
+ok, msg = push.test("phone", frame_id=FRAME, frame_name="Mac", text="t")
+check("…and the same refusal again writes no line at all",
+      not ok and len(logs) == n_logs, str(logs[n_logs:]))
+fake.replies = [(200, "")]
+now[0] += 120
+ok, msg = push.test("phone", frame_id=FRAME, frame_name="Mac", text="t")
+check("a test that Apple accepts clears the block", ok and not blocked() and P.availability() == "", f"{ok} {msg}")
+
+fake.replies = [(400, "TopicDisallowed")]
+cue("kb5")
+check("blocked again", bool(blocked()))
+P.update(lambda c: c.update(key_id="TESTKEY003"))
+fake.replies = [(200, "")]
+check("after a key change the next cue goes out…", cue("kb6") == 1)
+check("…and Apple's 200 removes the old record, so the old key is not blocked by it later",
+      not blocked() and (P.update(lambda c: c.update(key_id=KEY_ID)) or True) and P.availability() == "")
+fake.replies = [(400, "TopicDisallowed")]
+cue("kb7")
+assert blocked()
+push._slots.acquire()
+fake.replies = [(200, "")]
+push._deliver("phone", dict(P.devices()["phone"]), {"apns-topic": TOPIC}, {"aps": {}}, "inflight")
+check("a 200 for a cue that was already in flight (delivered straight) clears it too", not blocked() and P.availability() == "")
+
+print("  403 InvalidProviderToken is not a block")
+fresh_phone()
+P.jwt_for(P.load(), now=now[0])
+fake.replies = [(403, "InvalidProviderToken")]
+cue("kb8")
+check("it drops the provider token as before, keeps the error, and blocks nothing",
+      P._jwt["token"] == "" and not blocked() and P.availability() == ""
+      and "InvalidProviderToken" in P.devices()["phone"]["last_error"], str(P.devices()["phone"]))
+fake.replies = [(200, "")]
+check("…so the next cue is sent", cue("kb9") == 1)
+os.environ.pop("SHELLFRAME_PROMPT_LANG", None)
+
+print("the desktop's own words")
+I18N = (HERE / "web" / "i18n.js").read_text(encoding="utf-8")
+words = dict(zip(("en", "zh"), re.findall(r"^\s+pushKeyBlocked: '(.*)',$", I18N, re.M)))
+check("the sidebar warning exists in English and Chinese with only Apple's reason to fill in",
+      len(words) == 2 and all("{reason}" in w for w in words.values()), str(words))
+check("…the Chinese one says what the phone gets, word for word",
+      words.get("zh", "").replace("{reason}", "TopicDisallowed") == AVAIL_ZH)
+check("…the English one too", words.get("en", "").replace("{reason}", "TopicDisallowed") == AVAIL_EN)
+check("…neither has a key id, team id, path or topic", not any(x in w for w in words.values() for x in SECRETS))
+os.environ["SHELLFRAME_PROMPT_LANG"] = "zh"
 
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\nResults: {passed} passed, {failed} failed")

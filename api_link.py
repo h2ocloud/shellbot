@@ -10,6 +10,7 @@ import json
 
 import link_bots
 import link_presets
+import sf_push
 from api_host import main
 
 
@@ -55,7 +56,10 @@ class LinkApiMixin:
 
     def link_status(self) -> str:
         try:
-            return json.dumps(self._link().status(), ensure_ascii=False)
+            st = self._link().status()
+            # Apple refused the push key: the sidebar says so beside the paired phones (reason only, never key values)
+            st["push_key_blocked"] = sf_push.key_blocked_reason() if st.get("peers") else ""
+            return json.dumps(st, ensure_ascii=False)
         except Exception as e:
             return json.dumps({"enabled": False, "running": False,
                                "peers": [], "error": str(e)})

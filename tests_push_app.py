@@ -11,6 +11,7 @@ the cues the status monitor turns into pushes and withdrawals.
   - a dialog is `stuck`; [[SF:YELLOW:…]] is `stuck` with its reason; a finished turn is `done`
   - nothing at all happens while no phone has registered
   - a delegated task's result is `done`; sfctl notify reaches the phones first
+  - a key Apple refused: /link/push/status tells the phone, /link status tells the desktop (reason only)
   - Telegram's sendMessage goes quietly while push works for a phone that asked for it
 
 Run: .venv/bin/python tests_push_app.py
@@ -272,6 +273,36 @@ check("push-setup: BadDeviceToken exits 0, saying a real test send is still need
       rc == 0 and out.startswith("OK") and "/link/push/test" in out, out)
 rc, out = run_setup(403, "BadEnvironmentKeyInToken")
 check("push-setup: a Sandbox-only key checked against production exits 1", rc == 1 and "environment" in out, out)
+
+print("a refused key, as the phone and the desktop see it")
+KEYFILE = TMP / "AuthKey_DEMO000001.p8"
+KEYFILE.write_text("not a real key: only its existence is looked at\n")
+sf_push.setup(str(KEYFILE), "DEMOKEY001", "DEMOTEAM01", "com.example.demo")
+sf_push.register("phone", {"token": "c3" * 32, "env": "sandbox", "topic": "com.example.demo"})
+SECRET_VALUES = ("DEMOKEY001", "DEMOTEAM01", str(KEYFILE), KEYFILE.name, "com.example.demo")
+Link.status = lambda self: {"enabled": True, "peers": [{"id": "phone", "name": "iPhone", "kind": "ios"}]}
+check("no refusal: the phone's status is enabled and the desktop has nothing to warn about",
+      api._push_route("push_status", {"peer_id": "phone"})["enabled"] is True
+      and json.loads(api.link_status())["push_key_blocked"] == "")
+real_pusher = sf_push.Pusher(transport=lambda url, headers, body: (400, "TopicDisallowed"), sign=lambda k, d: b"\x30\x06\x02\x01\x01\x02\x01\x01",
+                             spawn=lambda fn: fn(), log=lambda c, m: None)
+real_pusher.send("info", sid="s1", bot="b", frame_id="f" * 32)
+res = api._push_route("push_status", {"peer_id": "phone"})
+check("/link/push/status tells the phone: not enabled, with the plain Chinese reason",
+      res["enabled"] is False and res["success"] is True and res["registered"] is True
+      and res["reason"] == "推播 key 不能用（Apple：TopicDisallowed）：請到 Apple 後台換一把能推這個 App 的 key，再重跑 sfctl push-setup",
+      str(res))
+check("…and none of the key's values are in it", not any(v in json.dumps(res, ensure_ascii=False).replace(res["last_error"], "") for v in SECRET_VALUES))
+state = json.loads(api.link_status())
+check("the desktop's link status carries Apple's reason for the sidebar, and only that",
+      state["push_key_blocked"] == "TopicDisallowed" and not any(v in json.dumps(state) for v in SECRET_VALUES), str(state))
+Link.status = lambda self: {"enabled": True, "peers": []}
+check("with no phone paired there is nothing to show", json.loads(api.link_status())["push_key_blocked"] == "")
+Link.status = lambda self: {"enabled": True, "peers": [{"id": "phone", "kind": "ios"}]}
+check("the test route is not stopped by it (it goes to the pusher)", api._push_route("push_test", {"peer_id": "phone"})["success"] is True)
+sf_push.setup(str(KEYFILE), "DEMOKEY001", "DEMOTEAM01", "com.example.demo")
+check("push-setup clears it for the phone and the desktop",
+      api._push_route("push_status", {"peer_id": "phone"})["enabled"] is True and json.loads(api.link_status())["push_key_blocked"] == "")
 
 print("Telegram")
 sent_payloads = []
