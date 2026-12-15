@@ -42,6 +42,12 @@ class BotsExternalApiMixin:
             return {"success": False, "message": _(f'"{label}" is not an external bot', f"「{label}」不是外部 bot")}
         if ext.get("url") == dot_local.URI:     # the local Dot mailbox: parked on this Mac, nothing is POSTed
             return dot_local.enqueue(role, payload)
+        if bots.unsupported_address(ext):        # kept as stored, never sent to (no network, no record)
+            return {"success": False,
+                    "message": _(f'"{label}" has an address this version cannot send to (not an http:// or https:// '
+                                 "webhook). Edit it and paste a webhook, or delete this bot; its settings are kept as they are",
+                                 f"「{label}」的位址這版送不了（不是 http:// 或 https:// 開頭的 webhook）。"
+                                 "請到「編輯」改貼 webhook，或刪掉這個 bot；它的設定原樣保留")}
         if not ext.get("url"):
             return {"success": False,
                     "message": _(f'"{label}" lives outside ShellBot and has no webhook yet '

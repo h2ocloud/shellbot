@@ -394,6 +394,13 @@ def drop_links_to(role) -> int:
     return n
 
 
+def unsupported_address(ext) -> bool:
+    """An external role whose stored address this version cannot send to: not http(s) and not the local mailbox
+    (an address an older version allowed). It is kept as it is; sending is refused with a plain reason."""
+    url = str((ext or {}).get("url") or "").strip()
+    return bool(url) and url != "shellbot://dot-local" and not _valid_url(url)
+
+
 def mask_url(url) -> str:
     m = re.match(r"^(https?://)([^/\s?#@]*@)?([^/\s?#]+)(.*)$", str(url or ""))
     if not m:
@@ -424,7 +431,8 @@ def public_roster(raw_roster) -> dict:
             if isinstance(ext, dict):
                 b["external"] = {"kind": ext.get("kind") or "webhook",
                                  "url_set": bool(ext.get("url")), "auth_set": bool(ext.get("auth")) or ext.get("auth_store") == "secret",
-                                 "url_mask": mask_url(ext.get("url"))}
+                                 "url_mask": mask_url(ext.get("url")),
+                                 "unsupported": unsupported_address(ext)}
             row["bot"] = b
         out[role] = row
     return out

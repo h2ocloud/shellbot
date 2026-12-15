@@ -681,6 +681,30 @@ check("a link that leads out of memory/ is not listed", "0link.md" not in bots.t
 check("the MEMORY.md cap is untouched by them (read_memory only reads MEMORY.md and the summary)",
       bots.read_memory("Topics")[0] == "" and bots.MEMORY_CAP == 6000)
 
+print("external role with an address this version cannot send to (an older shellbot:// address)")
+OLD_ADDR = {"Old": {"label": "Old", "cmd": "", "responsibility": "kept", "handoff": True,
+                    "bot": {"avatar": None, "skills": [], "memory": True, "primary": False,
+                            "external": {"kind": "remote-dot", "url": "shellbot://some-old-address", "auth": ""}}}}
+fresh_config(OLD_ADDR)
+stored = json.loads(main.CONFIG_FILE.read_text(encoding="utf-8"))["agent_roster"]["Old"]
+pub = bots.public_roster(main.load_config()["agent_roster"])
+check("the page is told the address is not supported; an http webhook and the local mailbox are not flagged",
+      pub["Old"]["bot"]["external"]["unsupported"] is True and pub["總管"]["bot"]["external"]["unsupported"] is False
+      and bots.unsupported_address({"url": "shellbot://dot-local"}) is False and bots.unsupported_address({"url": ""}) is False,
+      pub["Old"]["bot"]["external"])
+import sf_notify
+_real_send, notify_calls = sf_notify.send, []
+sf_notify.send = lambda *a, **k: notify_calls.append(a) or (True, "ok")
+try:
+    api_o = make_api()
+    r = api_o._bots_external_deliver("Old", {"kind": "send", "id": "x1", "text": "hi"})
+finally:
+    sf_notify.send = _real_send
+check("sending is refused with the reason and what to do, and nothing is sent",
+      r["success"] is False and "webhook" in r["message"] and notify_calls == [], (r, notify_calls))
+check("the role is kept exactly as it was",
+      json.loads(main.CONFIG_FILE.read_text(encoding="utf-8"))["agent_roster"]["Old"] == stored)
+
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else f"{failed} FAILED")
 srv.shutdown()

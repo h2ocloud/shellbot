@@ -50,6 +50,10 @@ ROSTER = {
                                        "url_mask": "https://hooks.example/***"}}},
     "Local Inbox": {"label": "Local Inbox", "responsibility": "mailbox", "cmd": "zsh",
                     "bot": {"avatar": {"shape": "ghost", "color": "teal"}, "external": {"kind": "local-dot"}}},
+    "Old Address": {"label": "Old Address", "responsibility": "kept", "cmd": "zsh",
+                    "bot": {"avatar": {"shape": "ghost", "color": "blue"},
+                            "external": {"kind": "remote-dot", "url_set": True, "auth_set": False, "url_mask": "",
+                                         "unsupported": True}}},
     "Coding": {"label": "Coding", "responsibility": "code", "cmd": "claude",
                "bot": {"avatar": {"shape": "pill", "color": "red"}, "memory": True}},
 }
@@ -260,6 +264,19 @@ def run(pw, engine, lang, style):
     page.click("#chat-ext .cx-toggle")
     page.wait_for_selector("#chat-ext [data-guide='dot-local-mailbox']", timeout=5000)
     check("…its mailbox note is in the Connection section", "Dot" in page.locator("#chat-ext [data-guide='dot-local-mailbox']").inner_text())
+    # a role whose stored address this version cannot send to: said plainly, never "set"
+    page.click(".sfb-sleeper[data-sfb-role='Old Address']")
+    page.wait_for_function("document.querySelector('#chat-head') && document.querySelector('#chat-head').innerText.includes('Old Address')", timeout=5000)
+    page.wait_for_selector("#chat-ext .cx-toggle", timeout=5000)
+    head = page.locator("#chat-ext").inner_text()
+    zh = lang == "zh-TW"
+    check("an unsupported address: the Connection line says so, not “set”",
+          ("位址不支援" if zh else "Address not supported") in head and ("已設定" if zh else ": set") not in head, head[:200])
+    page.click("#chat-ext .cx-toggle")
+    page.wait_for_selector("#chat-ext .cx-body", timeout=5000)
+    note = page.locator("#chat-ext .cx-body").inner_text()
+    check("…and the note says messages are refused, what to do, and that its settings are kept",
+          ("刪掉" in note and "原樣保留" in note) if zh else ("delete it" in note and "kept as they are" in note), note[:300])
     page.click("#chat-layer [data-act='ext-close']")
     page.wait_for_timeout(500)
     left = page.evaluate("""() => ({ shown: !!document.querySelector('#chat-layer') && !document.querySelector('#chat-layer').hidden,

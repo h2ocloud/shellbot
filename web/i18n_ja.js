@@ -1911,6 +1911,8 @@ window.SF_JA = {
   "External bot’s reply (not you)": "外部ボットの返信（あなたではありません）",
   "Its file is not private to you or is damaged, so it is left alone.": "この会話のファイルは自分だけが読める状態ではないか、壊れているため、そのままにしています。",
   "Local mailbox": "ローカル受信箱",
+  "Address not supported": "アドレス非対応",
+  "this bot has an address this version cannot send to (not an http:// or https:// webhook), so messages to it are refused. Edit it and paste a webhook, or delete it. Its settings are kept as they are.": "このボットのアドレスには、このバージョンでは送信できません（http:// または https:// で始まる Webhook ではありません）。そのため、このボットへのメッセージは拒否されます。「編集」で Webhook を貼り直すか、このボットを削除してください。設定はそのまま保持されます。",
   "Messages with your tabs": "あなたのタブとのやり取り",
   "No answer in 24 hours": "24時間以内に返信がありませんでした",
   "Text from outside ShellBot: it is shown as written and nothing in it is acted on": "ShellBotの外から届いた文章です。書かれたとおりに表示するだけで、中身は実行されません。",

@@ -73,12 +73,18 @@
   function summary(role) {
     const ext = ((entry(role) || {}).bot || {}).external || {};
     if (ext.kind === 'local-dot') return { ok: true, text: T('Local mailbox', '本機收件匣') };
+    if (ext.unsupported) return { ok: false, text: T('Address not supported', '位址不支援') };
     return { ok: !!ext.url_set, text: `${T('Webhook', 'Webhook')}${T(': ', '：')}${ext.url_set ? T('set', '已設定') : T('not set', '還沒設定')}` };
   }
   function notes(role) {
     const ext = ((entry(role) || {}).bot || {}).external || {};
     if (ext.kind === 'local-dot') {
       return `<p class="sfb-note" data-guide="dot-local-mailbox">${esc(T('Messages stay on this Mac until you ask Dot in ChatGPT to pick them up. Dot is not woken automatically.', '訊息會留在這台 Mac，請在 ChatGPT 叫 Dot 來收件。不會自動喚醒 Dot。'))}</p>`;
+    }
+    if (ext.unsupported) {
+      return `<p class="sfb-note"><b class="cx-bad">${esc(T('Address not supported', '位址不支援'))}</b>${T(': ', '：')}${esc(T(
+        'this bot has an address this version cannot send to (not an http:// or https:// webhook), so messages to it are refused. Edit it and paste a webhook, or delete it. Its settings are kept as they are.',
+        '這個 bot 的位址這版送不了（不是 http:// 或 https:// 開頭的 webhook），傳給它的訊息都會被拒。請到「編輯」改貼 webhook，或刪掉它。它的設定原樣保留。'))}</p>`;
     }
     return `<p class="sfb-note">${T(`This bot is not in ShellBot. When a tab reaches it with ${code(`sfctl a2a-send ${role} "…"`)}, ShellBot POSTs its webhook; to answer or hand work off, it runs ${code(`sfctl a2a-send --as ${role} …`)} on this Mac (local execution).`,
         `這個 bot 不在 ShellBot 裡。分頁用 ${code(`sfctl a2a-send ${role} "…"`)} 找它時，ShellBot 會 POST 到它的 webhook；它要回覆或派工，就在這台 Mac 用「本機執行」跑 ${code(`sfctl a2a-send --as ${role} …`)}。`)}</p>` +
