@@ -115,6 +115,15 @@ responsible for what Dot does with the text.
 
 ## Tests
 
-`python3 tests_dot_local.py` runs offline (no chat app, no network): the round trip through A2A and the
-private command channel, the untrusted header, both caller checks, the file and folder checks, the
-limits, and that no remote command (`dots_*`) exists. `tests_guide_ui.py` checks the guide's "Show me".
+`python3 tests_dot_local.py` runs offline (no chat app, no network). It covers the round trip through A2A
+and the private command channel, the untrusted header, both caller checks, the file and folder checks, the
+limits (32 waiting, a repeated ID, 4,000 characters, expiry that reaches the file only on the next write),
+that no command besides `dot_inbox` / `dot_reply` exists, and the `note` of `dot-inbox`. It also runs the
+real `sfctl.py dot-inbox` / `dot-reply` as a subprocess against the test's own config folder (stdin read up
+to 4,001 characters, exit codes, `from_sid`), and keeps the known residuals above as tests: an empty
+`SF_SID` passes, a command file written straight into the folder passes, and `--as` answers a request of
+another role while `dot-reply` refuses it. The hostile-reply test (escape sequences, `\r`, NUL, `[[SF:...]]`,
+a fake A2A header) always checks the header and the defanging; its control-character part runs once
+`agent_link.strip_controls` exists (v0.75.4) and prints `[SKIP] needs v0.75.4 strip_controls` before that.
+`tests_tasks_a2a.py` checks the sender's name on the task card's note and on the push text.
+`tests_guide_ui.py` checks the guide's "Show me".
