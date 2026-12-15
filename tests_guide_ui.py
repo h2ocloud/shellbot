@@ -356,15 +356,16 @@ def run(browser, engine):
     ''')
     page.goto((HERE / "web" / "index.html").as_uri())
     page.wait_for_function("window.SFBots && SFBots.state().roster['Local inbox']")
+    page.wait_for_timeout(900)          # the sidebar finishes sliding in: the note's place no longer moves under the highlight
     page.locator("#btn-guide").evaluate("(button) => button.click()")
     page.locator('[data-show="dot-local-mailbox"]').first.click(timeout=5000)
     page.locator(".sfg-card").wait_for()
     page.wait_for_timeout(350)
-    check("local guide opens the mailbox panel and highlights its note",
-          spot_on(page, '.sfb-modal [data-guide="dot-local-mailbox"]'))
+    check("local guide opens the mailbox conversation, Connection open, and highlights its note",
+          spot_on(page, '#chat-ext [data-guide="dot-local-mailbox"]'))
     shot(page, engine, "guide-show-me-dot-local.png")
     page.locator(".sfg-card .sfg-btn.primary").click()
-    page.locator('.sfb-modal button[data-act="close"]').click()
+    page.locator('#chat-layer [data-act="ext-close"]').click()
     check("the guide sent nothing and changed no bot",
           all(c[0] not in {"bots_external_send", "bots_edit_options"} for c in page.evaluate("window.__calls")))
     check("no page errors", not errors, errors)
@@ -381,7 +382,7 @@ def run(browser, engine):
     page.locator('[data-show="dot-local-mailbox"]').first.click(timeout=5000)
     page.locator(".sfg-card").wait_for()
     check("no role: the card tells where to set one up and nothing opens",
-          "shellbot://dot-local" in page.locator(".sfg-body").inner_text() and not page.locator(".sfb-modal").count())
+          "shellbot://dot-local" in page.locator(".sfg-body").inner_text() and not page.locator(".sfb-modal").count() and not page.locator("#chat-ext:not([hidden])").count())
     page.locator(".sfg-card .sfg-btn.primary").click()
     check("no page errors", not errors, errors)
     page.close()

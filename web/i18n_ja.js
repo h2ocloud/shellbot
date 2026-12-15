@@ -1904,5 +1904,18 @@ window.SF_JA = {
   "In LINE Developers, create a Messaging API channel and copy its channel access token (long-lived) and channel secret.": "LINE Developersで Messaging API チャネルを作成し、チャネルアクセストークン（長期）とチャネルシークレットをコピーします。",
   "Paste both below. In Allowed IDs, put your own LINE userId (Basic settings, at the bottom); left empty, anyone who adds the bot can send commands to this computer.": "両方を下に貼り付けます。「許可するID」には自分のLINE userId（Basic settings の一番下）を入力します。空欄のままだと、ボットを友だち追加した誰でもこのコンピュータに指示を送れます。",
   "Open Connection details. Keep Reply mode on Direct LINE Messaging API (Forward + poll outbox is only for a company webhook), and in Public URL put the https address that forwards to this computer.": "「接続の詳細」を開きます。「返信モード」は「LINE Messaging APIに直接接続」のままにし（「転送＋ポーリングで返信を取得」は社内Webhook用です）、「公開URL」にはこのコンピュータに転送される https のアドレスを入力します。",
-  "In LINE Developers, set Webhook URL to that address and turn on Use webhook. Then press Connect LINE.": "LINE Developersで Webhook URL に同じアドレスを設定し、Use webhook をオンにしてから「LINEに接続」を押します。"
+  "In LINE Developers, set Webhook URL to that address and turn on Use webhook. Then press Connect LINE.": "LINE Developersで Webhook URL に同じアドレスを設定し、Use webhook をオンにしてから「LINEに接続」を押します。",
+  "Back to your tab": "自分のタブに戻る",
+  "Connection": "接続",
+  "External bot": "外部ボット",
+  "External bot’s reply (not you)": "外部ボットの返信（あなたではありません）",
+  "Its file is not private to you or is damaged, so it is left alone.": "この会話のファイルは自分だけが読める状態ではないか、壊れているため、そのままにしています。",
+  "Local mailbox": "ローカル受信箱",
+  "Messages with your tabs": "あなたのタブとのやり取り",
+  "No answer in 24 hours": "24時間以内に返信がありませんでした",
+  "Text from outside ShellBot: it is shown as written and nothing in it is acted on": "ShellBotの外から届いた文章です。書かれたとおりに表示するだけで、中身は実行されません。",
+  "This conversation could not be read safely": "この会話は安全に読み込めないため、表示していません",
+  "Write below. What it answers shows up here, marked as the bot’s, not yours.": "下に書いてください。返信はここに表示され、あなたではなくボットの発言として印が付きます。",
+  "Waiting for it · {} s": "返信待ち · {}秒",
+  "This bot is not in ShellBot. When a tab reaches it with {}, ShellBot POSTs its webhook; to answer or hand work off, it runs {} on this Mac (local execution).": "このボットはShellBotの中にいません。タブが {} で呼びかけると、ShellBotがそのWebhookにPOSTします。返信や作業の引き継ぎは、このMacで（ローカル実行として）{} を実行して行います。"
 };

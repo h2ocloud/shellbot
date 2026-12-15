@@ -403,6 +403,12 @@
         if (!text) return;
         if (prev && prev.type === 'bot' && prev.text === text) return;
         out.push({ type: 'bot', text, ts: t.ts || 0 });
+      } else if (kind === 'ext_you' || kind === 'ext_bot') {
+        // An external bot's conversation (web/chat_ext.js): the person's words and the bot's, kept as they came.
+        // Never read through userView: the bot's text is untrusted, so it can neither hide a turn nor pose as a tag.
+        const text = String(t.text || '');
+        if (kind === 'ext_bot') out.push({ type: 'peer', who: String(t.who || ''), text, ts: t.ts || 0, external: true });
+        else out.push({ type: 'user', text, tags: [], ts: t.ts || 0, ext: { id: String(t.id || ''), status: String(t.status || ''), reason: String(t.reason || '') } });
       } else if (kind === 'error') {
         const prev = out[out.length - 1];
         if (prev && prev.type === 'error' && prev.text === String(t.text || '')) { prev.times = (prev.times || 1) + 1; return; }

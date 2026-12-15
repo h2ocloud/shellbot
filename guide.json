@@ -309,6 +309,21 @@
       "open": "external:local-dot"
     },
     {
+      "id": "external-bot-chat",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.75.3",
+      "title": {
+        "en": "Talking to an external bot",
+        "zh": "和外部 bot 對話"
+      },
+      "body": {
+        "en": "Click an external bot in the sidebar to open its conversation: your messages and its replies in full, “Waiting for it” until it answers, Send again if a message did not go out. Its replies are marked as an outside bot’s, not yours. Setup is under Connection.",
+        "zh": "在側欄點外部 bot 打開對話：你寫的、它回的都是全文，沒回之前顯示「等它回」，沒送出去的可以「重送」。它的回覆一律標成外部 bot 說的，不是你。連線設定在「連線」裡。"
+      }
+    },
+    {
       "id": "entry-office",
       "surfaces": [
         "desktop"

@@ -1264,7 +1264,8 @@
     return true;
   }
 
-  // The guide's "Show me" for the local Dot mailbox: opens the panel of an existing local-dot role; sends nothing.
+  // The guide's "Show me" for the local Dot mailbox: opens the conversation of an existing local-dot role with its
+  // Connection section open; sends nothing.
   async function openGuideDot(kind) {
     if (!enabled || kind !== 'local-dot') return false;
     const find = () => Object.keys(st.roster || {}).find(
@@ -1272,67 +1273,13 @@
     let role = find();
     if (!role) { await refresh(); role = find(); }
     if (!role) return false;
-    if (!document.querySelector('.sfb-modal [data-guide="dot-local-mailbox"]')) await openExternal(role);
-    return true;
+    return openExternal(role, { connection: true });
   }
 
-  async function openExternal(role) {
-    let info = {};
-    try { info = JSON.parse(await api().bots_external_info(role)); } catch (_) { info = {}; }
-    const e = rosterEntry(role) || {};
-    const ext = (e.bot || {}).external || {};
-    const log = (info.log || []).map(x =>
-      `<div class="item" style="cursor:default"><div class="who"><b>${esc(x.from_label || x.from_sid || '?')}` +
-      `${x.kind === 'result' ? t(' replied', ' 回覆') : ' → ' + esc(x.target || '')}</b>` +
-      `<span>${esc(x.kind === 'failed' ? t('failed: ', '失敗：') + (x.reason || '') : (x.text || ''))}</span></div></div>`).join('');
-    const ov = document.createElement('div');
-    ov.className = 'modal-overlay open sfb-modal';
-    ov.style.zIndex = '450';
-    const code = s => `<code>${esc(s)}</code>`;
-    ov.innerHTML = `<div class="modal" style="width:480px">
-      <h2><span class="sfb-avatar">${faceSvg(e.bot && e.bot.avatar, { seed: role, primary: isPrimary(role) })}</span>${esc(botName(role))}<span class="sfb-tag">${t('external', '外部')}</span></h2>
-      ${ext.kind === 'local-dot' ? `<p class="sfb-note" data-guide="dot-local-mailbox">${t('Messages stay on this Mac until you ask Dot in ChatGPT to pick them up. Dot is not woken automatically.', '訊息會留在這台 Mac，請在 ChatGPT 叫 Dot 來收件。不會自動喚醒 Dot。')}</p>` : `
-      <p class="sfb-note">${t(`This bot is not in ShellBot. When a tab reaches it with ${code(`sfctl a2a-send ${role} "…"`)}, ShellBot POSTs its webhook; to answer or hand work off, it runs ${code(`sfctl a2a-send --as ${role} …`)} on this Mac (local execution).`,
-        `這個 bot 不在 ShellBot 裡。分頁用 ${code(`sfctl a2a-send ${role} "…"`)} 找它時，ShellBot 會 POST 到它的 webhook；它要回覆或派工，就在這台 Mac 用「本機執行」跑 ${code(`sfctl a2a-send --as ${role} …`)}。`)}</p>
-      <p class="sfb-note">Webhook${t(': ', '：')}${ext.url_set ? `<b style="color:#9ece6a">${t('set', '已設定')}</b> (${esc(ext.url_mask || '')})`
-        : `<b style="color:#f7768e">${t('not set', '還沒設定')}</b>${t(": paste the routine's webhook URL and key under Edit", '：到「編輯」貼上 routine 的 webhook URL 和 key')}`}</p>
-`}
-      <textarea id="sfb-x-text" placeholder="${esc(t('Send it a message (sent as the user)', '傳一則訊息給它（會以「使用者」身分送出）'))}" style="width:100%;box-sizing:border-box;min-height:56px;margin-top:8px;background:#24283b;border:1px solid #3b4261;border-radius:4px;color:#c0caf5;padding:6px;font-size:12px"></textarea>
-      <div class="sfb-row" style="justify-content:flex-end">
-        <button class="btn btn-ghost" data-act="routine" title="${esc(t('Paste it into the Grok Bot routine', '複製貼到 Grok Bot routine 的指令'))}">${t('Copy routine instructions', '複製 routine 指令')}</button>
-        <button class="btn btn-ghost" data-act="edit">${t('Edit', '編輯')}</button>
-        <button class="btn btn-ghost" data-act="close">${t('Close', '關閉')}</button>
-        <button class="btn btn-primary" data-act="send">${t('Send', '送出')}</button></div>
-      <div class="sfb-msg" id="sfb-x-msg"></div>
-      <div class="sfb-list">${log || `<span class="sfb-note">${t('No messages yet', '還沒有往來紀錄')}</span>`}</div></div>`;
-    document.body.appendChild(ov);
-    const msg = ov.querySelector('#sfb-x-msg');
-    ov.addEventListener('click', async ev => {
-      if (ev.target === ov) { ov.remove(); return; }
-      const b = ev.target.closest('[data-act]');
-      if (!b) return;
-      const act = b.dataset.act;
-      if (act === 'close') { ov.remove(); return; }
-      if (act === 'edit') { ov.remove(); openEditor(role); return; }
-      if (act === 'routine') {
-        try {
-          await navigator.clipboard.writeText(info.routine || '');
-          msg.style.color = '#9ece6a';
-          msg.textContent = t("Copied: paste it into that routine's instructions in Grok Bot", '已複製，貼到 Grok Bot 那個 routine 的指令欄');
-        } catch (_) { msg.style.color = '#e0af68'; msg.textContent = info.routine || ''; }
-        return;
-      }
-      if (act === 'send') {
-        const text = ov.querySelector('#sfb-x-text').value.trim();
-        if (!text) return;
-        msg.style.color = '#a9b1d6'; msg.textContent = t('Sending…', '送出中…');
-        try {
-          const res = JSON.parse(await api().bots_external_send(role, text));
-          msg.style.color = res.success ? '#9ece6a' : '#f7768e';
-          msg.textContent = res.message || '';
-        } catch (err) { msg.style.color = '#f7768e'; msg.textContent = String(err); }
-      }
-    });
+  // An external bot has no tab: its conversation is drawn by the chat view (web/chat.js, chat_ext.js), which also holds
+  // what this panel used to: the webhook state, copy routine instructions and Edit, under "Connection".
+  function openExternal(role, opts) {
+    return !!(window.SFChat && SFChat.openExternal && SFChat.openExternal(role, opts));
   }
 
   async function openTelegram() {

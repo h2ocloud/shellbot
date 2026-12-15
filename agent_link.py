@@ -1141,7 +1141,7 @@ def _keep_panel_reply(ctx, rec: dict, text: str, hid: str):
     try:
         dest = rec.get("target") or ""
         role = ctx.role_key(dest) if dest and hasattr(ctx, "role_key") else dest
-        if role:
+        if role and getattr(ctx, "sender", "") == "ext:" + role:      # the bot itself answering, not another outside bot
             ext_turns.append_bot(role, text, hid)
     except Exception:
         pass

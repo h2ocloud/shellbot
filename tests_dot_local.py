@@ -14,6 +14,7 @@ import a2a_host
 import agent_link
 import bots
 import dot_local
+import ext_turns
 
 
 class DotMailboxTests(unittest.TestCase):
@@ -79,6 +80,16 @@ class DotMailboxTests(unittest.TestCase):
         self.assertFalse(dot_local.handle(self.api, "dot_reply",
                          dict(opts, text="Repeated"))["success"])
         self.assertEqual(stat.S_IMODE(dot_local._path().stat().st_mode), 0o600)
+
+    def test_reply_to_a_panel_message_is_kept_for_the_panel_not_typed_into_a_tab(self):
+        mid = "panel0001"
+        agent_link.remember_outbound(mid, origin_sid="ui", target="Dot", from_label="the user")
+        self.assertTrue(dot_local.enqueue("Dot", {"kind": "send", "id": mid, "text": "From the panel."})["success"])
+        ext_turns.append_you("Dot", "From the panel.", mid)
+        self.assertTrue(dot_local.handle(self.api, "dot_reply", {"role": "Dot", "id": mid, "text": "Panel answer."})["success"])
+        rows = [(t["who"], t["text"], t["status"]) for t in ext_turns.view("Dot")["turns"]]
+        self.assertEqual(rows, [("you", "From the panel.", "answered"), ("bot", "Panel answer.", "answered")])
+        self.assertEqual(self.sender, [])
 
     def test_private_ipc_roundtrip(self):
         mid = self.send()

@@ -8,7 +8,7 @@ for the Python side, so every hook index.html calls is exercised for real.
   - a sidebar rebuild does not restart the animations (wall-clock phase)
   - click on a face still cycles the manual light; right-click opens the picker
   - closing a bot tab asks to write memory first; a plain tab gets the old confirm
-  - the external primary opens its panel; a sleeping bot is woken on click, and a double click wakes it once
+  - the external primary opens its conversation; a sleeping bot is woken on click, and a double click wakes it once
   - the settings switch turns everything off, and off means no faces at all
 
 Screenshots go to qa-shots/bots-*.png. Needs playwright; SKIP without it.
@@ -294,14 +294,17 @@ with sync_playwright() as pw:
     page.keyboard.press("Escape")
 
     page.click("#sfb-primary .sfb-card")
-    page.wait_for_selector("#sfb-x-text", timeout=5000)
-    page.fill("#sfb-x-text", "今天的部署順利嗎？")
-    page.locator(".sfb-modal .modal").screenshot(path=str(SHOTS / "bots-external.png"))
-    page.click(".sfb-modal [data-act='send']")
+    page.wait_for_selector("#chat-layer:not([hidden]) [data-act='ext-close']", timeout=5000)
+    check("the external primary opens as a conversation, not a small panel", page.evaluate(
+        "!document.querySelector('.sfb-modal') && !!document.querySelector('#chat-layer #chat-input')"))
+    page.fill("#chat-input", "今天的部署順利嗎？")
+    page.locator("#chat-layer").screenshot(path=str(SHOTS / "bots-external.png"))
+    page.click("#chat-send")
     page.wait_for_timeout(300)
-    check("the external primary takes a message from its panel", any(
+    check("the external primary takes a message from its conversation", any(
         c[0] == "bots_external_send" and c[1] == ["總管", "今天的部署順利嗎？"] for c in page.evaluate("window.__calls")))
-    page.click(".sfb-modal [data-act='close']")
+    page.click("#chat-layer [data-act='ext-close']")
+    page.wait_for_timeout(200)
 
     print("conversation settings")
     page.click("#sidebar-sessions .sb-item[data-sid='s101'] .sb-label")

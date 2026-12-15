@@ -458,3 +458,30 @@ body.sf-chat-style #sidebar-sessions .sb-item[data-section="local"] .sb-model { 
 .cm-bubble .sfi-lead { width: 1.1em; height: 1.1em; vertical-align: -.2em; }
 .cm-pick-sub .sfi { width: 1em; height: 1em; vertical-align: -.15em; }
 .cm-file button .sfi { width: .9em; height: .9em; vertical-align: -.1em; stroke-width: 1.5px; }
+
+/* An external bot's conversation (web/chat_ext.js): the collapsible Connection section under the head, and the
+   mark on its replies. */
+#chat-ext { flex: none; padding: .2em 1.1em; border-bottom: 1px solid var(--cm-line); background: var(--cm-panel); font-size: .88em; }
+#chat-ext[hidden] { display: none; }
+.cx-bar { display: flex; align-items: center; gap: .8em; }
+.cx-toggle { display: inline-flex; align-items: center; gap: .35em; padding: .25em 0; border: 0; background: none;
+             font: inherit; font-weight: 600; color: var(--cm-soft); cursor: pointer; }
+.cx-toggle:hover { color: var(--cm-text); }
+.cx-pill { font-size: .86em; line-height: 1.55; padding: 0 .7em; border: 1px solid; border-radius: 999px; white-space: nowrap; }
+.cx-pill.is-ok { color: var(--cm-green); }
+.cx-pill.is-bad { color: var(--cm-red); }
+.cx-body { max-height: 42vh; overflow-y: auto; padding: 0 0 .6em; }
+.cx-body .sfb-note { margin: .45em 0 0; font-size: .92em; }
+.cx-body code { background: var(--cm-raised); padding: 0 .3em; border-radius: 4px; }
+.cx-ok { color: var(--cm-green); }
+.cx-bad { color: var(--cm-red); }
+.cx-row { display: flex; gap: .5em; justify-content: flex-end; margin-top: .5em; }
+.cx-msg { min-height: 1.2em; margin-top: .3em; font-size: .9em; color: var(--cm-soft); word-break: break-word; }
+.cx-msg.ok { color: var(--cm-green); }
+.cx-msg.warn { color: var(--cm-amber); }
+.cx-log-head { margin-top: .5em; font-size: .84em; font-weight: 600; color: var(--cm-dim); }
+.cx-log-item { display: flex; flex-direction: column; padding: .3em 0; border-top: 1px solid var(--cm-line); font-size: .9em; }
+.cx-log-item span { color: var(--cm-soft); overflow-wrap: anywhere; }
+.cm-peer-ext { color: var(--cm-amber); }
+.cm-ext-close { margin-left: auto; }
+.cm-ext-close .sfi { width: 1em; height: 1em; }

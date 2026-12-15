@@ -28,9 +28,16 @@
 
   const host = () => root.__sfHost || null;
   const api = () => (root.pywebview && root.pywebview.api) || null;
+  // An external bot's conversation (web/chat_ext.js) is shown as a conversation with no tab under it: while one is
+  // open, `extRole` names it, activeSid() is its id `ext:<role>` and sessions() has a stand-in for it. Everything else
+  // here treats it as the tab that is on screen.
+  const EXT = root.SFChatExt || null;
+  let extRole = '';
+  const isExt = sid => !!(EXT && EXT.isSid(sid));
   const REMOTE_ARGS = { view: ['limit', 'rev'], send: ['text', 'clear_draft'], send_now: ['qid'],
                         answer: ['n', 'qid'], login: ['action', 'code'] };
   function call(sid, action, ...args) {
+    if (isExt(sid)) return EXT.call(sid, action, args);
     const a = api();
     const s = (sessions() || {})[sid];
     if (s && s.isRemote) {
@@ -43,8 +50,9 @@
   const remoteOf = sid => { const s = (sessions() || {})[sid]; return s && s.isRemote ? (s.peerName || T('another computer', '另一台電腦')) : ''; };
   const lang = () => (host() && host().lang && host().lang()) || 'en';
   const T = (en, cn) => SFJa.pair(en, cn, lang());
-  const sessions = () => (host() && host().sessions && host().sessions()) || {};
-  const activeSid = () => (host() && host().active && host().active()) || '';
+  const hostSessions = () => (host() && host().sessions && host().sessions()) || {};
+  const sessions = () => (extRole ? Object.assign({}, hostSessions(), { [EXT.sidOf(extRole)]: EXT.session(extRole) }) : hostSessions());
+  const activeSid = () => (extRole ? EXT.sidOf(extRole) : ((host() && host().active && host().active()) || ''));
   const IS_MAC = /MAC/i.test(navigator.platform || navigator.userAgent || '');
   const KEY_LABEL = IS_MAC ? '⌘⇧M' : 'Ctrl+Shift+M';
   const POLL_MS = 1200;
@@ -64,6 +72,7 @@
 
   const tabChoice = new Map();
   function modeOf(sid) {
+    if (isExt(sid)) return 'chat';
     const e = tabChoice.get(sid);
     if (e && e.obj === sessions()[sid]) return e.mode;
     if (e) tabChoice.delete(sid);
@@ -76,6 +85,7 @@
                                          atBottom: true, open: new Set(), answered: null, note: '' });
   }
   function label(sid, own) {
+    if (isExt(sid)) return own;
     const all = sessions();
     const s = all[sid];
     if (globalStyle() !== 'chat' || !s || s.isRemote || !commandNamed(own, s.cmd)) return own;
@@ -87,6 +97,7 @@
     return i > 0 ? `${base} ${i + 1}` : base;
   }
   function chatCapable(sid) {
+    if (isExt(sid)) return true;
     const v = view(sid);
     const s = sessions()[sid];
     const prov = v.provider || (s ? guessProvider(s.cmd) : '');
@@ -127,6 +138,7 @@
                                files: () => (view(shownFor).files || []),
                                pending: (uid, i) => { const p = view(shownFor).pending.find(x => x.uid === uid); return p && p.files[i]; } });
     }
+    if (EXT) EXT.init({ api, T, esc: escHtml, redraw: () => { if (shownFor && isExt(shownFor)) renderExt(shownFor); } });
     notice = document.createElement('div');
     notice.id = 'chat-notice';
     notice.hidden = true;
@@ -324,6 +336,7 @@
     const was = shownFor;
     layer.hidden = !show;
     shownFor = show ? sid : '';
+    if (isExt(was) && was !== shownFor) clearExt();
     renderSwitch(sid, local);
     layout(sid);
     renderNotice(sid, want && !show);
@@ -356,7 +369,7 @@
     if (!sw) return;
     const capable = local && chatCapable(sid);
     const mode = local ? modeOf(sid) : 'cli';
-    sw.hidden = !local;
+    sw.hidden = !local || isExt(sid);
     const [c, l] = sw.querySelectorAll('button');
     c.querySelector('span').textContent = T('Chat', '對話');
     l.querySelector('span').textContent = T('Terminal', '終端機');
@@ -455,7 +468,7 @@
 
   async function refresh(sid, force) {
     const a = api();
-    if (!a || !a.chat_view || !sid) return;
+    if (!a || !sid || !(isExt(sid) ? a.bots_external_chat : a.chat_view)) return;
     const v = view(sid);
     if (v.loading) return;
     v.loading = true;
@@ -487,7 +500,8 @@
     const B = root.SFBots;
     let svg = '';
     try {
-      svg = (B && B.enabled && B.enabled() && B.face(sid)) ||
+      if (isExt(sid)) svg = EXT.face(EXT.roleOf(sid));
+      else svg = (B && B.enabled && B.enabled() && B.face(sid)) ||
             (B && B.faceSvg ? B.faceSvg(B.defaultAvatar(sid), { seed: sid }) : '');
     } catch (_) { svg = ''; }
     const cls = { working: 'sig-working', decision: 'sig-decision', stuck: 'sig-stuck', done: 'sig-done' }[state] || '';
@@ -506,6 +520,7 @@
     sc.scrollTop = sc.scrollHeight;
   }
   function renderAll(sid) {
+    renderExt(sid);
     renderAttach(sid);
     renderHead(sid);
     renderList(sid);
@@ -530,6 +545,7 @@
     renderHint(shownFor);
   }
   function stateWord(sid) {
+    if (isExt(sid)) return T('External bot', '外部 bot');
     const s = sessions()[sid] || {};
     const state = stateOf(sid);
     const d = plainDoing(s._serverStatus, lang());
@@ -547,6 +563,12 @@
       : faceHtml(sid, state);
     const side = globalStyle() === 'chat'
       ? `<button class="cm-side-btn" data-act="sidebar" title="${escHtml(T('Show or hide the sidebar', '顯示或收起側欄'))}">${SFIcons.html('menu')}</button>` : '';
+    if (isExt(sid)) {
+      return `${side}` +
+        `${faceHtml(sid, '')}<div class="cm-who"><span class="cm-name-row"><b>${escHtml(displayName(s))}</b>` +
+        `<span class="cm-remote">${escHtml(T('External', '外部'))}</span></span><span class="cm-state">${escHtml(stateWord(sid))}</span></div>` +
+        `<button class="cm-to-term cm-ext-close" data-act="ext-close" title="${escHtml(T('Back to your tab', '回到你的分頁'))}">${SFIcons.html('close')}<span>${escHtml(T('Close', '關閉'))}</span></button>`;
+    }
     const away = remoteOf(sid);
     const chip = away ? `<span class="cm-remote" title="${escHtml(T(`This tab runs on ${away}, not on this computer`,
       `這個分頁在 ${away} 上跑，不是這台電腦`))}">${escHtml(T('Remote', '遠端'))} · ${escHtml(away)}</span>` : '';
@@ -554,9 +576,9 @@
       `<span class="cm-state">${escHtml(stateWord(sid))}</span></div>${root.SFTabModel ? root.SFTabModel.chipHtml(sid) : ''}`;
   }
   function renderHead(sid) {
-    const html = headLeft(sid) +
+    const html = headLeft(sid) + (isExt(sid) ? '' :
       `<button class="cm-to-term" data-act="to-term" title="${escHtml(T(`Show the terminal (${KEY_LABEL})`, `看終端機（${KEY_LABEL}）`))}">` +
-      `${ICON_TERM}<span>${escHtml(T('Terminal', '終端機'))}</span></button>`;
+      `${ICON_TERM}<span>${escHtml(T('Terminal', '終端機'))}</span></button>`);
     if (headEl.dataset.key !== sid + '|' + html) { headEl.innerHTML = html; headEl.dataset.key = sid + '|' + html; }
   }
 
@@ -590,13 +612,20 @@
     v.pending = v.pending.filter(p => p.failed !== undefined ||
       (now - p.at < (p.queued ? QUEUE_HOLD_MS : HOLD_SENT_MS) && !sentIn(items, p)));
     let html = '';
-    if ((data.turns || []).length >= v.limit && v.limit < 400) {
+    if (!data.ext && (data.turns || []).length >= v.limit && v.limit < 400) {
       html += `<button class="cm-earlier" data-act="earlier">${escHtml(T('Show earlier messages', '載入更早的對話'))}</button>`;
     }
     if (!data.readable) {
       html += `<div class="cm-empty"><b>${escHtml(T('No conversation yet', '還沒有對話'))}</b>` +
         `<span>${escHtml(T('Say something below to start. If nothing shows up here after it answers, its record could not be read: switch to the terminal to see it.',
                            '從下面開始說吧。它回答之後這裡還是空的話，代表讀不到它的對話記錄，可以切到終端機看。'))}</span></div>`;
+    }
+    if (data.ext && data.ext.error) {
+      html += `<div class="cm-empty"><b>${escHtml(T('This conversation could not be read safely', '這份對話讀不了，所以沒有顯示'))}</b>` +
+        `<span>${escHtml(T('Its file is not private to you or is damaged, so it is left alone.', '它的檔案不是只有你能讀，或已經損壞，所以沒有動它。'))}</span></div>`;
+    } else if (data.ext && !items.length && !v.pending.length) {
+      html += `<div class="cm-empty"><b>${escHtml(T('No messages yet', '還沒有往來紀錄'))}</b>` +
+        `<span>${escHtml(T('Write below. What it answers shows up here, marked as the bot’s, not yours.', '從下面開始寫。它的回覆會出現在這裡，標明是 bot 說的，不是你。'))}</span></div>`;
     }
     items.forEach((it, idx) => { html += itemHtml(sid, it, idx, items); });
     const last = items[items.length - 1];
@@ -634,6 +663,7 @@
   }
   let listHtml = '';
   function noReplyDue(sid) {
+    if (isExt(sid)) return false;
     const v = view(sid);
     const data = v.data || {};
     return !!(v.lastUserTs && !v.pending.length && !data.decision && !['working', 'decision'].includes(stateOf(sid)) &&
@@ -642,8 +672,9 @@
   const itemKey = (it, idx) => `${it.type}:${it.ts || 0}:${idx}`;
   function longText(sid, key, text, cls, markdown) {
     const v = view(sid);
-    const long = text.length > LONG_TEXT && !v.open.has(key);
-    const shown = long ? text.slice(0, LONG_TEXT).replace(/\s+\S*$/, '') + ' …' : text;
+    const cap = isExt(sid) ? 20001 : LONG_TEXT;           // an external bot's turn (at most 20 000 characters) is shown whole
+    const long = text.length > cap && !v.open.has(key);
+    const shown = long ? text.slice(0, cap).replace(/\s+\S*$/, '') + ' …' : text;
     let copy = '';
     if (cls === 'cm-bubble') {
       (v.copy || (v.copy = {}))[key] = text.replace(/\u2060/g, '');
@@ -651,7 +682,7 @@
         `aria-label="${escHtml(T('Copy this message', '複製這則訊息'))}" title="${escHtml(T('Copy this message', '複製這則訊息'))}"></button>`;
     }
     return `<div class="${cls}">${copy}${markdown ? md(shown, isZh(lang())).replace(/⏳\u2060/g, SFIcons.html('hourglass', { cls: 'sfi-lead' })) : escHtml(shown)}` +
-      (text.length > LONG_TEXT ? `<button class="cm-more-text" data-act="open" data-key="${escHtml(key)}">${escHtml(
+      (text.length > cap ? `<button class="cm-more-text" data-act="open" data-key="${escHtml(key)}">${escHtml(
         v.open.has(key) ? T('Show less', '收合') : T(`Show all (${text.length} characters)`, `顯示全部（${text.length} 字）`))}</button>` : '') +
       '</div>';
   }
@@ -676,18 +707,27 @@
                                                                                 : md(p.text, isZh(lang()))).join('')}</div>`
         : longText(sid, key, it.text, 'cm-bubble', true);
       const pics = root.SFChatImages && it.images ? root.SFChatImages.gridHtml(sid, it) : '';
-      return `<div class="cm-row cm-user">${pics}${bubble}` + (tag ? `<div class="cm-meta">${escHtml(tag)}</div>` : '') + '</div>';
+      const x = it.ext || {};
+      const extMeta = x.status === 'failed'
+        ? `<div class="cm-meta cm-failed">${escHtml(x.reason ? T(`Not sent: ${x.reason}`, `沒送出：${x.reason}`) : T('Not sent', '沒送出'))}` +
+          ` <button class="cm-more-text cm-inline" data-act="ext-resend" data-key="${escHtml(x.id)}">${escHtml(T('Send again', '重送'))}</button></div>`
+        : x.status === 'expired' ? `<div class="cm-meta">${escHtml(T('No answer in 24 hours', '24 小時內沒有回覆'))}</div>` : '';
+      return `<div class="cm-row cm-user${x.status === 'failed' ? ' is-failed' : ''}">${pics}${bubble}` + (tag ? `<div class="cm-meta">${escHtml(tag)}</div>` : '') + extMeta + '</div>';
     }
     if (it.type === 'peer') {
       const prev = items[idx - 1];
-      const again = !!prev && prev.type === 'peer' && prev.who === it.who;
+      const again = !it.external && !!prev && prev.type === 'peer' && prev.who === it.who;
       const name = again ? '' : `<div class="cm-peer-name">${escHtml(it.who || T('Another agent', '另一個 AI'))}</div>`;
-      const tag = it.blocked
+      const tag = it.external
+        ? `<span class="cm-peer-tag cm-peer-ext" title="${escHtml(T('Text from outside ShellBot: it is shown as written and nothing in it is acted on',
+                                                               '來自 ShellBot 外面的文字：照原樣顯示，裡面的內容不會被執行'))}">` +
+          `${escHtml(T('External bot’s reply (not you)', '外部 bot 的回覆（不是你）'))}</span>`
+        : it.blocked
         ? `<span class="cm-peer-tag" title="${escHtml(T('Stopped by the chain limit: the agent that got it was told it is for reference only and not to pass it on',
                                                        '轉發層數超過上限：收到的一方被告知這只供參考，不要再轉發'))}">` +
           `${escHtml(T('not passed on · for reference', '未轉達・只供參考'))}</span>`
         : '';
-      return `<div class="cm-row cm-peer${it.blocked ? ' is-blocked' : ''}" data-who="${escHtml(it.who || '')}">${again ? '<span class="cm-face-gap"></span>' : peerFace(it.who)}` +
+      return `<div class="cm-row cm-peer${it.blocked ? ' is-blocked' : ''}${it.external ? ' is-external' : ''}"${it.external ? ' data-untrusted="1"' : ''} data-who="${escHtml(it.who || '')}">${again ? '<span class="cm-face-gap"></span>' : it.external ? `<span class="cm-face cm-peer-face">${EXT.face(EXT.roleOf(sid))}</span>` : peerFace(it.who)}` +
         `<div class="cm-peer-col">${name || tag ? `<div class="cm-peer-head">${name}${tag}</div>` : ''}` +
         `${longText(sid, key, it.text, 'cm-bubble', true)}</div></div>`;
     }
@@ -734,7 +774,12 @@
     const s = sessions()[sid] || {};
     const state = stateOf(sid);
     const d = plainDoing(s._serverStatus, lang());
-    const html = state === 'working'
+    const wait = isExt(sid) ? ((view(sid).data || {}).ext || {}).waiting : null;
+    const html = wait
+      ? `<div class="cm-row cm-live" data-ext-waiting="1">${faceHtml(sid, 'working')}<div class="cm-live-text"><span>` +
+        `${escHtml(T(`Waiting for it · ${Math.max(0, Math.floor(Date.now() / 1000 - wait.since))} s`, `等它回 · 已等 ${Math.max(0, Math.floor(Date.now() / 1000 - wait.since))} 秒`))}` +
+        '</span><i class="cm-dots"><b></b><b></b><b></b></i></div></div>'
+      : state === 'working'
       ? `<div class="cm-row cm-live">${faceHtml(sid, 'working')}<div class="cm-live-text"><span>${escHtml(d.text || T('Working…', '正在做…'))}</span>` +
         (d.detail ? `<code>${escHtml(d.detail)}</code>` : '') + '<i class="cm-dots"><b></b><b></b><b></b></i></div></div>'
       : '';
@@ -787,7 +832,7 @@
   const ICON_FILE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5l3 3v10H4z"/><path d="M9 1.5v3h3"/></svg>';
   function attach(path, dataUrl) {
     const sid = shownFor;
-    if (!sid || !path || /^ERROR/.test(String(path))) return;
+    if (!sid || isExt(sid) || !path || /^ERROR/.test(String(path))) return;
     const v = view(sid);
     v.files = v.files || [];
     if (!v.files.some(f => f.path === String(path))) {
@@ -815,7 +860,7 @@
   });
   async function onPaste(e) {
     const cd = e.clipboardData;
-    if (!shownFor || !cd) return;
+    if (!shownFor || !cd || isExt(shownFor)) return;      // an external bot takes words only: a paste is plain text
     const items = Array.from(cd.items || []);
     const images = items.filter(it => it.kind === 'file' && /^image\//.test(it.type)).map(it => it.getAsFile()).filter(Boolean);
     if (!images.length && !Array.from(cd.types || []).includes('Files')) return;
@@ -1045,7 +1090,7 @@
       .slice(0, 60);
   }
   function pickUpdate() {
-    const tok = layer && covers() ? mentionToken() : null;
+    const tok = layer && covers() && !isExt(shownFor) ? mentionToken() : null;
     const items = tok ? mentionCandidates(tok.filter) : [];
     if (!items.length) return pickClose();
     const keep = pick && pick.start === tok.start ? pick.sel : 0;
@@ -1218,7 +1263,7 @@
     note('');
     let r = null;
     try {
-      r = JSON.parse(await call(sid, 'send', msg.body, !!clearDraft));
+      r = JSON.parse(await call(sid, 'send', msg.body, !!clearDraft, ...(msg.retry ? [msg.retry] : [])));
       if (r.code === 'draft') {
         v.pending = v.pending.filter(p => p !== item);
         v.draftCard = { draft: String(r.draft || '') };
@@ -1318,7 +1363,7 @@
   };
   const IS_WIN = /Win/.test(navigator.platform || '');
   function decoratePaths(root) {
-    if (remoteOf(shownFor)) return;
+    if (remoteOf(shownFor) || isExt(shownFor)) return;      // text from outside never reaches a local file preview
     root.querySelectorAll('.cm-bubble code').forEach(code => {
       const p = code.textContent.trim();
       if (code.closest('pre') || !PATH_RE.test(p)) return;
@@ -1372,6 +1417,9 @@
       if (/^https?:\/\//i.test(el.dataset.url)) { try { api().open_url(el.dataset.url); } catch (_) {} }
       return;
     }
+    if (act === 'ext-close') { closeExternal(); return; }
+    if (act === 'ext-resend') return extResend(sid, el.dataset.key);
+    if (act && act.startsWith('ext-') && isExt(sid)) return EXT.click(act, EXT.roleOf(sid));
     if (act === 'answer') return answer(el);
     if (act === 'connect') {
       try { root.SFConnect.openFromChat(el.dataset.service, { tag: el.dataset.tag, from_sid: sid }); } catch (_) { }
@@ -1415,15 +1463,58 @@
     }
   }
 
-  function onSwitch() { apply(true); }
+  function onSwitch() { extRole = ''; apply(true); }
+  // "Send again" is the person's own click: the failed turn is replaced by a new send, never resent by itself.
+  function extResend(sid, id) {
+    const v = view(sid);
+    const t = ((v.data || {}).turns || []).find(x => x.id === id && x.status === 'failed');
+    v.retrying = v.retrying || new Set();
+    if (!t || v.retrying.has(id)) return;
+    v.retrying.add(id);
+    return sendBody(sid, { text: t.text, body: t.text, key: t.text, files: [], words: true, retry: id }, false)
+      .finally(() => v.retrying.delete(id));
+  }
+  function openExternal(role, opts) {
+    if (!EXT || !EXT.known(role) || !mount()) return false;
+    extRole = role;
+    EXT.open(role, opts);
+    apply(true);
+    refresh(EXT.sidOf(role), true);
+    return true;
+  }
+  function clearExt() {           // leaving an external conversation leaves nothing of it in the page (its face, its text)
+    const x = layer.querySelector('#chat-ext');
+    if (x) { x.hidden = true; x.innerHTML = ''; x.dataset.html = ''; }
+    [headEl, list, live].forEach(el => { el.innerHTML = ''; });
+    headEl.dataset.key = ''; live.dataset.html = ''; listHtml = '';
+  }
+  function closeExternal() {
+    if (!extRole) return;
+    extRole = '';
+    apply(true);
+  }
+  function renderExt(sid) {
+    let el = layer.querySelector('#chat-ext');
+    if (!isExt(sid)) { if (el) el.hidden = true; return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'chat-ext';
+      el.setAttribute('data-guide', 'external-bot-chat');
+      layer.insertBefore(el, layer.querySelector('#chat-scroll'));
+    }
+    el.hidden = false;
+    EXT.renderConn(el, EXT.roleOf(sid));
+  }
   function tick() {
     if (!mount()) return;
+    if (extRole && !EXT.known(extRole)) extRole = '';      // the bot was deleted or made a local one
     apply(false);
     const sid = shownFor;
     if (!sid || document.hidden) return;
     renderHead(sid);
     renderHint(sid);
     renderLive(sid);
+    if (isExt(sid)) renderExt(sid);
     if (noReplyDue(sid) !== !!view(sid).noReply) renderList(sid);
     refresh(sid, false);
   }
@@ -1433,8 +1524,8 @@
     return d.text ? (d.detail ? `${d.text} · ${d.detail}` : d.text) : '';
   }
 
-  root.SFChat = { call, onSwitch, covers, sidebarLine, apply, rules: RULES, modeOf, setStyle, setMode, switchView, toggle, label, attach, selectedText, insert, relabel, quoteOf, reply };
-  const boot = () => { mount(); apply(false); setInterval(tick, POLL_MS); };
+  root.SFChat = { openExternal, closeExternal, externalRole: () => extRole, call, onSwitch, covers, sidebarLine, apply, rules: RULES, modeOf, setStyle, setMode, switchView, toggle, label, attach, selectedText, insert, relabel, quoteOf, reply };
+  const boot = () => { mount(); apply(false); setInterval(tick, POLL_MS); setInterval(() => { if (shownFor && isExt(shownFor)) renderLive(shownFor); }, 1000); };      // the seconds of "waiting for it"
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })(typeof window !== 'undefined' ? window : null);
