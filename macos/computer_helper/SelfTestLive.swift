@@ -104,6 +104,7 @@ extension SelfTest {
         ("test_live_key_combos_parse", testLiveCombos),
         ("test_live_frame_to_screen_mapping", testLiveMapping),
         ("test_permissions_tool_rate_limit_and_relaunch", testPermissionsTool),
+        ("test_real_backend_image_helpers_without_permissions", testRealImageHelpers),
     ]
 
     static func testLiveNeedsAskAndTick() throws {
@@ -393,6 +394,33 @@ extension SelfTest {
         try expect(p == CGPoint(x: -800, y: 500), "second display on the left: \(String(describing: p))")
         try expect(LiveRules.toScreen(x: 1280, y: 10, frameW: 1280, frameH: 800, display: d) == nil, "x == width is outside")
         try expect(LiveRules.toScreen(x: -1, y: 10, frameW: 1280, frameH: 800, display: d) == nil, "negative is outside")
+    }
+
+    /// The parts of the real backend that need no permission: scaling, JPEG/PNG, the change thumbnail, the marked crop.
+    static func testRealImageHelpers() throws {
+        let w = 1728, h = 1117
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { throw TestFailure(message: "context") }
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        ctx.fill(CGRect(x: 100, y: 100, width: 600, height: 300))
+        guard let img = ctx.makeImage() else { throw TestFailure(message: "image") }
+        let frame = LiveFrame(seq: 1, at: 0, image: img, display: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+                              thumb: RealLiveBackend.thumbnail(img))
+        let real = RealLiveBackend()
+        guard let j = real.jpeg(frame, maxEdge: 1280) else { throw TestFailure(message: "jpeg") }
+        try expect(j.width == 1280 && abs(j.height - 827) <= 1, "scaled to 1280 on the long edge: \(j.width)x\(j.height)")
+        try expect(j.data.starts(with: [0xFF, 0xD8]) && j.data.count < 400_000, "a JPEG under 400 kB: \(j.data.count)")
+        try expect(frame.thumb.count == 576, "thumbnail 32x18")
+        try expect(!LiveRules.changed(frame.thumb, RealLiveBackend.thumbnail(img)), "same picture: unchanged")
+        ctx.fill(CGRect(x: 900, y: 500, width: 700, height: 500))
+        guard let img2 = ctx.makeImage() else { throw TestFailure(message: "image2") }
+        try expect(LiveRules.changed(frame.thumb, RealLiveBackend.thumbnail(img2)), "a big change: changed")
+        guard let png = real.crop(frame, around: CGRect(x: 800, y: 500, width: 24, height: 24)) else { throw TestFailure(message: "crop") }
+        try expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]), "the panel picture is a PNG")
+        try expect(!real.streaming && real.latest() == nil, "a new backend does not stream")
     }
 
     static func testPermissionsTool() throws {
