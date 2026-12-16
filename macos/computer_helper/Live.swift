@@ -516,14 +516,34 @@ final class RealLiveBackend: LiveBackend {
         return out
     }
 
+    /// The program that owns the frontmost window under `p`, the helper's own windows (banner, ring, panels) skipped.
+    /// The window list gives owners and bounds without any permission.
+    static func windowOwner(at p: CGPoint) -> Int32? {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for w in list {
+            guard let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != getpid(),
+                  let dict = w[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict), bounds.contains(p),
+                  ((w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0 else { continue }
+            return pid
+        }
+        return nil
+    }
+
     func hitTest(_ p: CGPoint) -> HitInfo? {
         guard AXIsProcessTrusted() else { return nil }
         let sys = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(sys, 0.4)
         var el: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success, let e = el else { return nil }
+        let found = AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success
         var pid: pid_t = 0
-        AXUIElementGetPid(e, &pid)
+        if found, let e = el { AXUIElementGetPid(e, &pid) }
+        // Nothing found, or the helper's own window: name the app underneath from the window list, with no role or
+        // title (so the tier comes from the app's kind alone).
+        guard found, let e = el, pid != getpid() else {
+            guard let owner = RealLiveBackend.windowOwner(at: p) else { return nil }
+            return HitInfo(role: "", title: "", pid: owner, bundleID: bundleID(pid: owner))
+        }
         var label = RealLiveBackend.string(e, kAXTitleAttribute)
         if label.isEmpty { label = RealLiveBackend.string(e, kAXDescriptionAttribute) }
         return HitInfo(role: RealLiveBackend.string(e, kAXRoleAttribute), title: String(label.prefix(120)), pid: pid,
@@ -548,6 +568,7 @@ final class RealLiveBackend: LiveBackend {
         guard AXIsProcessTrusted() else { return "no_accessibility" }
         switch op {
         case .click(let p, let button, let count):
+            showRing(at: p)
             let (down, up, b): (CGEventType, CGEventType, CGMouseButton) = button == .right
                 ? (.rightMouseDown, .rightMouseUp, .right) : (.leftMouseDown, .leftMouseUp, .left)
             mouse(.mouseMoved, p, b)
@@ -559,6 +580,7 @@ final class RealLiveBackend: LiveBackend {
                 usleep(60_000)
             }
         case .drag(let a, let z):
+            showRing(at: a)
             mouse(.mouseMoved, a, .left)
             usleep(40_000)
             mouse(.leftMouseDown, a, .left)
@@ -620,6 +642,31 @@ final class RealLiveBackend: LiveBackend {
             if failed { return "app_not_found" }
         }
         return nil
+    }
+
+    /// A red ring where the step lands, for about half a second: the person sees what the AI is doing. It lets clicks
+    /// through and is left out of the AI's picture (the helper's own windows are excluded from capture).
+    private func showRing(at p: CGPoint) {
+        DispatchQueue.main.async {
+            let primary = NSScreen.screens.first?.frame.height ?? 0
+            let size: CGFloat = 36
+            let rect = NSRect(x: p.x - size / 2, y: primary - p.y - size / 2, width: size, height: size)
+            let ring = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            ring.isOpaque = false
+            ring.backgroundColor = .clear
+            ring.level = .statusBar
+            ring.ignoresMouseEvents = true
+            ring.hasShadow = false
+            let view = NSView(frame: NSRect(x: 0, y: 0, width: size, height: size))
+            view.wantsLayer = true
+            view.layer?.cornerRadius = size / 2
+            view.layer?.borderWidth = 3
+            view.layer?.borderColor = NSColor.systemRed.cgColor
+            ring.contentView = view
+            ring.orderFrontRegardless()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { ring.orderOut(nil) }
+        }
+        usleep(120_000)
     }
 
     func secondsSinceInput() -> TimeInterval {
