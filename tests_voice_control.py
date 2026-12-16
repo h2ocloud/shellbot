@@ -197,6 +197,11 @@ VC.supported = lambda: True
 check("the key is Ctrl+Option+V, not Space and not Escape", (VH.KEYCODE_V, VH.MOD_CONTROL | VH.MOD_OPTION) == (9, 4096 | 2048)
       and VH.KEYCODE_V not in (49, 53) and VC.HOTKEY_LABEL == "Ctrl+Option+V")
 check("its id differs from the Space hotkey's (ShFr, 1)", (VH.SIGNATURE, VH.HOTKEY_ID) != ("ShFr", 1))
+_main_src = (HERE / "main.py").read_text(encoding="utf-8")
+_reg = re.search(r'_CarbonEventHotKeyID\(_fourcc\("(\w{4})"\),\s*(\d+)\)', _main_src)
+_aside = re.search(r'voice_hotkey\.is_other_hotkey\(carbon, _event, "(\w{4})", (\d+)\)', _main_src)
+check("main.py's Space handler steps aside with the same (signature, id) it registers: a mismatch would silence Ctrl+Option+Space",
+      bool(_reg and _aside) and _reg.groups() == _aside.groups() == ("ShFr", "1"), (_reg and _reg.groups(), _aside and _aside.groups()))
 
 # Carbon gives every hotkey press to every handler: each must ignore the other's
 class FakeCarbon:
