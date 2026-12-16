@@ -196,7 +196,8 @@ From a terminal (for programs without MCP): `sfctl computer <tool> --args '{json
   sfctl computer look                                      prints the path of a JPEG file and the element list;
                                                            open the file with your file-reading tool to see the screen
   sfctl computer click --args '{"x": 120, "y": 80, "seq": 12}'
-The files are deleted after 10 minutes, and when the session is over.
+ShellBot deletes the files within about 11 minutes, all of them when it starts or the feature is turned off,
+and the next sfctl computer call after a session ends deletes them too.
 ```
 
 ### Where the screen goes

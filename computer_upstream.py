@@ -108,7 +108,8 @@ CLI_NOTE = (
     "  sfctl computer look                                      prints the path of a JPEG file and the element list;\n"
     "                                                           open the file with your file-reading tool to see the screen\n"
     "  sfctl computer click --args '{\"x\": 120, \"y\": 80, \"seq\": 12}'\n"
-    "The files are deleted after 10 minutes, and when the session is over.")
+    "ShellBot deletes the files within about 11 minutes, all of them when it starts or the feature is turned off,\n"
+    "and the next sfctl computer call after a session ends deletes them too.")
 
 _TAB_ONLY = ("This only works from a ShellBot tab the person can see. Do not start your own tmux or session "
              "to try again.")
@@ -143,6 +144,7 @@ SENTENCES = {
     "requested": "The permission request was sent. This is for the person, not for you.",
     "already_granted": "The permission is already granted.",
     "relaunching": "The helper is restarting. This is for the person, not for you.",
+    "not_from_a_tab": "Permissions are asked for in ShellBot's settings by the person, never from a tab. Do not try again; tell the person.",
     "not_implemented": "This tool is not available yet in this version. Do not look for another way to do it.",
     "not_in_tab": _TAB_ONLY,
     "not_shellbot_tab": _TAB_ONLY,

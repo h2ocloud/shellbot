@@ -409,6 +409,29 @@ if HAVE_UNIX:
     check("a seq that is not a number cannot steer the file name", all(re.fullmatch(r"look-\d+-\d+(-\d+)?\.jpg", n) for n in listing() if n.endswith(".jpg")), listing())
     H.stop()
 
+print("── the app's sweeper")
+import computer_shots as _cs  # noqa: E402
+_d = _cs.shots_dir(create=True)
+for _n in ("look-1-1.jpg", "look-2-2.jpg", "keep-me.txt"):
+    (_d / _n).write_bytes(b"\xff\xd8x")
+check("a test never starts the sweeper by itself", _cs.start_sweeper(lambda: True) is None)
+_on = [True]
+_t = _cs.start_sweeper(lambda: _on[0], interval=0.05, force=True)
+check("the sweeper deletes every picture at start (a new helper has no session), nothing else",
+      not list(_d.glob("look-*.jpg")) and (_d / "keep-me.txt").exists())
+_old = _d / "look-3-3.jpg"
+_old.write_bytes(b"\xff\xd8x")
+os.utime(_old, (time.time() - 700, time.time() - 700))
+_new = _d / "look-4-4.jpg"
+_new.write_bytes(b"\xff\xd8x")
+time.sleep(0.3)
+check("then, with the feature on: an 11-minute-old picture goes, a new one stays", not _old.exists() and _new.exists())
+_on[0] = False
+time.sleep(0.3)
+check("with the feature off: every picture goes", not _new.exists() and (_d / "keep-me.txt").exists())
+check("the sweeper is a daemon thread", _t is not None and _t.daemon)
+(_d / "keep-me.txt").unlink()
+
 print("── flag off")
 OFF_SETTINGS = [("both switches off", {"enabled": False}), ("section switch off, live on", {"enabled": False, "live": True}), ("not a boolean", {"enabled": "true", "live": "true"})]
 if HAVE_UNIX:

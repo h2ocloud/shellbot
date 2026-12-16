@@ -7,6 +7,8 @@ part, so `sfctl computer look` writes the JPEG to a file and prints its path; th
   * Files: `look-<seq>-<time>.jpg`, mode 0600, created new (O_EXCL, no link followed). The seq in the name is forced to an integer.
   * Pruning, on every `sfctl computer` call: regular `look-*.jpg` files older than 10 minutes go, at most 20 stay (newest first),
     and all go when the status says there is no live session, or the feature is off. Nothing else in the folder is touched.
+  * And in the app, without any call (`start_sweeper`): all of them when ShellBot starts (a new helper has no session), then once
+    a minute the same age and count rule, and all of them while the feature is off. So a picture lives at most about 11 minutes.
 
 stdlib only. Leaf.
 """
@@ -15,6 +17,7 @@ import binascii
 import os
 import re
 import stat
+import threading
 import time
 from pathlib import Path
 
@@ -106,3 +109,35 @@ def write_shot(seq, b64: str, now: float = None) -> Path:
             f.write(raw)
         return p
     raise OSError("could not create a new picture file")
+
+
+SWEEP_S = 60
+_sweeper = None
+
+
+def start_sweeper(enabled, interval: float = SWEEP_S, force: bool = False):
+    """The app's own clean-up (main.py, at start): every picture now, then every `interval` seconds the old ones, and all of
+    them while `enabled()` is false. A daemon thread; one per process. Not started in a test unless `force`. Returns the thread."""
+    global _sweeper
+    try:
+        import sf_config
+        if sf_config._running_tests() and not force:
+            return None
+    except Exception:
+        pass
+    if _sweeper is not None and _sweeper.is_alive() and not force:
+        return _sweeper
+    prune(everything=True)
+
+    def loop():
+        while True:
+            time.sleep(interval)
+            try:
+                on = bool(enabled())
+            except Exception:
+                on = False
+            prune(everything=not on)
+
+    _sweeper = threading.Thread(target=loop, daemon=True, name="sf-computer-shots")
+    _sweeper.start()
+    return _sweeper

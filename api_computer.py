@@ -36,6 +36,15 @@ class ComputerApiMixin:
         """The "Grant permissions" button: reset the helper's two permissions (its bundle id, always), start the helper, ask it to show the macOS prompts."""
         return _json(computer_permissions.grant)
 
+    def _computer_shots_start(self) -> None:
+        """App start: the screen pictures `sfctl computer look` wrote are cleaned up without anyone calling (computer_shots)."""
+        try:
+            import computer_shots
+            import computer_upstream
+            computer_shots.start_sweeper(lambda: computer_upstream.MacUpstream().enabled())
+        except Exception:
+            _swallow("computer:shots_sweeper")
+
     def computer_permissions_relaunch(self) -> str:
         """The "Recheck" button: restart the helper so macOS applies what the person switched on, start it again, read its status."""
         return _json(computer_permissions.relaunch)
