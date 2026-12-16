@@ -493,8 +493,10 @@ check("test_flag_off_no_tcc_request: the only code that runs tccutil is the perm
 print("── teaching a local model (pi)")
 import bots  # noqa: E402
 note = cu.pi_note(up())
-check("pi_note: one paragraph that says run `sfctl computer help` first, read the screenshot file with the file tool, act with click --args, and that every action waits",
-      note and "\n" not in note and "sfctl computer help" in note and "file-reading tool" in note and "sfctl computer click --args" in note
+check("pi_note: one paragraph that says run `sfctl computer help` first, use the printed element list (ocr for more text), the screenshot "
+      "file if the model reads images, act by element with press --args (click only without an element), and that every action waits",
+      note and "\n" not in note and "sfctl computer help" in note and "numbered list of the interface elements" in note and '"ocr": true' in note
+      and "file-reading tool" in note and "sfctl computer press --args" in note and "click" in note
       and "every action waits" in note and "approval_id" in note and "sfctl computer wait" in note, note)
 check("pi_note is empty while the feature is off, and off macOS", cu.pi_note(up(settings={"enabled": False})) == "" and cu.pi_note(up(platform="linux")) == "")
 check("pi_note is the same with the live switch off (the person may turn it on later)", cu.pi_note(up(settings=ON)) == note)

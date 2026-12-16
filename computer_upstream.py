@@ -569,13 +569,17 @@ def pi_note(upstream=None) -> str:
         return ""
     return shellbot_mcp._words(
         "Operating this computer is turned on. If the person asks you to do something in an app on this Mac, run `sfctl computer help` first and follow it. "
-        "`sfctl computer look` saves a screenshot and prints the path of its file: open that file with your file-reading tool to see the screen, "
-        "then act with `sfctl computer click --args '{\"x\": 120, \"y\": 80, \"seq\": 12}'` (seq is the number `look` printed; there are also type, key, press and set_text). "
+        "`sfctl computer look` prints the front app and a numbered list of the interface elements (add --args '{\"ocr\": true}' to also get the text on the screen), "
+        "and saves a screenshot whose path it prints: open that file with your file-reading tool if you can read images. "
+        "Prefer acting on an element by its number: `sfctl computer press --args '{\"element\": 3, \"seq\": 12}'` (seq is the number `look` printed); "
+        "use click with x and y only when there is no element. There are also type, key and set_text. "
         "The helper cannot verify that you are pi, so every action waits for the person to allow it in a ShellBot Computer window: "
         "call `sfctl computer wait --args '{\"approval_id\": \"...\"}'` until it says approved, and say what you are about to do before you do it.",
         "「操作這台電腦」已經打開。使用者要你在這台 Mac 的某個 App 裡做事時，先跑 `sfctl computer help` 並照著做。"
-        "`sfctl computer look` 會存一張截圖並印出檔案路徑：用你的讀檔工具打開那個檔案就能看到畫面，"
-        "再用 `sfctl computer click --args '{\"x\": 120, \"y\": 80, \"seq\": 12}'` 動作（seq 是 `look` 印出的編號；另有 type、key、press、set_text）。"
+        "`sfctl computer look` 會印出前景 App 和介面元素的編號清單（加 --args '{\"ocr\": true}' 會連畫面上的文字一起印），"
+        "也會存一張截圖並印出路徑：你能讀圖就用讀檔工具打開它。"
+        "優先用編號操作元素：`sfctl computer press --args '{\"element\": 3, \"seq\": 12}'`（seq 是 `look` 印出的編號）；"
+        "沒有元素可用時才用 click 加 x、y。另有 type、key、set_text。"
         "helper 無法確認你是 pi，所以每個動作都要等使用者在「ShellBot Computer」視窗允許："
         "用 `sfctl computer wait --args '{\"approval_id\": \"...\"}'` 等到 approved，做之前先說你要做什麼。")
 
