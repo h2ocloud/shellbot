@@ -51,7 +51,8 @@ struct PanelStrings: Equatable {
         handBack: "Done, hand it back to the AI",
         handoffNote: "While this window is open the AI cannot read or act in this session. Click when you are done.",
         liveBox: "Live (experimental): let it see the whole screen and use the mouse and keyboard",
-        liveNote: "Live: the whole screen is sent to this AI and its provider about twice a second while the session lasts. "
+        liveNote: "Live: each time this AI looks during the session (it may look again and again), a picture of the whole screen "
+            + "goes to it and its provider. "
             + "Browsers, mail and chat, money and file apps still ask you before every step.",
         actionTitle: "An AI program asks to do this step",
         actionLabel: "Step", typedLabel: "Text it will type", targetLabel: "On")
@@ -72,7 +73,7 @@ struct PanelStrings: Equatable {
         handBack: "我做完了，交還給 AI",
         handoffNote: "這個視窗開著的時候，AI 在這個 session 裡不能讀也不能動。做完再按。",
         liveBox: "即時模式（實驗）：讓它看整個螢幕，並使用滑鼠和鍵盤",
-        liveNote: "即時模式：session 期間，整個螢幕的畫面大約每秒兩次送給這個 AI 和它的供應商。"
+        liveNote: "即時模式：session 期間，這個 AI 每看一次畫面（它可以一直看），整個螢幕的畫面就會送給它和它的供應商。"
             + "瀏覽器、郵件和聊天、金錢、檔案類 App 每一步仍會先問你。",
         actionTitle: "有 AI 程式要做這一步",
         actionLabel: "動作", typedLabel: "要打的字", targetLabel: "對象")
