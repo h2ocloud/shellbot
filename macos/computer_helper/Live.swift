@@ -388,10 +388,24 @@ final class RealLiveBackend: LiveBackend {
         return CGImageDestinationFinalize(dest) ? data as Data : nil
     }
 
+    /// The reply carries the picture as base64 next to the element and OCR lines, and the client reads at most 1 MiB:
+    /// a picture over this many bytes is encoded again at a lower quality (a busy photo page at 1600 can get there).
+    static let maxJPEG = 560_000
+
     func jpeg(_ frame: LiveFrame, maxEdge: Int) -> (data: Data, width: Int, height: Int)? {
-        guard let s = RealLiveBackend.scaled(frame.image, maxEdge: maxEdge),
-              let d = RealLiveBackend.encode(s, type: .jpeg, quality: 0.6) else { return nil }
-        return (d, s.width, s.height)
+        guard let s = RealLiveBackend.scaled(frame.image, maxEdge: maxEdge) else { return nil }
+        var last: Data?
+        for q in [0.6, 0.45, 0.3, 0.2] {
+            guard let d = RealLiveBackend.encode(s, type: .jpeg, quality: q) else { return nil }
+            last = d
+            if d.count <= RealLiveBackend.maxJPEG { return (d, s.width, s.height) }
+        }
+        // Still too big at the lowest quality: a smaller picture rather than a reply the client cannot read.
+        if maxEdge > 800, let small = RealLiveBackend.scaled(frame.image, maxEdge: 800),
+           let d = RealLiveBackend.encode(small, type: .jpeg, quality: 0.3) {
+            return (d, small.width, small.height)
+        }
+        return last.map { ($0, s.width, s.height) }
     }
 
     func crop(_ frame: LiveFrame, around: CGRect?) -> Data? {
