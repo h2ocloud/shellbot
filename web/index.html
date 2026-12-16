@@ -979,6 +979,11 @@
           <div class="sx-ctl"><button class="toggle-switch on" id="setting-complete-notify"></button></div>
         </div>
         <div class="sx-row">
+          <div class="sx-txt"><div class="sx-label" data-i18n="webhookPushAll">Send every update to the webhook</div>
+            <div class="sx-hint" data-i18n="webhookPushAllHint">Off: the webhook you set up gets only stuck, question and error. On: every finished turn goes too</div></div>
+          <div class="sx-ctl"><button class="toggle-switch" id="setting-webhook-push-all"></button></div>
+        </div>
+        <div class="sx-row">
           <div class="sx-txt"><div class="sx-label" data-i18n="usagePaceLabel">Token pacing on the usage pill</div>
             <div class="sx-hint" data-i18n="usagePaceHint">Adds a "pc" segment next to wk: the weekly quota spread evenly over the window, i.e. how much should be used by today. An up arrow means burning ahead of schedule, a down arrow means quota going unused.</div></div>
           <div class="sx-ctl"><button class="toggle-switch on" id="setting-usage-pace"></button></div>
@@ -1494,6 +1499,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 <script src="pending.js"></script>
 <script src="office_mini.js"></script>
 <script src="computer_use.js"></script>
+<script src="voice_control.js"></script>
 <script>
 (function() {
   const THEME = {
@@ -1546,6 +1552,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       showHide: 'show/hide',
       completionNotifications: 'Completion notifications',
       completionNotificationsHint: 'When a reply you asked for here is done or waits for you, and you are not looking at that tab: a banner and one Dock bounce',
+      webhookPushAll: 'Send every update to the webhook',
+      webhookPushAllHint: 'Off: the webhook you set up gets only stuck, question and error. On: every finished turn goes too',
       micButtonLabel: 'Voice input button',
       micButtonHelp: 'Show a mic at the bottom-right of the terminal: record → STT → inject into the active tab with a voice tag, no more sending voice notes through Telegram.',
       voiceApplyGateLabel: 'Confirm voice before sending (Apply)',
@@ -1718,6 +1726,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       showHide: '顯示/隱藏',
       completionNotifications: '完成通知',
       completionNotificationsHint: '你在這台交辦的回覆完成或等你回應，而你沒在看那個分頁時：跳通知，Dock 圖示跳一下',
+      webhookPushAll: '每則更新都送到 webhook',
+      webhookPushAllHint: '關閉：你設定的 webhook 只收到卡住、有問題、出錯。開啟：每個跑完的回合也會送',
       micButtonLabel: '介面錄音按鈕',
       micButtonHelp: '在終端右下角顯示麥克風：錄音 → STT → 帶語音標籤送入當前分頁，不必再透過 Telegram 傳語音。',
       voiceApplyGateLabel: '語音送出前先確認（Apply）',
@@ -6235,6 +6245,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     document.getElementById('setting-complete-notify').classList.toggle(
       'on', s.completion_notifications !== false,
     );
+    document.getElementById('setting-webhook-push-all').classList.toggle(
+      'on', s.webhook_push_all === true,
+    );
     document.getElementById('setting-show-tg-wrapper').classList.toggle(
       'on', s.show_tg_wrapper !== false,
     );
@@ -6272,6 +6285,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       this.classList.toggle('on');
       config.settings = config.settings || {};
       config.settings.completion_notifications = this.classList.contains('on');
+      await pywebview.api.save_settings(JSON.stringify(config.settings));
+    });
+
+  document.getElementById('setting-webhook-push-all')
+    .addEventListener('click', async function() {
+      this.classList.toggle('on');
+      config.settings = config.settings || {};
+      config.settings.webhook_push_all = this.classList.contains('on');
       await pywebview.api.save_settings(JSON.stringify(config.settings));
     });
 

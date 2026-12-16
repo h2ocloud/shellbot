@@ -211,6 +211,22 @@
       }
     },
     {
+      "id": "voice-control",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.75.5",
+      "open": "settings:bridge",
+      "title": {
+        "en": "Voice control (experimental)",
+        "zh": "語音控制（實驗性）"
+      },
+      "body": {
+        "en": "Mac only. Press Ctrl+Option+V, speak, press it again: your words are typed into the primary bot's tab (or the tab on screen). Speech is turned into text on this Mac only and the recording is deleted at once. Off by default.",
+        "zh": "只有 Mac 有。按 Ctrl+Option+V 說話，再按一次：你說的話會打進主要 bot 的分頁（或畫面上的分頁）。語音只在這台 Mac 上轉成文字，錄音轉完就刪。預設關閉。"
+      }
+    },
+    {
       "id": "line",
       "surfaces": [
         "desktop"

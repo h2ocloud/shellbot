@@ -242,9 +242,11 @@ sfctl notify --status DONE --message "tests pass, PR is ready"
 sfctl notify --status BLOCKED --message "need the staging password"
 ```
 
-`--status` is `DONE`, `BLOCKED`, `QUESTION` or `INFO`. The paired phones that registered for
-push get it as a notification, and it posts to the webhook the person configured
-(`docs/notify-webhook.md`). With none configured it prints nothing and exits 0;
+`--status` is `DONE`, `BLOCKED`, `QUESTION`, `ERROR` or `INFO`. The paired phones that registered for
+push get it as a notification. The webhook the person configured (`docs/notify-webhook.md`) gets
+only `BLOCKED`, `QUESTION` and `ERROR` unless the person turned on "Send every update to the
+webhook" in Settings; a `DONE` or `INFO` is then held back (it prints `OK notify held back`).
+Use `ERROR` for something that failed and needs them. With none configured it prints nothing and exits 0;
 if delivery fails it only warns on stderr and still exits 0, so calling it at the end of
 a task can never break the task. `--dry-run` shows the (masked) target and payload and
 sends nothing.

@@ -67,7 +67,7 @@ TABS = ["general", "bots", "office", "loops", "presets", "connect", "bridge", "l
 # where each setting lives: panel -> ids that must be in it, and visible when it is shown
 EXPECT = {
     "general": ["setting-ui-style", "setting-fontsize", "setting-uiscale", "setting-lang", "setting-autoupdate",
-                "setting-global-hotkey", "setting-complete-notify", "setting-usage-pace"],
+                "setting-global-hotkey", "setting-complete-notify", "setting-webhook-push-all", "setting-usage-pace"],
     "bots": ["setting-experimental-bots", "setting-bot-memory-autosave", "setting-bot-memory-idle", "setting-experimental-a2a",
              "setting-experimental-groups", "sfb-settings-new"],
     "office": ["setting-experimental-office"],

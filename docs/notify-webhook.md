@@ -5,6 +5,8 @@
 > 設定檔 `~/.config/shellframe/notify.json`（請 `chmod 600`；設了 `SHELLFRAME_CONFIG_DIR` 時是那個資料夾裡的
 > `notify.json`），也可用環境變數覆蓋；
 > `sfctl notify --dry-run` 可以檢查設定而不送出。
+> 預設只推「卡住、有問題、出錯」（BLOCKED / QUESTION / ERROR），例行的完成（DONE）和 INFO 不推；
+> 設定 → 一般 →「每則更新都送到 webhook」打開才全推。
 
 ShellFrame can tell you when a tab finishes a turn or stops to ask for a decision, by
 POSTing a small JSON document to a URL you choose. Nothing is sent unless you configure
@@ -12,8 +14,23 @@ a URL. With no URL the feature is fully silent: no network, no output, no log li
 
 Two triggers share one payload:
 
-- **`sfctl notify`**: an agent or script reports `DONE`, `BLOCKED`, `QUESTION` or `INFO`.
+- **`sfctl notify`**: an agent or script reports `DONE`, `BLOCKED`, `QUESTION`, `ERROR` or `INFO`.
 - **auto-notify** (opt-in): the status monitor sends `DONE` / `BLOCKED` on real transitions.
+
+## What the webhook gets: stuck, question, error
+
+By default the webhook gets only the events that need you: `BLOCKED` (stuck or waiting for a
+permission), `QUESTION` and `ERROR`. A routine `DONE` and `INFO` are held back, from both triggers,
+so a long day of finished turns does not flood your chat channel. Turn on
+**Settings -> General -> Send every update to the webhook** (`settings.webhook_push_all` in
+`config.json`) and everything is sent again. The setting is read each time an event fires, so
+there is no restart.
+
+- A held-back `sfctl notify` prints `OK notify held back (DONE): ...` and exits 0; `--dry-run`
+  says whether this event would be held back.
+- A held-back auto-notify event writes one line to the debug log (`held back DONE sid=...`).
+- It only decides what the webhook gets. The paired phones' push is unchanged, and a message to an
+  external bot (a webhook you gave a bot) is not a notification and is never filtered.
 
 `sfctl notify` also hands the same event to the app, which pushes it to the paired phones
 that registered for push (kind `info`; see `mobile-link.md`), whether or not a webhook is
@@ -64,7 +81,7 @@ Headers: `Content-Type: application/json`, `User-Agent: ShellFrame/<version>`, a
 ## What auto-notify sends
 
 - `DONE`: a turn that actually ran (the tab was seen `working`) has ended.
-  Message: `Turn finished`, plus the task or summary.
+  Message: `Turn finished`, plus the task or summary. Only sent with "Send every update" on.
 - `BLOCKED`: the tab shows a blocked reason or a permission decision. Message: the reason.
 - Detail text is redacted for credentials and cut to 200 characters first.
 - Each state is reported once. `done -> idle -> done` and `blocked -> idle -> blocked`
@@ -87,8 +104,8 @@ Headers: `Content-Type: application/json`, `User-Agent: ShellFrame/<version>`, a
 ## Check your setup
 
 ```bash
-sfctl notify --dry-run --status INFO --message "hello"   # masked target + payload, sends nothing
-sfctl notify --status INFO --message "hello"             # real send; prints OK or a WARN
+sfctl notify --dry-run --status QUESTION --message "hello"   # masked target + payload, sends nothing
+sfctl notify --status QUESTION --message "hello"             # real send; prints OK or a WARN
 ```
 
 Without a configured URL, `sfctl notify` prints nothing and exits 0 (`--dry-run` says

@@ -152,7 +152,7 @@ class PushApiMixin:
         sid = str(args.get("sid") or "")
         status = str(args.get("status") or "INFO").upper()
         word = {"DONE": ("done", "完成"), "BLOCKED": ("is stuck", "卡住了"),
-                "QUESTION": ("has a question", "有問題")}.get(status)
+                "QUESTION": ("has a question", "有問題"), "ERROR": ("hit an error", "出錯了")}.get(status)
         n = 0
         try:
             label = str(args.get("label") or "")
