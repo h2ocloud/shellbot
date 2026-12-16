@@ -152,6 +152,8 @@ struct Session {
     let foregroundAllowed: Bool
     let startedAt: TimeInterval
     let expiresAt: TimeInterval
+    /// Live mode (experimental): the person ticked "see the whole screen and use the mouse and keyboard" in the panel.
+    var live: Bool = false
 }
 
 enum ApprovalState: String {
@@ -171,6 +173,8 @@ struct Approval {
     var state: ApprovalState
     var deniedByPerson: Bool
     var sessionId: String?
+    /// The AI asked for live mode, so the panel shows the live box. Asking is all it does: only the box decides.
+    var liveAsked: Bool = false
 }
 
 enum Decision: Equatable {
@@ -181,7 +185,7 @@ enum Decision: Equatable {
 }
 
 enum PanelOutcome: Equatable {
-    case allow(foreground: Bool)
+    case allow(foreground: Bool, live: Bool = false)
     case deny
 }
 
@@ -271,7 +275,7 @@ final class PolicyEngine {
     /// The caller's pane and AI kind come from the helper's own lookup, never from the request.
     /// The limits are kept per pane, per tmux session (a new window does not reset them) and globally.
     func requestSession(pane: PaneIdentity?, ai: AIKind, verified: Bool = true, tmuxSession: String? = nil,
-                        apps: [String], reason: String) -> RequestOutcome {
+                        apps: [String], reason: String, live: Bool = false) -> RequestOutcome {
         cond.lock(); defer { cond.unlock() }
         let t = now()
         expireLocked(t)
@@ -294,7 +298,8 @@ final class PolicyEngine {
         requestTimes[pane] = (requestTimes[pane] ?? []).filter { t - $0 < 3600 } + [t]
         globalRequestTimes = globalRequestTimes.filter { t - $0 < 3600 } + [t]
         let approval = Approval(id: newID("a"), pane: pane, ai: ai, verified: verified, apps: apps, reason: reason,
-                                createdAt: t, tmuxSession: tmuxSession, state: .pending, deniedByPerson: false, sessionId: nil)
+                                createdAt: t, tmuxSession: tmuxSession, state: .pending, deniedByPerson: false, sessionId: nil,
+                                liveAsked: live)
         approvals[approval.id] = approval
         return .created(approval)
     }
@@ -355,11 +360,14 @@ final class PolicyEngine {
             recordDenyLocked(approval, at: t)
             approvals[approvalId] = approval
             return nil
-        case .allow(let foreground):
+        case .allow(let foregroundBox, let liveBox):
+            // Live needs the AI to have asked and the person to have ticked the box; it brings the pointer with it.
+            let live = liveBox && approval.liveAsked
+            let foreground = foregroundBox || live
             let session = Session(id: newID("s"), pane: approval.pane, ai: approval.ai, verified: approval.verified, apps: approval.apps,
                                   mode: foreground ? .foreground : .background,
                                   foregroundAllowed: foreground,
-                                  startedAt: t, expiresAt: t + limits.sessionTTL)
+                                  startedAt: t, expiresAt: t + limits.sessionTTL, live: live)
             sessions[approval.pane] = session
             consecutiveDenies = 0
             approval.state = .approved
@@ -372,6 +380,13 @@ final class PolicyEngine {
     func approval(_ id: String) -> Approval? {
         cond.lock(); defer { cond.unlock() }
         return approvals[id]
+    }
+
+    /// Whether any live session is still running (the helper streams the screen only while one is).
+    func hasLiveSession() -> Bool {
+        cond.lock(); defer { cond.unlock() }
+        expireLocked(now())
+        return sessions.values.contains { $0.live }
     }
 
     func session(for pane: PaneIdentity?) -> Session? {

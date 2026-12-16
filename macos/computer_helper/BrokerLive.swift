@@ -1,0 +1,480 @@
+import CoreGraphics
+import Foundation
+
+// Live mode (experimental), the request side: `look` / `watch` read the in-memory picture, the other live tools act with
+// the mouse and keyboard. Every check runs here, in the helper, before anything is posted:
+//   * a live session of the calling pane (the person ticked the live box in the panel; the AI can only ask for it);
+//   * the tab is still a real ShellBot tab and the AI is the one the session was given to (liveSessionRefusal);
+//   * no approval, step or hand-over is pending anywhere (then every action is frozen);
+//   * the target is not one of the helper's own panels, and not a blocked app (System Settings, password apps, ShellBot);
+//   * the person is not using the mouse or keyboard right now;
+//   * the tier: the existing Tiering, and an unverified AI (pi, opencode) asks for every step. L3 shows a panel with the
+//     helper's own picture of the target, and the step runs only after the person's hardware click on Allow.
+
+/// What the helper remembers of a pane's newest look: coordinates and element ids of a step refer to it.
+struct PaneLook {
+    let seq: Int
+    let at: TimeInterval
+    let thumb: [UInt8]
+    let frameW: Int
+    let frameH: Int
+    let display: CGRect
+    let elements: [LiveElement]
+}
+
+final class PendingStep {
+    enum State { case pending, running, done, denied, expired, failed }
+    let id: String
+    let pane: PaneIdentity
+    let sessionId: String
+    let op: LiveOp
+    let point: CGPoint?
+    let hit: HitInfo?
+    let createdAt: TimeInterval
+    var state: State = .pending
+    var result: [String: Any] = [:]
+    var error: String?
+
+    init(id: String, pane: PaneIdentity, sessionId: String, op: LiveOp, point: CGPoint?, hit: HitInfo?, createdAt: TimeInterval) {
+        self.id = id
+        self.pane = pane
+        self.sessionId = sessionId
+        self.op = op
+        self.point = point
+        self.hit = hit
+        self.createdAt = createdAt
+    }
+}
+
+final class LiveState {
+    static let stepPrefix = "x-"
+    let cond = NSCondition()
+    private var looks: [PaneIdentity: PaneLook] = [:]
+    private var steps: [String: PendingStep] = [:]
+    var lastPermissionRequest: TimeInterval = -.infinity
+    let queue = DispatchQueue(label: "shellbot.computer.steps")
+
+    func look(_ pane: PaneIdentity) -> PaneLook? {
+        cond.lock(); defer { cond.unlock() }
+        return looks[pane]
+    }
+
+    func setLook(_ pane: PaneIdentity, _ look: PaneLook) {
+        cond.lock(); looks[pane] = look; cond.unlock()
+    }
+
+    func forget(pane: PaneIdentity) {
+        cond.lock(); looks.removeValue(forKey: pane); cond.unlock()
+    }
+
+    func forgetAll() {
+        cond.lock(); looks.removeAll(); cond.unlock()
+    }
+
+    func hasPending() -> Bool {
+        cond.lock(); defer { cond.unlock() }
+        return steps.values.contains { $0.state == .pending || $0.state == .running }
+    }
+
+    func add(_ step: PendingStep) {
+        cond.lock(); steps[step.id] = step; cond.unlock()
+    }
+
+    func step(_ id: String) -> PendingStep? {
+        cond.lock(); defer { cond.unlock() }
+        return steps[id]
+    }
+
+    /// Marks the pending steps of `pane` (nil: all) cancelled and returns their ids, for their panels to close.
+    func cancel(pane: PaneIdentity?) -> [String] {
+        cond.lock(); defer { cond.unlock(); cond.broadcast() }
+        var ids: [String] = []
+        for s in steps.values where s.state == .pending && (pane == nil || s.pane == pane) {
+            s.state = .expired
+            ids.append(s.id)
+        }
+        return ids
+    }
+
+    func expire(now: TimeInterval, after limit: TimeInterval) -> [String] {
+        cond.lock(); defer { cond.unlock(); cond.broadcast() }
+        var ids: [String] = []
+        for s in steps.values where s.state == .pending && now - s.createdAt >= limit {
+            s.state = .expired
+            ids.append(s.id)
+        }
+        // Settled steps are kept an hour for `wait`, then dropped.
+        steps = steps.filter { $0.value.state == .pending || $0.value.state == .running || now - $0.value.createdAt < 3600 }
+        return ids
+    }
+
+    func update(_ id: String, _ change: (PendingStep) -> Void) {
+        cond.lock(); if let s = steps[id] { change(s) }; cond.unlock(); cond.broadcast()
+    }
+}
+
+extension Broker {
+    // MARK: permissions (the person's own "Grant permissions" button in ShellBot's settings)
+
+    func permissionsTool(_ id: Any?, _ args: [String: Any]) -> Out {
+        guard let action = args["action"] as? String else {
+            return (Reply.fail(id, "bad_args", "\"action\" must be \"request\" or \"relaunch\"."), .L0, nil, nil, [])
+        }
+        switch action {
+        case "request":
+            guard let live = live else { return (Reply.fail(id, "not_available", "Not available."), .L0, nil, nil, []) }
+            if live.accessibility && live.screenRecording {
+                return (Reply(id: id, ok: true, status: "already_granted", result: [:], error: nil), .L0, nil, nil, [])
+            }
+            let t = now()
+            liveState.cond.lock()
+            let recent = t - liveState.lastPermissionRequest < 20
+            if !recent { liveState.lastPermissionRequest = t }
+            liveState.cond.unlock()
+            if recent { return (Reply.fail(id, "rate_limited", "Asked less than 20 seconds ago."), .L0, nil, nil, []) }
+            DispatchQueue.main.async { live.requestPermissions() }
+            return (Reply(id: id, ok: true, status: "requested", result: [:], error: nil), .L0, nil, nil, [])
+        case "relaunch":
+            if isBusy { return (Reply.fail(id, "busy", "A session, approval or step is still live."), .L0, nil, nil, []) }
+            let quit = onRelaunch
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { quit?() }
+            return (Reply(id: id, ok: true, status: "relaunching", result: [:], error: nil), .L0, nil, nil, [])
+        default:
+            return (Reply.fail(id, "bad_args", "\"action\" must be \"request\" or \"relaunch\"."), .L0, nil, nil, [])
+        }
+    }
+
+    // MARK: stream
+
+    /// Streams only while a live session exists; the banner says so on every screen.
+    func syncStream() {
+        guard let live = live else { return }
+        let want = policy.hasLiveSession()
+        if want && !live.streaming {
+            live.startStream()
+            live.setBanner(true)
+        } else if !want && live.streaming {
+            live.stopStream()
+            live.setBanner(false)
+        }
+    }
+
+    // MARK: the live tools
+
+    func liveTool(_ tool: String, _ id: Any?, _ caller: CallerInfo, _ args: [String: Any]) -> Out {
+        let isRead = tool == "look" || tool == "watch"
+        let baseTier: Tier = isRead ? .L1 : .L2F
+        func refuse(_ code: String, _ msg: String, _ sid: String? = nil) -> Out {
+            (Reply.fail(id, code, msg), baseTier, sid, nil, [])
+        }
+        guard let live = live else { return refuse("not_available", "Live mode is not available in this helper.") }
+        if !services.stopKeyOK {
+            return refuse("stop_key_unavailable", "The stop key could not be registered, so nothing past L0 is allowed.")
+        }
+        guard caller.kind == .inTab, let pane = caller.pane else {
+            return refuse("not_in_tab", "This request does not come from a ShellBot tab.")
+        }
+        guard let session = policy.session(for: pane) else {
+            return refuse("no_session", "This tab has no live session. Use session_request first.")
+        }
+        if let refused = liveSessionRefusal(id, caller, session, tier: baseTier) { return refused }
+        guard session.live else {
+            return refuse("not_live", "This session is not a live one. Ask again with live: true; the person decides in the panel.", session.id)
+        }
+        // Reads go on while an approval is open (C6); a hand-over freezes this session's reads too.
+        switch policy.allowed(tier: isRead ? .L1 : .L2F, session: session, mode: .foreground) {
+        case .allow, .needsApproval: break
+        case .frozen: return refuse("frozen", "An approval, a step or a hand-over is waiting for the person.", session.id)
+        case .refuse(let why): return refuse(why, "Refused.", session.id)
+        }
+        if isRead {
+            guard live.screenRecording else {
+                return refuse("no_frame", "Screen Recording is not allowed for ShellBot Computer yet.", session.id)
+            }
+            return look(tool, id, pane, session, live, args)
+        }
+        if liveState.hasPending() {
+            return refuse("frozen", "A step is waiting for the person.", session.id)
+        }
+        guard live.accessibility else {
+            return refuse("no_accessibility", "Accessibility is not allowed for ShellBot Computer yet.", session.id)
+        }
+        return act(tool, id, caller, pane, session, live, args)
+    }
+
+    private func number(_ v: Any?) -> Double? {
+        if let d = v as? Double { return d }
+        if let i = v as? Int { return Double(i) }
+        if let n = v as? NSNumber { return n.doubleValue }
+        return nil
+    }
+
+    private func look(_ tool: String, _ id: Any?, _ pane: PaneIdentity, _ session: Session, _ live: LiveBackend,
+                      _ args: [String: Any]) -> Out {
+        let maxEdge = Int(min(1600, max(512, number(args["max_edge"]) ?? 1280)))
+        let prev = liveState.look(pane)
+        if !live.streaming { syncStream() }
+        var frame = live.latest() ?? live.waitForChange(than: nil, timeout: 2.0)
+        var status = "ok"
+        if tool == "watch" {
+            let timeout = min(20, max(1, number(args["timeout"]) ?? 8))
+            if let changed = live.waitForChange(than: prev?.thumb ?? frame?.thumb, timeout: timeout) {
+                frame = changed
+            } else {
+                status = "unchanged"
+                frame = live.latest() ?? frame
+            }
+        }
+        guard let f = frame, let j = live.jpeg(f, maxEdge: maxEdge) else {
+            return (Reply.fail(id, "no_frame", "The screen picture is not ready yet; try again in a second."), .L1, session.id, nil, [])
+        }
+        var items: [LiveElement] = []
+        var title = ""
+        if (args["elements"] as? Bool) != false {
+            (title, items) = live.elements(within: f.display, limit: 150)
+        }
+        let changed = prev.map { LiveRules.changed($0.thumb, f.thumb) } ?? true
+        liveState.setLook(pane, PaneLook(seq: f.seq, at: now(), thumb: f.thumb, frameW: j.width, frameH: j.height,
+                                         display: f.display, elements: items))
+        var result: [String: Any] = [
+            "frame": ["seq": f.seq, "at": f.at, "width": j.width, "height": j.height,
+                      "jpeg_b64": j.data.base64EncodedString(), "changed": changed] as [String: Any],
+            "window_title": title,
+        ]
+        if let app = live.frontApp() {
+            result["front_app"] = ["name": app.name, "bundle_id": app.bundleID, "pid": Int(app.pid)] as [String: Any]
+        }
+        result["elements"] = items.enumerated().map { (i, e) -> [String: Any] in
+            let r = LiveRules.toFrame(e.frame, frameW: j.width, frameH: j.height, display: f.display)
+            return ["id": i + 1, "role": e.role, "title": e.title, "value": e.value,
+                    "x": Int(r.minX), "y": Int(r.minY), "w": Int(r.width), "h": Int(r.height)]
+        }
+        if (args["ocr"] as? Bool) == true {
+            result["ocr"] = live.ocr(f).map { o -> [String: Any] in
+                let r = LiveRules.toFrame(o.rect, frameW: j.width, frameH: j.height, display: f.display)
+                return ["text": o.text, "x": Int(r.minX), "y": Int(r.minY), "w": Int(r.width), "h": Int(r.height)]
+            }
+        }
+        return (Reply(id: id, ok: true, status: status, result: result, error: nil), .L1, session.id, nil, [])
+    }
+
+    /// Builds the step, checks its target and tier, and runs it or asks the person.
+    private func act(_ tool: String, _ id: Any?, _ caller: CallerInfo, _ pane: PaneIdentity, _ session: Session,
+                     _ live: LiveBackend, _ args: [String: Any]) -> Out {
+        func refuse(_ code: String, _ msg: String) -> Out { (Reply.fail(id, code, msg), .L2F, session.id, nil, []) }
+        let paneLook = liveState.look(pane)
+        let commit = (args["commit"] as? Bool) == true
+
+        func checkSeq() -> String? {
+            let asked = number(args["seq"]).map { Int($0) }
+            return LiveRules.seqProblem(asked: asked, lastLooked: paneLook?.seq, lastLookedAt: paneLook?.at, now: now())
+        }
+        func point(_ xk: String, _ yk: String) -> CGPoint? {
+            guard let l = paneLook, let x = number(args[xk]), let y = number(args[yk]) else { return nil }
+            return LiveRules.toScreen(x: x, y: y, frameW: l.frameW, frameH: l.frameH, display: l.display)
+        }
+        func element() -> LiveElement? {
+            guard let l = paneLook, let n = number(args["element"]).map({ Int($0) }), n >= 1, n <= l.elements.count else { return nil }
+            return l.elements[n - 1]
+        }
+
+        var op: LiveOp
+        var target: CGPoint?
+        var hit: HitInfo?
+        var action: Action
+        var keys: String?
+        var desc: String
+        var bundle: String?
+        var typed: String?
+
+        switch tool {
+        case "click", "drag", "scroll":
+            if let problem = checkSeq() { return refuse(problem, "Look at the screen again (mac_look) and use that seq.") }
+            guard let p = point("x", "y") else { return refuse("bad_args", "\"x\" and \"y\" must be inside the frame.") }
+            target = p
+            action = .coordinate
+            if tool == "click" {
+                let button = MouseButton(rawValue: (args["button"] as? String) ?? "left") ?? .left
+                let count = Int(number(args["count"]) ?? 1)
+                op = .click(p, button, max(1, min(2, count)))
+                desc = (count >= 2 ? "double-click" : (button == .right ? "right-click" : "click"))
+            } else if tool == "drag" {
+                guard let z = point("x2", "y2") else { return refuse("bad_args", "\"x2\" and \"y2\" must be inside the frame.") }
+                op = .drag(p, z)
+                desc = "drag"
+            } else {
+                op = .scroll(p, Int(number(args["dy"]) ?? 0), Int(number(args["dx"]) ?? 0))
+                desc = "scroll"
+            }
+            if LiveRules.hitsPanel(p, panels: live.ownPanelFrames()) {
+                return refuse("would_hit_panel", "That point is on a ShellBot Computer window. Only the person clicks those.")
+            }
+            hit = live.hitTest(p)
+            bundle = hit?.bundleID
+            desc += " (\(Int(number(args["x"]) ?? 0)), \(Int(number(args["y"]) ?? 0)))"
+            if let h = hit, !h.title.isEmpty || !h.role.isEmpty { desc += " \(h.role) \"\(h.title)\"" }
+        case "type":
+            guard let text = args["text"] as? String, !text.isEmpty, text.count <= LiveRules.maxText else {
+                return refuse("bad_args", "\"text\" must be 1 to \(LiveRules.maxText) characters.")
+            }
+            op = .type(text)
+            action = .key
+            // A line break types Enter: in a chat that sends.
+            keys = (text.contains("\n") || text.contains("\r")) ? "enter" : nil
+            typed = text
+            bundle = live.frontApp()?.bundleID
+            desc = "type \(text.count) characters"
+        case "key":
+            guard let k = args["keys"] as? String, k.count <= 40, let combo = LiveRules.parseCombo(k) else {
+                return refuse("bad_args", "\"keys\" must be one key with optional modifiers, like cmd+t or return.")
+            }
+            op = .key(combo.0, combo.1)
+            action = .key
+            keys = k
+            bundle = live.frontApp()?.bundleID
+            desc = "key \(k)"
+        case "press", "set_text":
+            if let problem = checkSeq() { return refuse(problem, "Look at the screen again (mac_look) and use that seq.") }
+            guard let e = element(), let ref = e.ref else { return refuse("bad_args", "\"element\" must be an id from your last look.") }
+            target = CGPoint(x: e.frame.midX, y: e.frame.midY)
+            hit = HitInfo(role: e.role, title: e.title, pid: e.pid, bundleID: live.bundleID(pid: e.pid))
+            bundle = hit?.bundleID
+            action = .element
+            if tool == "press" {
+                op = .press(ref)
+                desc = "press \(e.role) \"\(e.title)\""
+            } else {
+                guard let text = args["text"] as? String, text.count <= LiveRules.maxText else {
+                    return refuse("bad_args", "\"text\" must be at most \(LiveRules.maxText) characters.")
+                }
+                op = .setText(ref, text)
+                typed = text
+                desc = "set the text of \(e.role) \"\(e.title)\""
+            }
+        default:  // open
+            guard let app = args["app"] as? String, app.range(of: Broker.bundleIDPattern, options: .regularExpression) != nil else {
+                return refuse("bad_args", "\"app\" must be a bundle id such as com.apple.TextEdit.")
+            }
+            op = .open(app)
+            action = .element
+            bundle = app
+            desc = "open \(app)"
+        }
+
+        if LiveRules.isBlocked(bundleID: bundle) {
+            return refuse("blocked_app", "Live steps never touch this app (system settings, passwords or ShellBot itself). Ask the person.")
+        }
+        if LiveRules.personActive(secondsSinceInput: live.secondsSinceInput(), secondsSinceOwnPost: live.secondsSinceOwnPost()) {
+            return refuse("person_active", "The person is using the mouse or keyboard. Wait a few seconds, then look again.")
+        }
+        let tier = LiveRules.tier(action: action, category: LiveRules.category(bundleID: bundle), role: hit?.role,
+                                  title: hit?.title, keys: keys, commit: commit, verified: session.verified)
+        if tier < .L3 {
+            if let err = live.perform(op) { return refuse(err, "The step could not be done.") }
+            var result: [String: Any] = ["done": true, "step": op.kindName]
+            if let h = hit { result["hit"] = ["role": h.role, "title": h.title, "app": h.bundleID ?? ""] }
+            return (Reply(id: id, ok: true, status: "done", result: result, error: nil), tier, session.id, nil, [])
+        }
+
+        // L3: the person decides on the helper's own facts and picture.
+        let stepId = LiveState.stepPrefix + String(UUID().uuidString.prefix(12)).lowercased()
+        let step = PendingStep(id: stepId, pane: pane, sessionId: session.id, op: op, point: target, hit: hit, createdAt: now())
+        liveState.add(step)
+        var sessionName = ""
+        if case .ok(let name, _, _) = tabs.verify(caller, fresh: false) { sessionName = name }
+        var model = PanelModel.make(caller: caller, paneFacts: services.paneFacts(for: caller), sessionName: sessionName,
+                                    apps: [], reason: "", languages: services.languages(), kind: .action)
+        let s = model.strings
+        let appName = bundle.flatMap { services.lookupApps(bundleIDs: [$0]).first?.name } ?? (bundle ?? "?")
+        var lines = [PanelLine(text: "\(s.actionLabel): \(PanelModel.sanitize(desc, limit: 200))", warn: false),
+                     PanelLine(text: "\(s.targetLabel): \(appName)" + (bundle.map { " (\($0))" } ?? ""), warn: false)]
+        if let text = typed {
+            lines.append(PanelLine(text: "\(s.typedLabel): \(PanelModel.sanitize(text, limit: LiveRules.maxText))", warn: true))
+        }
+        model.actionLines = lines
+        if let f = live.latest() {
+            let around = target.map { CGRect(x: $0.x - 12, y: $0.y - 12, width: 24, height: 24) }
+            model.actionImage = live.crop(f, around: around)
+        }
+        services.presentPanel(panelId: stepId, model: model, onResult: { [weak self] result in
+            self?.resolveStep(stepId, result, caller: caller)
+        }, onIgnored: { [weak self] why in
+            self?.log?.record(caller: caller, tool: "panel", tier: nil, decision: "ignored:" + why,
+                              session: session.id, approval: stepId, apps: [])
+        })
+        return (Reply(id: id, ok: true, status: "waiting_for_person", result: ["approval_id": stepId], error: nil),
+                .L3, session.id, stepId, [])
+    }
+
+    /// The person answered a step's panel. Allow runs the step at once, after checking that the target is still the one
+    /// the panel showed; the result waits for the AI's `wait`.
+    func resolveStep(_ stepId: String, _ result: PanelResult, caller: CallerInfo?) {
+        guard let step = liveState.step(stepId), step.state == .pending else { return }
+        guard case .allow = result else {
+            liveState.update(stepId) { $0.state = .denied }
+            log?.record(caller: caller, tool: "panel", tier: "L3", decision: "denied", session: step.sessionId, approval: stepId, apps: [])
+            return
+        }
+        liveState.update(stepId) { $0.state = .running }
+        liveState.queue.async { [weak self] in
+            guard let self = self else { return }
+            var error: String?
+            if let live = self.live {
+                let session = self.policy.session(for: step.pane)
+                if session?.id != step.sessionId {
+                    error = "session_expired"
+                } else if let p = step.point, let before = step.hit, case .click = step.op,
+                          let now = live.hitTest(p), now.role != before.role || now.title != before.title || now.bundleID != before.bundleID {
+                    error = "screen_changed"
+                } else {
+                    error = live.perform(step.op)
+                }
+            } else {
+                error = "not_available"
+            }
+            self.liveState.update(stepId) { s in
+                if let e = error {
+                    s.state = .failed
+                    s.error = e
+                } else {
+                    s.state = .done
+                    s.result = ["done": true, "step": s.op.kindName]
+                }
+            }
+            self.log?.record(caller: caller, tool: "panel", tier: "L3", decision: error.map { "approved:failed:" + $0 } ?? "approved:done",
+                             session: step.sessionId, approval: stepId, apps: [])
+        }
+    }
+
+    func waitStep(_ id: Any?, _ caller: CallerInfo, _ stepId: String) -> Out {
+        guard let step = liveState.step(stepId) else {
+            return (Reply.fail(id, "unknown_approval", "No such approval."), .L0, nil, nil, [])
+        }
+        guard let pane = caller.pane, step.pane == pane else {
+            return (Reply.fail(id, "not_your_approval", "Only the tab that asked can wait on this approval."), .L0, nil, stepId, [])
+        }
+        let deadline = Date().addingTimeInterval(waitLimit)
+        liveState.cond.lock()
+        while step.state == .pending || step.state == .running {
+            if !liveState.cond.wait(until: deadline) { break }
+        }
+        let state = step.state
+        let res = step.result
+        let err = step.error
+        liveState.cond.unlock()
+        switch state {
+        case .pending, .running:
+            return (Reply(id: id, ok: true, status: "still_waiting", result: ["approval_id": stepId], error: nil), .L0, step.sessionId, stepId, [])
+        case .done:
+            return (Reply(id: id, ok: true, status: "approved", result: ["approval_id": stepId, "action": res], error: nil),
+                    .L3, step.sessionId, stepId, [])
+        case .denied:
+            return (Reply.fail(id, "denied", "The person denied this step. Stop; do not try another way."), .L3, step.sessionId, stepId, [])
+        case .expired:
+            return (Reply.fail(id, "expired", "Nobody answered in time. The step is void."), .L3, step.sessionId, stepId, [])
+        case .failed:
+            return (Reply.fail(id, err ?? "failed", "The person allowed it, but the step could not be done: \(err ?? "?"). Look again."),
+                    .L3, step.sessionId, stepId, [])
+        }
+    }
+}

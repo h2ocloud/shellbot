@@ -1,0 +1,422 @@
+import CoreGraphics
+import Foundation
+
+// Unit tests of live mode (experimental). Built only into the SELFTEST helper, with SelfTest.swift.
+
+final class FakeLive: LiveBackend {
+    var accessibility = true
+    var screenRecording = true
+    var streaming = false
+    var started = 0
+    var stopped = 0
+    var frame: LiveFrame?
+    private let lock = NSLock()
+    private var _performed: [String] = []
+    var performed: [String] { lock.lock(); defer { lock.unlock() }; return _performed }
+    var hit: HitInfo? = HitInfo(role: "AXButton", title: "OK", pid: 321, bundleID: "com.apple.TextEdit")
+    var panels: [CGRect] = []
+    var input: TimeInterval = 100
+    var ownPost: TimeInterval = 1e9
+    var front: RunningApp? = RunningApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 321, active: true)
+    var elems: [LiveElement] = []
+    var banner = false
+    var requested = 0
+
+    init() { frame = FakeLive.makeFrame(seq: 1, shade: 10) }
+
+    static func makeFrame(seq: Int, shade: UInt8) -> LiveFrame {
+        let ctx = CGContext(data: nil, width: 8, height: 5, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        return LiveFrame(seq: seq, at: 0, image: ctx.makeImage()!, display: CGRect(x: 0, y: 0, width: 1600, height: 1000),
+                         thumb: [UInt8](repeating: shade, count: 576))
+    }
+
+    func startStream() { streaming = true; started += 1 }
+    func stopStream() { streaming = false; stopped += 1 }
+    func latest() -> LiveFrame? { frame }
+    func waitForChange(than: [UInt8]?, timeout: TimeInterval) -> LiveFrame? {
+        if let f = frame, LiveRules.changed(than, f.thumb) { return f }
+        return nil
+    }
+    func jpeg(_ frame: LiveFrame, maxEdge: Int) -> (data: Data, width: Int, height: Int)? { (Data([1, 2, 3]), 1280, 800) }
+    func frontApp() -> RunningApp? { front }
+    func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement]) { ("Untitled", elems) }
+    func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)] { [("hello", CGRect(x: 160, y: 100, width: 160, height: 20))] }
+    func hitTest(_ p: CGPoint) -> HitInfo? { hit }
+    func bundleID(pid: Int32) -> String? { "com.apple.TextEdit" }
+    func perform(_ op: LiveOp) -> String? { lock.lock(); _performed.append(op.kindName); lock.unlock(); return nil }
+    func secondsSinceInput() -> TimeInterval { input }
+    func secondsSinceOwnPost() -> TimeInterval { ownPost }
+    func ownPanelFrames() -> [CGRect] { panels }
+    func crop(_ frame: LiveFrame, around: CGRect?) -> Data? { Data([9]) }
+    func setBanner(_ on: Bool) { banner = on }
+    func requestPermissions() { requested += 1 }
+}
+
+extension Rig {
+    /// A live session for `caller`: asked with live: true, the person ticks the live box.
+    @discardableResult
+    func grantLive(_ caller: CallerInfo, live fake: FakeLive) -> Session? {
+        broker.live = fake
+        let r = broker.handle(line: req("session_request", ["apps": ["com.apple.TextEdit"], "reason": "test", "live": true]),
+                              caller: caller)
+        guard r.status == "waiting_for_person", let id = (r.result?["approval_id"]) as? String else { return nil }
+        services.results[id]?(.allow(foreground: false, live: true))
+        return policy.session(for: caller.pane)
+    }
+
+    func lookSeq(_ caller: CallerInfo) -> Int? {
+        let r = broker.handle(line: req("look"), caller: caller)
+        return (r.result?["frame"] as? [String: Any])?["seq"] as? Int
+    }
+
+    /// Polls `wait` until the step is settled (the step runs on a background queue).
+    func settle(_ caller: CallerInfo, _ stepId: String) -> Reply {
+        var r = broker.handle(line: req("wait", ["approval_id": stepId]), caller: caller)
+        var n = 0
+        while r.status == "still_waiting" && n < 100 {
+            usleep(20_000)
+            r = broker.handle(line: req("wait", ["approval_id": stepId]), caller: caller)
+            n += 1
+        }
+        return r
+    }
+}
+
+extension SelfTest {
+    static let liveTests: [(String, () throws -> Void)] = [
+        ("test_live_needs_the_ask_and_the_persons_tick", testLiveNeedsAskAndTick),
+        ("test_live_panel_shows_live_box_only_when_asked", testLiveBoxOnlyWhenAsked),
+        ("test_live_tools_refused_without_a_live_session", testLiveRefusedWithoutLive),
+        ("test_live_look_returns_frame_elements_and_ocr", testLiveLook),
+        ("test_live_step_needs_a_fresh_look", testLiveStaleSeq),
+        ("test_live_plain_click_runs", testLivePlainClick),
+        ("test_live_unverified_ai_asks_for_every_step", testLiveUnverifiedAsks),
+        ("test_live_steps_frozen_while_a_step_or_approval_waits", testLiveFrozen),
+        ("test_live_click_on_a_helper_panel_is_refused", testLiveWouldHitPanel),
+        ("test_live_blocked_apps_are_refused", testLiveBlocked),
+        ("test_live_send_button_asks", testLiveSendAsks),
+        ("test_live_typing_a_line_break_in_chat_asks", testLiveTypingEnterInChatAsks),
+        ("test_live_person_active_pauses_steps", testLivePersonActive),
+        ("test_helper_own_synthetic_click_is_not_hardware", testOwnClickNotHardware),
+        ("test_live_denied_step_never_runs", testLiveDeniedNeverRuns),
+        ("test_live_stream_only_while_a_live_session_exists", testLiveStreamLifecycle),
+        ("test_live_key_combos_parse", testLiveCombos),
+        ("test_live_frame_to_screen_mapping", testLiveMapping),
+        ("test_permissions_tool_rate_limit_and_relaunch", testPermissionsTool),
+    ]
+
+    static func testLiveNeedsAskAndTick() throws {
+        // Asked and ticked: live, and the pointer comes with it.
+        let rig = Rig()
+        let fake = FakeLive()
+        guard let s = rig.grantLive(callerIn(paneA), live: fake) else { throw TestFailure(message: "no session") }
+        try expect(s.live && s.foregroundAllowed, "asked + ticked → live with foreground")
+        // Not asked, but a (forged) panel result says live: still not live.
+        let rig2 = Rig()
+        rig2.broker.live = fake
+        let r = rig2.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneA))
+        guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no approval") }
+        rig2.services.results[id]?(.allow(foreground: false, live: true))
+        try expect(rig2.policy.session(for: paneA)?.live == false, "live without the ask stays off")
+        // Asked, not ticked: not live.
+        let rig3 = Rig()
+        rig3.broker.live = fake
+        let r3 = rig3.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"], "live": true]), caller: callerIn(paneA))
+        guard let id3 = r3.result?["approval_id"] as? String else { throw TestFailure(message: "no approval 3") }
+        rig3.services.results[id3]?(.allow(foreground: false))
+        try expect(rig3.policy.session(for: paneA)?.live == false, "asked but not ticked stays off")
+    }
+
+    static func testLiveBoxOnlyWhenAsked() throws {
+        let rig = Rig()
+        _ = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"], "live": true]), caller: callerIn(paneA))
+        try expect(rig.services.presented.last?.model.liveAsked == true, "live asked → box")
+        let rig2 = Rig()
+        _ = rig2.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"], "live": "yes"]), caller: callerIn(paneA))
+        try expect(rig2.services.presented.last?.model.liveAsked == false, "only a JSON true asks")
+    }
+
+    static func testLiveRefusedWithoutLive() throws {
+        let rig = Rig()
+        rig.broker.live = FakeLive()
+        let none = rig.broker.handle(line: req("look"), caller: callerIn(paneA))
+        try expect(none.status == "no_session", "no session: \(none.status)")
+        rig.grant(callerIn(paneA), foreground: true)
+        for tool in ["look", "watch", "click", "type", "key", "press", "open"] {
+            let r = rig.broker.handle(line: req(tool, ["x": 1, "y": 1, "seq": 1, "text": "a", "keys": "a", "element": 1,
+                                                       "app": "com.apple.TextEdit"]), caller: callerIn(paneA))
+            try expect(!r.ok && r.status == "not_live", "\(tool) in a plain session: \(r.status)")
+        }
+        let outside = rig.broker.handle(line: req("look"), caller: callerIn(nil))
+        try expect(outside.status == "not_in_tab", "outside a tab: \(outside.status)")
+    }
+
+    static func testLiveLook() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        fake.elems = [LiveElement(role: "AXButton", title: "OK", value: "", frame: CGRect(x: 800, y: 500, width: 100, height: 40),
+                                  pid: 321, ref: NSObject())]
+        rig.grantLive(callerIn(paneA), live: fake)
+        let r = rig.broker.handle(line: req("look", ["ocr": true]), caller: callerIn(paneA))
+        try expect(r.ok && r.status == "ok", "look: \(r.status)")
+        let frame = r.result?["frame"] as? [String: Any]
+        try expect(frame?["jpeg_b64"] as? String == Data([1, 2, 3]).base64EncodedString(), "jpeg in the reply")
+        try expect(frame?["width"] as? Int == 1280 && frame?["height"] as? Int == 800, "frame size")
+        let el = (r.result?["elements"] as? [[String: Any]])?.first
+        // 1600x1000 points → 1280x800 frame: (800,500,100,40) → (640,400,80,32).
+        try expect(el?["id"] as? Int == 1 && el?["x"] as? Int == 640 && el?["y"] as? Int == 400 && el?["w"] as? Int == 80,
+                   "element mapped to frame pixels: \(String(describing: el))")
+        let ocr = (r.result?["ocr"] as? [[String: Any]])?.first
+        try expect(ocr?["text"] as? String == "hello" && ocr?["x"] as? Int == 128, "ocr mapped: \(String(describing: ocr))")
+        fake.screenRecording = false
+        let blind = rig.broker.handle(line: req("look"), caller: callerIn(paneA))
+        try expect(blind.status == "no_frame", "no screen recording: \(blind.status)")
+        // watch with nothing new: unchanged; with a new frame: ok.
+        fake.screenRecording = true
+        _ = rig.broker.handle(line: req("look"), caller: callerIn(paneA))
+        let still = rig.broker.handle(line: req("watch", ["timeout": 1]), caller: callerIn(paneA))
+        try expect(still.status == "unchanged", "watch without change: \(still.status)")
+        fake.frame = FakeLive.makeFrame(seq: 2, shade: 200)
+        let moved = rig.broker.handle(line: req("watch", ["timeout": 1]), caller: callerIn(paneA))
+        try expect(moved.status == "ok" && (moved.result?["frame"] as? [String: Any])?["seq"] as? Int == 2, "watch sees the change")
+    }
+
+    static func testLiveStaleSeq() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        let noLook = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": 1]), caller: callerIn(paneA))
+        try expect(noLook.status == "no_frame", "click before any look: \(noLook.status)")
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        let wrong = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq + 5]), caller: callerIn(paneA))
+        try expect(wrong.status == "stale_frame", "wrong seq: \(wrong.status)")
+        rig.clock.t += 16
+        let old = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq]), caller: callerIn(paneA))
+        try expect(old.status == "stale_frame", "old look: \(old.status)")
+        try expect(fake.performed.isEmpty, "nothing posted")
+    }
+
+    static func testLivePlainClick() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        let r = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq]), caller: callerIn(paneA))
+        try expect(r.ok && r.status == "done", "plain click in a general app: \(r.status) \(r.error ?? "")")
+        try expect(fake.performed == ["click"], "posted once: \(fake.performed)")
+        let outside = rig.broker.handle(line: req("click", ["x": 5000, "y": 100, "seq": seq]), caller: callerIn(paneA))
+        try expect(outside.status == "bad_args", "outside the frame: \(outside.status)")
+    }
+
+    static func testLiveUnverifiedAsks() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        let pi = callerIn(paneB, ai: .pi)
+        rig.grantLive(pi, live: fake)
+        guard let seq = rig.lookSeq(pi) else { throw TestFailure(message: "no seq") }
+        for (tool, args) in [("click", ["x": 100, "y": 100, "seq": seq] as [String: Any]), ("key", ["keys": "a"]),
+                             ("type", ["text": "hi"]), ("open", ["app": "com.apple.TextEdit"])] {
+            let before = fake.performed.count
+            var a = args
+            if tool == "click", let s = rig.lookSeq(pi) { a["seq"] = s }
+            let r = rig.broker.handle(line: req(tool, a), caller: pi)
+            try expect(r.status == "waiting_for_person", "pi \(tool) must ask: \(r.status)")
+            try expect(fake.performed.count == before, "pi \(tool) not posted before the click")
+            guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step id") }
+            try expect(rig.services.presented.last?.model.kind == .action, "an action panel")
+            rig.services.results[id]?(.allow(foreground: false))
+            let w = rig.settle(pi, id)
+            try expect(w.status == "approved", "after allow: \(w.status) \(w.error ?? "")")
+            try expect(fake.performed.count == before + 1, "posted after the allow: \(fake.performed)")
+        }
+    }
+
+    static func testLiveFrozen() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        let pi = callerIn(paneB, ai: .pi)
+        rig.grantLive(pi, live: fake)
+        rig.grantLive(callerIn(paneA), live: fake)
+        guard let seqB = rig.lookSeq(pi), let seqA = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        let step = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seqB]), caller: pi)
+        try expect(step.status == "waiting_for_person", "pi step waits: \(step.status)")
+        for (tool, args) in [("click", ["x": 100, "y": 100, "seq": seqA] as [String: Any]), ("key", ["keys": "return"]),
+                             ("type", ["text": "x"]), ("press", ["element": 1, "seq": seqA])] {
+            let r = rig.broker.handle(line: req(tool, args), caller: callerIn(paneA))
+            try expect(r.status == "frozen", "\(tool) while a step waits: \(r.status)")
+        }
+        let read = rig.broker.handle(line: req("look"), caller: callerIn(paneA))
+        try expect(read.status == "ok", "reads go on: \(read.status)")
+        try expect(fake.performed.isEmpty, "nothing posted while frozen")
+        let ask = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneA))
+        try expect(ask.status == "busy", "no new session panel while a step waits: \(ask.status)")
+    }
+
+    static func testLiveWouldHitPanel() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        // Frame (640,400) → screen (800,500): inside the panel.
+        fake.panels = [CGRect(x: 700, y: 450, width: 400, height: 300)]
+        for tool in ["click", "drag", "scroll"] {
+            let r = rig.broker.handle(line: req(tool, ["x": 640, "y": 400, "x2": 10, "y2": 10, "dy": 3, "seq": seq]),
+                                      caller: callerIn(paneA))
+            try expect(r.status == "would_hit_panel", "\(tool) onto a helper panel: \(r.status)")
+        }
+        try expect(fake.performed.isEmpty, "nothing posted onto a panel")
+    }
+
+    static func testLiveBlocked() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        for id in ["com.apple.systempreferences", "com.apple.Passwords", "com.1password.1password", "com.h2ocloud.shellframe",
+                   "com.h2ocloud.shellframe.computer"] {
+            fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 5, bundleID: id)
+            let r = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq]), caller: callerIn(paneA))
+            try expect(r.status == "blocked_app", "\(id): \(r.status)")
+            let o = rig.broker.handle(line: req("open", ["app": id]), caller: callerIn(paneA))
+            try expect(o.status == "blocked_app", "open \(id): \(o.status)")
+        }
+        try expect(fake.performed.isEmpty, "nothing posted to a blocked app")
+        try expect(!LiveRules.isBlocked(bundleID: "com.apple.TextEdit"), "TextEdit is fine")
+    }
+
+    static func testLiveSendAsks() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        fake.hit = HitInfo(role: "AXButton", title: "Send", pid: 321, bundleID: "com.apple.TextEdit")
+        let r = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq]), caller: callerIn(paneA))
+        try expect(r.status == "waiting_for_person", "a Send button asks: \(r.status)")
+        guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step") }
+        let panel = rig.services.presented.last?.model
+        try expect(panel?.actionImage == Data([9]), "the panel carries the helper's own picture")
+        try expect(panel?.actionLines.contains { $0.text.contains("Send") } == true, "the panel names the target")
+        rig.services.results[id]?(.deny)
+        _ = rig.settle(callerIn(paneA), id)
+        fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 321, bundleID: "com.google.Chrome")
+        _ = rig.lookSeq(callerIn(paneA))
+        guard let seq2 = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq2") }
+        let b = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq2]), caller: callerIn(paneA))
+        try expect(b.status == "waiting_for_person", "every step in a browser asks: \(b.status)")
+        try expect(fake.performed.isEmpty, "nothing posted before an answer")
+    }
+
+    static func testLiveTypingEnterInChatAsks() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        let plain = rig.broker.handle(line: req("type", ["text": "hello"]), caller: callerIn(paneA))
+        try expect(plain.status == "done", "typing in TextEdit: \(plain.status)")
+        let enter = rig.broker.handle(line: req("key", ["keys": "cmd+return"]), caller: callerIn(paneA))
+        try expect(enter.status == "waiting_for_person", "cmd+return asks: \(enter.status)")
+        if let id = enter.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+        fake.front = RunningApp(name: "Messages", bundleID: "com.apple.MobileSMS", pid: 9, active: true)
+        let chat = rig.broker.handle(line: req("type", ["text": "hi\n"]), caller: callerIn(paneA))
+        try expect(chat.status == "waiting_for_person", "a line break in a chat app asks: \(chat.status)")
+    }
+
+    static func testLivePersonActive() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        fake.input = 0.2
+        fake.ownPost = 30
+        let r = rig.broker.handle(line: req("type", ["text": "x"]), caller: callerIn(paneA))
+        try expect(r.status == "person_active", "the person is typing: \(r.status)")
+        // The helper's own events (posted just before the input reading) do not count as the person.
+        fake.ownPost = 0.1
+        let own = rig.broker.handle(line: req("type", ["text": "x"]), caller: callerIn(paneA))
+        try expect(own.status == "done", "own events are not the person: \(own.status)")
+    }
+
+    /// M4 condition 3: the helper posts its events with its own pid, and the panels take only events with source pid 0.
+    static func testOwnClickNotHardware() throws {
+        let control = CGRect(x: 10, y: 10, width: 80, height: 24)
+        let p = CGPoint(x: 20, y: 20)
+        try expect(!HardwareClick.isGenuine(isLeftMouseUp: true, inThisPanel: true, age: 0.1, locationInWindow: p,
+                                            controlFrameInWindow: control, sourcePid: Int64(getpid())),
+                   "the helper's own posted click is not a hardware click")
+        try expect(HardwareClick.isGenuine(isLeftMouseUp: true, inThisPanel: true, age: 0.1, locationInWindow: p,
+                                           controlFrameInWindow: control, sourcePid: 0), "a hardware click is")
+    }
+
+    static func testLiveDeniedNeverRuns() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        let pi = callerIn(paneB, ai: .pi)
+        rig.grantLive(pi, live: fake)
+        let r = rig.broker.handle(line: req("type", ["text": "rm -rf"]), caller: pi)
+        guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step: \(r.status)") }
+        try expect(rig.services.presented.last?.model.actionLines.contains { $0.text.contains("rm -rf") && $0.warn } == true,
+                   "the full text is on the panel, in red")
+        rig.services.results[id]?(.deny)
+        let w = rig.settle(pi, id)
+        try expect(w.status == "denied" && fake.performed.isEmpty, "denied: \(w.status) \(fake.performed)")
+        let other = rig.broker.handle(line: req("wait", ["approval_id": id]), caller: callerIn(paneA))
+        try expect(other.status == "not_your_approval", "another pane cannot wait on it: \(other.status)")
+    }
+
+    static func testLiveStreamLifecycle() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.broker.live = fake
+        rig.grant(callerIn(paneA), foreground: true)
+        try expect(!fake.streaming && !fake.banner, "a plain session does not stream")
+        _ = rig.broker.handle(line: req("stop"), caller: callerIn(paneA))
+        rig.grantLive(callerIn(paneA), live: fake)
+        try expect(fake.streaming && fake.banner, "a live session streams, with the banner")
+        _ = rig.broker.handle(line: req("stop"), caller: callerIn(paneA))
+        try expect(!fake.streaming && !fake.banner, "stopped with the session")
+        rig.grantLive(callerIn(paneA), live: fake)
+        rig.broker.endAll(reason: "stop_key", personDenied: true)
+        try expect(!fake.streaming, "the stop key stops the stream")
+    }
+
+    static func testLiveCombos() throws {
+        guard let a = LiveRules.parseCombo("cmd+shift+t") else { throw TestFailure(message: "cmd+shift+t") }
+        try expect(a.0.contains(.maskCommand) && a.0.contains(.maskShift) && a.1 == CGKeyCode(0x11), "cmd+shift+t")
+        try expect(LiveRules.parseCombo("return")?.1 == CGKeyCode(0x24), "return")
+        try expect(LiveRules.parseCombo("cmd+") == nil || LiveRules.parseCombo("cmd+")?.1 == CGKeyCode(0x18), "cmd+ is plus or nil")
+        try expect(LiveRules.parseCombo("cmd+a+b") == nil, "two keys")
+        try expect(LiveRules.parseCombo("hyper+x") == nil, "unknown key")
+    }
+
+    static func testLiveMapping() throws {
+        let d = CGRect(x: -1600, y: 0, width: 1600, height: 1000)
+        let p = LiveRules.toScreen(x: 640, y: 400, frameW: 1280, frameH: 800, display: d)
+        try expect(p == CGPoint(x: -800, y: 500), "second display on the left: \(String(describing: p))")
+        try expect(LiveRules.toScreen(x: 1280, y: 10, frameW: 1280, frameH: 800, display: d) == nil, "x == width is outside")
+        try expect(LiveRules.toScreen(x: -1, y: 10, frameW: 1280, frameH: 800, display: d) == nil, "negative is outside")
+    }
+
+    static func testPermissionsTool() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.broker.live = fake
+        fake.accessibility = false
+        let a = rig.broker.handle(line: req("permissions", ["action": "request"]), caller: callerIn(nil))
+        try expect(a.status == "requested", "first request: \(a.status)")
+        let b = rig.broker.handle(line: req("permissions", ["action": "request"]), caller: callerIn(nil))
+        try expect(b.status == "rate_limited", "second within 20 s: \(b.status)")
+        rig.clock.t += 21
+        fake.accessibility = true
+        let c = rig.broker.handle(line: req("permissions", ["action": "request"]), caller: callerIn(nil))
+        try expect(c.status == "already_granted", "both granted: \(c.status)")
+        var relaunched = 0
+        rig.broker.onRelaunch = { relaunched += 1 }
+        rig.grant(callerIn(paneA))
+        let busy = rig.broker.handle(line: req("permissions", ["action": "relaunch"]), caller: callerIn(nil))
+        try expect(busy.status == "busy", "relaunch while a session lives: \(busy.status)")
+        _ = rig.broker.handle(line: req("stop"), caller: callerIn(paneA))
+        let ok = rig.broker.handle(line: req("permissions", ["action": "relaunch"]), caller: callerIn(nil))
+        try expect(ok.status == "relaunching", "relaunch when idle: \(ok.status)")
+        let bad = rig.broker.handle(line: req("permissions", ["action": "grant_everything"]), caller: callerIn(nil))
+        try expect(bad.status == "bad_args", "unknown action: \(bad.status)")
+    }
+}

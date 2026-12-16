@@ -28,6 +28,12 @@ struct PanelStrings: Equatable {
     let handoffTitle: String
     let handBack: String
     let handoffNote: String
+    let liveBox: String
+    let liveNote: String
+    let actionTitle: String
+    let actionLabel: String
+    let typedLabel: String
+    let targetLabel: String
 
     static let en = PanelStrings(
         title: "An AI program asks to operate apps on this Mac",
@@ -43,7 +49,12 @@ struct PanelStrings: Equatable {
         tmuxChanged: "tmux was replaced: last time %@..., now %@...",
         handoffTitle: "An AI program asks you to take over",
         handBack: "Done, hand it back to the AI",
-        handoffNote: "While this window is open the AI cannot read or act in this session. Click when you are done.")
+        handoffNote: "While this window is open the AI cannot read or act in this session. Click when you are done.",
+        liveBox: "Live (experimental): let it see the whole screen and use the mouse and keyboard",
+        liveNote: "Live: the whole screen is sent to this AI and its provider about twice a second while the session lasts. "
+            + "Browsers, mail and chat, money and file apps still ask you before every step.",
+        actionTitle: "An AI program asks to do this step",
+        actionLabel: "Step", typedLabel: "Text it will type", targetLabel: "On")
 
     static let zhHant = PanelStrings(
         title: "有 AI 程式要求操作這台 Mac 上的 App",
@@ -59,7 +70,12 @@ struct PanelStrings: Equatable {
         tmuxChanged: "tmux 換過了：上次 %@…，現在 %@…",
         handoffTitle: "有 AI 程式請你接手",
         handBack: "我做完了，交還給 AI",
-        handoffNote: "這個視窗開著的時候，AI 在這個 session 裡不能讀也不能動。做完再按。")
+        handoffNote: "這個視窗開著的時候，AI 在這個 session 裡不能讀也不能動。做完再按。",
+        liveBox: "即時模式（實驗）：讓它看整個螢幕，並使用滑鼠和鍵盤",
+        liveNote: "即時模式：session 期間，整個螢幕的畫面大約每秒兩次送給這個 AI 和它的供應商。"
+            + "瀏覽器、郵件和聊天、金錢、檔案類 App 每一步仍會先問你。",
+        actionTitle: "有 AI 程式要做這一步",
+        actionLabel: "動作", typedLabel: "要打的字", targetLabel: "對象")
 
     /// Chosen by the macOS preferred languages. Traditional Chinese or English; Japanese can come later.
     static func choose(languages: [String]) -> PanelStrings {
@@ -103,6 +119,8 @@ enum PanelKind: Equatable {
     case approval
     /// "Please take over": one button that hands the session back to the AI.
     case handoff
+    /// One live step the helper rated L3: the step, the text it types and the helper's own picture of the target.
+    case action
 }
 
 struct PanelModel: Equatable {
@@ -125,6 +143,11 @@ struct PanelModel: Equatable {
     let strings: PanelStrings
     /// Set when the tmux the helper checked is not the one the person last approved.
     let tmuxFact: TmuxFact
+    /// The AI asked for live mode: the approval panel shows the live box (unticked).
+    var liveAsked: Bool = false
+    /// An action panel: what the step is, each line from the helper's own facts, and its own picture of the target.
+    var actionLines: [PanelLine] = []
+    var actionImage: Data? = nil
 
     static func make(caller: CallerInfo, paneFacts: PaneFacts, sessionName: String, apps: [AppFact], reason: String,
                      languages: [String], tmuxFact: TmuxFact = .same, kind: PanelKind = .approval) -> PanelModel {
@@ -190,7 +213,7 @@ struct PanelModel: Equatable {
 }
 
 enum PanelResult: Equatable {
-    case allow(foreground: Bool)
+    case allow(foreground: Bool, live: Bool = false)
     case deny
     /// A hand-over panel: the person clicked the button, or closed the window.
     case handBack
@@ -337,6 +360,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     private var allowButton: FirstClickButton?
     private var denyButton: FirstClickButton?
     private var foregroundBox: FirstClickButton?
+    private var liveBox: FirstClickButton?
     private var coverLabel: NSTextField?
     private var gate = CoverGate(shownAt: .infinity)
     private var sampler: Timer?
@@ -377,7 +401,23 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         cover.textColor = .clear
         coverLabel = cover
         stack.addArrangedSubview(cover)
-        stack.addArrangedSubview(label(model.kind == .handoff ? s.handoffTitle : s.title, bold: true, size: 14))
+        stack.addArrangedSubview(label(model.kind == .handoff ? s.handoffTitle : (model.kind == .action ? s.actionTitle : s.title),
+                                       bold: true, size: 14))
+        for entry in model.actionLines {
+            let l = label(entry.text, bold: true, size: 13)
+            if entry.warn { l.textColor = .systemRed }
+            stack.addArrangedSubview(l)
+        }
+        if let data = model.actionImage, let image = NSImage(data: data) {
+            let view = NSImageView(image: image)
+            view.imageScaling = .scaleProportionallyDown
+            let maxW = width - 40, maxH: CGFloat = 300
+            let ratio = image.size.width > 0 ? image.size.height / image.size.width : 0.6
+            let w = min(maxW, image.size.width), h = min(maxH, w * ratio)
+            view.widthAnchor.constraint(equalToConstant: h < w * ratio ? h / max(ratio, 0.01) : w).isActive = true
+            view.heightAnchor.constraint(equalToConstant: h).isActive = true
+            stack.addArrangedSubview(view)
+        }
         for entry in model.factEntries {
             let l = label(entry.text)
             if entry.warn { l.textColor = .systemRed }
@@ -395,9 +435,11 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         box.titlePosition = .noTitle
         box.contentView = says
         box.contentViewMargins = NSSize(width: 8, height: 6)
-        stack.addArrangedSubview(saysTitle)
-        stack.addArrangedSubview(box)
-        box.widthAnchor.constraint(equalToConstant: width - 40).isActive = true
+        if model.kind != .action {
+            stack.addArrangedSubview(saysTitle)
+            stack.addArrangedSubview(box)
+            box.widthAnchor.constraint(equalToConstant: width - 40).isActive = true
+        }
 
         // The hand-over has one button, built on the same pieces and gated exactly like Allow: a hardware
         // click only (HardwareClick), a whole panel clean for a second before the press, during it and at the
@@ -421,8 +463,23 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
             fg.state = .off
             fg.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
             foregroundBox = fg
-            stack.addArrangedSubview(fg)
-            stack.addArrangedSubview(label(s.durationNote, size: 11))
+            if model.kind == .approval { stack.addArrangedSubview(fg) }
+            if model.kind == .approval && model.liveAsked {
+                // The live box is a control like the foreground box: a hardware click on a clean panel, or it is undone.
+                let lv = FirstClickButton()
+                lv.setButtonType(.switch)
+                lv.title = s.liveBox
+                lv.target = self
+                lv.action = #selector(liveToggled)
+                lv.state = .off
+                lv.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
+                liveBox = lv
+                stack.addArrangedSubview(lv)
+                let note = label(s.liveNote, size: 11)
+                note.textColor = .systemRed
+                stack.addArrangedSubview(note)
+            }
+            if model.kind == .approval { stack.addArrangedSubview(label(s.durationNote, size: 11)) }
 
             let allow = FirstClickButton(title: s.allow, target: self, action: #selector(allowClicked))
             let deny = FirstClickButton(title: s.deny, target: self, action: #selector(denyClicked))
@@ -546,10 +603,21 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    @objc private func liveToggled() {
+        guard !finished, let box = liveBox else { return }
+        if !accepts(box, "live") {
+            box.state = (box.state == .on) ? .off : .on
+        }
+    }
+
     @objc private func allowClicked() {
         guard !finished else { return }
         guard accepts(allowButton, "allow") else { return }
-        finish(.allow(foreground: foregroundBox?.state == .on))
+        if model.kind == .action {
+            finish(.allow(foreground: false, live: false))
+        } else {
+            finish(.allow(foreground: foregroundBox?.state == .on, live: liveBox?.state == .on))
+        }
     }
 
     @objc private func denyClicked() {

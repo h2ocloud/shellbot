@@ -1,0 +1,687 @@
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+import CoreGraphics
+import Foundation
+import ImageIO
+import ScreenCaptureKit
+import UniformTypeIdentifiers
+import Vision
+
+// Live mode (experimental): the helper keeps the latest picture of the display under the pointer in memory and acts
+// with the mouse and keyboard, the way the person would. Everything a caller can make happen goes through Broker's
+// checks first; this file only holds the pure rules (unit-tested) and the machine side (AppKit, ScreenCaptureKit,
+// Accessibility, Quartz events). Nothing here writes a frame to disk.
+
+// MARK: - Pure rules
+
+/// One picture of one display. `display` is in global Core Graphics points (origin at the top left of the primary
+/// display); `thumb` is a 32x18 grey thumbnail used to tell whether the screen changed.
+struct LiveFrame {
+    let seq: Int
+    let at: TimeInterval
+    let image: CGImage
+    let display: CGRect
+    let thumb: [UInt8]
+}
+
+struct HitInfo: Equatable {
+    let role: String
+    let title: String
+    let pid: Int32
+    let bundleID: String?
+}
+
+/// An element the helper read from the front window, in global points. `ref` is the accessibility element (opaque here
+/// so the rules and the fakes need no AXUIElement).
+struct LiveElement {
+    let role: String
+    let title: String
+    let value: String
+    let frame: CGRect
+    let pid: Int32
+    let ref: AnyObject?
+}
+
+enum MouseButton: String { case left, right }
+
+/// One thing the helper does on the machine.
+enum LiveOp {
+    case click(CGPoint, MouseButton, Int)
+    case drag(CGPoint, CGPoint)
+    case scroll(CGPoint, Int, Int)            // point, dy lines (+ is down), dx lines
+    case type(String)
+    case key(CGEventFlags, CGKeyCode)
+    case press(AnyObject)
+    case setText(AnyObject, String)
+    case open(String)
+
+    /// A short, plain description for the approval panel and the log. Never holds the typed text: the panel shows that
+    /// in full on its own line.
+    var kindName: String {
+        switch self {
+        case .click: return "click"
+        case .drag: return "drag"
+        case .scroll: return "scroll"
+        case .type: return "type"
+        case .key: return "key"
+        case .press: return "press"
+        case .setText: return "set_text"
+        case .open: return "open"
+        }
+    }
+}
+
+enum LiveRules {
+    /// Apps no live action may touch at all: the places where permissions, passwords and ShellBot's own decisions live.
+    /// Prefix match on the bundle id (lowercased).
+    static let blockedPrefixes: [String] = [
+        "com.apple.systempreferences", "com.apple.settings", "com.apple.keychainaccess", "com.apple.passwords",
+        "com.apple.securityagent", "com.apple.localauthentication", "com.apple.loginwindow", "com.apple.coreautha",
+        "com.apple.screensharing", "com.1password", "com.agilebits", "com.bitwarden", "com.lastpass", "com.dashlane",
+        "com.h2ocloud.shellframe",
+    ]
+
+    static func isBlocked(bundleID: String?) -> Bool {
+        guard let id = bundleID?.lowercased(), !id.isEmpty else { return false }
+        return blockedPrefixes.contains { id == $0 || id.hasPrefix($0 + ".") || id.hasPrefix($0) }
+    }
+
+    /// Known apps by kind. Anything else is general. A wrong "general" costs a missing extra question, so the lists
+    /// lean wide.
+    static let communication = ["com.apple.mail", "com.apple.mobilesms", "com.apple.facetime", "com.tinyspeck.slackmacgap",
+                                "jp.naver.line.mac", "ru.keepcoder.telegram", "org.telegram", "net.whatsapp.whatsapp",
+                                "desktop.whatsapp", "com.microsoft.teams", "com.microsoft.teams2", "com.hnc.discord",
+                                "com.microsoft.outlook", "us.zoom.xos", "com.google.chat", "com.readdle.smartemail"]
+    static let browsers = ["com.apple.safari", "com.google.chrome", "org.mozilla.firefox", "com.microsoft.edgemac",
+                           "company.thebrowser.browser", "com.brave.browser", "com.operasoftware.opera", "com.vivaldi.vivaldi",
+                           "com.openai.atlas", "ai.perplexity.comet"]
+    static let fileManagers = ["com.apple.finder", "com.binarynights.forklift", "com.cocoatech.pathfinder"]
+    static let finance = ["com.apple.wallet", "com.apple.stocks", "com.paypal", "com.intuit"]
+
+    static func category(bundleID: String?) -> Category {
+        guard let id = bundleID?.lowercased() else { return .general }
+        func has(_ list: [String]) -> Bool { list.contains { id == $0 || id.hasPrefix($0 + ".") || id.hasPrefix($0) } }
+        if has(communication) { return .communication }
+        if has(browsers) { return .browser }
+        if has(fileManagers) { return .fileManager }
+        if has(finance) { return .finance }
+        return .general
+    }
+
+    /// The tier of a live action: the existing Tiering, and an unverified AI (pi, opencode: nothing to check its
+    /// signature against) asks the person for every action.
+    static func tier(action: Action, category: Category, role: String?, title: String?, keys: String?, commit: Bool,
+                     verified: Bool) -> Tier {
+        let t = Tiering.tier(for: action, appCategory: category, elementRole: role, elementTitle: title, keys: keys,
+                             commitFlag: commit, mode: .foreground)
+        if action != .read && !verified { return .L3 }
+        return t
+    }
+
+    static let frameMaxAge: TimeInterval = 15
+
+    /// nil when `asked` names the newest frame this pane looked at and it is fresh; else the refusal code.
+    static func seqProblem(asked: Int?, lastLooked: Int?, lastLookedAt: TimeInterval?, now: TimeInterval) -> String? {
+        guard let last = lastLooked, let at = lastLookedAt else { return "no_frame" }
+        guard let asked = asked, asked == last else { return "stale_frame" }
+        return now - at > frameMaxAge ? "stale_frame" : nil
+    }
+
+    /// Frame pixels of a frame of `frameW` x `frameH` taken of `display` → global points. nil outside the frame.
+    static func toScreen(x: Double, y: Double, frameW: Int, frameH: Int, display: CGRect) -> CGPoint? {
+        guard frameW > 0, frameH > 0, x.isFinite, y.isFinite, x >= 0, y >= 0, x < Double(frameW), y < Double(frameH) else {
+            return nil
+        }
+        return CGPoint(x: display.minX + CGFloat(x / Double(frameW)) * display.width,
+                       y: display.minY + CGFloat(y / Double(frameH)) * display.height)
+    }
+
+    static func toFrame(_ r: CGRect, frameW: Int, frameH: Int, display: CGRect) -> CGRect {
+        guard display.width > 0, display.height > 0 else { return .zero }
+        let sx = CGFloat(frameW) / display.width, sy = CGFloat(frameH) / display.height
+        return CGRect(x: ((r.minX - display.minX) * sx).rounded(), y: ((r.minY - display.minY) * sy).rounded(),
+                      width: (r.width * sx).rounded(), height: (r.height * sy).rounded())
+    }
+
+    /// The person touched the mouse or keyboard within `quiet` seconds, and it was not the helper's own event.
+    static let quiet: TimeInterval = 1.0
+    static func personActive(secondsSinceInput: TimeInterval, secondsSinceOwnPost: TimeInterval) -> Bool {
+        secondsSinceInput < quiet && secondsSinceOwnPost > secondsSinceInput + 0.25
+    }
+
+    /// A point inside one of the helper's own panels: an action there is refused before any event is posted.
+    static func hitsPanel(_ p: CGPoint, panels: [CGRect]) -> Bool {
+        panels.contains { $0.insetBy(dx: -8, dy: -8).contains(p) }
+    }
+
+    /// Thumbnails differ when more than 1.5% of their cells moved by more than 12 grey levels.
+    static func changed(_ a: [UInt8]?, _ b: [UInt8]?) -> Bool {
+        guard let a = a, let b = b, a.count == b.count, !a.isEmpty else { return true }
+        var n = 0
+        for i in 0..<a.count where abs(Int(a[i]) - Int(b[i])) > 12 { n += 1 }
+        return Double(n) / Double(a.count) > 0.015
+    }
+
+    static let maxText = 2000
+
+    private static let named: [String: Int] = [
+        "return": kVK_Return, "enter": kVK_Return, "tab": kVK_Tab, "space": kVK_Space, "delete": kVK_Delete,
+        "backspace": kVK_Delete, "esc": kVK_Escape, "escape": kVK_Escape, "forwarddelete": kVK_ForwardDelete,
+        "left": kVK_LeftArrow, "right": kVK_RightArrow, "down": kVK_DownArrow, "up": kVK_UpArrow, "home": kVK_Home,
+        "end": kVK_End, "pageup": kVK_PageUp, "pagedown": kVK_PageDown,
+        "f1": kVK_F1, "f2": kVK_F2, "f3": kVK_F3, "f4": kVK_F4, "f5": kVK_F5, "f6": kVK_F6, "f7": kVK_F7, "f8": kVK_F8,
+        "f9": kVK_F9, "f10": kVK_F10, "f11": kVK_F11, "f12": kVK_F12,
+        "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "d": kVK_ANSI_D, "e": kVK_ANSI_E, "f": kVK_ANSI_F,
+        "g": kVK_ANSI_G, "h": kVK_ANSI_H, "i": kVK_ANSI_I, "j": kVK_ANSI_J, "k": kVK_ANSI_K, "l": kVK_ANSI_L,
+        "m": kVK_ANSI_M, "n": kVK_ANSI_N, "o": kVK_ANSI_O, "p": kVK_ANSI_P, "q": kVK_ANSI_Q, "r": kVK_ANSI_R,
+        "s": kVK_ANSI_S, "t": kVK_ANSI_T, "u": kVK_ANSI_U, "v": kVK_ANSI_V, "w": kVK_ANSI_W, "x": kVK_ANSI_X,
+        "y": kVK_ANSI_Y, "z": kVK_ANSI_Z,
+        "0": kVK_ANSI_0, "1": kVK_ANSI_1, "2": kVK_ANSI_2, "3": kVK_ANSI_3, "4": kVK_ANSI_4, "5": kVK_ANSI_5,
+        "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
+        "-": kVK_ANSI_Minus, "=": kVK_ANSI_Equal, "[": kVK_ANSI_LeftBracket, "]": kVK_ANSI_RightBracket,
+        ";": kVK_ANSI_Semicolon, "'": kVK_ANSI_Quote, ",": kVK_ANSI_Comma, ".": kVK_ANSI_Period, "/": kVK_ANSI_Slash,
+        "\\": kVK_ANSI_Backslash, "`": kVK_ANSI_Grave,
+    ]
+
+    /// "cmd+shift+t" → (flags, key code). One key, any modifiers. nil when the key is unknown or missing.
+    static func parseCombo(_ text: String) -> (CGEventFlags, CGKeyCode)? {
+        var flags: CGEventFlags = []
+        var key: Int?
+        let lowered = text.lowercased().replacingOccurrences(of: "\u{2318}", with: "cmd+")
+        let parts = lowered.split(separator: "+", omittingEmptySubsequences: false).map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }
+        for (i, p) in parts.enumerated() {
+            if p.isEmpty {
+                // "cmd++" ends with an empty part after a "+": that is the plus key, which needs shift+=.
+                if i == parts.count - 1 && i > 0 { key = kVK_ANSI_Equal; flags.insert(.maskShift) }
+                continue
+            }
+            switch p {
+            case "cmd", "command", "meta", "super": flags.insert(.maskCommand)
+            case "shift": flags.insert(.maskShift)
+            case "alt", "option", "opt": flags.insert(.maskAlternate)
+            case "ctrl", "control": flags.insert(.maskControl)
+            case "fn": flags.insert(.maskSecondaryFn)
+            default:
+                guard key == nil, let code = named[p] else { return nil }
+                key = code
+            }
+        }
+        guard let k = key else { return nil }
+        return (flags, CGKeyCode(k))
+    }
+}
+
+// MARK: - The machine side
+
+/// What Broker needs from the machine for live mode. The real one is below; the unit tests use a fake.
+protocol LiveBackend: AnyObject {
+    var accessibility: Bool { get }
+    var screenRecording: Bool { get }
+    var streaming: Bool { get }
+    func startStream()
+    func stopStream()
+    func latest() -> LiveFrame?
+    /// Blocks up to `timeout` for a frame whose thumbnail differs from `than`; nil when none came.
+    func waitForChange(than: [UInt8]?, timeout: TimeInterval) -> LiveFrame?
+    func jpeg(_ frame: LiveFrame, maxEdge: Int) -> (data: Data, width: Int, height: Int)?
+    func frontApp() -> RunningApp?
+    func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement])
+    func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)]
+    func hitTest(_ p: CGPoint) -> HitInfo?
+    func bundleID(pid: Int32) -> String?
+    func perform(_ op: LiveOp) -> String?
+    func secondsSinceInput() -> TimeInterval
+    func secondsSinceOwnPost() -> TimeInterval
+    func ownPanelFrames() -> [CGRect]
+    func crop(_ frame: LiveFrame, around: CGRect?) -> Data?
+    func setBanner(_ on: Bool)
+    func requestPermissions()
+}
+
+final class RealLiveBackend: LiveBackend {
+    static let interval: TimeInterval = 0.5
+
+    private let lock = NSCondition()
+    private var frame: LiveFrame?
+    private var seq = 0
+    private var timer: DispatchSourceTimer?
+    private var capturing = false
+    private var content: (SCShareableContent, TimeInterval)?
+    private var lastOwnPost: TimeInterval = 0
+    private var banner: [NSPanel] = []
+    private let queue = DispatchQueue(label: "shellbot.computer.live")
+
+    var accessibility: Bool { AXIsProcessTrusted() }
+    var screenRecording: Bool { CGPreflightScreenCaptureAccess() }
+
+    var streaming: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return timer != nil
+    }
+
+    func startStream() {
+        lock.lock(); defer { lock.unlock() }
+        guard timer == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now(), repeating: RealLiveBackend.interval)
+        t.setEventHandler { [weak self] in self?.captureOnce() }
+        timer = t
+        t.resume()
+    }
+
+    func stopStream() {
+        lock.lock()
+        timer?.cancel()
+        timer = nil
+        frame = nil
+        content = nil
+        lock.unlock()
+    }
+
+    func latest() -> LiveFrame? {
+        lock.lock(); defer { lock.unlock() }
+        return frame
+    }
+
+    func waitForChange(than: [UInt8]?, timeout: TimeInterval) -> LiveFrame? {
+        let deadline = Date().addingTimeInterval(timeout)
+        lock.lock(); defer { lock.unlock() }
+        while true {
+            if let f = frame, LiveRules.changed(than, f.thumb) { return f }
+            if !lock.wait(until: deadline) { return nil }
+        }
+    }
+
+    private static func displayUnderPointer() -> CGDirectDisplayID {
+        let p = CGEvent(source: nil)?.location ?? .zero
+        var id = CGDirectDisplayID(0)
+        var count: UInt32 = 0
+        if CGGetDisplaysWithPoint(p, 1, &id, &count) == .success, count > 0 { return id }
+        return CGMainDisplayID()
+    }
+
+    private func captureOnce() {
+        lock.lock()
+        if capturing || timer == nil { lock.unlock(); return }
+        capturing = true
+        let cached = content
+        lock.unlock()
+        let now = Date().timeIntervalSince1970
+        let use: (SCShareableContent) -> Void = { [weak self] c in self?.capture(with: c) }
+        if let (c, at) = cached, now - at < 5 {
+            use(c)
+            return
+        }
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { [weak self] c, _ in
+            guard let self = self else { return }
+            guard let c = c else { self.done(nil, display: .zero); return }
+            self.lock.lock(); self.content = (c, Date().timeIntervalSince1970); self.lock.unlock()
+            use(c)
+        }
+    }
+
+    private func capture(with c: SCShareableContent) {
+        let did = RealLiveBackend.displayUnderPointer()
+        guard let d = c.displays.first(where: { $0.displayID == did }) ?? c.displays.first else {
+            done(nil, display: .zero); return
+        }
+        // The helper's own windows (the banner, the panels) are left out of what the AI sees.
+        let mine = c.applications.filter { $0.processID == getpid() }
+        let filter = SCContentFilter(display: d, excludingApplications: mine, exceptingWindows: [])
+        let cfg = SCStreamConfiguration()
+        let bounds = CGDisplayBounds(d.displayID)
+        // Points, not pixels: the AI never gets more than 1600 px on a side anyway.
+        cfg.width = max(1, Int(bounds.width))
+        cfg.height = max(1, Int(bounds.height))
+        cfg.showsCursor = true
+        SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) { [weak self] img, _ in
+            self?.done(img, display: bounds)
+        }
+    }
+
+    private func done(_ img: CGImage?, display: CGRect) {
+        lock.lock()
+        capturing = false
+        if let img = img, timer != nil {
+            seq += 1
+            frame = LiveFrame(seq: seq, at: Date().timeIntervalSince1970, image: img, display: display,
+                              thumb: RealLiveBackend.thumbnail(img))
+            lock.broadcast()
+        }
+        lock.unlock()
+    }
+
+    static func thumbnail(_ img: CGImage) -> [UInt8] {
+        let w = 32, h = 18
+        var px = [UInt8](repeating: 0, count: w * h)
+        let ok = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            else { return false }
+            ctx.interpolationQuality = .low
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        return ok ? px : []
+    }
+
+    static func scaled(_ img: CGImage, maxEdge: Int) -> CGImage? {
+        let w = img.width, h = img.height
+        let s = min(1.0, Double(maxEdge) / Double(max(w, h)))
+        let tw = max(1, Int(Double(w) * s)), th = max(1, Int(Double(h) * s))
+        if tw == w && th == h { return img }
+        guard let ctx = CGContext(data: nil, width: tw, height: th, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: tw, height: th))
+        return ctx.makeImage()
+    }
+
+    static func encode(_ img: CGImage, type: UTType, quality: Double) -> Data? {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, img, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        return CGImageDestinationFinalize(dest) ? data as Data : nil
+    }
+
+    func jpeg(_ frame: LiveFrame, maxEdge: Int) -> (data: Data, width: Int, height: Int)? {
+        guard let s = RealLiveBackend.scaled(frame.image, maxEdge: maxEdge),
+              let d = RealLiveBackend.encode(s, type: .jpeg, quality: 0.6) else { return nil }
+        return (d, s.width, s.height)
+    }
+
+    func crop(_ frame: LiveFrame, around: CGRect?) -> Data? {
+        let img = frame.image
+        var rect = CGRect(x: 0, y: 0, width: img.width, height: img.height)
+        if let a = around {
+            // Global points → image pixels, then a window of about 900 x 520 points around the target.
+            let sx = CGFloat(img.width) / frame.display.width, sy = CGFloat(img.height) / frame.display.height
+            let cx = (a.midX - frame.display.minX) * sx, cy = (a.midY - frame.display.minY) * sy
+            let w = min(CGFloat(img.width), 900 * sx), h = min(CGFloat(img.height), 520 * sy)
+            rect = CGRect(x: min(max(0, cx - w / 2), CGFloat(img.width) - w), y: min(max(0, cy - h / 2), CGFloat(img.height) - h),
+                          width: w, height: h)
+            // A red frame around the target, drawn on a copy.
+            guard let part = img.cropping(to: rect),
+                  let ctx = CGContext(data: nil, width: part.width, height: part.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+            else { return nil }
+            ctx.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
+            let tx = (a.minX - frame.display.minX) * sx - rect.minX
+            let ty = (a.minY - frame.display.minY) * sy - rect.minY
+            let target = CGRect(x: tx, y: CGFloat(part.height) - ty - a.height * sy, width: max(a.width * sx, 24), height: max(a.height * sy, 24))
+            ctx.setStrokeColor(NSColor.systemRed.cgColor)
+            ctx.setLineWidth(4)
+            ctx.stroke(target.insetBy(dx: -4, dy: -4))
+            guard let marked = ctx.makeImage(), let small = RealLiveBackend.scaled(marked, maxEdge: 1000) else { return nil }
+            return RealLiveBackend.encode(small, type: .png, quality: 1)
+        }
+        guard let small = RealLiveBackend.scaled(img, maxEdge: 1000) else { return nil }
+        return RealLiveBackend.encode(small, type: .png, quality: 1)
+    }
+
+    func frontApp() -> RunningApp? {
+        guard let a = NSWorkspace.shared.frontmostApplication else { return nil }
+        return RunningApp(name: a.localizedName ?? (a.bundleIdentifier ?? "?"), bundleID: a.bundleIdentifier ?? "",
+                          pid: a.processIdentifier, active: true)
+    }
+
+    func bundleID(pid: Int32) -> String? { NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }
+
+    private static func attr(_ el: AXUIElement, _ name: String) -> AnyObject? {
+        var v: AnyObject?
+        return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+    }
+
+    private static func string(_ el: AXUIElement, _ name: String) -> String {
+        if let s = attr(el, name) as? String { return s }
+        if let n = attr(el, name) as? NSNumber { return n.stringValue }
+        return ""
+    }
+
+    private static func frame(_ el: AXUIElement) -> CGRect? {
+        guard let p = attr(el, kAXPositionAttribute), let s = attr(el, kAXSizeAttribute),
+              CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+        var pt = CGPoint.zero, sz = CGSize.zero
+        // swiftlint:disable:next force_cast
+        AXValueGetValue(p as! AXValue, .cgPoint, &pt)
+        // swiftlint:disable:next force_cast
+        AXValueGetValue(s as! AXValue, .cgSize, &sz)
+        return CGRect(origin: pt, size: sz)
+    }
+
+    static let actionable: Set<String> = [
+        "AXButton", "AXTextField", "AXTextArea", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
+        "AXComboBox", "AXSearchField", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXTab", "AXSlider", "AXIncrementor",
+        "AXDisclosureTriangle", "AXCell", "AXRow", "AXSegmentedControl", "AXSwitch", "AXToolbarButton", "AXImage",
+    ]
+
+    func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement]) {
+        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication else { return ("", []) }
+        let pid = app.processIdentifier
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, 0.4)
+        let win = (RealLiveBackend.attr(root, kAXFocusedWindowAttribute) ?? RealLiveBackend.attr(root, kAXMainWindowAttribute))
+        guard let w = win, CFGetTypeID(w) == AXUIElementGetTypeID() else { return ("", []) }
+        let window = w as! AXUIElement  // swiftlint:disable:this force_cast
+        let title = RealLiveBackend.string(window, kAXTitleAttribute)
+        var out: [LiveElement] = []
+        var queue: [(AXUIElement, Int)] = [(window, 0)]
+        var visited = 0
+        let started = Date()
+        while !queue.isEmpty && visited < 1500 && out.count < limit && Date().timeIntervalSince(started) < 1.5 {
+            let (el, depth) = queue.removeFirst()
+            visited += 1
+            let role = RealLiveBackend.string(el, kAXRoleAttribute)
+            if RealLiveBackend.actionable.contains(role), let f = RealLiveBackend.frame(el), f.width >= 2, f.height >= 2,
+               display.intersects(f) {
+                var label = RealLiveBackend.string(el, kAXTitleAttribute)
+                if label.isEmpty { label = RealLiveBackend.string(el, kAXDescriptionAttribute) }
+                if label.isEmpty { label = RealLiveBackend.string(el, "AXPlaceholderValue") }
+                var value = ""
+                if role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox" || role == "AXSearchField"
+                    || role == "AXCheckBox" || role == "AXSlider" {
+                    value = RealLiveBackend.string(el, kAXValueAttribute)
+                }
+                out.append(LiveElement(role: role, title: String(label.prefix(80)), value: String(value.prefix(80)),
+                                       frame: f, pid: pid, ref: el))
+            }
+            if depth < 30, let kids = RealLiveBackend.attr(el, kAXChildrenAttribute) as? [AXUIElement] {
+                for k in kids.prefix(200) { queue.append((k, depth + 1)) }
+            }
+        }
+        return (String(title.prefix(120)), out)
+    }
+
+    func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)] {
+        guard let img = RealLiveBackend.scaled(frame.image, maxEdge: 1600) else { return [] }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["zh-Hant", "en-US", "ja-JP"]
+        let handler = VNImageRequestHandler(cgImage: img, options: [:])
+        guard (try? handler.perform([request])) != nil, let results = request.results else { return [] }
+        var out: [(String, CGRect)] = []
+        for r in results.prefix(300) {
+            guard let top = r.topCandidates(1).first else { continue }
+            let b = r.boundingBox  // normalised, origin at the bottom left
+            let rect = CGRect(x: frame.display.minX + b.minX * frame.display.width,
+                              y: frame.display.minY + (1 - b.maxY) * frame.display.height,
+                              width: b.width * frame.display.width, height: b.height * frame.display.height)
+            out.append((String(top.string.prefix(200)), rect))
+        }
+        return out
+    }
+
+    func hitTest(_ p: CGPoint) -> HitInfo? {
+        guard AXIsProcessTrusted() else { return nil }
+        let sys = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(sys, 0.4)
+        var el: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success, let e = el else { return nil }
+        var pid: pid_t = 0
+        AXUIElementGetPid(e, &pid)
+        var label = RealLiveBackend.string(e, kAXTitleAttribute)
+        if label.isEmpty { label = RealLiveBackend.string(e, kAXDescriptionAttribute) }
+        return HitInfo(role: RealLiveBackend.string(e, kAXRoleAttribute), title: String(label.prefix(120)), pid: pid,
+                       bundleID: bundleID(pid: pid))
+    }
+
+    // MARK: input
+
+    private func post(_ e: CGEvent?) {
+        e?.post(tap: .cghidEventTap)
+        lock.lock(); lastOwnPost = ProcessInfo.processInfo.systemUptime; lock.unlock()
+    }
+
+    private func mouse(_ type: CGEventType, _ p: CGPoint, _ b: CGMouseButton, clicks: Int = 1) {
+        let e = CGEvent(mouseEventSource: CGEventSource(stateID: .combinedSessionState), mouseType: type,
+                        mouseCursorPosition: p, mouseButton: b)
+        e?.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
+        post(e)
+    }
+
+    func perform(_ op: LiveOp) -> String? {
+        guard AXIsProcessTrusted() else { return "no_accessibility" }
+        switch op {
+        case .click(let p, let button, let count):
+            let (down, up, b): (CGEventType, CGEventType, CGMouseButton) = button == .right
+                ? (.rightMouseDown, .rightMouseUp, .right) : (.leftMouseDown, .leftMouseUp, .left)
+            mouse(.mouseMoved, p, b)
+            usleep(40_000)
+            for i in 1...max(1, min(count, 3)) {
+                mouse(down, p, b, clicks: i)
+                usleep(30_000)
+                mouse(up, p, b, clicks: i)
+                usleep(60_000)
+            }
+        case .drag(let a, let z):
+            mouse(.mouseMoved, a, .left)
+            usleep(40_000)
+            mouse(.leftMouseDown, a, .left)
+            for i in 1...12 {
+                let t = CGFloat(i) / 12
+                mouse(.leftMouseDragged, CGPoint(x: a.x + (z.x - a.x) * t, y: a.y + (z.y - a.y) * t), .left)
+                usleep(16_000)
+            }
+            mouse(.leftMouseUp, z, .left)
+        case .scroll(let p, let dy, let dx):
+            mouse(.mouseMoved, p, .left)
+            usleep(30_000)
+            let e = CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .combinedSessionState), units: .line,
+                            wheelCount: 2, wheel1: Int32(-max(-50, min(50, dy))), wheel2: Int32(-max(-50, min(50, dx))), wheel3: 0)
+            post(e)
+        case .type(let text):
+            let src = CGEventSource(stateID: .combinedSessionState)
+            let units = Array(text.utf16)
+            var i = 0
+            while i < units.count {
+                var chunk = Array(units[i..<min(i + 16, units.count)])
+                // Never split a surrogate pair across two events.
+                if let last = chunk.last, UTF16.isLeadSurrogate(last), i + chunk.count < units.count {
+                    chunk.append(units[i + chunk.count])
+                }
+                for down in [true, false] {
+                    let e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down)
+                    chunk.withUnsafeBufferPointer { e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
+                    post(e)
+                }
+                i += chunk.count
+                usleep(12_000)
+            }
+        case .key(let flags, let code):
+            let src = CGEventSource(stateID: .combinedSessionState)
+            for down in [true, false] {
+                let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)
+                e?.flags = flags
+                post(e)
+                usleep(20_000)
+            }
+        case .press(let ref):
+            let el = ref as! AXUIElement  // swiftlint:disable:this force_cast
+            guard AXUIElementPerformAction(el, kAXPressAction as CFString) == .success else { return "element_failed" }
+        case .setText(let ref, let text):
+            let el = ref as! AXUIElement  // swiftlint:disable:this force_cast
+            guard AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, text as CFString) == .success else {
+                return "element_failed"
+            }
+        case .open(let bundleID):
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return "app_not_found" }
+            let sem = DispatchSemaphore(value: 0)
+            var failed = false
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, err in
+                failed = err != nil
+                sem.signal()
+            }
+            _ = sem.wait(timeout: .now() + 5)
+            if failed { return "app_not_found" }
+        }
+        return nil
+    }
+
+    func secondsSinceInput() -> TimeInterval {
+        let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel, .leftMouseDragged]
+        return types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 1e9
+    }
+
+    func secondsSinceOwnPost() -> TimeInterval {
+        lock.lock(); defer { lock.unlock() }
+        return lastOwnPost == 0 ? 1e9 : ProcessInfo.processInfo.systemUptime - lastOwnPost
+    }
+
+    /// The helper's visible panels (approvals, hand-overs), in global Core Graphics points. The banner is left out: it
+    /// lets clicks through.
+    func ownPanelFrames() -> [CGRect] {
+        let read: () -> [CGRect] = {
+            let primary = NSScreen.screens.first?.frame.height ?? 0
+            return NSApp.windows.filter { $0.isVisible && $0 is FloatingPanel }.map {
+                PanelOcclusion.toCoreGraphics(appKitRect: $0.frame, primaryHeight: primary)
+            }
+        }
+        if Thread.isMainThread { return read() }
+        var out: [CGRect] = []
+        DispatchQueue.main.sync { out = read() }
+        return out
+    }
+
+    func setBanner(_ on: Bool) {
+        DispatchQueue.main.async { [self] in
+            banner.forEach { $0.orderOut(nil) }
+            banner = []
+            guard on else { return }
+            for screen in NSScreen.screens {
+                let text = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+                    ? "ShellBot：AI 正在看這個畫面並操作 · Control+Option+Esc 停止"
+                    : "ShellBot: an AI is watching this screen and acting · Control+Option+Esc stops it"
+                let label = NSTextField(labelWithString: text)
+                label.font = .boldSystemFont(ofSize: 12)
+                label.textColor = .white
+                let size = label.fittingSize
+                let w = size.width + 28, h: CGFloat = 24
+                let f = screen.frame
+                let p = NSPanel(contentRect: NSRect(x: f.midX - w / 2, y: f.maxY - h - 30, width: w, height: h),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                p.isOpaque = false
+                p.backgroundColor = NSColor.systemRed.withAlphaComponent(0.85)
+                p.level = .statusBar
+                p.ignoresMouseEvents = true
+                p.hidesOnDeactivate = false
+                p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+                label.frame = NSRect(x: 14, y: (h - size.height) / 2, width: size.width, height: size.height)
+                p.contentView?.addSubview(label)
+                p.orderFrontRegardless()
+                banner.append(p)
+            }
+        }
+    }
+
+    /// Only ever called for the person's own "Grant permissions" button (Broker's `permissions` tool, rate-limited).
+    func requestPermissions() {
+        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(opts)
+        if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+    }
+}

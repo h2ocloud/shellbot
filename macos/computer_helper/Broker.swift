@@ -34,7 +34,9 @@ final class Broker {
     static let maxApps = 20
     static let tmuxChangedMessage = "tmux was updated or replaced and ShellBot has not been restarted since; "
         + "restart ShellBot (or quit and reopen it) and try again."
-    static let knownTools: Set<String> = ["status", "session_request", "wait", "apps", "stop", "ask_human"]
+    static let knownTools: Set<String> = ["status", "session_request", "wait", "apps", "stop", "ask_human", "permissions",
+                                          "look", "watch", "click", "drag", "scroll", "type", "key", "press", "set_text", "open"]
+    static let liveTools: Set<String> = ["look", "watch", "click", "drag", "scroll", "type", "key", "press", "set_text", "open"]
     static let reasonLimit = 300
 
     let policy: PolicyEngine
@@ -45,7 +47,13 @@ final class Broker {
     let trust: TmuxTrustStore?
     private let pendingLock = NSLock()
     private var pendingTmux: [String: String] = [:]
-    private let now: () -> TimeInterval
+    let now: () -> TimeInterval
+    /// Live mode's machine side (experimental). nil: the live tools answer not_available.
+    var live: LiveBackend?
+    /// Per-pane looks and the pending live steps.
+    let liveState = LiveState()
+    /// The `permissions` tool's "relaunch": the real helper exits here; a test only counts.
+    var onRelaunch: (() -> Void)?
     /// How long `wait` blocks. 30 s in the product; a test can shorten it.
     var waitLimit: TimeInterval = 30
 
@@ -59,7 +67,7 @@ final class Broker {
         self.now = now
     }
 
-    var isBusy: Bool { policy.sessionCount > 0 || policy.hasAnyPending }
+    var isBusy: Bool { policy.sessionCount > 0 || policy.hasAnyPending || liveState.hasPending() }
 
     // MARK: entry point
 
@@ -88,6 +96,8 @@ final class Broker {
         case "apps": out = appsTool(id, caller)
         case "stop": out = stop(id, caller)
         case "ask_human": out = askHuman(id, caller, args)
+        case "permissions": out = permissionsTool(id, args)
+        case _ where Broker.liveTools.contains(tool): out = liveTool(tool, id, caller, args)
         default: out = (Reply.fail(id, "not_implemented", "This tool is not available yet."), nil, nil, nil, [])
         }
         let (reply, tier, session, approval, apps) = out
@@ -102,9 +112,9 @@ final class Broker {
 
     // MARK: tools
 
-    private func summary(_ s: Session) -> [String: Any] {
+    func summary(_ s: Session) -> [String: Any] {
         ["id": s.id, "ai": s.ai.rawValue, "verified": s.verified, "apps": s.apps, "mode": s.mode.rawValue,
-         "foreground_allowed": s.foregroundAllowed,
+         "foreground_allowed": s.foregroundAllowed, "live": s.live,
          "seconds_left": max(0, Int(s.expiresAt - now()))]
     }
 
@@ -161,6 +171,10 @@ final class Broker {
             }
             if !apps.contains(s) { apps.append(s) }
         }
+        if liveState.hasPending() {
+            return refuse("busy", "A step is waiting for the person. Try again later.", apps)
+        }
+        let wantsLive = (args["live"] as? Bool) == true
         var reason = ""
         if let r = args["reason"] {
             guard let s = r as? String else { return refuse("bad_args", "\"reason\" must be a string.", apps) }
@@ -180,7 +194,7 @@ final class Broker {
         case .unavailable: return refuse("tab_check_failed", "The helper could not check this tab with tmux.", apps)
         }
         switch policy.requestSession(pane: pane, ai: caller.ai, verified: caller.verified, tmuxSession: tmuxSession,
-                                     apps: apps, reason: reason) {
+                                     apps: apps, reason: reason, live: wantsLive) {
         case .refused(let code, let message):
             return refuse(code, message, apps)
         case .created(let approval):
@@ -191,9 +205,10 @@ final class Broker {
                 fact = TmuxFact.compare(last: store.read(), now: hash)
                 pendingLock.lock(); pendingTmux[approval.id] = hash; pendingLock.unlock()
             }
-            let model = PanelModel.make(caller: caller, paneFacts: services.paneFacts(for: caller), sessionName: sessionName,
+            var model = PanelModel.make(caller: caller, paneFacts: services.paneFacts(for: caller), sessionName: sessionName,
                                         apps: services.lookupApps(bundleIDs: apps), reason: reason,
                                         languages: services.languages(), tmuxFact: fact)
+            model.liveAsked = wantsLive
             services.presentPanel(panelId: approval.id, model: model, onResult: { [weak self] result in
                 self?.applyPanelResult(approvalId: approval.id, result: result, caller: caller)
             }, onIgnored: { [weak self] why in
@@ -211,7 +226,7 @@ final class Broker {
     func applyPanelResult(approvalId: String, result: PanelResult, caller: CallerInfo?) {
         let outcome: PanelOutcome
         switch result {
-        case .allow(let fg): outcome = .allow(foreground: fg)
+        case .allow(let fg, let live): outcome = .allow(foreground: fg, live: live)
         case .deny, .handBack: outcome = .deny      // .handBack belongs to a hand-over panel; here it would only ever mean "no"
         }
         let approval = policy.approval(approvalId)
@@ -222,6 +237,7 @@ final class Broker {
         guard let a = approval else { return }
         // Only an approval writes the store; a denial or a closed panel leaves it alone.
         if session != nil, let h = hash { trust?.write(h) }
+        if let s = session, s.live { syncStream() }
         let decision = session != nil ? "approved" : (outcome == .deny ? "denied" : "ignored")
         log?.record(caller: caller, tool: "panel", tier: nil, decision: decision,
                     session: session?.id, approval: approvalId, apps: a.apps, tmux: hash)
@@ -231,6 +247,9 @@ final class Broker {
         -> Out {
         if let handoffId = args["handoff_id"] as? String, args["approval_id"] == nil {
             return waitHandoff(id, caller, handoffId)
+        }
+        if let stepId = args["approval_id"] as? String, stepId.hasPrefix(LiveState.stepPrefix), args["handoff_id"] == nil {
+            return waitStep(id, caller, stepId)
         }
         guard let approvalId = args["approval_id"] as? String, args["handoff_id"] == nil else {
             return (Reply.fail(id, "bad_args", "Give exactly one of \"approval_id\" or \"handoff_id\"."), .L0, nil, nil, [])
@@ -283,18 +302,21 @@ final class Broker {
 
     /// Ends one pane's session and closes the panels of what it had open (approvals and hand-overs).
     @discardableResult
-    private func endPane(_ pane: PaneIdentity) -> Bool {
+    func endPane(_ pane: PaneIdentity) -> Bool {
         let pending = policy.pendingApprovals().filter { $0.pane == pane }
         let handoffs = policy.openHandoffs(for: pane)
         let had = policy.stop(pane: pane)
         for a in pending { services.dismissPanel(panelId: a.id) }
         for h in handoffs { services.dismissPanel(panelId: h.id) }
+        for step in liveState.cancel(pane: pane) { services.dismissPanel(panelId: step) }
+        liveState.forget(pane: pane)
+        syncStream()
         return had
     }
 
     /// The checks every call inside a live session makes before it goes on (the tab is still a real ShellBot
     /// tab, the AI is the one the session was given to). nil: all fine.
-    private func liveSessionRefusal(_ id: Any?, _ caller: CallerInfo, _ session: Session, tier: Tier) -> Out? {
+    func liveSessionRefusal(_ id: Any?, _ caller: CallerInfo, _ session: Session, tier: Tier) -> Out? {
         func refuse(_ code: String, _ msg: String) -> Out { (Reply.fail(id, code, msg), tier, session.id, nil, []) }
         switch tabs.verify(caller, fresh: false) {
         case .ok: break
@@ -390,6 +412,9 @@ final class Broker {
         let ended = policy.endAll(personDenied: personDenied)
         for a in pending { services.dismissPanel(panelId: a.id) }
         for h in handoffs { services.dismissPanel(panelId: h.id) }
+        for step in liveState.cancel(pane: nil) { services.dismissPanel(panelId: step) }
+        liveState.forgetAll()
+        syncStream()
         log?.record(caller: nil, tool: "end_all", tier: nil,
                     decision: "\(reason):sessions=\(ended.sessions),approvals=\(ended.approvals)",
                     session: nil, approval: nil, apps: [])
@@ -417,5 +442,10 @@ final class Broker {
                 log?.record(caller: nil, tool: "panel", tier: nil, decision: "handed_back:session_expired", session: nil, approval: id, apps: [])
             }
         }
+        for step in liveState.expire(now: now(), after: policy.limits.approvalTimeout) {
+            services.dismissPanel(panelId: step)
+            log?.record(caller: nil, tool: "panel", tier: nil, decision: "expired", session: nil, approval: step, apps: [])
+        }
+        syncStream()
     }
 }

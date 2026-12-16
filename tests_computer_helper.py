@@ -83,8 +83,21 @@ try:
         "posix_spawn(" not in t or n == "Tab.swift" for n, t in sources.items()) and "POSIX_SPAWN_START_SUSPENDED" in sources["Tab.swift"]
         and "responsibility_spawnattrs_setdisclaim" in sources["Tab.swift"] and "popen(" not in code and "system(" not in code)
     for pattern in (r"getenv|setenv|environ\b|processInfo\.environment\b", r"CommandLine", r"processInfo\.arguments\b",
-                    r"AXIsProcessTrustedWithOptions", r"CGRequestScreenCaptureAccess", r"NSHomeDirectory|homeDirectoryForCurrentUser"):
+                    r"NSHomeDirectory|homeDirectoryForCurrentUser"):
         check(f"helper source has no {pattern}", not re.search(pattern, code))
+    # The prompting permission calls exist in one place only: RealLiveBackend.requestPermissions, which only the
+    # `permissions` tool's "request" reaches (the person's own "Grant permissions" button, rate-limited in the helper).
+    prompting = r"AXIsProcessTrustedWithOptions|CGRequestScreenCaptureAccess"
+    check("the prompting permission calls live only in Live.swift",
+          all(not re.search(prompting, re.sub(r"//.*", "", t)) for n, t in sources.items() if n not in ("Live.swift", "SelfTest.swift", "SelfTestLive.swift")))
+    live_src = re.sub(r"//.*", "", sources.get("Live.swift", ""))
+    body = live_src.split("func requestPermissions()", 1)[1] if "func requestPermissions()" in live_src else ""
+    before = live_src.split("func requestPermissions()", 1)[0]
+    check("inside Live.swift they are only in requestPermissions()", bool(body) and re.search(prompting, body) is not None
+          and not re.search(prompting, before))
+    callers = [n for n, t in sources.items() if n not in ("SelfTest.swift", "SelfTestLive.swift", "Live.swift")
+               and "requestPermissions()" in re.sub(r"//.*", "", t)]
+    check("only BrokerLive.swift (the permissions tool) calls requestPermissions()", callers == ["BrokerLive.swift"])
     # The lifetime and the hand-over: shape checks on the source, so a later edit cannot quietly drop them.
     check("the helper watches its ShellBot launcher with a kqueue exit source, not a poll",
           "makeProcessSource" in sources["Lifetime.swift"] and ".exit" in sources["Lifetime.swift"]

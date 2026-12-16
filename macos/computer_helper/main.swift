@@ -36,6 +36,14 @@ func runHelper() -> Never {
     let tabs = TabVerifier(table: table, runner: SystemTmuxRunner(), peer: SystemSocketPeerProbe())
     let broker = Broker(policy: policy, services: services, log: log, tabs: tabs, trust: TmuxTrustStore(path: Paths.base + "/tmux-trust"))
     let server = SocketServer(path: Paths.socket, broker: broker, table: table)
+    // Live mode (experimental): nothing streams until the person ticks the live box in a session panel.
+    broker.live = RealLiveBackend()
+    broker.onRelaunch = {
+        // The person's "Recheck" after granting a permission: macOS applies it to a new process only.
+        log.record(caller: nil, tool: "helper", tier: nil, decision: "relaunch_for_permissions", session: nil, approval: nil, apps: [])
+        server.stop()
+        exit(0)
+    }
 
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
