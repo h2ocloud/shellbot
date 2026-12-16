@@ -157,6 +157,14 @@ def load(path, env=None):
 mock = Mock()
 URL = mock.url()
 
+
+def write_settings(settings):
+    """config.json of this test process's own config folder (sf_config decides where)."""
+    import sf_config
+    p = sf_config.config_file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"settings": settings}), encoding="utf-8")
+
 # ── load_config ────────────────────────────────────────────────────────────
 section("load_config")
 cfg, w = load(str(TMP / "does-not-exist.json"))
@@ -286,7 +294,8 @@ check("shellframe_version 來自 version.json", pl["shellframe_version"] == ver,
 check("訊息超過 4000 字會截斷", len(N.build_payload("INFO", "x" * 5000)["message"]) == 4000)
 check("sid/label 預設空字串", N.build_payload("INFO", "x")["sid"] == "" and N.build_payload("INFO", "x")["label"] == "")
 check("payload 可序列化", bool(json.dumps(pl)))
-check("STATUSES 固定四個", N.STATUSES == ("DONE", "BLOCKED", "QUESTION", "INFO"))
+check("STATUSES 固定五個", N.STATUSES == ("DONE", "BLOCKED", "QUESTION", "INFO", "ERROR"))
+check("警報狀態是 BLOCKED / QUESTION / ERROR", N.ALERT_STATUSES == ("BLOCKED", "QUESTION", "ERROR"))
 
 # ── send ───────────────────────────────────────────────────────────────────
 section("send")
@@ -476,6 +485,7 @@ def make(cfg, sender=None, labels=None, **kw):
         return cfg
 
     kw.setdefault("spawn", lambda fn: fn())
+    kw.setdefault("push_all", lambda: True)      # the filter has its own section below
     n = N.AutoNotifier(loader=loader, sender=sender or default_sender,
                        log=lambda cat, msg: logs.append((cat, msg)), **kw)
     lab = labels or {}
@@ -644,7 +654,7 @@ cfg_file.parent.mkdir(parents=True, exist_ok=True)
 cfg_file.write_text("{not json SECRETJUNK", encoding="utf-8")
 logs, calls = [], []
 n = N.AutoNotifier(sender=lambda p, c: calls.append(p) or (True, "ok"),
-                   log=lambda cat, msg: logs.append(msg), spawn=lambda fn: fn())
+                   log=lambda cat, msg: logs.append(msg), spawn=lambda fn: fn(), push_all=lambda: True)
 lab = lambda sid: sid  # noqa: E731
 turn(n, lab)
 turn(n, lab)
@@ -656,12 +666,82 @@ cfg_file.write_text(json.dumps({"url": URL, "auto": True}), encoding="utf-8")
 os.chmod(cfg_file, 0o600)
 mock.reset()
 real_calls = []
-n2 = N.AutoNotifier(log=lambda cat, msg: real_calls.append(msg), spawn=lambda fn: fn())
+n2 = N.AutoNotifier(log=lambda cat, msg: real_calls.append(msg), spawn=lambda fn: fn(), push_all=lambda: True)
 turn(n2, lab, task="end to end")
 check("預設 loader + 預設 sender：改檔後下一次轉換就送出（不必重啟）",
       len(mock.hits) == 1 and json.loads(mock.hits[0]["body"])["message"] == "Turn finished: end to end", str(mock.hits))
 check("端到端 log 沒有秘密", clean(*real_calls), str(real_calls))
 cfg_file.unlink()
+
+# ── the webhook gets only stuck / question / error unless settings.webhook_push_all (#186) ──
+section("push filter")
+import sf_config  # noqa: E402
+
+cfgf = sf_config.config_file()
+if cfgf.exists():
+    cfgf.unlink()
+check("no config.json: push-all is off (the filter is on by default)", N.push_all() is False)
+write_settings({})
+check("settings without the key: off", N.push_all() is False)
+write_settings({"webhook_push_all": False})
+check("False: off", N.push_all() is False)
+write_settings({"webhook_push_all": "true"})
+check("only a real True counts (a string does not)", N.push_all() is False)
+cfgf.write_text("{broken", encoding="utf-8")
+check("broken config.json: off, no exception", N.push_all() is False)
+write_settings({"webhook_push_all": True})
+check("True: on", N.push_all() is True)
+
+check("held_back: DONE and INFO are held, BLOCKED / QUESTION / ERROR are not (push-all off)",
+      [N.held_back(x, False) for x in ("DONE", "INFO", "done", "info", "BLOCKED", "QUESTION", "ERROR", "error")]
+      == [True, True, True, True, False, False, False, False])
+check("held_back: with push-all on nothing is held", not any(N.held_back(x, True) for x in N.STATUSES))
+check("held_back with no value reads the setting", N.held_back("DONE") is False)
+write_settings({})
+check("…and it is held again when the setting goes away", N.held_back("DONE") is True and N.held_back("BLOCKED") is False)
+
+# the default AutoNotifier (its own push_all reader), one notifier across the toggling: no restart
+sent, logs = [], []
+n = N.AutoNotifier(loader=lambda: ACFG, sender=lambda p, c: sent.append(p["status"]) or (True, "ok"),
+                   log=lambda cat, msg: logs.append(msg), spawn=lambda fn: fn())
+lab = lambda sid: sid  # noqa: E731
+write_settings({})
+turn(n, lab, task="routine")
+check("default: a finished turn (DONE) is not sent", sent == [], str(sent))
+check("default: one log line says it was held back, with no secret",
+      len(logs) == 1 and logs[0].startswith("held back DONE") and clean(*logs), str(logs))
+turn(n, lab, end="idle", blocked="Overwrite config.json?")
+check("default: BLOCKED is sent", sent == ["BLOCKED"], str(sent))
+n.process({"s1": R("working")}, lab)
+n.process({"s1": R("decision")}, lab)
+check("default: a decision (BLOCKED) is sent", sent == ["BLOCKED", "BLOCKED"], str(sent))
+write_settings({"webhook_push_all": True})
+turn(n, lab, task="routine")
+check("push-all on, same notifier: DONE is sent", sent[-1] == "DONE" and len(sent) == 3, str(sent))
+write_settings({"webhook_push_all": False})
+turn(n, lab, task="routine")
+check("push-all off again: DONE is held again", len(sent) == 3, str(sent))
+
+def _boom():
+    raise RuntimeError("x")
+sent.clear()
+n = N.AutoNotifier(loader=lambda: ACFG, sender=lambda p, c: sent.append(p["status"]) or (True, "ok"),
+                   log=lambda cat, msg: None, spawn=lambda fn: fn(), push_all=_boom)
+turn(n, lab)
+check("a push_all reader that fails means the filter stays on (DONE held)", sent == [], str(sent))
+turn(n, lab, end="idle", blocked="Q?")
+check("…and a BLOCKED still goes", sent == ["BLOCKED"], str(sent))
+
+n, calls, logs, loads, lab = make(None, push_all=lambda: False)
+turn(n, lab)
+check("not configured: still completely silent with the filter (no log, no send)", calls == [] and logs == [], str((calls, logs)))
+
+# send() itself is not a notify event: an external bot's A2A message must never be filtered
+mock.reset()
+ok, info = N.send({"kind": "send", "status": "DONE", "text": "hi"}, {"url": URL, "auth": ""})
+check("send() posts whatever it is given (an external bot's message is not filtered)",
+      ok and len(mock.hits) == 1, str((ok, info, mock.hits)))
+write_settings({"webhook_push_all": True})
 
 # ── 接進 api_status ────────────────────────────────────────────────────────
 section("api_status wiring")
@@ -685,7 +765,7 @@ class _Mon(api_status.StatusApiMixin):
 mon = _Mon()
 rec = []
 mon._auto_notifier = N.AutoNotifier(
-    loader=lambda: ACFG, sender=lambda p, c: rec.append(p) or (True, "ok"), spawn=lambda fn: fn())
+    loader=lambda: ACFG, sender=lambda p, c: rec.append(p) or (True, "ok"), spawn=lambda fn: fn(), push_all=lambda: True)
 for sid in ("s1", "s2", "s3", "gone"):
     mon._notify_transitions({sid: R("working")})
     mon._notify_transitions({sid: R("done")})
@@ -757,15 +837,19 @@ section("sfctl notify (subprocess)")
 CLI_SECRET_ENV_AUTH = "Bearer SECRETENV000"
 
 
-def make_home(cfg=None, mode=0o600):
+def make_home(cfg=None, mode=0o600, push_all=True):
+    """A HOME with notify.json (when cfg is given) and a config.json whose webhook_push_all is `push_all`
+    (None: no config.json, the default). Most of the CLI checks below are about sending, so they start with push-all on."""
     _n[0] += 1
     home = TMP / f"clihome{_n[0]}"
     home.mkdir()
+    d = home / ".config" / "shellframe"
+    d.mkdir(parents=True)
     if cfg is not None:
-        d = home / ".config" / "shellframe"
-        d.mkdir(parents=True)
         (d / "notify.json").write_text(json.dumps(cfg), encoding="utf-8")
         os.chmod(d / "notify.json", mode)
+    if push_all is not None:
+        (d / "config.json").write_text(json.dumps({"settings": {"webhook_push_all": push_all}}), encoding="utf-8")
     return str(home)
 
 
@@ -867,6 +951,39 @@ if os.name == "posix":
 rc, so, se = sfctl(ARGS, make_home(), {N.ENV_URL: "ftp://example.com/x"})
 check("env 給了非 http(s) 網址 → 當作沒設定（0、不連網），只警告原因", rc == 0 and so == "" and "http" in se and "ftp" not in se, str((so, se)))
 
+# ── the push filter through the CLI ──
+section("sfctl notify push filter (subprocess)")
+fhome = make_home({"url": URL, "auth": SECRET_AUTH}, push_all=None)       # no config.json: the default
+for st in ("done", "info"):
+    mock.reset()
+    rc, so, se = sfctl(["--status", st, "--message", "routine", "--label", "w"], fhome)
+    check(f"default: {st.upper()} is held back, nothing is POSTed, exit 0, says why",
+          rc == 0 and mock.hits == [] and so.startswith(f"OK notify held back ({st.upper()})")
+          and "stuck / question / error" in so and se == "" and clean(so, se), str((rc, so, se, mock.hits)))
+for st in ("blocked", "question", "error"):
+    mock.reset()
+    rc, so, se = sfctl(["--status", st, "--message", "need you", "--label", "w"], fhome)
+    sent = json.loads(mock.hits[0]["body"]) if mock.hits else {}
+    check(f"default: {st.upper()} is sent", rc == 0 and so.strip() == f"OK notify sent ({st.upper()})" and sent.get("status") == st.upper(),
+          str((rc, so, se, sent)))
+mock.reset()
+rc, so, se = sfctl(["--status", "done", "--message", "routine", "--label", "w", "--dry-run"], fhome)
+check("--dry-run says the filter is on and this DONE would be held back; sends nothing",
+      rc == 0 and mock.hits == [] and "only stuck / question / error" in so and "would be held back" in so and clean(so, se), so)
+rc, so, se = sfctl(["--status", "blocked", "--message", "x", "--label", "w", "--dry-run"], fhome)
+check("--dry-run: a BLOCKED is not marked as held back", rc == 0 and "would be held back" not in so, so)
+ahome = make_home({"url": URL, "auth": SECRET_AUTH}, push_all=True)
+for st in ("done", "info"):
+    mock.reset()
+    rc, so, se = sfctl(["--status", st, "--message", "routine", "--label", "w"], ahome)
+    check(f"settings.webhook_push_all on: {st.upper()} is sent", rc == 0 and so.strip() == f"OK notify sent ({st.upper()})" and len(mock.hits) == 1,
+          str((rc, so, se)))
+rc, so, se = sfctl(["--status", "done", "--message", "x", "--label", "w", "--dry-run"], ahome)
+check("--dry-run with push-all on: says every update, nothing held back", "every update" in so and "would be held back" not in so, so)
+mock.reset()
+rc, so, se = sfctl(["--status", "done", "--message", "x", "--label", "w"], make_home(push_all=None))
+check("not configured: the filter prints nothing either", rc == 0 and so == "" and se == "" and mock.hits == [])
+
 # ── sfctl notify（行程內：標籤查詢，_rpc 以假的取代，絕不碰執行中的 app）────────
 section("sfctl notify (in-process, _rpc faked)")
 import sfctl as S  # noqa: E402
@@ -904,6 +1021,7 @@ try:
     # 都一樣；下面這些檢查看的是「查標籤」那一個 RPC，所以先把 push_notify 濾掉。
     label_calls = lambda: [c for c in rpc_calls if c[0] != "push_notify"]
     saved_env = {k: os.environ.get(k) for k in (N.ENV_URL, N.ENV_AUTH, "SF_SID")}
+    write_settings({"webhook_push_all": True})
     try:
         rpc_calls.clear()
         rc, so, se = run_cmd(sid="s7")

@@ -15,6 +15,13 @@ process gets a folder of its own, see `config_path`), e.g.
 `SHELLFRAME_NOTIFY_URL` / `SHELLFRAME_NOTIFY_AUTH` override `url` / `auth`
 individually. This module never creates or chmods the file.
 
+Which events reach the webhook: by default only the ones that need the person
+(BLOCKED, QUESTION, ERROR). A routine DONE (and INFO) is held back, from both
+`sfctl notify` and auto-notify. The app setting `settings.webhook_push_all`
+(Settings -> General, "Send every update to the webhook") turns that off, and
+everything is sent. The phones' push is not affected. External-bot messages
+(`send` called by api_bots_external) are not notify events and never filtered.
+
 Hard rules: never raises into the caller, never follows a redirect (the
 Authorization header must not travel anywhere else), and every string that is
 printed or logged goes through `scrub` so the URL path/query and the token
@@ -36,7 +43,8 @@ from pathlib import Path
 
 ENV_URL = "SHELLFRAME_NOTIFY_URL"
 ENV_AUTH = "SHELLFRAME_NOTIFY_AUTH"
-STATUSES = ("DONE", "BLOCKED", "QUESTION", "INFO")
+STATUSES = ("DONE", "BLOCKED", "QUESTION", "INFO", "ERROR")
+ALERT_STATUSES = ("BLOCKED", "QUESTION", "ERROR")   # what the webhook gets unless settings.webhook_push_all
 
 MESSAGE_MAX = 4000       # payload message cap
 AUTO_TEXT_MAX = 200      # auto-notify detail text cap
@@ -131,6 +139,27 @@ def load_config(environ=None, path=None, warn=None):
                 "tabs": list(fcfg.get("tabs") or []), "labels": list(fcfg.get("labels") or [])}
     except Exception:
         return None
+
+
+# ── which events are sent ──────────────────────────────────────────────────
+def push_all() -> bool:
+    """settings.webhook_push_all in this app's config.json: True only when it is exactly True.
+    Missing file, broken JSON or no key all mean the default, the filter on. Never raises."""
+    try:
+        import sf_config
+        with open(sf_config.config_file(), encoding="utf-8") as f:
+            cfg = json.load(f)
+        return (cfg.get("settings") or {}).get("webhook_push_all") is True
+    except Exception:
+        return False
+
+
+def held_back(status, everything=None) -> bool:
+    """True when an event with this status must not be POSTed: not an alert and push-all is off.
+    `everything` is the push-all value when the caller already knows it."""
+    if str(status or "").upper() in ALERT_STATUSES:
+        return False
+    return not (push_all() if everything is None else everything)
 
 
 # ── masking ────────────────────────────────────────────────────────────────
@@ -355,8 +384,9 @@ class AutoNotifier:
     """Called once per status-monitor pass. Cheap when nothing happens; the
     config is only read when a transition fires, and sends run on daemon threads."""
 
-    def __init__(self, loader=load_config, sender=send, log=None, redact=None, spawn=None):
+    def __init__(self, loader=load_config, sender=send, log=None, redact=None, spawn=None, push_all=push_all):
         self._loader = loader
+        self._push_all = push_all
         self._sender = sender
         self._log_fn = log
         self._redact = redact
@@ -413,6 +443,13 @@ class AutoNotifier:
         except Exception:
             label = ""
         if not matches_filter(cfg, sid, label):
+            return
+        try:
+            everything = bool(self._push_all())
+        except Exception:
+            everything = False
+        if held_back(event, everything):
+            self._log(f"held back {event} sid={sid}: the webhook gets only stuck / question / error", cfg)
             return
         payload = build_payload(event, self._message(event, result), sid=sid, label=label)
         if not self._slots.acquire(blocking=False):

@@ -520,6 +520,8 @@ window.SF_JA = {
   "Command for AI:": "AIが実行するコマンド：",
   "Compare versions only; make no changes": "バージョンを比較します。更新は行いません。",
   "Completion notifications": "完了通知",
+  "Send every update to the webhook": "すべての更新をwebhookに送る",
+  "Off: the webhook you set up gets only stuck, question and error. On: every finished turn goes too": "オフ：設定したwebhookには、行き詰まり・質問・エラーだけが届きます。オン：完了したターンもすべて送ります",
   "Confirm tidy": "タスクボードの整理を確認",
   "Confirm voice before sending (Apply)": "音声の文字起こしを送信前に確認",
   "Connect LINE": "LINEに接続",

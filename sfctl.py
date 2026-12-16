@@ -729,7 +729,15 @@ def _cmd_notify(args) -> int:
             print(f"notify: url  {sn.mask_url(cfg['url'])}")
             print(f"notify: auth {sn.mask_auth(cfg['auth'])}")
             print(f"notify: auto-notify {'on' if cfg['auto'] else 'off'}")
+            everything = sn.push_all()
+            print(f"notify: webhook gets {'every update' if everything else 'only stuck / question / error'}")
+            if sn.held_back(status, everything):
+                print(f"notify: this {status} would be held back, not sent")
             print(json.dumps(payload, ensure_ascii=False, indent=2))
+            return 0
+        if sn.held_back(status):
+            print(f"OK notify held back ({status}): the webhook gets only stuck / question / error "
+                  "(Settings -> General -> Send every update to the webhook)")
             return 0
         ok, info = sn.send(payload, cfg, timeout=5.0)
         if ok:
@@ -1045,7 +1053,8 @@ def build_parser():
         help="Send an outbound webhook notification (optional; silent no-op when "
              "not configured, never fails the caller)")
     p_notify.add_argument("--status", required=True,
-                          help="DONE, BLOCKED, QUESTION or INFO (case-insensitive)")
+                          help="DONE, BLOCKED, QUESTION, ERROR or INFO (case-insensitive). The webhook gets only "
+                               "BLOCKED, QUESTION and ERROR unless Settings sends every update")
     p_notify.add_argument("--message", required=True, help="Short text for the notification")
     p_notify.add_argument("--sid", default=None, help="Tab sid (default: $SF_SID)")
     p_notify.add_argument("--label", default=None,
