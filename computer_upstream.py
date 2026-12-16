@@ -49,7 +49,7 @@ Operating this computer (the mac_* tools)
    Call it again while the status is still_waiting (each call waits up to 30 seconds).
 3. Background mode is the default:
    - it never moves the pointer and never brings a window forward;
-   - prefer reading the interface and acting on elements by their ids (later tools: mac_read, mac_press, mac_set_text);
+   - prefer reading the interface and acting on elements by their ids (mac_press, mac_set_text: see the live view part below, when it is on);
    - pointer tools exist only if the person allowed foreground mode in that window.
 4. Important actions (send, delete, pay, submit ...) always need the person's approval in the ShellBot window,
    in either mode. You cannot skip or pre-approve that. "commit": true only adds a check.
@@ -220,7 +220,7 @@ _Y = {"type": "number", "minimum": 0, "description": "Pixels from the top edge o
 _LOOK = {"max_edge": {"type": "integer", "minimum": 512, "maximum": 1600, "description": "Longest side of the picture in pixels (default 1280)."},
          "elements": {"type": "boolean", "description": "List the interface elements with ids (default true)."},
          "ocr": {"type": "boolean", "description": "Also read the text the picture shows (default false)."}}
-_ELEMENT = {"type": ["integer", "string"], "description": "An element id from your last mac_look."}
+_ELEMENT = {"type": "integer", "minimum": 1, "description": "An element id (the number after #) from your last mac_look."}
 
 # The live tools, offered only while `settings.computer_use.live` is on. Every one needs a live session of this tab.
 LIVE_TOOLS = [

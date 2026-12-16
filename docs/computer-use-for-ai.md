@@ -108,10 +108,10 @@ exits, every session, waiting approval and hand-over ends as cancelled (no coold
 | Tier | Meaning | Stage |
 |---|---|---|
 | L0 | No access to any app: status, asking for a session, waiting, asking the person to take over, stopping | 1 |
-| L1 | Learn which allowed apps are running | 1 |
-| L2 | Read an interface and act on its elements in the background, by element id | later |
-| L2F | Pointer and keyboard actions that need the app in front (foreground mode only) | later |
-| L3 | Important actions (send, delete, pay, submit ...): the person approves each one | later |
+| L1 | Learn which allowed apps are running; `mac_look`, `mac_watch` (live view) | 1 / live view |
+| L2 | Act on an element by id (`mac_press`, `mac_set_text`), type text or keys, bring an app forward: live view only | live view |
+| L2F | Pointer actions at coordinates of a frame (`mac_click`, `mac_drag`, `mac_scroll`): live view only | live view |
+| L3 | Important actions (send, delete, pay, submit ...): the person approves each one; for pi and opencode every live action | live view |
 
 ## Background and foreground
 
@@ -134,7 +134,7 @@ Operating this computer (the mac_* tools)
    Call it again while the status is still_waiting (each call waits up to 30 seconds).
 3. Background mode is the default:
    - it never moves the pointer and never brings a window forward;
-   - prefer reading the interface and acting on elements by their ids (later tools: mac_read, mac_press, mac_set_text);
+   - prefer reading the interface and acting on elements by their ids (mac_press, mac_set_text: see the live view part below, when it is on);
    - pointer tools exist only if the person allowed foreground mode in that window.
 4. Important actions (send, delete, pay, submit ...) always need the person's approval in the ShellBot window,
    in either mode. You cannot skip or pre-approve that. "commit": true only adds a check.

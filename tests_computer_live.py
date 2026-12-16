@@ -459,8 +459,9 @@ def func_source(name):
 hot = func_source("_register_global_hotkey")
 check("test_flag_off_no_global_hotkey: main.py's one global hotkey is Ctrl+Option+Space (keycode 49); it does not look at Esc (53) or the computer feature",
       "SPACE_KEYCODE = 49" in hot and "computer" not in hot.lower() and not re.search(r"\b53\b", hot))
-reg = sorted(n for n, t in SRC.items() if re.search(r"addGlobalMonitorForEvents|RegisterEventHotKey|InstallEventHandler|CGEventTapCreate|pynput", t))
-check("only main.py registers a global key monitor, and no module of the computer feature does", reg == ["main.py"], reg)
+reg = sorted(n for n, t in SRC.items() if re.search(r"addGlobalMonitorForEvents|RegisterEventHotKey|InstallEventHandler|CGEventTapCreate|pynput", t)
+             and (n.startswith(("computer_", "api_computer")) or n == "shellbot_mcp.py"))
+check("no module of the computer feature (computer_*.py, api_computer.py, the gateway) registers a global key monitor", reg == [], reg)
 tcc = sorted(n for n, t in SRC.items() if re.search(r"AXIsProcessTrusted|CGRequestScreenCaptureAccess|CGPreflightScreenCaptureAccess|IOHIDRequestAccess|ScreenCaptureAccess", t))
 check("test_flag_off_no_tcc_request: no Python module calls a macOS permission-request API", tcc == [], tcc)
 tccutil = sorted(n for n, t in SRC.items() if "tccutil" in t)

@@ -24,6 +24,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 os.environ.setdefault("SHELLFRAME_TESTS", "1")
+os.environ["SHELLFRAME_CONFIG_DIR"] = tempfile.mkdtemp(prefix="cp-cfg-")      # the switches are read from this folder's config.json: never the real one
 import api_computer  # noqa: E402
 import computer_permissions as perm  # noqa: E402
 
