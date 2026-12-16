@@ -156,7 +156,7 @@ def helper_statuses():
     found = set(re.findall(r'(?:refuse\(|Reply\.fail\(\w+, |code: |status: |\.refuse\(|\.refused\(code: )"([a-z_]+)"', src))
     found |= set(re.findall(r'return \("([a-z_]+)", "', src))     # the limit table in the policy engine
     found |= set(re.findall(r'(?<!log)Note = "([a-z_]+)"', src))    # logNote is only the audit log's wording, never a status
-    return found - {"ok", "approved", "stopped", "still_waiting", "waiting_for_person", "handed_back"}
+    return found - {"ok", "approved", "stopped", "still_waiting", "waiting_for_person", "handed_back", "done", "unchanged"}
 
 
 statuses = helper_statuses()
@@ -340,8 +340,11 @@ else:
     H.replies["wait"] = lambda req: ({"ok": True, "status": "still_waiting", "result": {"approval_id": "ap-1"}} if req["args"].get("approval_id") == "ap-1"
                                      else {"ok": False, "status": "unknown_approval", "error": "No such approval."})
 
-    r = u.call("click", {})
+    r = u.call("nope", {})
     check("a tool that is not in the table is an error", r["isError"] is True and "unknown tool" in text_of(r))
+    r = u.call("click", {"x": 1, "y": 1, "seq": 1})
+    check("a live tool while the live switch is off is an error that says how to turn it on, and nothing reaches the helper",
+          r["isError"] is True and "Live view" in text_of(r) and H.requests[-1]["tool"] != "click", text_of(r))
     H.replies["status"] = {"ok": True, "status": "ok", "result": {"caller": {"ai": "pi", "verified": False}, "session": None}}
     r = u.call("status", {})
     check("an unverified caller (pi, opencode) is said so in the AI's sentence",
