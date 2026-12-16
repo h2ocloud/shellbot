@@ -19,7 +19,7 @@
  * The only timer: after "Grant permissions" the state is read every 3 seconds for at most 2 minutes, while the section is visible,
  * and it stops when both permissions show allowed.
  *
- * A third switch, settings.computer_use.live ("Live view (experimental)", data-guide="computer-use-live"), is what lets the AI side
+ * A third switch, settings.computer_use.live ("Live view (experimental)"; the guide entry "computer-use" describes it, since the row exists only while the section shows), is what lets the AI side
  * offer mac_look / mac_click ...; the person still ticks a Live box in the helper's window for each session.
  */
 (function (root) {
@@ -133,7 +133,7 @@
         `<div class="sx-label">${esc(t('Live view (experimental)', '即時畫面（實驗性）'))}</div>` +
         `<div class="sx-hint">${esc(t('Lets an AI see the whole screen and use the mouse and keyboard while you watch. Each session still needs you to tick the Live box in the ShellBot Computer window, important actions still ask you, and Ctrl+Option+Esc stops it. Off by default.',
           '讓 AI 在你看著的時候，看整個畫面、使用滑鼠和鍵盤。每次 session 還是要你在「ShellBot Computer」視窗勾選「即時」，重要動作照樣會問你，按 Ctrl+Option+Esc 就會停止。預設關閉。'))}</div>` +
-      '</div><button type="button" class="toggle-switch" id="setting-computer-use-live" role="switch" data-guide="computer-use-live"></button></div>' +
+      '</div><button type="button" class="toggle-switch" id="setting-computer-use-live" role="switch"></button></div>' +
       `<div class="sfcu-warn"><div class="sfcu-h">${esc(t('Read this first', '先看這幾點'))}</div><ul>${warn}</ul></div>` +
       '<ol class="sfcu-steps">' +
         `<li class="sfcu-step" data-step="1"><div class="sfcu-sh"><b>${esc(t('1. The helper is installed', '1. 安裝輔助程式'))}</b></div>` +

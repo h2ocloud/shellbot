@@ -296,8 +296,9 @@ def run(browser, base, engine):
     lv = page.evaluate("""() => { const b = document.getElementById('setting-computer-use-live'); if (!b) return null;
         const r = b.closest('.sfcu-live'); return {on: b.classList.contains('on'), aria: b.getAttribute('aria-checked'), guide: b.dataset.guide,
         label: r.querySelector('.sx-label').textContent, hint: r.querySelector('.sx-hint').textContent}; }""")
-    check("the Live view switch is in the section, off by default, worded 「即時畫面（實驗性）」, carries data-guide=computer-use-live",
-          lv and not lv["on"] and lv["aria"] == "false" and lv["label"] == "即時畫面（實驗性）" and lv["guide"] == "computer-use-live", lv)
+    check("the Live view switch is in the section, off by default, worded 「即時畫面（實驗性）」, no guide mark of its own (the row exists only "
+          "while the section shows; the entry \"computer-use\" describes it)",
+          lv and not lv["on"] and lv["aria"] == "false" and lv["label"] == "即時畫面（實驗性）" and not lv["guide"], lv)
     check("its hint says every session still needs the Live box, important actions still ask, the stop key, off by default",
           lv and "勾選「即時」" in lv["hint"] and "重要動作照樣會問你" in lv["hint"] and "Ctrl+Option+Esc" in lv["hint"] and "預設關閉" in lv["hint"], lv)
     before = page.evaluate("JSON.parse(JSON.stringify(window.__cfg.settings))")

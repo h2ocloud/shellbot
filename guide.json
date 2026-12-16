@@ -593,25 +593,8 @@
         "zh": "操作這台電腦"
       },
       "body": {
-        "en": "Mac only. Lets an AI tab ask to operate apps here. Under the switch: the helper's three steps (install, permissions, try it) and what to know first. You allow each session in a ShellBot Computer window, and important actions ask you again. Off by default.",
-        "zh": "只有 Mac 有。讓 AI 分頁可以要求操作這台 Mac 上的 App。開關下面有輔助程式的三個步驟（安裝、權限、試用）和使用前要知道的事。每次 session 都由你在「ShellBot Computer」視窗允許，重要動作還會再問你。預設關閉。"
-      }
-    },
-    {
-      "id": "computer-use-live",
-      "surfaces": [
-        "desktop"
-      ],
-      "since": "0.75.5",
-      "flag": "experimental_computer_use",
-      "open": "settings:advanced",
-      "title": {
-        "en": "Live view (experimental)",
-        "zh": "即時畫面（實驗性）"
-      },
-      "body": {
-        "en": "Under Operate this computer. Lets an AI see the whole screen and use the mouse and keyboard while you watch. Each session needs you to tick Live in the ShellBot Computer window; Ctrl+Option+Esc stops it. Also the Grant permissions button. Off by default.",
-        "zh": "在「操作這台電腦」裡面。讓 AI 在你看著的時候看整個畫面、使用滑鼠和鍵盤。每次 session 都要你在「ShellBot Computer」視窗勾選「即時」，按 Ctrl+Option+Esc 就會停止。這裡也有「授予權限」按鈕。預設關閉。"
+        "en": "Mac only. Lets an AI tab ask to operate apps here. Live view, under the switch, lets it see the screen and use the mouse while you watch. You allow each session in a ShellBot Computer window, important actions ask again, Ctrl+Option+Esc stops. Off by default.",
+        "zh": "只有 Mac 有。讓 AI 分頁可以要求操作這台 Mac 上的 App；開關下面的「即時畫面」讓它在你看著時看整個畫面、用滑鼠和鍵盤。每次 session 都由你在「ShellBot Computer」視窗允許，重要動作會再問你，按 Ctrl+Option+Esc 就停止。預設關閉。"
       }
     },
     {
