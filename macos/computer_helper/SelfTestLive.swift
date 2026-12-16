@@ -441,6 +441,18 @@ extension SelfTest {
         guard let png = real.crop(frame, around: CGRect(x: 800, y: 500, width: 24, height: 24)) else { throw TestFailure(message: "crop") }
         try expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]), "the panel picture is a PNG")
         try expect(!real.streaming && real.latest() == nil, "a new backend does not stream")
+        // Noise is the worst case for JPEG: the picture still comes back under the reply's budget.
+        var rng = SystemRandomNumberGenerator()
+        let nw = 2400, nh = 1600
+        var px = [UInt8](repeating: 0, count: nw * nh * 4)
+        for i in stride(from: 0, to: px.count, by: 4) { let v = UInt32.random(in: 0...0xFFFFFF, using: &rng)
+            px[i] = UInt8(v & 0xFF); px[i + 1] = UInt8((v >> 8) & 0xFF); px[i + 2] = UInt8((v >> 16) & 0xFF); px[i + 3] = 255 }
+        guard let nctx = CGContext(data: &px, width: nw, height: nh, bitsPerComponent: 8, bytesPerRow: nw * 4,
+                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let noise = nctx.makeImage() else { throw TestFailure(message: "noise") }
+        let nf = LiveFrame(seq: 2, at: 0, image: noise, display: CGRect(x: 0, y: 0, width: 1728, height: 1152), thumb: [])
+        guard let big = real.jpeg(nf, maxEdge: 1600) else { throw TestFailure(message: "noise jpeg") }
+        try expect(big.data.count <= RealLiveBackend.maxJPEG, "noise at 1600 stays under the budget: \(big.data.count) (\(big.width)x\(big.height))")
     }
 
     static func testPermissionsTool() throws {
@@ -466,5 +478,14 @@ extension SelfTest {
         try expect(ok.status == "relaunching", "relaunch when idle: \(ok.status)")
         let bad = rig.broker.handle(line: req("permissions", ["action": "grant_everything"]), caller: callerIn(nil))
         try expect(bad.status == "bad_args", "unknown action: \(bad.status)")
+        // A program in a tab (an AI) can neither make macOS ask nor restart the helper.
+        rig.clock.t += 21
+        fake.accessibility = false
+        let before = relaunched, askedBefore = fake.requested
+        for action in ["request", "relaunch"] {
+            let r = rig.broker.handle(line: req("permissions", ["action": action]), caller: callerIn(paneA))
+            try expect(r.status == "not_from_a_tab", "\(action) from a tab: \(r.status)")
+        }
+        try expect(relaunched == before && fake.requested == askedBefore, "nothing asked, nothing restarted")
     }
 }

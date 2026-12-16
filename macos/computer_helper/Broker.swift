@@ -96,7 +96,10 @@ final class Broker {
         case "apps": out = appsTool(id, caller)
         case "stop": out = stop(id, caller)
         case "ask_human": out = askHuman(id, caller, args)
-        case "permissions": out = permissionsTool(id, args)
+        // The settings page's two buttons run in ShellBot itself, which is not in a tab. A program in a tab (an AI) is
+        // refused: it can neither make macOS ask the person nor restart the helper.
+        case "permissions": out = caller.kind == .notInTab ? permissionsTool(id, args)
+            : (Reply.fail(id, "not_from_a_tab", "Permissions are asked from ShellBot's settings, not from a tab."), .L0, nil, nil, [])
         case _ where Broker.liveTools.contains(tool): out = liveTool(tool, id, caller, args)
         default: out = (Reply.fail(id, "not_implemented", "This tool is not available yet."), nil, nil, nil, [])
         }
