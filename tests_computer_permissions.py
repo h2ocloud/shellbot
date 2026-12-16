@@ -149,8 +149,8 @@ check("two tccutil resets, one per service, each ending with the bundle id",
       and all(c[0][-1] == BUNDLE and len(c[0]) == 4 for c in r.calls), r.calls)
 check("no shell, a time limit on each", all(c[1].get("shell") is not True and c[1].get("timeout") for c in r.calls))
 perms = [q for q in H.requests if q["tool"] == "permissions"]
-check("one `permissions` request with {action: request}; the helper was already up so nothing was started",
-      len(perms) == 1 and perms[0]["args"] == {"action": "request"} and res == {"ok": True, "status": "requested"}, (H.requests, res))
+check("after the reset the helper is asked to restart, then to request (the helper was already up so nothing was opened)",
+      [q["args"] for q in perms] == [{"action": "relaunch"}, {"action": "request"}] and res == {"ok": True, "status": "requested"}, (H.requests, res))
 H.replies["permissions"] = {"ok": True, "status": "already_granted", "result": {}}
 check("already_granted is passed on", perm.grant(socket_path=p, app_path=APP, run=Runner(), opener=boom, platform="darwin", enabled=ON) == {"ok": True, "status": "already_granted"})
 H.replies["permissions"] = {"ok": False, "status": "rate_limited", "error": "Asked less than 20 seconds ago."}
@@ -208,11 +208,41 @@ def ordered_run(argv, **kw):
 
 
 res = perm.grant(socket_path=p, app_path=APP, run=ordered_run, opener=opener, platform="darwin", enabled=ON)
-check("nothing listens: the helper is started (once, with the app path), its status read, the missing ones reset, then the request",
-      order == [("open", APP), ("tccutil", "Accessibility"), ("tccutil", "ScreenCapture"), ("request", {"action": "request"})] and res == {"ok": True, "status": "requested"}, (order, res))
+check("nothing listens: the helper is started (once, with the app path), its status read, the missing ones reset, a restart asked, then the request",
+      order == [("open", APP), ("tccutil", "Accessibility"), ("tccutil", "ScreenCapture"), ("request", {"action": "relaunch"}),
+                ("request", {"action": "request"})] and res == {"ok": True, "status": "requested"}, (order, res))
 helpers[0].stop()
 res = perm.grant(socket_path=sock_path(), app_path=APP, run=Runner(), opener=lambda a: None, platform="darwin", enabled=ON, start_wait=0.3)
 check("a helper that never comes up: not_started, in bounded time", res["code"] == "not_started")
+
+print("grant: the helper restarts after the reset and the new process asks")
+p = sock_path()
+events = []
+procs = []
+
+
+def restart_helper(tag):
+    def on_permissions(req):
+        events.append((tag, req["args"]["action"]))
+        if req["args"]["action"] == "relaunch":
+            threading.Timer(0.2, procs[-1].stop).start()          # the old process exits shortly after answering
+            return {"ok": True, "status": "relaunching", "result": {}}
+        return {"ok": True, "status": "requested", "result": {}}
+    procs.append(Helper(p, {"permissions": on_permissions}))
+
+
+restart_helper("first")
+res = perm.grant(socket_path=p, app_path=APP, run=Runner(), opener=lambda a: (events.append(("open", "")), restart_helper("second")),
+                 platform="darwin", enabled=ON, sleep=time.sleep)
+check("reset, the first helper restarts, a second one is opened, and only the second asks",
+      events == [("first", "relaunch"), ("open", ""), ("second", "request")] and res == {"ok": True, "status": "requested"}, (events, res))
+procs[-1].stop()
+H = Helper(p, {"permissions": lambda req: {"ok": False, "status": "busy", "error": "x"} if req["args"]["action"] == "relaunch"
+               else {"ok": True, "status": "requested", "result": {}}})
+res = perm.grant(socket_path=p, app_path=APP, run=Runner(), opener=boom, platform="darwin", enabled=ON)
+check("a busy helper is not restarted: it asks itself", res == {"ok": True, "status": "requested"}
+      and [q["args"]["action"] for q in H.requests if q["tool"] == "permissions"] == ["relaunch", "request"], (res, H.requests))
+H.stop()
 
 print("relaunch")
 p = sock_path()

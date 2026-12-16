@@ -10,6 +10,7 @@ permissions.
          Both permissions already work: `already_granted`, and nothing is reset (a live session keeps what it uses).
       3. For each permission that does not work: `tccutil reset <service> <bundle id>`, ALWAYS with the helper's bundle id.
          Without an id `tccutil reset` clears the permission of every app. The argument lists are built here from constants.
+         Then the helper is restarted (`permissions` relaunch; skipped while it is busy), so a process started after the reset asks.
       4. One socket request, `permissions` with `{"action": "request"}`: the helper itself calls the macOS prompting functions.
          It answers `requested`, `already_granted` or `rate_limited` (once per 20 seconds).
   * `relaunch`: the person pressed "Recheck" after switching the helper on in both lists. macOS applies a new permission only to a NEW
@@ -173,6 +174,16 @@ def grant(socket_path=None, app_path=None, run=None, opener=None, asker=None, pl
             return _fail("could not reset the permission list", "tccutil_failed")
         if getattr(done, "returncode", 0) not in (0, None):
             return _fail("could not reset the permission list", "tccutil_failed")
+    # Ask from a helper started AFTER the reset, the order measured on this Mac (12/17 probe: reset, a new process asks, the
+    # person allows, restart). A helper busy with a session or an approval is not restarted; it asks itself.
+    again = c.ask(c.socket_path, "permissions", {"action": "relaunch"}, ASK_TIMEOUT_S)
+    if isinstance(again, dict) and again.get("status") == "relaunching":
+        deadline = time.monotonic() + c.gone_wait
+        while time.monotonic() < deadline and c.running():
+            c.sleep(0.1)
+        bad = c.start()
+        if bad:
+            return bad
     reply = c.ask(c.socket_path, "permissions", {"action": "request"}, ASK_TIMEOUT_S)
     if not isinstance(reply, dict) or reply.get("ok") is not True:
         status = reply.get("status") if isinstance(reply, dict) else None
