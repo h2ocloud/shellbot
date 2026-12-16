@@ -212,7 +212,8 @@ class VoiceApiMixin:
         main._dlog("mic", f"recording → {out}")
         return json.dumps({"ok": True})
 
-    def mic_record_stop(self, sid: str = "", cancel: bool = False) -> str:
+    def _mic_halt(self) -> str:
+        """Stop the ffmpeg that is recording and return the recording's path ('' when none was started)."""
         proc = getattr(self, "_mic_proc", None)
         path = getattr(self, "_mic_path", "") or ""
         self._mic_proc = None
@@ -232,6 +233,10 @@ class VoiceApiMixin:
                     proc.kill()
                 except Exception:
                     pass
+        return path
+
+    def mic_record_stop(self, sid: str = "", cancel: bool = False) -> str:
+        path = self._mic_halt()
         if cancel:
             try:
                 os.unlink(path)
@@ -291,6 +296,11 @@ class VoiceApiMixin:
         except OSError:
             pass
         self._mic_last_wav = ""
+        return self._mic_inject_text(sid, text)
+
+    def _mic_inject_text(self, sid: str, text: str) -> str:
+        """The words a person spoke, into tab `sid` as typed text: an AI tab gets the voice tag first and Enter, a shell
+        gets the words only. The chat microphone and voice control both end here."""
         s = self.sessions.get(sid)
         if not s:
             return json.dumps({"ok": True, "text": text, "injected": False})

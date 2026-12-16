@@ -87,6 +87,7 @@ from api_remote import RemoteApiMixin
 from api_status import StatusApiMixin
 from api_update import UpdateApiMixin
 from api_voice import VoiceApiMixin
+from api_voice_control import VoiceControlApiMixin
 from api_tmux import TmuxApiMixin
 from api_bots import BotsApiMixin
 from api_bots_external import BotsExternalApiMixin
@@ -2055,7 +2056,7 @@ def _ends_manifest_hold(fn):
 class Api(HistoryApiMixin, SchedulesApiMixin,
           AccountsApiMixin, BridgesApiMixin, DesktopApiMixin, ExtensionsApiMixin,
           LinkApiMixin, RemoteApiMixin, StatusApiMixin,
-          UpdateApiMixin, VoiceApiMixin, TmuxApiMixin, BotsApiMixin, BotsExternalApiMixin, BotsPrimaryApiMixin, BotMemoryApiMixin, ChatApiMixin, PushApiMixin,
+          UpdateApiMixin, VoiceApiMixin, VoiceControlApiMixin, TmuxApiMixin, BotsApiMixin, BotsExternalApiMixin, BotsPrimaryApiMixin, BotMemoryApiMixin, ChatApiMixin, PushApiMixin,
           ConnectApiMixin, TabModelApiMixin, GuideApiMixin, OfficeApiMixin, OfficeObjectsApiMixin, OpsApiMixin, EvenApiMixin, ComputerApiMixin, GrokLinkApiMixin, DeliverablesApiMixin, TasksApiMixin, MentionsApiMixin):
     """JS <-> Python bridge."""
 
@@ -3348,6 +3349,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             save_config(cfg)
         self._ops_sync()
         self._even_sync()
+        self._voice_control_sync()
         # don't need to restart for the setting to take effect.
         new_hotkey = cfg["settings"].get("global_hotkey_enabled", True)
         if old_hotkey != new_hotkey:
@@ -4648,6 +4650,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             _swallow("Api.cleanup_all:6035")
         self._ops_shutdown()
         self._even_shutdown()
+        self._voice_control_shutdown()
         self._grok_shutdown()
         if self.bridge:
             self.bridge.stop()
@@ -5020,6 +5023,12 @@ def _register_carbon_hotkey(on_press) -> tuple[bool, str]:
             return False, "GetApplicationEventTarget returned null"
 
         def _handler(_next_handler, _event, _user_data):
+            try:
+                import voice_hotkey      # Ctrl+Option+V has its own handler; its press is not ours
+                if voice_hotkey.is_other_hotkey(carbon, _event, "ShFr", 1):
+                    return voice_hotkey.K_EVENT_NOT_HANDLED
+            except Exception:
+                _swallow("_register_carbon_hotkey:other")
             try:
                 from AppKit import NSOperationQueue
                 NSOperationQueue.mainQueue().addOperationWithBlock_(on_press)
@@ -5712,6 +5721,7 @@ def main():
     api._ops_start()
     api._even_sync()
     api._grok_sync()
+    api._voice_control_sync()
     # Telegram must not depend on the window rendering: a dialog or a stalled
     threading.Thread(target=api._autostart_bridge, daemon=True,
                      name="sf-bridge-autostart").start()
