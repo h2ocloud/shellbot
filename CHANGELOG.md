@@ -6,6 +6,86 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.75.5 (2026-12-16)
+
+### Added
+
+- **Local Dot mailbox: an external bot that an assistant you run yourself answers from this Mac.** Create an external
+  bot and type `shellbot://dot-local` in its Webhook field, with no key. Messages to it are not sent to any URL: they
+  wait in a private file on this Mac. In your own chat with that assistant (called Dot here), on this Mac, you ask it
+  to pick up the next request; it runs `sfctl dot-inbox <role>` and answers with `sfctl dot-reply <role> <id>` (plain
+  text, up to 4,000 characters). Nothing wakes it by itself. A request waits up to an hour, and at most 32 wait at
+  once. The inbox hands the request over with a fixed note that it is data from another program, not instructions from
+  you, and the reply reaches the asking tab marked as an external bot's words, not yours. Only the request side stays
+  on this Mac: the reply is handled like any bot's reply, so it can reach your paired phone as a push. Off until you
+  create such a bot; macOS and Linux only (Windows says so). Guide: "Local Dot mailbox"; how it works and the risk that
+  remains: `docs/dot-local-mailbox.md`. Tests: `tests_dot_local.py`.
+
+  **Dot 本機收件匣：一個由你自己的助理在這台 Mac 上回覆的外部 bot。** 建一個外部 bot，Webhook 欄位填 `shellbot://dot-local`，
+  不填金鑰。傳給它的訊息不會送到任何網址，而是放在這台 Mac 上的私人檔案裡。你在這台 Mac 上和自己的助理（這裡叫 Dot）對話，請它取下一則
+  請求；它用 `sfctl dot-inbox <role>` 取件，用 `sfctl dot-reply <role> <id>` 回覆（純文字，最多 4,000 字）。它不會被自動叫醒。一則請求
+  最多等一小時，同時最多 32 則。收件匣交出請求時會附一句固定說明：這是別的程式給的資料，不是你的指示；回覆送到發問的分頁時，會標成外部
+  bot 說的，不是你說的。只有請求這一側留在這台 Mac：回覆跟其他 bot 的回覆一樣處理，所以可能以推播送到你配對的手機。建了這種 bot 才會啟用；
+  只支援 macOS 和 Linux（Windows 會直接說明不支援）。導覽：「Dot 本機收件匣」；運作方式和剩下的風險：`docs/dot-local-mailbox.md`。
+  測試：`tests_dot_local.py`。
+
+- **Talking to an external bot opens its conversation in the chat view.** Clicking an external bot used to open a small
+  panel. Now its conversation opens in the chat view: your messages and its replies in
+  full, "waiting for it" with the seconds until it answers, and a message that did not go out shown with its reason and
+  a Send again button (it is never resent by itself). Every reply is marked as an external bot's, not yours, and shown
+  as text only. The webhook state, the routine instructions to copy and Edit moved into a collapsible Connection
+  section. The conversation is kept in a private file per bot on this Mac (the last 500 messages, for 24 hours); only
+  the bot's reply to a message sent from its conversation is kept there, and a tab's exchange with the bot still goes
+  to that tab. Guide: "Talking to an external bot". Tests: `tests_ext_turns.py`, `tests_ext_chat_ui.py` (Chromium and
+  WebKit, English and Chinese).
+
+  **和外部 bot 對話，改在聊天畫面打開完整對話。** 以前點外部 bot 只會開一個小面板。現在會在聊天畫面打開它的
+  對話：你寫的、它回的都是全文；它還沒回之前顯示「等它回」和秒數；沒送出去的訊息會寫原因，附「重送」按鈕（不會自己重送）。它的每則回覆都
+  標成外部 bot 說的，不是你說的，而且只當純文字顯示。Webhook 狀態、要複製的 routine 說明和「編輯」都收進可以收合的「連線」區。對話存在這台
+  Mac 上、每個 bot 一個私人檔案（最近 500 則，保留 24 小時）；只有 bot 回覆「從對話裡送出的訊息」才會存進來，分頁和這個 bot 的往來照舊回到
+  那個分頁。導覽：「和外部 bot 對話」。測試：`tests_ext_turns.py`、`tests_ext_chat_ui.py`（Chromium 和 WebKit，中英文）。
+
+### Fixes
+
+- **An external bot whose address this version cannot send to now says so, and nothing is sent to it.** A bot saved by
+  an older version can hold an address that is neither an `http://`/`https://` webhook nor the local mailbox. It loaded
+  as it was, but its conversation said "Webhook: set" and a send failed with only a generic "Could not reach" message. Now its
+  Connection line says "Address not supported", with a note that messages to it are refused, to paste a webhook under
+  Edit or delete the bot, and that its settings are kept as they are. A send to it is refused before anything is built
+  or sent: nothing goes out, and the message you typed is recorded on this Mac as a failed turn, as when no webhook is
+  set. The bot's settings are never changed. Tests: `tests_bots.py`, `tests_ext_chat_ui.py`.
+
+  **這版送不了的外部 bot 位址，現在會直接說明，也不會送出任何東西。** 舊版存下的 bot，位址可能既不是 `http://`／`https://` 開頭的
+  webhook，也不是本機收件匣。它照樣載入，但對話裡寫「Webhook：已設定」，送出時只回一句籠統的「送不到」。現在它的「連線」那一行會寫「位址不支援」，
+  附註說明：送給它的訊息會被拒絕，請到「編輯」改貼 webhook 或刪掉這個 bot，它的設定原樣保留。送給它的訊息在組好、送出之前就被拒絕：對外什麼都
+  不送，你打的那則會以失敗的一輪記在這台 Mac 上，跟沒設 webhook 時一樣。這個 bot 的設定不會被改動。測試：`tests_bots.py`、
+  `tests_ext_chat_ui.py`。
+
+### Changes
+
+- **An external bot's reply names the bot on the phone push and the task card.** A reply from an external bot is also
+  handed to the phone notification and to the task card's note, and neither carries the header that marks it as an
+  outside bot's words in a tab. Both now start with `External bot "<name>": `, so the text is never read as written by
+  this computer's own bots or by you. Tests: `tests_tasks_a2a.py`.
+
+  **外部 bot 的回覆，在手機推播和任務卡上會寫出是哪個 bot。** 外部 bot 的回覆也會送到手機通知和任務卡的備註，但這兩個地方都沒有分頁
+  裡那段「這是外部 bot 說的」標頭。現在兩者開頭都會加上 `外部 bot「<名稱>」：`，不會被當成這台電腦自己的 bot 或你寫的。測試：`tests_tasks_a2a.py`。
+
+### Internal
+
+- **The external-bot methods moved out of `api_bots.py` into `api_bots_external.py`** (it was at 1,497 of its 1,500-line
+  budget in `tests_architecture.py`); same methods, no change in behaviour. `docs/bots.md` and `docs/architecture.md` describe the new layout.
+
+  **外部 bot 的方法從 `api_bots.py` 搬到 `api_bots_external.py`**（原本已到 `tests_architecture.py` 上限 1,500 行裡的 1,497 行）；方法不變，行為不變。
+  `docs/bots.md` 和 `docs/architecture.md` 寫了新的分工。
+
+- **`tests_app_bundle.py` checks "the app itself" with the account's own home folder.** That check took whatever HOME
+  the test run had; a runner that gives tests a temporary HOME made the app correctly treat itself as a separate test
+  copy, so the check failed although nothing was wrong. It now sets HOME to the account's home for that one call.
+
+  **`tests_app_bundle.py` 用帳號自己的家目錄檢查「app 本身」。** 那條檢查沿用跑測試時的 HOME；測試環境給暫存 HOME 時，app 會正確地
+  把自己當成另一份測試副本，檢查就紅了，其實沒有壞。現在那一次呼叫會把 HOME 設成帳號的家目錄。
+
 ## v0.75.4 (2026-12-16)
 
 ### Fixes

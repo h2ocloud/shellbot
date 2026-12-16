@@ -297,7 +297,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.75.3",
+      "since": "0.75.5",
       "title": {
         "en": "Local Dot mailbox",
         "zh": "Dot 本機收件匣"
@@ -313,7 +313,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.75.3",
+      "since": "0.75.5",
       "title": {
         "en": "Talking to an external bot",
         "zh": "和外部 bot 對話"
