@@ -118,7 +118,9 @@ def transcribe_local(path: str, run=None):
             return "", "no_engine"
         try:
             # No --output-txt: the engine would write the words to a file beside the recording and leave them there.
-            r = (run or subprocess.run)([binary, "-m", model, "-f", path, "-l", "auto", "-nt", "-np"],
+            # No -nt either: with the small base model, no-timestamps decoding drops the first part of a short sentence
+            # (measured: "幫我打開記事本，然後…" came back as "然後…"); `_parse` takes the text after each "[from --> to]".
+            r = (run or subprocess.run)([binary, "-m", model, "-f", path, "-l", "auto", "-np"],
                     capture_output=True, text=True, timeout=ENGINE_TIMEOUT_S, stdin=subprocess.DEVNULL)
         except Exception:
             return "", "failed"

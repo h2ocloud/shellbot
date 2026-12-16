@@ -42,7 +42,7 @@ Nowhere outside this Mac.
 
 1. `ffmpeg` records the microphone to a 16 kHz mono wav in this Mac's temporary folder.
 2. `whisper-cli` (whisper.cpp, the one the **Install local STT** button installs, with its ggml model) runs as a child
-   process on this Mac and prints the words. The command is `whisper-cli -m <model> -f <recording> -l auto -nt -np`; it is not
+   process on this Mac and prints the words. The command is `whisper-cli -m <model> -f <recording> -l auto -np`; it is not
    asked to write a text file (`--output-txt` would leave your words in a file next to the recording).
 3. The recording is deleted in a `finally`: after the words, after an engine error or timeout, after "heard nothing",
    when it is dropped by the 2-minute limit, when you switch the feature off or quit while recording. Anything the engine wrote
