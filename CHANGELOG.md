@@ -6,6 +6,80 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.75.4 (2026-12-16)
+
+### Fixes
+
+- **Security fix: text sent into a tab can no longer act as if you typed it.** Everything ShellBot types into a tab
+  for someone else (an outside bot's reply such as a Grok Bot routine's, a message from another tab's bot, a
+  worker's output, the board's requests, schedules, Telegram, the phone) reaches the tab as one pasted message.
+  Such text could carry a hidden terminal code that ended the paste early; whatever followed, such as a command and an
+  Enter, could then reach the agent as if you had typed it. ShellBot now removes these codes and other invisible
+  control characters from the text before it goes into a tab, and a line break inside it can no longer press Enter.
+  Line breaks and all visible text are kept. Keys you press yourself (Esc, Ctrl-C, Enter) are not affected. Every
+  installed version before this one has the gap; updating closes it. Tests: `tests_external_text_controls.py`,
+  `tests_paste_safe.py` (a real tmux pane and a real terminal receive the paste).
+
+  **安全修正：送進分頁的文字不能再冒充你打的字。** ShellBot 替別人打進分頁的文字，都會當成一則貼上的訊息送進去，包括：外部 bot
+  的回覆（例如 Grok Bot routine）、其他分頁 bot 傳來的訊息、worker 的輸出、看板的請求、排程、Telegram、手機。這些文字裡可能藏著
+  看不見的終端機控制碼，讓貼上提早結束；後面接的內容（例如一行指令加 Enter）就可能被當成你自己打的字送給 AI。現在文字進分頁前，會先
+  清掉這類控制碼和其他看不見的控制字元，文字裡的換行也不會再變成按 Enter。換行和看得見的字都保留。你自己按的鍵（Esc、Ctrl-C、Enter）
+  不受影響。之前裝的版本都有這個缺口，更新到這版就補上了。測試：`tests_external_text_controls.py`、`tests_paste_safe.py`（用真的
+  tmux 分頁和真的終端機收貼上）。
+
+- **Phone notifications stop when Apple refuses the push key, and say how to fix it.** When Apple answered every send
+  with "topic not allowed" or "wrong key for this environment", ShellBot kept sending, and each try failed the same way.
+  Now the first such answer stops sending and withdrawing until the key or its topic changes, `sfctl push-setup` is run,
+  or a send succeeds (the test button always tries). The sidebar shows one line under the paired phones: the push key
+  cannot be used, Apple's reason, and what to do (get a key that can push the app from the Apple developer site, then
+  run `sfctl push-setup` again); the phone is told why. No key values are shown. Tests:
+  `tests_push.py`, `tests_push_app.py`, `tests_push_blocked_ui.py`.
+
+  **Apple 拒收推播 key 時，手機通知會停下來，並告訴你怎麼修。** 之前 Apple 對每一次發送都回「這個 topic 不允許」或「key 和環境不符」，
+  ShellBot 還是一直送，每次都同樣失敗。現在第一次收到這種回覆就停止發送和撤回，直到 key 或 topic 換了、重跑 `sfctl push-setup`，或有一次
+  發送成功（測試按鈕一律照送）。側欄已配對手機的下方會出現一行「推播 key 不能用（Apple 的原因）：請到 Apple 後台換一把能推這個 App 的
+  key，再重跑 sfctl push-setup」，手機也會知道原因；不顯示任何 key 的值。測試：`tests_push.py`、`tests_push_app.py`、`tests_push_blocked_ui.py`。
+
+- **The tab name label in the terminal's left edge no longer covers the tab bar.** It is centred on the cursor's row;
+  with the cursor on the first two rows (a new shell, after `clear`) its top went above the pane and over the tab bar.
+  It now stays inside the pane, below the face button; further down it is still centred on the row. Tests:
+  `tests_tab_hint_align.py`.
+
+  **終端左側的分頁名稱標籤不會再蓋到分頁列。** 標籤對齊游標所在的那一行；游標在最上面兩行時（剛開的 shell、`clear` 之後），標籤上緣會
+  超出終端區、蓋到分頁列。現在它會留在終端區裡、頭像按鈕下方；游標在下面時照舊對齊那一行。測試：`tests_tab_hint_align.py`。
+
+### Changes
+
+- **Task board Tidy: choose how long a task must have been quiet.** The confirm box always asked about tasks quiet for 3
+  days. It now offers All, 1 hour, 12 hours, 1 day, 3 days and 7 days, each with the number of open tasks it covers; a
+  range with no task says so and cannot be sent. The last choice is kept. `sfctl task tidy --days` takes the same ranges
+  (a fraction of a day for hours). Tests: `tests_board_tidy_ui.py`, `tests_task_tidy.py`, `tests_office_prefs.py`.
+
+  **看板「整理」可以選多久沒動的任務。** 確認框原本固定問「3 天以上沒動的任務」。現在可以選全部、1 小時、半天、1 天、3 天、7 天，
+  每個選項旁邊會寫涵蓋幾張未完成的任務；沒有任務的範圍會直接說明，不能送出。上次的選擇會記住。`sfctl task tidy --days` 也接受同樣的
+  範圍（小時用小數天數）。測試：`tests_board_tidy_ui.py`、`tests_task_tidy.py`、`tests_office_prefs.py`。
+
+### Internal
+
+- **Desktop notices tell one recorded notice from another by a counter, not the clock time.** On Windows the clock moves
+  in about 15.6 ms steps, so two notices recorded in one step looked like the same notice and `tests_desk_turns.py`
+  failed there 8 runs in 10. Users on macOS were not affected. The test now also runs with a coarse clock.
+
+  **桌面通知改用流水號區分每一則通知，不再用時間。** Windows 的時鐘每 15.6 ms 才跳一次，同一格裡記下的兩則通知會被當成同一則，
+  `tests_desk_turns.py` 在 Windows 上 10 次紅 8 次。macOS 的使用者不受影響。測試也加了粗時鐘的情況。
+
+- **Tests that waited on timing now wait on the page:** the ops window's heartbeat check counts only the calls in its own
+  window (it failed on a busy machine), and the chat-head settings test waits for the panel instead of a fixed 300 ms.
+
+  **幾個靠時間猜的測試改成等畫面：** 監看視窗的心跳檢查只數自己那段時間內的呼叫（原本機器忙時會紅），聊天頭像設定的測試改成等面板
+  出現，不再固定等 300 ms。
+
+- **`SF_TEST_LOG_DIR=<folder> ./run_tests.sh` keeps each test's whole output** in `<folder>/<test file>.txt`; the screen
+  still shows the last 20 lines of a failure. Tests: `tests_runner_self.py`.
+
+  **`SF_TEST_LOG_DIR=<資料夾> ./run_tests.sh` 會把每支測試的完整輸出各存一檔**（`<資料夾>/<測試檔名>.txt`）；畫面上照舊只顯示失敗的
+  最後 20 行。測試：`tests_runner_self.py`。
+
 ## v0.75.3 (2026-12-15)
 
 ### Changes
