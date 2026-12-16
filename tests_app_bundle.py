@@ -404,7 +404,16 @@ try:
         logs = []
         ab.at_start(log=logs.append)
         check(f"{label}: nothing renamed, and said why", calls == [] and label in " ".join(logs), (calls, logs))
-    env(SHELLFRAME_TESTS=None, SHELLFRAME_CONFIG_DIR=None)
+    # The app itself runs with the account's own HOME, whatever HOME this run was given
+    # (a test runner may hand it a temporary one). Windows has no pwd, and isolated()
+    # does not compare HOME there.
+    kv = {"SHELLFRAME_TESTS": None, "SHELLFRAME_CONFIG_DIR": None}
+    try:
+        import pwd
+        kv["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
+    except ImportError:
+        pass
+    env(**kv)
     calls.clear()
     ab.at_start()
     expected = ["migrate"] if sys.platform == "darwin" else (["shortcut"] if os.name == "nt" else [])
