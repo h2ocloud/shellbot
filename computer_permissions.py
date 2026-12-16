@@ -6,9 +6,10 @@ permissions.
 
   * `grant`: the person pressed "Grant permissions".
       1. Both switches (`experimental_computer_use`, `computer_use.enabled`) must be on, else `off` and nothing at all happens.
-      2. `tccutil reset Accessibility <bundle id>` and `tccutil reset ScreenCapture <bundle id>`, ALWAYS with the helper's bundle id.
-         Without an id `tccutil reset` clears the permission of every app. The two argument lists are built here from constants.
-      3. The helper is started the usual way (`open -g -a <helper app>`) when it is not running.
+      2. The helper is started the usual way (`open -g -a <helper app>`) when it is not running, and its `status` is read.
+         Both permissions already work: `already_granted`, and nothing is reset (a live session keeps what it uses).
+      3. For each permission that does not work: `tccutil reset <service> <bundle id>`, ALWAYS with the helper's bundle id.
+         Without an id `tccutil reset` clears the permission of every app. The argument lists are built here from constants.
       4. One socket request, `permissions` with `{"action": "request"}`: the helper itself calls the macOS prompting functions.
          It answers `requested`, `already_granted` or `rate_limited` (once per 20 seconds).
   * `relaunch`: the person pressed "Recheck" after switching the helper on in both lists. macOS applies a new permission only to a NEW
@@ -154,16 +155,24 @@ def grant(socket_path=None, app_path=None, run=None, opener=None, asker=None, pl
     if bad:
         return bad
     run = run or default_runner
-    for service in SERVICES:
+    # Read what the helper has first: a permission that already works is never reset (that would pull it from under a live
+    # session). Only a missing one is cleared — also the case of a stale switch after the helper was rebuilt — and asked again.
+    bad = c.start()
+    if bad:
+        return bad
+    st = c.ask(c.socket_path, "status", {}, ASK_TIMEOUT_S)
+    result = st.get("result") if isinstance(st, dict) and isinstance(st.get("result"), dict) else {}
+    missing = [svc for svc, key in (("Accessibility", "accessibility"), ("ScreenCapture", "screen_recording"))
+               if result.get(key) is not True]
+    if not missing:
+        return {"ok": True, "status": "already_granted"}
+    for service in missing:
         try:
             done = run(tccutil_argv(service), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
         except Exception:
             return _fail("could not reset the permission list", "tccutil_failed")
         if getattr(done, "returncode", 0) not in (0, None):
             return _fail("could not reset the permission list", "tccutil_failed")
-    bad = c.start()
-    if bad:
-        return bad
     reply = c.ask(c.socket_path, "permissions", {"action": "request"}, ASK_TIMEOUT_S)
     if not isinstance(reply, dict) or reply.get("ok") is not True:
         status = reply.get("status") if isinstance(reply, dict) else None

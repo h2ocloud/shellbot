@@ -160,19 +160,39 @@ H.replies["permissions"] = {"ok": False, "status": "not_available", "error": "x"
 check("not_available (an old helper) comes back with its code", perm.grant(socket_path=p, app_path=APP, run=Runner(), opener=boom, platform="darwin", enabled=ON)["code"] == "not_available")
 H.stop()
 
+print("grant: what already works is never reset")
+p = sock_path()
+H = Helper(p, {"status": {"ok": True, "status": "ok", "result": {"accessibility": True, "screen_recording": True}},
+               "permissions": {"ok": True, "status": "requested", "result": {}}})
+r = Runner()
+res = perm.grant(socket_path=p, app_path=APP, run=r, opener=boom, platform="darwin", enabled=ON)
+check("both work: already_granted, no tccutil, no request (a live session keeps its permissions)",
+      res == {"ok": True, "status": "already_granted"} and r.calls == [] and not [q for q in H.requests if q["tool"] == "permissions"],
+      (res, r.calls, H.requests))
+H.replies["status"] = {"ok": True, "status": "ok", "result": {"accessibility": True, "screen_recording": False}}
+r = Runner()
+res = perm.grant(socket_path=p, app_path=APP, run=r, opener=boom, platform="darwin", enabled=ON)
+check("only Screen Recording missing: only that one is reset, with the bundle id",
+      [c[0] for c in r.calls] == [["/usr/bin/tccutil", "reset", "ScreenCapture", BUNDLE]] and res["status"] == "requested", (r.calls, res))
+H.stop()
+
 print("grant: a failing tccutil, a helper that has to be started")
 p = sock_path()
-opened = []
-res = perm.grant(socket_path=p, app_path=APP, run=Runner(code=1), opener=lambda a: opened.append(a), platform="darwin", enabled=ON)
-check("a tccutil that fails stops everything before the helper is started", res["code"] == "tccutil_failed" and opened == [], res)
+H = Helper(p, {"permissions": {"ok": True, "status": "requested", "result": {}}})
+res = perm.grant(socket_path=p, app_path=APP, run=Runner(code=1), opener=boom, platform="darwin", enabled=ON)
+check("a tccutil that fails stops everything before the request", res["code"] == "tccutil_failed"
+      and not [q for q in H.requests if q["tool"] == "permissions"], res)
 
 
 def failing_run(argv, **kw):
     raise OSError("no such file")
 
 
-res = perm.grant(socket_path=p, app_path=APP, run=failing_run, opener=lambda a: opened.append(a), platform="darwin", enabled=ON)
-check("a tccutil that cannot run is the same error", res["code"] == "tccutil_failed" and opened == [])
+res = perm.grant(socket_path=p, app_path=APP, run=failing_run, opener=boom, platform="darwin", enabled=ON)
+check("a tccutil that cannot run is the same error", res["code"] == "tccutil_failed"
+      and not [q for q in H.requests if q["tool"] == "permissions"])
+H.stop()
+p = sock_path()
 order = []
 helpers = []
 
@@ -188,8 +208,8 @@ def ordered_run(argv, **kw):
 
 
 res = perm.grant(socket_path=p, app_path=APP, run=ordered_run, opener=opener, platform="darwin", enabled=ON)
-check("nothing listens: resets first, then the helper is started (once, with the app path), then the request",
-      order == [("tccutil", "Accessibility"), ("tccutil", "ScreenCapture"), ("open", APP), ("request", {"action": "request"})] and res == {"ok": True, "status": "requested"}, (order, res))
+check("nothing listens: the helper is started (once, with the app path), its status read, the missing ones reset, then the request",
+      order == [("open", APP), ("tccutil", "Accessibility"), ("tccutil", "ScreenCapture"), ("request", {"action": "request"})] and res == {"ok": True, "status": "requested"}, (order, res))
 helpers[0].stop()
 res = perm.grant(socket_path=sock_path(), app_path=APP, run=Runner(), opener=lambda a: None, platform="darwin", enabled=ON, start_wait=0.3)
 check("a helper that never comes up: not_started, in bounded time", res["code"] == "not_started")
