@@ -849,6 +849,19 @@ older pins are stored) keeps working and is shown as its row. `settings.pi_sync_
 in Settings) lets the picker start one background `pi-sync` (no `--prune`, 3 s per gateway, at most one at a time, one try per ten
 minutes) when `models.json` is older than six hours; a failure keeps the last good list.
 
+## 4.14 Operating this computer (`experimental_computer_use`; macOS; the person sets it up)
+
+A Mac-only feature, off until the person turns it on in Settings → Advanced → Operate this computer. A Claude Code, Codex or Grok tab
+gets it as `mac_*` MCP tools (the gateway's `initialize` text is the guide). Any other program, a pi tab for one, uses the command line:
+run **`sfctl computer help`** first; it prints the guide for what is switched on. `sfctl computer <tool> --args '{json}'` is the tool
+`mac_<tool>`. With the third switch, Live view (`settings.computer_use.live`), there are `look`, `watch`, `click`, `drag`, `scroll`,
+`type`, `key`, `press`, `set_text` and `open`: `sfctl computer look` writes a screenshot to a file (mode 0600, in the config folder's
+`computer-shots/`, gone after 10 minutes) and prints its path; open the file with your file-reading tool, then act with the `seq` that
+`look` printed. For pi and opencode the helper cannot verify who is calling, so every action waits for the person to allow it in the
+ShellBot Computer window (`sfctl computer wait --args '{"approval_id": "..."}'`). A pi bot gets a paragraph about this in its system
+prompt while the switches are on; a plain pi tab does not, so read this section or `sfctl computer help`. Details and where the screen
+goes: [`computer-use-for-ai.md`](computer-use-for-ai.md).
+
 ## 5. Which build has what
 
 `sfctl version` first, then:

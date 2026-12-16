@@ -36,6 +36,7 @@ os.environ.setdefault("SHELLFRAME_TESTS", "1")
 os.environ["SHELLFRAME_PROMPT_LANG"] = "en"
 TMP = tempfile.mkdtemp(prefix="cl-")
 os.environ["SHELLFRAME_CONFIG_DIR"] = os.path.join(TMP, "config")
+os.environ[__import__("bots").ROOT_ENV] = os.path.join(TMP, "bots")       # the bots' own folder has its own variable
 os.makedirs(os.environ["SHELLFRAME_CONFIG_DIR"], exist_ok=True)
 import computer_shots  # noqa: E402
 import computer_upstream as cu  # noqa: E402
@@ -464,6 +465,32 @@ tcc = sorted(n for n, t in SRC.items() if re.search(r"AXIsProcessTrusted|CGReque
 check("test_flag_off_no_tcc_request: no Python module calls a macOS permission-request API", tcc == [], tcc)
 tccutil = sorted(n for n, t in SRC.items() if "tccutil" in t)
 check("test_flag_off_no_tcc_request: the only code that runs tccutil is the permissions door, which is a button's work", set(tccutil) <= {"computer_permissions.py"}, tccutil)
+
+print("── teaching a local model (pi)")
+import bots  # noqa: E402
+note = cu.pi_note(up())
+check("pi_note: one paragraph that says run `sfctl computer help` first, read the screenshot file with the file tool, act with click --args, and that every action waits",
+      note and "\n" not in note and "sfctl computer help" in note and "file-reading tool" in note and "sfctl computer click --args" in note
+      and "every action waits" in note and "approval_id" in note and "sfctl computer wait" in note, note)
+check("pi_note is empty while the feature is off, and off macOS", cu.pi_note(up(settings={"enabled": False})) == "" and cu.pi_note(up(platform="linux")) == "")
+check("pi_note is the same with the live switch off (the person may turn it on later)", cu.pi_note(up(settings=ON)) == note)
+entry = {"responsibility": "tests"}
+orig_note = bots.computer_note
+try:
+    bots.computer_note = lambda: cu.pi_note(up())
+    cmd = bots.with_persona("pi --model x", "qa-pi", entry, lang="en")
+    text = bots.persona_file("qa-pi").read_text(encoding="utf-8")
+    check("a pi bot's persona file carries the paragraph while the switches are on, and the command points at the file",
+          cmd.startswith("pi --model x --append-system-prompt ") and "sfctl computer help" in text and text.startswith('Your name is'), text[:200])
+    bots.persona_file("qa-claude").parent.mkdir(parents=True, exist_ok=True)
+    cmd2 = bots.with_persona("claude", "qa-claude", entry, lang="en")
+    check("a Claude Code bot's persona does not get it (it has the MCP tools)", "sfctl computer" not in bots.persona_file("qa-claude").read_text(encoding="utf-8"))
+    bots.computer_note = lambda: cu.pi_note(up(settings={"enabled": False}))
+    bots.with_persona("pi", "qa-pi-off", entry, lang="en")
+    check("with the feature off a pi bot's persona has nothing about it", "sfctl computer" not in bots.persona_file("qa-pi-off").read_text(encoding="utf-8"))
+finally:
+    bots.computer_note = orig_note
+check("bots.computer_note never raises: it is empty with the default config in a test (feature off)", bots.computer_note() == "")
 
 import shutil  # noqa: E402
 shutil.rmtree(TMP, ignore_errors=True)

@@ -559,6 +559,25 @@ class MacUpstream(Upstream):
                             {"type": "text", "text": json.dumps(_no_pictures(reply), ensure_ascii=False)}], "isError": bad}
 
 
+def pi_note(upstream=None) -> str:
+    """One short paragraph for a pi tab (a local model, no MCP): how to operate this computer through `sfctl computer`.
+    Empty unless macOS and both switches are on. Added to the system prompt of a pi bot (bots.with_persona)."""
+    up = upstream or MacUpstream()
+    if up.available() or not up.enabled():
+        return ""
+    return shellbot_mcp._words(
+        "Operating this computer is turned on. If the person asks you to do something in an app on this Mac, run `sfctl computer help` first and follow it. "
+        "`sfctl computer look` saves a screenshot and prints the path of its file: open that file with your file-reading tool to see the screen, "
+        "then act with `sfctl computer click --args '{\"x\": 120, \"y\": 80, \"seq\": 12}'` (seq is the number `look` printed; there are also type, key, press and set_text). "
+        "The helper cannot verify that you are pi, so every action waits for the person to allow it in a ShellBot Computer window: "
+        "call `sfctl computer wait --args '{\"approval_id\": \"...\"}'` until it says approved, and say what you are about to do before you do it.",
+        "「操作這台電腦」已經打開。使用者要你在這台 Mac 的某個 App 裡做事時，先跑 `sfctl computer help` 並照著做。"
+        "`sfctl computer look` 會存一張截圖並印出檔案路徑：用你的讀檔工具打開那個檔案就能看到畫面，"
+        "再用 `sfctl computer click --args '{\"x\": 120, \"y\": 80, \"seq\": 12}'` 動作（seq 是 `look` 印出的編號；另有 type、key、press、set_text）。"
+        "helper 無法確認你是 pi，所以每個動作都要等使用者在「ShellBot Computer」視窗允許："
+        "用 `sfctl computer wait --args '{\"approval_id\": \"...\"}'` 等到 approved，做之前先說你要做什麼。")
+
+
 def _no_pictures(obj):
     """`obj` without any picture bytes (`jpeg_b64`): the model gets a frame once, as an image part, never again inside text."""
     if isinstance(obj, dict):

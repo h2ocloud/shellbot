@@ -946,6 +946,15 @@ def persona_flag(cmd: str) -> str:
     return PERSONA_FLAGS.get(m.group(1) if m else base, "")
 
 
+def computer_note() -> str:
+    """The paragraph that teaches a pi bot `sfctl computer` ("" unless macOS and both computer switches are on)."""
+    try:
+        import computer_upstream
+        return computer_upstream.pi_note()
+    except Exception:
+        return ""
+
+
 def with_persona(cmd: str, role, entry, lang=None) -> str:
     """`cmd` with the bot's persona file added to its system prompt (the file written now), or `cmd` as
     it was when its CLI takes no such flag, or the flag is already there."""
@@ -955,7 +964,11 @@ def with_persona(cmd: str, role, entry, lang=None) -> str:
     import shlex
     path = persona_file(role)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(persona_text(role, entry, lang) + "\n", encoding="utf-8")
+    text = persona_text(role, entry, lang)
+    if flag == PERSONA_FLAGS["pi"]:                 # a local model has no MCP: it is taught `sfctl computer` while that is on
+        note = computer_note()
+        text = text + "\n" + note if note else text
+    path.write_text(text + "\n", encoding="utf-8")
     return f"{cmd} {flag} {shlex.quote(str(path))}"
 
 
