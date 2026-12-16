@@ -93,6 +93,7 @@ extension SelfTest {
         ("test_live_plain_click_runs", testLivePlainClick),
         ("test_live_unverified_ai_asks_for_every_step", testLiveUnverifiedAsks),
         ("test_live_steps_frozen_while_a_step_or_approval_waits", testLiveFrozen),
+        ("test_live_steps_frozen_while_any_tab_hands_over", testLiveFrozenByHandoff),
         ("test_live_click_on_a_helper_panel_is_refused", testLiveWouldHitPanel),
         ("test_live_blocked_apps_are_refused", testLiveBlocked),
         ("test_live_send_button_asks", testLiveSendAsks),
@@ -252,6 +253,25 @@ extension SelfTest {
         try expect(fake.performed.isEmpty, "nothing posted while frozen")
         let ask = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneA))
         try expect(ask.status == "busy", "no new session panel while a step waits: \(ask.status)")
+    }
+
+    /// A hand-over in tab B (the person may be typing a password): tab A's mouse and keyboard steps wait too.
+    static func testLiveFrozenByHandoff() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        guard rig.grant(callerIn(paneB), foreground: false) != nil else { throw TestFailure(message: "no session B") }
+        guard let seqA = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        let h = handoff(rig, callerIn(paneB))
+        try expect(h.status == "waiting_for_person", "B hands over: \(h.status)")
+        for (tool, args) in [("click", ["x": 100, "y": 100, "seq": seqA] as [String: Any]), ("key", ["keys": "return"]),
+                             ("type", ["text": "x"]), ("press", ["element": 1, "seq": seqA])] {
+            let r = rig.broker.handle(line: req(tool, args), caller: callerIn(paneA))
+            try expect(r.status == "frozen", "A \(tool) while B hands over: \(r.status)")
+        }
+        try expect(fake.performed.isEmpty, "nothing posted while any tab hands over")
+        let read = rig.broker.handle(line: req("look"), caller: callerIn(paneA))
+        try expect(read.status == "ok", "A's reads go on: \(read.status)")
     }
 
     static func testLiveWouldHitPanel() throws {

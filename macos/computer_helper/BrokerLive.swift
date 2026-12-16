@@ -196,6 +196,11 @@ extension Broker {
         if liveState.hasPending() {
             return refuse("frozen", "A step is waiting for the person.", session.id)
         }
+        // A hand-over in ANY tab: the person may be typing a password into some app right now, so no tab's mouse or
+        // keyboard step runs until it is handed back (policy.allowed only freezes the tab that asked).
+        if !policy.openHandoffs().isEmpty {
+            return refuse("frozen", "A hand-over to the person is open.", session.id)
+        }
         guard live.accessibility else {
             return refuse("no_accessibility", "Accessibility is not allowed for ShellBot Computer yet.", session.id)
         }
