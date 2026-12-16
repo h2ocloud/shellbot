@@ -157,7 +157,7 @@
             `<button type="button" class="btn btn-ghost sfcu-btn" data-act="grant"${known && installed && !pstate.working ? '' : ' disabled'}>${esc(t('Grant permissions', '授予權限'))}</button>` +
             (pstate.asked ? `<button type="button" class="btn btn-ghost sfcu-btn" data-act="relaunch"${pstate.working ? ' disabled' : ''}>${esc(t('Recheck', '重新確認權限'))}</button>` : '') +
           '</div>' +
-          `<div class="sfcu-line sfcu-note">${esc(t('Grant permissions asks macOS once, only when you press it: it clears the old entries of ShellBot Computer (only its own) and shows the macOS prompts.', '「授予權限」只在你按下時才向 macOS 要求一次：它會清掉「ShellBot Computer」自己舊的授權項目（只有它自己的），再顯示 macOS 的詢問視窗。'))}</div>` +
+          `<div class="sfcu-line sfcu-note">${esc(t('Grant permissions asks macOS once, only when you press it: a permission that already works is left alone; one that does not is cleared for ShellBot Computer only and asked for again.', '「授予權限」只在你按下時才向 macOS 要求一次：已經生效的權限不動；沒生效的那一項，只清掉「ShellBot Computer」自己的舊項目，再跳出 macOS 的詢問視窗。'))}</div>` +
           (pstate.note ? `<div class="sfcu-line sfcu-permnote ${pstate.bad ? 'bad' : ''}" role="status">${esc(pstate.note)}</div>` : '') +
         '</li>' +
         `<li class="sfcu-step" data-step="3"><div class="sfcu-sh"><b>${esc(t('3. Try it', '3. 試一下'))}</b></div>` +

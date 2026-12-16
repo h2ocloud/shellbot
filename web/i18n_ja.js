@@ -1987,7 +1987,7 @@ window.SF_JA = {
   "In the list, switch on “ShellBot Computer”. Opening a settings page asks macOS for nothing.": "一覧で「ShellBot Computer」をオンにします。設定画面を開くだけでは、macOSに何も要求しません。",
   "Grant permissions": "権限を付与",
   "Recheck": "権限を再確認",
-  "Grant permissions asks macOS once, only when you press it: it clears the old entries of ShellBot Computer (only its own) and shows the macOS prompts.": "「権限を付与」を押したときだけ、macOSに1回要求します。「ShellBot Computer」自身の古い項目（それだけ）を消し、macOSの確認ウィンドウを表示します。",
+  "Grant permissions asks macOS once, only when you press it: a permission that already works is left alone; one that does not is cleared for ShellBot Computer only and asked for again.": "「権限を付与」を押したときだけ、macOSに1回要求します。すでに有効な権限はそのまま。有効でない項目だけ「ShellBot Computer」自身の古い項目を消して、もう一度確認ウィンドウを表示します。",
   "Turn on the two switches above first.": "先に上の2つのスイッチをオンにしてください。",
   "The helper is not installed yet (step 1).": "ヘルパーがまだインストールされていません（手順1）。",
   "The helper did not start. Try again in a moment.": "ヘルパーが起動しませんでした。しばらくしてからもう一度お試しください。",
