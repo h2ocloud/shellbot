@@ -183,11 +183,11 @@ finally:
     cp.snapshot, cp.open_pane = real_snapshot, real_open
 mix = api_computer.ComputerApiMixin
 METHODS = sorted(n for n in vars(mix) if not n.startswith("_") and callable(vars(mix)[n]))
-check("the mixin has exactly two public methods: computer_panel_state and computer_panel_open",
-      METHODS == ["computer_panel_open", "computer_panel_state"], METHODS)
+check("the mixin has exactly four public methods: the panel's two and the two permission buttons",
+      METHODS == ["computer_panel_open", "computer_panel_state", "computer_permissions_grant", "computer_permissions_relaunch"], METHODS)
 
 print("no way to them from outside the app's own window")
-allowed_files = {"api_computer.py", "computer_panel.py"}
+allowed_files = {"api_computer.py", "computer_panel.py", "computer_permissions.py"}
 hits = []
 for p in sorted(HERE.glob("*.py")):
     if p.name.startswith(("tests_", "test_")) or p.name in allowed_files:

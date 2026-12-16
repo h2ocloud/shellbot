@@ -19,3 +19,7 @@
 .sfcu-panel .sfcu-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .sfcu-panel .sfcu-btn { font-size: 12px; padding: 4px 11px; border: 1px solid #3b4261; border-radius: 6px; white-space: nowrap; }
 .sfcu-panel .sfcu-foot { margin-top: 4px; }
+.sfcu-panel .sfcu-live { padding-top: 0; }
+.sfcu-panel .sfcu-btn[disabled] { opacity: .5; cursor: default; }
+.sfcu-panel .sfcu-permnote { font-size: 12.5px; color: #9ece6a; }
+.sfcu-panel .sfcu-permnote.bad { color: #f7768e; }

@@ -11,9 +11,16 @@
  * words anything as if impersonation were blocked for good (DESIGN-v3 section 9.7, the residual list).
  *
  * What it asks Python: computer_panel_state() (one answer per trigger: the section becoming visible, the recheck button, the window
- * getting focus again at most once a second; no timer, no polling, nothing at all while the section is hidden) and
- * computer_panel_open('accessibility' | 'screen_recording'). It never passes a path or a URL, never starts the helper and never
- * runs a build: with no helper app it shows the developer command as text to copy.
+ * getting focus again at most once a second; nothing at all while the section is hidden) and
+ * computer_panel_open('accessibility' | 'screen_recording'). It never passes a path or a URL and never runs a build: with no helper
+ * app it shows the developer command as text to copy. Two more doors, each only from a click of the person's (computer_permissions.py):
+ * computer_permissions_grant() ("Grant permissions": resets the helper's two permissions, starts the helper, has it show the macOS
+ * prompts) and computer_permissions_relaunch() ("Recheck": the helper restarts so macOS applies what was switched on, then its state).
+ * The only timer: after "Grant permissions" the state is read every 3 seconds for at most 2 minutes, while the section is visible,
+ * and it stops when both permissions show allowed.
+ *
+ * A third switch, settings.computer_use.live ("Live view (experimental)", data-guide="computer-use-live"), is what lets the AI side
+ * offer mac_look / mac_click ...; the person still ticks a Live box in the helper's window for each session.
  */
 (function (root) {
   'use strict';
@@ -26,10 +33,13 @@
   const isMac = () => /Mac/i.test((root.navigator && (root.navigator.platform || root.navigator.userAgent)) || '');
   const FOCUS_GAP_MS = 1000;
 
+  const POLL_MS = 3000, POLL_MAX_MS = 120000;
   let state = null, busy = false, lastLoad = 0, observer = null, wired = false;
+  let pstate = { note: '', bad: false, asked: false, working: false }, pollTimer = null, pollEnd = 0;
   const settings = () => { const H = host(), c = H && H.cfg && H.cfg(); return (c && c.settings) || null; };
   const flagOn = () => { const s = settings(); return !!s && s.experimental_computer_use === true; };
   const enabledOn = () => { const s = settings(), b = s && s.computer_use; return !!(b && typeof b === 'object' && b.enabled === true); };
+  const liveOn = () => { const s = settings(), b = s && s.computer_use; return !!(b && typeof b === 'object' && b.live === true); };
 
   async function save(mutate) {
     const H = host(), c = H && H.cfg && H.cfg(), a = api();
@@ -119,6 +129,11 @@
         `<div class="sx-hint">${esc(t('This switch only decides whether the AI tools (mac_*) are offered. It is not a lock: the real checks are in ShellBot Computer, and every session and every important action needs your click there.',
           '這個開關只決定要不要把操作電腦的 AI 工具（mac_*）提供出去。它不是鎖：真正的檢查在「ShellBot Computer」裡，每一次 session 和每個重要動作都要你在那裡按。'))}</div>` +
       '</div><button type="button" class="toggle-switch" id="setting-computer-use-enabled" role="switch"></button></div>' +
+      '<div class="sfcu-enable sfcu-live"><div class="sx-txt">' +
+        `<div class="sx-label">${esc(t('Live view (experimental)', '即時畫面（實驗性）'))}</div>` +
+        `<div class="sx-hint">${esc(t('Lets an AI see the whole screen and use the mouse and keyboard while you watch. Each session still needs you to tick the Live box in the ShellBot Computer window, important actions still ask you, and Ctrl+Option+Esc stops it. Off by default.',
+          '讓 AI 在你看著的時候，看整個畫面、使用滑鼠和鍵盤。每次 session 還是要你在「ShellBot Computer」視窗勾選「即時」，重要動作照樣會問你，按 Ctrl+Option+Esc 就會停止。預設關閉。'))}</div>` +
+      '</div><button type="button" class="toggle-switch" id="setting-computer-use-live" role="switch" data-guide="computer-use-live"></button></div>' +
       `<div class="sfcu-warn"><div class="sfcu-h">${esc(t('Read this first', '先看這幾點'))}</div><ul>${warn}</ul></div>` +
       '<ol class="sfcu-steps">' +
         `<li class="sfcu-step" data-step="1"><div class="sfcu-sh"><b>${esc(t('1. The helper is installed', '1. 安裝輔助程式'))}</b></div>` +
@@ -137,7 +152,13 @@
             `<button type="button" class="btn btn-ghost sfcu-btn" data-pane="accessibility">${esc(t('Open the Accessibility settings', '打開輔助使用設定'))}</button>` +
             `<button type="button" class="btn btn-ghost sfcu-btn" data-pane="screen_recording">${esc(t('Open the Screen Recording settings', '打開螢幕錄製設定'))}</button>` +
           '</div>' +
-          `<div class="sfcu-line sfcu-note">${esc(t('In the list, switch on “ShellBot Computer”. Opening the page does not ask macOS for anything.', '在清單裡把「ShellBot Computer」打開。打開設定頁本身不會向 macOS 要求任何權限。'))}</div>` +
+          `<div class="sfcu-line sfcu-note">${esc(t('In the list, switch on “ShellBot Computer”. Opening a settings page asks macOS for nothing.', '在清單裡把「ShellBot Computer」打開。打開設定頁本身不會向 macOS 要求任何權限。'))}</div>` +
+          '<div class="sfcu-btns">' +
+            `<button type="button" class="btn btn-ghost sfcu-btn" data-act="grant"${known && installed && !pstate.working ? '' : ' disabled'}>${esc(t('Grant permissions', '授予權限'))}</button>` +
+            (pstate.asked ? `<button type="button" class="btn btn-ghost sfcu-btn" data-act="relaunch"${pstate.working ? ' disabled' : ''}>${esc(t('Recheck', '重新確認權限'))}</button>` : '') +
+          '</div>' +
+          `<div class="sfcu-line sfcu-note">${esc(t('Grant permissions asks macOS once, only when you press it: it clears the old entries of ShellBot Computer (only its own) and shows the macOS prompts.', '「授予權限」只在你按下時才向 macOS 要求一次：它會清掉「ShellBot Computer」自己舊的授權項目（只有它自己的），再顯示 macOS 的詢問視窗。'))}</div>` +
+          (pstate.note ? `<div class="sfcu-line sfcu-permnote ${pstate.bad ? 'bad' : ''}" role="status">${esc(pstate.note)}</div>` : '') +
         '</li>' +
         `<li class="sfcu-step" data-step="3"><div class="sfcu-sh"><b>${esc(t('3. Try it', '3. 試一下'))}</b></div>` +
           `<div class="sfcu-line">${statusOf(known && ready && enabledOn() ? true : null, !known ? t('Checking…', '檢查中…') : !ready ? t('Finish steps 1 and 2 first', '先完成步驟 1 和 2') : enabledOn() ? t('Ready', '準備好了') : t('The switch above is off', '上面的開關還沒開'))}</div>` +
@@ -150,6 +171,10 @@
     sw.classList.toggle('on', enabledOn());
     sw.setAttribute('aria-checked', String(enabledOn()));
     sw.setAttribute('aria-label', t('Let AI tabs ask to operate this computer', '讓 AI 分頁可以要求操作這台電腦'));
+    const lv = p.querySelector('#setting-computer-use-live');
+    lv.classList.toggle('on', liveOn());
+    lv.setAttribute('aria-checked', String(liveOn()));
+    lv.setAttribute('aria-label', t('Live view (experimental)', '即時畫面（實驗性）'));
   }
 
   async function onClick(e) {
@@ -160,6 +185,16 @@
       return;
     }
     if (e.target.closest('[data-act="recheck"]')) { load(true); return; }
+    if (e.target.closest('[data-act="grant"]')) { grantPermissions(); return; }
+    if (e.target.closest('[data-act="relaunch"]')) { recheckPermissions(); return; }
+    if (e.target.closest('#setting-computer-use-live')) {
+      await save(s => {
+        const b = s.computer_use && typeof s.computer_use === 'object' ? s.computer_use : {};
+        s.computer_use = Object.assign({}, b, { live: b.live !== true });
+      });
+      render();
+      return;
+    }
     if (e.target.closest('#setting-computer-use-enabled')) {
       await save(s => {
         const b = s.computer_use && typeof s.computer_use === 'object' ? s.computer_use : {};
@@ -167,6 +202,73 @@
       });
       render();
     }
+  }
+
+  // ---- the two buttons of the person's (computer_permissions.py) -----------------------------------------------------------
+  const GRANT_ERRORS = () => ({
+    off: t('Turn on the two switches above first.', '請先打開上面的兩個開關。'),
+    not_installed: t('The helper is not installed yet (step 1).', '還沒安裝輔助程式（步驟 1）。'),
+    not_started: t('The helper did not start. Try again in a moment.', '輔助程式沒有啟動，請稍後再試一次。'),
+    tccutil_failed: t('Could not reset the old entries. Switch ShellBot Computer on in the two lists by hand, then press Recheck.', '清不掉舊的授權項目。請自己在兩個清單裡把「ShellBot Computer」打開，再按「重新確認權限」。'),
+    rate_limited: t('Asked a moment ago. Wait 20 seconds, then press Grant permissions again.', '剛剛才要求過。等 20 秒再按「授予權限」。'),
+    not_available: t('This helper is too old for that. Build it again.', '這個輔助程式太舊，不支援。請重新建置。'),
+    busy: t('A session or an approval is still open. End it (Ctrl+Option+Esc), then press Recheck again.', '還有 session 或核准沒有結束。先結束它（Ctrl+Option+Esc），再按一次「重新確認權限」。'),
+    unsupported: t('Only on a Mac.', '只有 Mac 有。'),
+  });
+  const ASKED_NOTE = () => t('Switch on ShellBot Computer in both lists (Accessibility and Screen Recording), then press Recheck.',
+    '在兩個清單（輔助使用、螢幕錄製）裡都把「ShellBot Computer」打開，然後按「重新確認權限」。');
+  const refreshPanel = () => { if (doc.getElementById('sfcu-panel')) render(); };
+
+  function stopPoll() { if (pollTimer) { root.clearInterval(pollTimer); pollTimer = null; } }
+  function startPoll() {
+    stopPoll();
+    pollEnd = Date.now() + POLL_MAX_MS;
+    pollTimer = root.setInterval(() => {
+      const p = doc.getElementById('sfcu-panel');
+      const both = state && state.accessibility === true && state.screen_recording === true;
+      if (!p || !flagOn() || both || Date.now() > pollEnd) { stopPoll(); return; }
+      if (p.getClientRects().length) load(true);
+    }, POLL_MS);
+  }
+
+  async function grantPermissions() {
+    const a = api();
+    if (pstate.working || !a || !a.computer_permissions_grant) return;
+    pstate = Object.assign({}, pstate, { working: true, note: t('Working…', '處理中…'), bad: false });
+    refreshPanel();
+    let r = null;
+    try { r = JSON.parse(await a.computer_permissions_grant()); } catch (_) { r = null; }
+    if (r && r.ok === true) {
+      pstate = { working: false, asked: true, bad: false,
+        note: (r.status === 'already_granted' ? t('Already allowed.', '已經允許了。') + ' ' : '') + ASKED_NOTE() };
+      startPoll();
+    } else {
+      const known = r && GRANT_ERRORS()[r.code];
+      pstate = { working: false, asked: pstate.asked, bad: true, note: known || t('It did not work. Try again.', '沒有成功，請再試一次。') };
+    }
+    refreshPanel();
+    load(true);
+  }
+
+  async function recheckPermissions() {
+    const a = api();
+    if (pstate.working || !a || !a.computer_permissions_relaunch) return;
+    pstate = Object.assign({}, pstate, { working: true, note: t('Restarting the helper…', '正在重新啟動輔助程式…'), bad: false });
+    refreshPanel();
+    let r = null;
+    try { r = JSON.parse(await a.computer_permissions_relaunch()); } catch (_) { r = null; }
+    if (r && r.ok === true && r.state && typeof r.state === 'object') {
+      state = r.state;
+      lastLoad = Date.now();
+      const both = state.accessibility === true && state.screen_recording === true;
+      pstate = { working: false, asked: !both, bad: false, note: both ? t('Both permissions are allowed.', '兩個權限都已允許。') : ASKED_NOTE() };
+      if (both) stopPoll();
+    } else {
+      const known = r && GRANT_ERRORS()[r.code];
+      pstate = { working: false, asked: true, bad: true, note: known || t('It did not work. Try again.', '沒有成功，請再試一次。') };
+    }
+    if (state && state.supported === false) { inject(); return; }
+    refreshPanel();
   }
 
   async function load(force) {
@@ -206,7 +308,7 @@
     sw.setAttribute('aria-checked', String(on));
     sw.setAttribute('aria-label', row.querySelector('.sx-label').textContent);
     const existing = doc.getElementById('sfcu-panel');
-    if (!on) { if (existing) existing.remove(); return; }
+    if (!on) { stopPoll(); if (existing) existing.remove(); return; }
     const first = !existing;
     panelEl(row);
     render();

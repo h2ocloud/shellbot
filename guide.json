@@ -582,6 +582,23 @@
       }
     },
     {
+      "id": "computer-use-live",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.75.5",
+      "flag": "experimental_computer_use",
+      "open": "settings:advanced",
+      "title": {
+        "en": "Live view (experimental)",
+        "zh": "即時畫面（實驗性）"
+      },
+      "body": {
+        "en": "Under Operate this computer. Lets an AI see the whole screen and use the mouse and keyboard while you watch. Each session needs you to tick Live in the ShellBot Computer window; Ctrl+Option+Esc stops it. Also the Grant permissions button. Off by default.",
+        "zh": "在「操作這台電腦」裡面。讓 AI 在你看著的時候看整個畫面、使用滑鼠和鍵盤。每次 session 都要你在「ShellBot Computer」視窗勾選「即時」，按 Ctrl+Option+Esc 就會停止。這裡也有「授予權限」按鈕。預設關閉。"
+      }
+    },
+    {
       "id": "deliverables",
       "surfaces": [
         "desktop"

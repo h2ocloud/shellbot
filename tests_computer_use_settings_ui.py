@@ -64,12 +64,14 @@ READY = dict(BASE)
 # computer_panel_state / computer_panel_open of the stand-in: the answer is whatever window.__cu_state holds; the ids are recorded
 PATCH = """
 if (window.top === window) {
-  window.__cu_state = %s; window.__cu_opened = [];
+  window.__cu_state = %s; window.__cu_opened = []; window.__cu_grant = {ok: true, status: 'requested'}; window.__cu_relaunch = {ok: false, code: 'busy'};
   const base = window.pywebview.api;
   window.pywebview.api = new Proxy({}, { get: (t, prop) => {
     if (prop === 'then') return undefined;
     if (prop === 'computer_panel_state') return (...args) => { window.__calls.push(prop); window.__args.push([prop, args]); return Promise.resolve(JSON.stringify(window.__cu_state)); };
     if (prop === 'computer_panel_open') return (...args) => { window.__calls.push(prop); window.__args.push([prop, args]); window.__cu_opened.push(args[0]); return Promise.resolve('{"ok":true}'); };
+    if (prop === 'computer_permissions_grant') return (...args) => { window.__calls.push(prop); window.__args.push([prop, args]); return Promise.resolve(JSON.stringify(window.__cu_grant)); };
+    if (prop === 'computer_permissions_relaunch') return (...args) => { window.__calls.push(prop); window.__args.push([prop, args]); return Promise.resolve(JSON.stringify(window.__cu_relaunch)); };
     return base[prop];
   } });
 }
@@ -287,6 +289,64 @@ def run(browser, base, engine):
     check("no other opener was called (open_url, open_local_file) by anything of the section",
           not any(c in ("open_url", "open_local_file", "open_path") for c in page.evaluate("window.__calls")))
 
+    # ── the live switch and the two permission buttons ────────────────────
+    print(f"{tag} the live switch, and Grant permissions / Recheck")
+    check("test_permissions_buttons_only_on_click: nothing called the two permission doors so far",
+          calls(page, "computer_permissions_grant") == 0 and calls(page, "computer_permissions_relaunch") == 0)
+    lv = page.evaluate("""() => { const b = document.getElementById('setting-computer-use-live'); if (!b) return null;
+        const r = b.closest('.sfcu-live'); return {on: b.classList.contains('on'), aria: b.getAttribute('aria-checked'), guide: b.dataset.guide,
+        label: r.querySelector('.sx-label').textContent, hint: r.querySelector('.sx-hint').textContent}; }""")
+    check("the Live view switch is in the section, off by default, worded 「即時畫面（實驗性）」, carries data-guide=computer-use-live",
+          lv and not lv["on"] and lv["aria"] == "false" and lv["label"] == "即時畫面（實驗性）" and lv["guide"] == "computer-use-live", lv)
+    check("its hint says every session still needs the Live box, important actions still ask, the stop key, off by default",
+          lv and "勾選「即時」" in lv["hint"] and "重要動作照樣會問你" in lv["hint"] and "Ctrl+Option+Esc" in lv["hint"] and "預設關閉" in lv["hint"], lv)
+    before = page.evaluate("JSON.parse(JSON.stringify(window.__cfg.settings))")
+    page.click("#setting-computer-use-live")
+    page.wait_for_timeout(300)
+    s_live = page.evaluate("window.__cfg.settings")
+    check("on: computer_use.live true, enabled and every other setting kept",
+          s_live["computer_use"] == dict(before["computer_use"], live=True) and {k: v for k, v in s_live.items() if k != "computer_use"} == {k: v for k, v in before.items() if k != "computer_use"}, s_live["computer_use"])
+    check("the switch shows on", page.evaluate("document.getElementById('setting-computer-use-live').classList.contains('on')"))
+    if shot_on:
+        shot(page, "computer-use-settings-live-zh.png", engine, "top")
+    page.click("#setting-computer-use-live")
+    page.wait_for_timeout(300)
+    check("off again: live false", page.evaluate("window.__cfg.settings.computer_use.live") is False)
+    set_state(page, MISSING, "還沒允許")
+    check("before Grant permissions: the button is there, Recheck is not, and no note",
+          page.evaluate("!!document.querySelector('#sfcu-panel [data-act=\"grant\"]:not([disabled])')") and page.evaluate("!document.querySelector('#sfcu-panel [data-act=\"relaunch\"]')")
+          and page.evaluate("!document.querySelector('#sfcu-panel .sfcu-permnote')"))
+    check("the button's text says what it does, once, in the person's words", "授予權限" in step_text(page, 2) and "只在你按下時才向 macOS 要求一次" in step_text(page, 2), step_text(page, 2))
+    page.click('#sfcu-panel [data-act="grant"]')
+    page.wait_for_function("document.querySelector('#sfcu-panel .sfcu-permnote') && document.querySelector('#sfcu-panel .sfcu-permnote').innerText.includes('重新確認權限')", timeout=5000)
+    check("Grant permissions called the door once; the note says switch on both lists and press Recheck; Recheck appears",
+          calls(page, "computer_permissions_grant") == 1 and "在兩個清單（輔助使用、螢幕錄製）裡都把「ShellBot Computer」打開" in step_text(page, 2)
+          and page.evaluate("!!document.querySelector('#sfcu-panel [data-act=\"relaunch\"]')") and calls(page, "computer_permissions_relaunch") == 0, step_text(page, 2))
+    if shot_on:
+        shot(page, "computer-use-settings-granted-zh.png", engine)
+    page.evaluate("window.__cu_state = Object.assign({}, window.__cu_state, {accessibility: true, screen_recording: true})")
+    page.wait_for_function("document.getElementById('sfcu-panel').innerText.includes('輔助使用: 已允許')", timeout=6500)
+    check("after Grant the state is read by itself every few seconds (no click): the page shows what the person switched on", "螢幕錄製: 已允許" in step_text(page, 2), step_text(page, 2))
+    page.evaluate("window.__cu_state = Object.assign({}, window.__cu_state, {accessibility: false, screen_recording: false})")
+    page.evaluate("window.__cu_relaunch = {ok: false, code: 'busy'}")
+    page.click('#sfcu-panel [data-act="relaunch"]')
+    page.wait_for_function("document.querySelector('#sfcu-panel .sfcu-permnote').innerText.includes('還有 session')", timeout=5000)
+    check("Recheck while a session is open: busy is said in words, nothing else changed", calls(page, "computer_permissions_relaunch") == 1 and "Ctrl+Option+Esc" in step_text(page, 2)
+          and page.evaluate("!!document.querySelector('#sfcu-panel [data-act=\"relaunch\"]')"))
+    page.evaluate("window.__cu_relaunch = {ok: true, state: %s}" % json.dumps(READY))
+    page.click('#sfcu-panel [data-act="relaunch"]')
+    page.wait_for_function("document.querySelector('#sfcu-panel .sfcu-permnote') && document.querySelector('#sfcu-panel .sfcu-permnote').innerText.includes('兩個權限都已允許')", timeout=5000)
+    check("Recheck with the helper restarted: the new state is shown (both allowed), the note says so, Recheck goes",
+          calls(page, "computer_permissions_relaunch") == 2 and "輔助使用: 已允許" in step_text(page, 2) and "螢幕錄製: 已允許" in step_text(page, 2)
+          and page.evaluate("!document.querySelector('#sfcu-panel [data-act=\"relaunch\"]')"), step_text(page, 2))
+    for code, word in (("off", "請先打開上面的兩個開關"), ("rate_limited", "等 20 秒"), ("not_started", "沒有啟動"), ("tccutil_failed", "自己在兩個清單裡")):
+        page.evaluate("(c) => { window.__cu_grant = {ok: false, code: c}; }", code)
+        page.click('#sfcu-panel [data-act="grant"]')
+        page.wait_for_function("(w) => (document.querySelector('#sfcu-panel .sfcu-permnote') || {innerText: ''}).innerText.includes(w)", arg=word, timeout=5000)
+        check(f"Grant permissions answered {code}: said in words, in red", page.evaluate("document.querySelector('#sfcu-panel .sfcu-permnote').classList.contains('bad')"))
+    page.evaluate("window.__cu_grant = {ok: true, status: 'requested'}")
+    set_state(page, READY, "準備好了")
+
     # ── when the state is asked ───────────────────────────────────────────
     print(f"{tag} the state is asked once per trigger")
     page.evaluate("window.__cu_state = Object.assign({}, window.__cu_state, {helper: 'running'})")
@@ -312,7 +372,8 @@ def run(browser, base, engine):
     page.wait_for_timeout(500)
     check("back on Advanced the section is visible again and asks once", calls(page, "computer_panel_state") == c3 + 1, (c3, calls(page, "computer_panel_state")))
     check("nothing the section does can start the helper: the only calls are the two named ones",
-          {c for c in page.evaluate("window.__calls") if "computer" in c or "helper" in c} == {"computer_panel_state", "computer_panel_open"})
+          {c for c in page.evaluate("window.__calls") if "computer" in c or "helper" in c}
+          == {"computer_panel_state", "computer_panel_open", "computer_permissions_grant", "computer_permissions_relaunch"})
     page.close()
 
     # ── the words ─────────────────────────────────────────────────────────
@@ -351,6 +412,8 @@ def run(browser, base, engine):
           and "操作這台電腦" not in texts["ja"][1], texts["ja"][1][:300])
     check("en: the section's own words", "1. The helper is installed" in texts["en"][1] and "Open the Screen Recording settings" in texts["en"][1]
           and "Not running (it starts by itself the first time an AI needs it)" in texts["en"][1], texts["en"][1][:300])
+    check("the live switch and the permission button are worded in all three languages", "Live view (experimental)" in texts["en"][1] and "Grant permissions" in texts["en"][1]
+          and "即時畫面（實驗性）" in texts["zh-TW"][1] and "授予權限" in texts["zh-TW"][1] and "ライブ画面（試験的）" in texts["ja"][1] and "権限を付与" in texts["ja"][1], texts["ja"][1][:600])
     check("the enable switch's hint says it is a convenience, not a lock (zh, en)", "它不是鎖" in texts["zh-TW"][1] and "It is not a lock" in texts["en"][1])
 
     check(f"{tag} no page error or console error", not errors, errors[:5])

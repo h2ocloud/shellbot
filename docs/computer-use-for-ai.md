@@ -15,13 +15,21 @@ each with a live status line:
    developer command `scripts/build_computer_helper.sh build/computer`; a signed build comes later. The page never runs
    the build.
 2. **Permissions for 「ShellBot Computer」** (not for ShellBot, and not for tmux). Two buttons open the System Settings
-   panes for Accessibility and Screen Recording. The status lines come from the helper's own `status`. Opening a pane
-   asks for nothing: ShellBot never calls the prompting permission functions. If the helper is not running the page says
-   「未啟動（第一次有 AI 用到時會自動開）」 and does not start it; the helper starts the first time an AI tab uses a tool.
+   panes for Accessibility and Screen Recording; opening a pane asks for nothing. The status lines come from the helper's own
+   `status`. A third button, 「授予權限」 / "Grant permissions", does the asking, only when pressed (and only while both switches
+   are on): it runs `tccutil reset Accessibility com.h2ocloud.shellframe.computer` and the same for `ScreenCapture` (always with the
+   helper's bundle id: without it macOS clears the permission of every app), starts the helper, and the helper itself shows the
+   macOS prompts. The page then reads the helper's state every 3 seconds for up to 2 minutes and says: switch on ShellBot Computer
+   in both lists, then press 「重新確認權限」 / "Recheck". macOS applies a new permission only to a new process, so Recheck has the
+   helper restart (refused while a session or approval is open), starts it again and reads its state. If the helper is not running
+   the page says 「未啟動（第一次有 AI 用到時會自動開）」; nothing starts it except that button or the first AI tool call.
 3. **Try it.** Ask an AI tab: 「用 mac_status 看看操作電腦的狀態」.
 
 The helper's status is read once when the section is shown, on 「重新檢查」 and when the window gets focus again
-(after System Settings), with a 2 second limit, on a worker thread. There is no timer.
+(after System Settings), with a 2 second limit, on a worker thread. The only timer is the 3-second read after "Grant permissions".
+
+Under the section's switch there is a second one, 「即時畫面（實驗性）」 / "Live view (experimental)" (`settings.computer_use.live`,
+off by default): it is what lets AI tabs be offered the live tools (see "Live view (experimental)" below).
 
 **The switch is a convenience, not a boundary.** An AI in a tab can edit `config.json`, so the switch cannot keep it
 out. Every real decision is in the helper and needs the person's click in a ShellBot Computer window.
