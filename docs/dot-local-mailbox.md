@@ -19,7 +19,8 @@ webhook, never wakes the assistant, opens no port, and needs no key or API credi
    answer to the tab (or the role's panel) that asked. Check `success` in the JSON it prints; do not
    retry blindly after an unclear result, look at the inbox first.
 
-Only the request side stays on this Mac. The reply is handled like any other bot's reply, so it may
+The request is not sent to any URL: it stays on this Mac until Dot picks it up, and after that it is in
+your conversation with Dot. The reply is handled like any other bot's reply, so it may
 reach your paired phone as a push notification (sent through Apple's push service, if you set push up)
 and is written on the matching task card. Both places have no A2A header, so ShellBot puts the sender
 in front of the text: `External bot "<role>": ` (in Chinese `外部 bot「<role>」：`).

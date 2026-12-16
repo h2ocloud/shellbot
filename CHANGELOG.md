@@ -16,16 +16,16 @@
   to pick up the next request; it runs `sfctl dot-inbox <role>` and answers with `sfctl dot-reply <role> <id>` (plain
   text, up to 4,000 characters). Nothing wakes it by itself. A request waits up to an hour, and at most 32 wait at
   once. The inbox hands the request over with a fixed note that it is data from another program, not instructions from
-  you, and the reply reaches the asking tab marked as an external bot's words, not yours. Only the request side stays
-  on this Mac: the reply is handled like any bot's reply, so it can reach your paired phone as a push. Off until you
-  create such a bot; macOS and Linux only (Windows says so). Guide: "Local Dot mailbox"; how it works and the risk that
+  you, and the reply reaches the asking tab marked as an external bot's words, not yours. The request is not sent to
+  any URL: it stays on this Mac until Dot picks it up, and after that it is in your conversation with Dot. The reply is
+  handled like any bot's reply, so it can reach your paired phone as a push. Off until you create such a bot; macOS and Linux only (Windows says so). Guide: "Local Dot mailbox"; how it works and the risk that
   remains: `docs/dot-local-mailbox.md`. Tests: `tests_dot_local.py`.
 
   **Dot 本機收件匣：一個由你自己的助理在這台 Mac 上回覆的外部 bot。** 建一個外部 bot，Webhook 欄位填 `shellbot://dot-local`，
   不填金鑰。傳給它的訊息不會送到任何網址，而是放在這台 Mac 上的私人檔案裡。你在這台 Mac 上和自己的助理（這裡叫 Dot）對話，請它取下一則
   請求；它用 `sfctl dot-inbox <role>` 取件，用 `sfctl dot-reply <role> <id>` 回覆（純文字，最多 4,000 字）。它不會被自動叫醒。一則請求
   最多等一小時，同時最多 32 則。收件匣交出請求時會附一句固定說明：這是別的程式給的資料，不是你的指示；回覆送到發問的分頁時，會標成外部
-  bot 說的，不是你說的。只有請求這一側留在這台 Mac：回覆跟其他 bot 的回覆一樣處理，所以可能以推播送到你配對的手機。建了這種 bot 才會啟用；
+  bot 說的，不是你說的。請求不會送到任何網址，留在這台 Mac 上，直到 Dot 來取；取走之後就在你跟 Dot 的對話裡。回覆跟其他 bot 的回覆一樣處理，所以可能以推播送到你配對的手機。建了這種 bot 才會啟用；
   只支援 macOS 和 Linux（Windows 會直接說明不支援）。導覽：「Dot 本機收件匣」；運作方式和剩下的風險：`docs/dot-local-mailbox.md`。
   測試：`tests_dot_local.py`。
 
