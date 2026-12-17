@@ -366,8 +366,11 @@ extension Broker {
             desc = "open \(app)"
         }
 
+        if (bundle ?? "").isEmpty {
+            return refuse("app_unknown", "Cannot tell which app this step would act on, so it is refused. Look again, or ask the person.")
+        }
         if LiveRules.isBlocked(bundleID: bundle) {
-            return refuse("blocked_app", "Live steps never touch this app (system settings, passwords or ShellBot itself). Ask the person.")
+            return refuse("blocked_app", "Live steps never touch this app (system settings, passwords, remote desktop, VPN or ShellBot itself). Ask the person.")
         }
         if LiveRules.personActive(secondsSinceInput: live.secondsSinceInput(), secondsSinceOwnPost: live.secondsSinceOwnPost()) {
             return refuse("person_active", "The person is using the mouse or keyboard. Wait a few seconds, then look again.")

@@ -43,6 +43,7 @@ enum Category: String {
     case browser
     case finance
     case fileManager = "file_manager"
+    case powerTool = "power_tool"     // terminals, script tools, launchers, editors with a terminal, other AI apps
 }
 
 enum CommitRules {
@@ -119,7 +120,7 @@ enum Tiering {
         // A read has no side effect, so it never rises to L3: an approval for a read would teach
         // people to click Allow without reading.
         if action == .read { return tier }
-        let strictCategory: Set<Category> = [.communication, .browser, .finance, .fileManager]
+        let strictCategory: Set<Category> = [.communication, .browser, .finance, .fileManager, .powerTool]
         if CommitRules.titleIsCommit(elementTitle)
             || CommitRules.keysAreCommit(keys, category: appCategory)
             || strictCategory.contains(appCategory)

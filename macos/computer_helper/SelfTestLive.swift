@@ -96,6 +96,9 @@ extension SelfTest {
         ("test_live_steps_frozen_while_any_tab_hands_over", testLiveFrozenByHandoff),
         ("test_live_click_on_a_helper_panel_is_refused", testLiveWouldHitPanel),
         ("test_live_blocked_apps_are_refused", testLiveBlocked),
+        ("test_live_unknown_target_app_is_refused", testLiveUnknownApp),
+        ("test_live_remote_desktop_and_vpn_are_refused", testLiveRemoteAndVPNBlocked),
+        ("test_live_typing_into_terminal_and_power_tools_asks", testLivePowerToolsAsk),
         ("test_live_send_button_asks", testLiveSendAsks),
         ("test_live_typing_a_line_break_in_chat_asks", testLiveTypingEnterInChatAsks),
         ("test_live_person_active_pauses_steps", testLivePersonActive),
@@ -304,6 +307,82 @@ extension SelfTest {
         }
         try expect(fake.performed.isEmpty, "nothing posted to a blocked app")
         try expect(!LiveRules.isBlocked(bundleID: "com.apple.TextEdit"), "TextEdit is fine")
+    }
+
+    /// Fail closed: a step whose target app cannot be told is refused, nothing is posted.
+    static func testLiveUnknownApp() throws {
+        try expect(LiveRules.isBlocked(bundleID: nil) && LiveRules.isBlocked(bundleID: ""), "no bundle id counts as blocked")
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 5, bundleID: nil)
+        let c = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq]), caller: callerIn(paneA))
+        try expect(c.status == "app_unknown", "click on an app without a bundle id: \(c.status)")
+        fake.hit = nil
+        let c2 = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq]), caller: callerIn(paneA))
+        try expect(c2.status == "app_unknown", "click where nothing is hit: \(c2.status)")
+        fake.front = nil
+        for (tool, args) in [("type", ["text": "ls"] as [String: Any]), ("key", ["keys": "cmd+t"])] {
+            var a = args; a["seq"] = seq
+            let r = rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
+            try expect(r.status == "app_unknown", "\(tool) with no front app: \(r.status)")
+        }
+        fake.front = RunningApp(name: "", bundleID: "", pid: 9, active: true)
+        let t = rig.broker.handle(line: req("type", ["text": "ls", "seq": seq]), caller: callerIn(paneA))
+        try expect(t.status == "app_unknown", "type with an empty front bundle id: \(t.status)")
+        try expect(fake.performed.isEmpty, "nothing posted when the app is unknown")
+    }
+
+    static func testLiveRemoteAndVPNBlocked() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        for id in ["com.microsoft.rdc.macos", "com.teamviewer.TeamViewer", "com.anydesk.anydeskmacos", "com.realvnc.vncviewer",
+                   "com.cisco.secureclient.gui", "com.paloaltonetworks.GlobalProtect.client", "io.tailscale.ipn.macsys",
+                   "com.wireguard.macos", "net.openvpn.connect.app", "com.fortinet.FortiClient"] {
+            fake.hit = HitInfo(role: "AXButton", title: "Connect", pid: 5, bundleID: id)
+            let r = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq]), caller: callerIn(paneA))
+            try expect(r.status == "blocked_app", "\(id): \(r.status)")
+            let o = rig.broker.handle(line: req("open", ["app": id]), caller: callerIn(paneA))
+            try expect(o.status == "blocked_app", "open \(id): \(o.status)")
+        }
+        try expect(fake.performed.isEmpty, "nothing posted to remote desktop or VPN clients")
+    }
+
+    /// The security review's open point: typing into Terminal was a plain L2 step. Now every step in a terminal,
+    /// script tool, launcher, editor with a terminal or another AI app asks the person; TextEdit still does not.
+    static func testLivePowerToolsAsk() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        func ask(_ tool: String, _ args: [String: Any], _ label: String) throws {
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            var a = args; a["seq"] = seq
+            let r = rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
+            try expect(r.status == "waiting_for_person", "\(label) asks: \(r.status)")
+            guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step for \(label)") }
+            try expect(fake.performed.isEmpty, "\(label): nothing posted before an answer")
+            rig.services.results[id]?(.deny)
+            _ = rig.settle(callerIn(paneA), id)
+        }
+        fake.front = RunningApp(name: "Terminal", bundleID: "com.apple.Terminal", pid: 400, active: true)
+        try ask("type", ["text": "ls"], "type into Terminal")
+        try ask("key", ["keys": "cmd+t"], "a key in Terminal")
+        fake.front = RunningApp(name: "iTerm2", bundleID: "com.googlecode.iterm2", pid: 401, active: true)
+        try ask("type", ["text": "whoami"], "type into iTerm2")
+        for id in ["com.apple.ScriptEditor2", "com.apple.shortcuts", "com.microsoft.VSCode", "com.jetbrains.intellij",
+                   "com.openai.chat", "com.anthropic.claudefordesktop", "com.apple.Spotlight", "com.raycast.macos"] {
+            fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 402, bundleID: id)
+            try ask("click", ["x": 10, "y": 10], "a click in \(id)")
+        }
+        try expect(LiveRules.category(bundleID: "com.apple.Terminal") == .powerTool, "Terminal is a power tool")
+        try expect(LiveRules.category(bundleID: "com.apple.TextEdit") == .general, "TextEdit stays general")
+        fake.front = RunningApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 321, active: true)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        let t = rig.broker.handle(line: req("type", ["text": "hello", "seq": seq]), caller: callerIn(paneA))
+        try expect(t.status == "done", "typing into TextEdit does not ask: \(t.status)")
     }
 
     static func testLiveSendAsks() throws {

@@ -80,10 +80,19 @@ enum LiveRules {
         "com.apple.securityagent", "com.apple.localauthentication", "com.apple.loginwindow", "com.apple.coreautha",
         "com.apple.screensharing", "com.1password", "com.agilebits", "com.bitwarden", "com.lastpass", "com.dashlane",
         "com.h2ocloud.shellframe",
+        // Remote desktop and remote control: a step there acts on another machine.
+        "com.microsoft.rdc", "com.microsoft.windowsapp", "com.teamviewer", "com.anydesk", "com.realvnc", "tv.parsec",
+        "com.splashtop", "com.carriez.rustdesk", "com.p5sys.jump", "com.apple.remotedesktop", "com.google.chromeremotedesktop",
+        // VPN and network clients: a step there changes how this Mac reaches networks.
+        "com.cisco.anyconnect", "com.cisco.secureclient", "com.paloaltonetworks.globalprotect", "com.fortinet", "net.openvpn",
+        "com.wireguard", "io.tailscale", "com.tailscale", "com.nordvpn", "com.expressvpn", "com.privateinternetaccess",
+        "com.zscaler", "com.cloudflare.1dot1dot1dot1", "com.f5.", "com.checkpoint.", "net.pulsesecure", "com.pulsesecure",
+        "com.ivanti",
     ]
 
+    /// Blocked, and also when the app cannot be told: a step whose target app is unknown is refused (fail closed).
     static func isBlocked(bundleID: String?) -> Bool {
-        guard let id = bundleID?.lowercased(), !id.isEmpty else { return false }
+        guard let id = bundleID?.lowercased(), !id.isEmpty else { return true }
         return blockedPrefixes.contains { id == $0 || id.hasPrefix($0 + ".") || id.hasPrefix($0) }
     }
 
@@ -98,6 +107,17 @@ enum LiveRules {
                            "com.openai.atlas", "ai.perplexity.comet"]
     static let fileManagers = ["com.apple.finder", "com.binarynights.forklift", "com.cocoatech.pathfinder"]
     static let finance = ["com.apple.wallet", "com.apple.stocks", "com.paypal", "com.intuit"]
+    /// Apps that run commands or other agents: terminals and SSH clients, script and automation tools, launchers,
+    /// code editors with a built-in terminal, other AI apps. A step there is a command the tab's own permission mode
+    /// never saw, so every step asks the person.
+    static let powerTools = ["com.apple.terminal", "com.googlecode.iterm2", "dev.warp", "net.kovidgoyal.kitty", "io.alacritty",
+                             "org.alacritty", "com.github.wez.wezterm", "co.zeit.hyper", "com.mitchellh.ghostty", "com.termius",
+                             "com.panic.prompt", "com.apple.scripteditor2", "com.apple.automator", "com.apple.shortcuts",
+                             "com.latenightsw.scriptdebugger", "com.stairways.keyboardmaestro", "com.apple.spotlight",
+                             "com.raycast.macos", "com.runningwithcrayons.alfred", "com.apple.activitymonitor",
+                             "com.microsoft.vscode", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.zed",
+                             "com.jetbrains.", "com.apple.dt.xcode", "com.openai.chat", "com.openai.codex", "com.anthropic.",
+                             "ai.perplexity.mac"]
 
     static func category(bundleID: String?) -> Category {
         guard let id = bundleID?.lowercased() else { return .general }
@@ -106,6 +126,7 @@ enum LiveRules {
         if has(browsers) { return .browser }
         if has(fileManagers) { return .fileManager }
         if has(finance) { return .finance }
+        if has(powerTools) { return .powerTool }
         return .general
     }
 
