@@ -790,12 +790,25 @@ final class RealLiveBackend: LiveBackend {
         let found = AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success
         var pid: pid_t = 0
         if found, let e = el { AXUIElementGetPid(e, &pid) }
-        // Nothing found, or the helper's own window: name the app underneath from the window list, with no role or
-        // title (so the tier comes from the app's kind alone).
+        // Nothing found, or the helper's own window (the screen-edge frame of the effects): find the app underneath
+        // from the window list and ask that app alone what is at the point, so a 「Send」 or 「Delete」 under the frame
+        // still has its role and title. When the app cannot say, its name only (the tier comes from its kind alone).
         guard found, let e = el, pid != getpid() else {
             guard let owner = RealLiveBackend.windowOwner(at: p) else { return nil }
+            let app = AXUIElementCreateApplication(owner)
+            AXUIElementSetMessagingTimeout(app, 0.4)
+            var inner: AXUIElement?
+            var innerPid: pid_t = 0
+            if AXUIElementCopyElementAtPosition(app, Float(p.x), Float(p.y), &inner) == .success, let ie = inner,
+               AXUIElementGetPid(ie, &innerPid) == .success, innerPid == owner {
+                return info(ie, pid: owner)
+            }
             return HitInfo(role: "", title: "", pid: owner, bundleID: bundleID(pid: owner))
         }
+        return info(e, pid: pid)
+    }
+
+    private func info(_ e: AXUIElement, pid: pid_t) -> HitInfo {
         var label = RealLiveBackend.string(e, kAXTitleAttribute)
         if label.isEmpty { label = RealLiveBackend.string(e, kAXDescriptionAttribute) }
         return HitInfo(role: RealLiveBackend.string(e, kAXRoleAttribute), title: String(label.prefix(120)), pid: pid,

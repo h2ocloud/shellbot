@@ -112,6 +112,11 @@ try:
           ".floating.rawValue - 1" in fx_src and fx_src.count("level: FxRules.belowApprovalPanel") == 2 and ".statusBar" not in fx_src
           and "fx.hideCursorNow()" in sources["Live.swift"].split("func hitTest(")[-1].split("func focused(")[0]
           and sources["Live.swift"].count("fx.pointer(") == 1 and "fx.pointer(p, down:" in sources["Live.swift"].split("private func mouse(")[1].split("func perform(")[0])
+    hit_src = sources["Live.swift"].split("func hitTest(")[-1].split("func focused(")[0]
+    check("hit test on the helper's own window (the screen-edge frame): the app underneath is asked for the element at that point, "
+          "and only an element of that app counts; else the app's name alone",
+          "AXUIElementCreateApplication(owner)" in hit_src and "innerPid == owner" in hit_src
+          and 'HitInfo(role: "", title: "", pid: owner' in hit_src and "pid != getpid()" in hit_src)
     check("the effects' flags arrive as `fx` next to args, read in one place in Broker.swift, and no tool reads them",
           sources["Broker.swift"].count('obj["fx"]') == 1 and "FxRules.flags(" in sources["Broker.swift"]
           and not re.search(r'args\["fx"\]|\.setFx\(', re.sub(r"//.*", "", sources["BrokerLive.swift"] + sources["Policy.swift"])))
