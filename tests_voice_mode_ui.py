@@ -12,7 +12,8 @@ Checked:
   - every reason a refused toggle can give shows its own sentence (in a dialog); a pushed off-reason shows a notice
   - Esc calls voice_mode_halt only while voice mode is on and no dialog, settings window or review box wants Esc
   - the words are in zh-Hant, English and Japanese
-  - no page error; screenshots in Chromium: qa-shots/voice-mode-settings.png, qa-shots/voice-mode-button-on.png
+  - the button is a labelled pill (「開始聲控」, the operation tab when one is chosen, ⌃⌥M), red with 「聲控中・點一下關閉」 while on
+  - no page error; screenshots in Chromium: qa-shots/voice-mode-settings.png, qa-shots/voice-mode-button-off.png, qa-shots/voice-mode-button-on.png
 Demo data only. Run: .venv/bin/python tests_voice_mode_ui.py
 """
 import copy
@@ -238,6 +239,14 @@ def run(browser, base, engine):
           page.evaluate("document.getElementById('sfvm-target').value") == "s999" and "已經關閉的分頁" in page.evaluate("document.getElementById('sfvm-target').selectedOptions[0].textContent"))
     page.close()
 
+    print(f"{tag} the tab-bar button names a chosen operation tab")
+    page = new_page(browser, errors, settings={"voice_mode": {"enabled": True, "target": "s700"}})
+    start(page, base)
+    page.wait_for_function("document.getElementById('btn-voice-mode') && document.getElementById('btn-voice-mode').getClientRects().length", timeout=5000)
+    txt = page.inner_text("#btn-voice-mode")
+    check("a chosen operation tab (s700): the pill says 「開始聲控 → 示範秘書長」", "開始聲控" in txt and "→ 示範秘書長" in txt, txt)
+    page.close()
+
     print(f"{tag} the tab-bar button")
     page = new_page(browser, errors, settings={"voice_mode": {"enabled": True}})
     start(page, base)
@@ -246,6 +255,12 @@ def run(browser, base, engine):
     check("shown while enabled and supported, off look, title 「聲控模式（Ctrl+Option+M）」", b["shown"] and not b["on"] and b["pressed"] == "false"
           and b["title"] == "聲控模式（Ctrl+Option+M）" and b["dot"] == "none", b)
     check("it sits in the tab bar, after the spacer", page.evaluate("(() => { const x = document.getElementById('btn-voice-mode'); return x.parentNode.id === 'tab-bar' && x.previousElementSibling.classList.contains('tab-spacer'); })()"))
+    pill = page.evaluate("""() => { const x = document.getElementById('btn-voice-mode'), r = x.getBoundingClientRect();
+        return {text: x.innerText.replace(/\\s+/g, ' ').trim(), w: r.width, h: r.height}; }""")
+    check("a labelled button, not a bare icon: 「開始聲控」 and the hotkey ⌃⌥M, at least 100 px wide",
+          "開始聲控" in pill["text"] and "⌃⌥M" in pill["text"] and pill["w"] >= 100, pill)
+    if engine == "chromium":
+        page.screenshot(path=str(SHOTS / "voice-mode-button-off.png"), clip={"x": 0, "y": 0, "width": 1280, "height": 120})
     active = page.evaluate("window.__sfHost.active()")
     page.click("#btn-voice-mode")
     page.wait_for_function("window.__calls.includes('voice_mode_toggle')", timeout=5000)
@@ -254,6 +269,8 @@ def run(browser, base, engine):
     page.wait_for_timeout(150)
     b = btn(page)
     check("an ok answer turns it on: red, dot, 「聆聽中」 with the tab's name", b["on"] and b["pressed"] == "true" and b["dot"] == "block" and "聆聽中" in b["title"] and "示範工程師" in b["title"], b)
+    check("…its words say so: 「聲控中・點一下關閉 → 示範工程師」", "聲控中・點一下關閉" in page.inner_text("#btn-voice-mode")
+          and "→ 示範工程師" in page.inner_text("#btn-voice-mode"), page.inner_text("#btn-voice-mode"))
     check("no dialog for an ok answer", page.evaluate("!document.querySelector('.sf-dialog')"))
     push(page, False)
     check("a push of off turns it back", not btn(page)["on"] and btn(page)["title"] == "聲控模式（Ctrl+Option+M）")

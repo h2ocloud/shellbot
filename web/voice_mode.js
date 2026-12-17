@@ -92,9 +92,16 @@
     const st = doc.createElement('style');
     st.id = 'sfvm-css';
     st.textContent =
-      '#btn-voice-mode { position: relative; display: inline-flex; align-items: center; justify-content: center; font-size: 14px; }' +
-      '#btn-voice-mode .vm-dot { display: none; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #f7768e; }' +
-      '#btn-voice-mode.vm-on { background: rgba(247,118,142,.18); border-color: #f7768e; color: #f7768e; }' +
+      // a labelled pill, not a bare icon: it is the one control to start voice mode, and must not look like the push-to-talk microphone
+      '#btn-voice-mode { position: relative; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; line-height: 1;' +
+      ' padding: 5px 12px; margin: 0 4px; border-radius: 999px; border: 1px solid #7aa2f7; background: rgba(122,162,247,.16); color: #c0caf5; white-space: nowrap; }' +
+      '#btn-voice-mode:hover { background: rgba(122,162,247,.28); color: #fff; }' +
+      '#btn-voice-mode .vm-svg { width: 15px; height: 15px; color: #7aa2f7; flex: none; }' +
+      '#btn-voice-mode .vm-to { font-weight: 400; color: #a9b1d6; max-width: 10em; overflow: hidden; text-overflow: ellipsis; }' +
+      '#btn-voice-mode .vm-key { font-weight: 400; color: #737aa2; font-size: 11.5px; }' +
+      '#btn-voice-mode .vm-dot { display: none; width: 8px; height: 8px; border-radius: 50%; background: #fff; flex: none; }' +
+      '#btn-voice-mode.vm-on { background: #db4b6b; border-color: #f7768e; color: #fff; }' +
+      '#btn-voice-mode.vm-on .vm-svg, #btn-voice-mode.vm-on .vm-to, #btn-voice-mode.vm-on .vm-key { color: #fff; }' +
       '#btn-voice-mode.vm-on .vm-dot { display: block; animation: vmpulse 1.4s ease-in-out infinite; }' +
       '@keyframes vmpulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }' +
       'body.sf-still #btn-voice-mode.vm-on .vm-dot { animation: none; }' +
@@ -110,8 +117,8 @@
     if (!bar) return null;
     css();
     b = doc.createElement('button');
-    b.id = 'btn-voice-mode'; b.type = 'button'; b.className = 'tab-action';
-    b.innerHTML = ICON + '<span class="vm-dot"></span>';
+    b.id = 'btn-voice-mode'; b.type = 'button';
+    b.innerHTML = '<span class="vm-dot"></span>' + ICON + '<span class="vm-text"></span><span class="vm-to"></span><span class="vm-key"></span>';
     b.style.display = 'none';
     b.addEventListener('click', toggle);
     place(b);
@@ -138,8 +145,14 @@
     b.style.display = enabled() && supported() && computerOn() ? '' : 'none';
     b.classList.toggle('vm-on', on);
     b.setAttribute('aria-pressed', String(on));
+    // the words on the pill: what a click does, and where the sentences go
+    const cur = target(), named = cur !== 'active' ? (tabs().find(x => x.sid === cur) || {}).label : '';
+    const to = on ? onLabel : named;
+    b.querySelector('.vm-text').textContent = on ? t('Voice mode on · click to stop', '聲控中・點一下關閉') : t('Start voice mode', '開始聲控');
+    b.querySelector('.vm-to').textContent = to ? '→ ' + to : '';
+    b.querySelector('.vm-key').textContent = on ? '' : '⌃⌥M';
     const title = on ? t('Voice mode is listening — click to turn off', '聲控模式聆聽中，點一下關閉') + (onLabel ? ' · ' + onLabel : '')
-      : t('Voice mode (Ctrl+Option+M)', '聲控模式（Ctrl+Option+M）');
+      : t('Voice mode (Ctrl+Option+M)', '聲控模式（Ctrl+Option+M）') + (named ? ' → ' + named : '');
     b.title = title;
     b.setAttribute('aria-label', title);
   }

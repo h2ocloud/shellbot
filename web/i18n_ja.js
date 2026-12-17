@@ -578,6 +578,8 @@ window.SF_JA = {
   "Voice control could not send to that tab": "音声コントロールはそのタブに送信できませんでした",
   "Voice mode needs macOS 26 or later.": "音声モードにはmacOS 26以降が必要です。",
   "The on-device speech helper is not available on this Mac.": "このMacでは、オンデバイス音声認識のヘルパーを利用できません。",
+  "Start voice mode": "音声モードを開始",
+  "Voice mode on · click to stop": "音声モード中・クリックで終了",
   "Voice mode is switched off. Turn it on in Settings → Advanced first.": "音声モードがオフです。先に「設定 → 詳細設定」でオンにしてください。",
   "Turn on \"Operate this computer\" above first: voice mode has the AI operate this Mac.": "先に上の「このコンピューターを操作する」をオンにしてください。音声モードは、声で AI にこの Mac を操作させる機能です。",
   "There is no tab to operate: the chosen tab is gone, or no tab is on screen.": "操作するタブがありません。選んだタブがすでにないか、表示中のタブがありません。",
