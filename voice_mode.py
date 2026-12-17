@@ -7,7 +7,8 @@ api_voice_mode.py runs that; this module holds what it decides with:
 
   * `read`: the settings ({"enabled": bool, "target": "active" | a tab id}); anything odd means off / "active".
   * `resolve_target`: which tab the sentences go to. No fallback: a chosen tab that is gone means no voice mode.
-  * `is_stop`: the whole utterance is "停" (or 停止, stop): stop what is being done. 暫停, 停車 or 不要停 are not.
+  * `is_stop`: the whole utterance is "停" (or 停止, stop), or it ends with one said on its own after a pause (sf-speech's
+    speech bursts tell): stop what is being done, and the unsent words go too. 暫停, 停車 or 不要停 are not.
   * `has_words`: a sentence with no letter or character (a lone "." from a noise) is not sent.
   * `payload`: what the tab gets: the voice mode tag and, the first time in a run, how to work (a live session the person
     approves once, mac_watch rather than a mac_look loop, the person's approval for important steps as always).
@@ -22,6 +23,9 @@ import re
 HOTKEY_LABEL = "Ctrl+Option+M"
 GAP_S = 0.8                     # the pause that ends a sentence
 STOP_WORDS = {"停", "停止", "stop"}
+STOP_TAIL_MAX_S = 0.8           # a 「停」 at the end counts when it is a short burst of its own (measured 0.40 s) …
+STOP_TAIL_PAUSE_S = 0.25        # … after a pause: 「幫我刪掉這個檔案 … 停」; said in one go it is one burst and is sent
+_NOT_STOP_TAILS = ("暫停", "不停", "別停", "不要停", "叫停", "調停", "dontstop")
 IDLE_OFF_S = 15 * 60            # nothing heard for this long: the microphone goes off
 DROP_AFTER_STOP_S = 2.5         # a sentence that comes out this soon after a stop is part of what was stopped
 
@@ -44,8 +48,18 @@ def resolve_target(target: str, active_sid: str, live_sids) -> tuple:
     return (sid, "") if sid and sid in live else ("", "no_target")
 
 
-def is_stop(text: str) -> bool:
-    return _PUNCT.sub("", str(text or "")).lower() in STOP_WORDS
+def is_stop(text: str, burst=None) -> bool:
+    """`burst`: (the last burst of speech in seconds, -1 while it goes on; the pause before it, 99 when it is the first)."""
+    t = _PUNCT.sub("", str(text or "")).lower()
+    if t in STOP_WORDS:
+        return True
+    try:
+        last, pause = (float(burst[0]), float(burst[1])) if burst else (-1.0, 99.0)
+    except (TypeError, ValueError, IndexError):
+        return False
+    if not (0 < last <= STOP_TAIL_MAX_S and STOP_TAIL_PAUSE_S <= pause < 99):
+        return False
+    return any(t.endswith(w) for w in STOP_WORDS) and not t.endswith(_NOT_STOP_TAILS)
 
 
 def has_words(text: str) -> bool:

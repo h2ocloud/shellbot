@@ -85,7 +85,7 @@ if mode == "never_ready":
 out({{"ready": True}})
 out({{"v": "幫"}}); out({{"v": "幫我"}}); out({{"f": "幫我打開記事本 ，"}}); out({{"v": "然後"}})
 if mode == "gap":
-    out({{"u": "幫我打開記事本 ，然後寫信。"}})
+    out({{"u": "幫我打開記事本 ，然後寫信。", "lb": 0.4, "lp": 0.52}})
 if mode == "hang":
     time.sleep(30)
 for line in sys.stdin:
@@ -191,6 +191,11 @@ check("hangs at the end: finish gives None after its timeout, the program is end
 got = []
 s = fake_stream("gap", on_sentence=got.append)
 check("a sentence (--gap) reaches the callback, tidied", until(lambda: got == ["幫我打開記事本，然後寫信。"]), got)
+check("…with the last burst of speech and the pause before it", s.burst == (0.4, 0.52), s.burst)
+s.stop()
+s = fake_stream("ok")
+until(lambda: s.ready)
+check("no burst yet: (-1, 99)", s.burst == (-1.0, 99.0), s.burst)
 s.stop()
 
 print("── the microphone")
@@ -347,6 +352,8 @@ else:
     s.done.wait(10)
     check("--gap: the first sentence comes out on its own, after its pause", one_at == 1 and "記事本" in said[0], said)
     check("…then the second", len(said) == 2 and "會議室" in said[1], said)
+    lb, lp = s.burst
+    check("…each with its last burst of speech (seconds) and the pause before it", 0 < lb < 5 and 0 < lp <= 99, s.burst)
     pcm3 = subprocess.run([ffmpeg, "-loglevel", "error", "-i", str(p3), "-ar", "16000", "-ac", "1", "-f", "s16le", "-"],
                           capture_output=True, check=True).stdout
     s = apple_speech.Stream(["--stdin", "--locale", "zh-TW"], str(exe), stdin=subprocess.PIPE)

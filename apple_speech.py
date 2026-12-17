@@ -146,6 +146,7 @@ class Stream:
         self.done = threading.Event()
         self.finals = []
         self.volatile = ""
+        self.burst = (-1.0, 99.0)    # the last burst of speech and the pause before it, from the latest v or u line
         self.updates = 0
         self.first_words = 0.0      # seconds from the start to the first words
         self._lock = threading.Lock()
@@ -184,6 +185,11 @@ class Stream:
                         self._words()
                     elif msg.get("done"):
                         self.done.set()
+                    if "lb" in msg:
+                        try:
+                            self.burst = (float(msg["lb"]), float(msg.get("lp", 99.0)))
+                        except (TypeError, ValueError):
+                            self.burst = (-1.0, 99.0)
                 if "u" in msg and self.on_sentence:
                     try:
                         self.on_sentence(tidy(str(msg["u"])))

@@ -17,9 +17,10 @@
 // downloads a language model: a locale whose model is not installed is an error, and the caller uses whisper.
 // Output, one JSON object per line on stdout:
 //   {"ready":true}                     the model is loaded
-//   {"v":"..."}                        the words of the sentence being spoken (volatile: may still change)
-//   {"f":"..."}                        a finished piece (final)
-//   {"u":"..."}                        --gap: one whole sentence, after the pause
+//   {"v":"...","lb":s,"lp":s}          Apple's words since its last finished piece (volatile: may still change)
+//   {"f":"...","s":s,"e":s}            a finished piece (final), with where it is in the audio
+//   {"u":"...","lb":s,"lp":s}          --gap: one whole sentence, after the pause
+//   lb, lp: the last burst of speech, in seconds (-1 while it goes on), and the pause before it (Bursts)
 //   {"error":"os"|"no_model"|"format"|"failed","detail":"..."}   then the program ends
 //   {"done":true}                      everything was read and finished
 // `.fastResults` matters: without it the first words came after 11.6 s of speech (measured 12/17); with it, after 1 s.
@@ -148,8 +149,42 @@ final class State: @unchecked Sendable {
 
 func sentence(_ s: String, end: Double) {
     let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !t.isEmpty { emit(["u": t, "end": end]) }
+    if !t.isEmpty { emit(bursts.tag(["u": t, "end": end])) }
 }
+
+/// The bursts of speech in the audio, per 20 ms frame: a silence shorter than `hang` frames stays inside a burst. Apple
+/// gives one time range for a whole result, so this is how ShellBot can tell a 「停」 said on its own after a pause
+/// ("…delete this file … 停") from one inside a word (「暫停」).
+final class Bursts {
+    let lock = NSLock()
+    let hang = 8                              // 0.16 s
+    var frame = 0, start = 0, end = 0, pause = 0, silent = 1_000_000, inBurst = false, any = false
+
+    func add(speech: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        if speech {
+            if !inBurst && silent >= hang {   // a new burst
+                pause = any ? silent : 1_000_000
+                start = frame
+            }
+            inBurst = true; any = true; silent = 0; end = frame + 1
+        } else {
+            silent += 1
+            if silent >= hang { inBurst = false }
+        }
+        frame += 1
+    }
+
+    /// "lb": the last burst's length in seconds (-1 while it is still going, or before any), "lp": the pause before it.
+    func tag(_ obj: [String: Any]) -> [String: Any] {
+        lock.lock(); defer { lock.unlock() }
+        var o = obj
+        o["lb"] = (any && !inBurst) ? Double(end - start) * 0.02 : -1
+        o["lp"] = pause >= 1_000_000 ? 99.0 : Double(pause) * 0.02
+        return o
+    }
+}
+let bursts = Bursts()
 
 /// Speech or not, per 20 ms frame: louder than the room's noise floor by 10 dB, and than the fixed minimum.
 struct Level {
@@ -276,7 +311,7 @@ func run(_ o: Options) async -> Int32 {
                     barShow(state.current())
                 } else {
                     state.setVolatile(text, start: r.range.start.seconds)
-                    emit(["v": text])
+                    emit(bursts.tag(["v": text]))
                     barShow(state.current())
                 }
             }
@@ -366,7 +401,9 @@ func run(_ o: Options) async -> Int32 {
                 sum += Double(s) * Double(s)
                 inFrame += 1
                 if inFrame == frame {
-                    if level.isSpeech((sum / Double(frame)).squareRoot()) {
+                    let loud = level.isSpeech((sum / Double(frame)).squareRoot())
+                    bursts.add(speech: loud)
+                    if loud {
                         spoke = true
                         lastSpeech = samples + Int64(i) + 1
                     }

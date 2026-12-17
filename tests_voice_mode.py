@@ -11,6 +11,8 @@
     control pipe); nothing is written to disk; the page hears it; push-to-talk is refused meanwhile
   - a sentence is typed into the tab with the tag (the instructions the first time only), the bar says where it went;
     one with no words is not sent
+  - 「停」 on its own, or at the end as a short burst after a pause (「…刪掉這個檔案 … 停」, from sf-speech's lb/lp;
+    in one go it is one burst and not a stop; 暫停 never is)
   - 「停」 (in the volatile words or as a sentence) and Esc: the sentence being spoken is dropped (sf-speech hears
     "drop", what comes out in the next 2.5 s is not sent), the helper's voice tool ends the sessions, the tab gets one
     Esc; the microphone stays on. 暫停一下 is sent like any sentence
@@ -82,6 +84,12 @@ for said in ("停", "停。", " 停！", "停止", "Stop.", "停 。"):
     check(f"stop word: {said!r}", VM.is_stop(said))
 for said in ("暫停", "停車", "不要停", "停一下", "幫我停掉音樂", "", "。"):
     check(f"not a stop word: {said!r}", not VM.is_stop(said))
+check("「停」 at the end, a short burst after a pause (measured 0.40 s after 0.52 s): a stop",
+      VM.is_stop("幫我刪掉這個檔案停", (0.4, 0.52)) and VM.is_stop("好，停。", (0.4, 0.3)) and VM.is_stop("please stop", (0.4, 0.4)))
+check("…not while the burst goes on, not after a short pause or a long burst, not in one go (one burst)",
+      not VM.is_stop("幫我刪掉這個檔案停", (-1, 0.5)) and not VM.is_stop("幫我刪掉停", (0.4, 0.2))
+      and not VM.is_stop("幫我刪掉停", (1.2, 0.4)) and not VM.is_stop("不要停", (0.72, 99)) and not VM.is_stop("幫我刪掉這個檔案停", None))
+check("…not 暫停, 不停, 別停, 不要停 even after a pause", not any(VM.is_stop(t, (0.5, 0.4)) for t in ("幫我把音樂暫停", "一直不停", "別停", "叫他不要停", "don't stop")))
 check("words: Chinese, English, digits; not a lone mark", VM.has_words("打開") and VM.has_words("open") and VM.has_words("10")
       and not VM.has_words(".") and not VM.has_words("。，"))
 check("unsupported reasons", VM.why_unsupported(15, "/x/ffmpeg", True) == "unsupported" and VM.why_unsupported(26, "", True) == "no_ffmpeg"
@@ -246,6 +254,14 @@ time.sleep(0.4)
 check("…what came out right after is not sent (the sentence with 停 in it, the 停 itself)", sent == [], sent)
 check("…the microphone stays on", api._vm()["on"] is True)
 check("…a stop, not a voice stop, ends voice mode: still on after the helper's voice_stop", (time.sleep(0.3) or api._vm()["on"]) is True)
+off()
+r = turn_on([{"v": "幫我刪掉這個檔案", "lb": -1, "lp": 99}, {"sleep": 0.1}, {"v": "幫我刪掉這個檔案停", "lb": 0.4, "lp": 0.5},
+             {"sleep": 0.1}, {"u": "幫我刪掉這個檔案停。", "lb": 0.4, "lp": 0.5}, {"sleep": 2.8}, {"u": "幫我把音樂暫停", "lb": 1.5, "lp": 99}])
+check("「…刪掉這個檔案 … 停」: a stop (drop, the helper, one Esc)", until(lambda: "drop" in CTL.read_text() and interrupts == [api.sessions["s1"]])
+      and ("voice", {"action": "stop"}) in asks, (CTL.read_text(), interrupts, asks))
+check("…none of it is sent; then 「幫我把音樂暫停」 said in one go is sent", until(lambda: len(sent) == 1, 6)
+      and sent[0][1].endswith("幫我把音樂暫停") and api._vm()["halts"] == 1, sent)
+sent.clear()
 api._vm()["drop_until"] = 0
 api._vm_sentence("暫停一下音樂")
 check("暫停一下 is sent like any sentence", sent and sent[-1][1].endswith("暫停一下音樂"), sent)

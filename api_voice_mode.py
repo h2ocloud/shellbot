@@ -6,7 +6,8 @@ sf-speech (`--stdin --gap 0.8 --bar`): Apple's on-device recognition, a floating
 sentence after each pause. A sentence is typed into the operation tab with voice_mode's tag (the first one of a run also
 says how to work), with no review box: the push-to-talk microphone keeps its review box. Nothing is written to disk.
 
-Stop what is being done (the microphone stays on): saying 「停」 (heard in the volatile words, about a second), Esc in
+Stop what is being done (the microphone stays on): saying 「停」 on its own, or at the end after a pause (heard in the
+volatile words, about a second; then the words before it are not sent either), Esc in
 ShellBot's window (`voice_mode_halt`). Then the sentence being spoken is dropped, the helper ends every session (its
 `voice` tool: like the stop key, it can only end), and the tab gets one Esc, which interrupts the AI's turn.
 Off (the microphone too): the switch or the hotkey again, the settings switch, the helper's stop key, the screen locking,
@@ -275,7 +276,7 @@ class VoiceModeApiMixin:
         if not st["on"]:
             return
         st["heard_at"] = time.time()
-        if voice_mode.is_stop(text) and time.time() >= st["drop_until"]:
+        if voice_mode.is_stop(text, self._vm_burst()) and time.time() >= st["drop_until"]:
             self._vm_halt_now("voice")
 
     def _vm_sentence(self, text: str) -> None:
@@ -283,7 +284,7 @@ class VoiceModeApiMixin:
         if not st["on"]:
             return
         st["heard_at"] = time.time()
-        if voice_mode.is_stop(text):
+        if voice_mode.is_stop(text, self._vm_burst()):        # also 「…刪掉這個檔案 … 停」: none of it is sent
             if time.time() >= st["drop_until"]:
                 self._vm_halt_now("voice")
             return
@@ -301,6 +302,10 @@ class VoiceModeApiMixin:
         self._send_text_to_session(s, voice_mode.payload(text, first, _lang()), submit=True)
         st["sent"] += 1
         self._vm_note(_words(("Sent to ", "已送到 ")) + st["label"])
+
+    def _vm_burst(self):
+        stream = self._vm().get("stream")
+        return getattr(stream, "burst", None)
 
     def _vm_halt_now(self, source: str) -> None:
         """「停」 or Esc: the sentence being spoken goes, the helper ends every session, the AI's turn is interrupted."""
