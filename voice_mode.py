@@ -22,6 +22,7 @@ What voice mode never does: press "allow" (approvals are clicks in the helper's 
 to the AI), open a tab or a bot, send anything off the Mac (the recognition is Apple's on-device one; nothing is
 downloaded). Leaf module: standard library only; no `import main`.
 """
+import array
 import re
 import threading
 
@@ -78,6 +79,28 @@ def span(prev_end: float, end: float, now_s: float) -> tuple:
     end = end if end >= 0 else max(now_s - GAP_S, 0)
     a = max(prev_end - MARGIN_S, end - SENTENCE_MAX_S, 0)
     return a, min(end + MARGIN_S, max(now_s, end))
+
+
+def speech_start(pcm: bytes, rate: int = RATE) -> int:
+    """Byte offset in `pcm` (16-bit mono) MARGIN_S before the first 60 ms that stand out from its quietest part, so
+    the silence or room noise between two sentences is not sent to whisper (a long pause before a sentence is the
+    usual case: the person waits for the AI). 0 when nothing stands out (all speech, or all noise)."""
+    n = len(pcm) // 2
+    frame = rate // 50                                   # 20 ms
+    if n < frame * 5:
+        return 0
+    a = array.array("h")
+    a.frombytes(pcm[:n * 2])
+    levels = []
+    for i in range(0, n - frame + 1, frame):             # every 4th sample is enough for a level
+        part = a[i:i + frame:4]
+        levels.append((sum(x * x for x in part) / len(part)) ** 0.5)
+    floor = sorted(levels)[len(levels) // 5]
+    loud = max(floor * 3.0, 300.0)
+    for i in range(len(levels) - 2):
+        if levels[i] > loud and levels[i + 1] > loud and levels[i + 2] > loud:
+            return max(i * frame - int(MARGIN_S * rate), 0) * 2
+    return 0
 
 
 def read(settings) -> dict:

@@ -329,8 +329,7 @@ class VoiceModeApiMixin:
         stream, ring = st.get("stream"), st.get("ring")
         end, burst = getattr(stream, "last_end", -1.0), self._vm_burst()
         a, b = voice_mode.span(st["cut_end"], end, ring.seconds() if ring else 0.0)
-        if end >= 0 and end - st["cut_end"] > voice_mode.SENTENCE_MAX_S:
-            a = b = 0.0                                  # longer than the audio kept for one: Apple's words, whole
+        capped = end >= 0 and end - st["cut_end"] > voice_mode.SENTENCE_MAX_S   # the window starts after the last end
         st["cut_end"] = end if end >= 0 else b
         if voice_mode.is_stop(text, self._vm_burst()):        # also 「…刪掉這個檔案 … 停」: none of it is sent
             if time.time() >= st["drop_until"]:
@@ -343,7 +342,7 @@ class VoiceModeApiMixin:
             return
         q = st.get("q")
         if q is not None:
-            q.put((st["gen"], text, a, b, burst))
+            q.put((st["gen"], text, a, b, burst, capped))
 
     def _vm_worker(self, run: int, q) -> None:
         """One sentence at a time, in order: whisper's text (or Apple's), then typed in. A stop in the meantime (gen
@@ -356,12 +355,17 @@ class VoiceModeApiMixin:
                 continue
             if item is None:
                 return
-            gen, text, a, b, burst = item
+            gen, text, a, b, burst, capped = item
             if gen != st["gen"]:
                 st["dropped"] += 1
                 continue
             ring = st.get("ring")
             pcm = ring.slice(a, b) if ring is not None else b""
+            cut = voice_mode.speech_start(pcm)             # the pause before the sentence is not whisper's to hear
+            if capped and pcm and cut < int(0.5 * voice_mode.RATE) * 2:
+                _dlog("voice", "text: Apple's words (one sentence of speech longer than the audio kept for it)")
+                pcm = b""                                # speech from the window's first moment: it began before it
+            pcm = pcm[cut:]
             words = self._mic_whisper_or_apple(text, pcm=pcm) if pcm else text
             if words != text:
                 st["whisper"] += 1                       # whisper's words differ from Apple's

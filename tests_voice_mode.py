@@ -29,6 +29,7 @@ Run: .venv/bin/python tests_voice_mode.py
 """
 import ast
 import re
+import array
 import json
 import os
 import subprocess
@@ -373,12 +374,48 @@ for apple_words, whisper_words in (("把音樂聽", "把音樂停。"), ("Click 
     check(f"whisper fixes a last word into a stop word inside one burst ({whisper_words}): sent, no stop",
           until(lambda: len(sent) == 1) and sent[0][1].endswith(whisper_words) and interrupts == [], (sent, interrupts))
     off()
+
+
+def tone(sec):
+    return array.array("h", [8000 if (i // 20) % 2 else -8000 for i in range(int(16000 * sec))]).tobytes()
+
+
+def ring_of(*parts):
+    r = VM.PcmRing()
+    for p in parts:
+        r.add(p)
+    return r
+
+
+def swap_ring(ring, cut_end):
+    """turn_on returned: the pump feeds the old ring; the sentence (after the script's sleep) is cut from this one."""
+    api._vm()["ring"], api._vm()["cut_end"] = ring, cut_end
+
+
+whisper.update(reply="打開 Notes。", calls=[])
+turn_on([{"sleep": 0.8}, {"u": "打開腦子", "end": 62.0, "lb": 1.0, "lp": 99}])
+swap_ring(ring_of(b"\0\0" * 16000 * 60, tone(2.0)), 10.0)
+check("the next sentence a minute after the last (the person waited for the AI): whisper still writes it",
+      until(lambda: len(sent) == 1) and sent[0][1].endswith("打開 Notes。"), (sent, whisper["calls"]))
+nbytes = whisper["calls"][-1][1] if whisper["calls"] else 0
+check("…from the sentence alone: the minute of silence before it is cut off (about 2.3 s sent, not 30 s)",
+      int(2.0 * 32000) <= nbytes <= int(2.7 * 32000), nbytes / 32000)
+off()
 whisper.update(reply="不該用到", calls=[])
-turn_on([{"sleep": 0.3}, {"u": "很長的一句話", "end": 40.0, "lb": 1.0, "lp": 99}])
-check("a sentence longer than the audio kept for one: Apple's words, whole; whisper not asked",
+logs.clear()
+turn_on([{"sleep": 0.8}, {"u": "很長的一句話", "end": 40.5, "lb": 1.0, "lp": 99}])
+swap_ring(ring_of(tone(41.0)), 0.0)
+check("speech through the whole 30 s kept for one sentence (it began before): Apple's words, whole; whisper not asked",
       until(lambda: len(sent) == 1) and sent[0][1].endswith("很長的一句話") and not whisper["calls"], (sent, whisper["calls"]))
+check("…the log says why, never the words", any("longer than the audio kept for it" in m for m in logs) and not any("很長" in m for m in logs), logs[-3:])
 whisper.update(reply=None, delay=0.0, calls=[])
 off()
+
+print("── where a sentence's speech starts")
+check("speech_start: silence then sound: 0.3 s before the sound", abs(VM.speech_start(b"\0\0" * 16000 + tone(1.0)) / 32000 - 0.7) < 0.03)
+check("…sound from the start: 0", VM.speech_start(tone(3.0)) == 0)
+check("…nothing stands out (silence only, or too short): 0", VM.speech_start(b"\0\0" * 32000) == 0 and VM.speech_start(b"\1\0" * 100) == 0)
+check("…an even byte offset", VM.speech_start(b"\0\0" * 12345 + tone(1.0)) % 2 == 0)
 
 print("── what turns it off")
 for reason in ("stop_key", "screen_locked", "expired"):
@@ -449,7 +486,7 @@ for p in P:
 print("── static")
 src = (HERE / "voice_mode.py").read_text(encoding="utf-8")
 mods = {a.name.split(".")[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import) for a in n.names}
-check("voice_mode.py: standard library only, no network", mods <= {"re", "threading"}, mods)
+check("voice_mode.py: standard library only, no network", mods <= {"array", "re", "threading"}, mods)
 msrc = (HERE / "api_voice_mode.py").read_text(encoding="utf-8")
 check("the mixin never writes the recording to a file: the recorder's output is a pipe",
       '"pcm_s16le", "-"]' in msrc and ".pcm" not in msrc and ".wav" not in msrc)
