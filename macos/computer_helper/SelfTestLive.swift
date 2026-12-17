@@ -71,6 +71,17 @@ extension Rig {
         return policy.session(for: caller.pane)
     }
 
+    /// A live session with "don't ask each step" for `minutes`, as the panel would give it.
+    @discardableResult
+    func grantFree(_ caller: CallerInfo, live fake: FakeLive, minutes: Int = 30, liveTicked: Bool = true) -> Session? {
+        broker.live = fake
+        let r = broker.handle(line: req("session_request", ["apps": ["com.apple.TextEdit"], "reason": "test", "live": true]),
+                              caller: caller)
+        guard r.status == "waiting_for_person", let id = (r.result?["approval_id"]) as? String else { return nil }
+        services.results[id]?(.allow(foreground: false, live: liveTicked, freeMinutes: minutes))
+        return policy.session(for: caller.pane)
+    }
+
     func lookSeq(_ caller: CallerInfo) -> Int? {
         let r = broker.handle(line: req("look"), caller: caller)
         return (r.result?["frame"] as? [String: Any])?["seq"] as? Int
@@ -121,6 +132,12 @@ extension SelfTest {
         ("test_live_key_combos_parse", testLiveCombos),
         ("test_live_frame_to_screen_mapping", testLiveMapping),
         ("test_permissions_tool_rate_limit_and_relaunch", testPermissionsTool),
+        ("test_free_run_needs_live_a_verified_ai_and_a_listed_length", testFreeRunGrant),
+        ("test_free_run_steps_asked_only_for_the_app_kind_run", testFreeRunRuns),
+        ("test_free_run_irreversible_steps_still_ask", testFreeRunStillAsks),
+        ("test_close_button_and_trash_drop_ask_in_every_mode", testCloseButtonAndTrashAsk),
+        ("test_free_run_refuses_finance_apps", testFreeRunFinance),
+        ("test_free_run_is_logged_and_ends_with_lock_stop_or_time", testFreeRunLogAndEnd),
         ("test_real_backend_image_helpers_without_permissions", testRealImageHelpers),
     ]
 
@@ -781,5 +798,194 @@ extension SelfTest {
             try expect(r.status == "not_from_a_tab", "\(action) from a tab: \(r.status)")
         }
         try expect(relaunched == before && fake.requested == askedBefore, "nothing asked, nothing restarted")
+    }
+
+    // MARK: "don't ask each step" (free run)
+
+    static func testFreeRunGrant() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        guard let s = rig.grantFree(callerIn(paneA), live: fake, minutes: 30) else { throw TestFailure(message: "no session") }
+        try expect(s.live && s.freeRun, "live + box + 30 min → free run")
+        try expect(s.expiresAt - s.startedAt == 1800, "it lasts the 30 minutes chosen: \(s.expiresAt - s.startedAt)")
+        let st = rig.broker.handle(line: req("status"), caller: callerIn(paneA))
+        let sess = (st.result?["session"] as? [String: Any]) ?? [:]
+        try expect(sess["free_run"] as? Bool == true, "status says free_run: \(sess)")
+        for m in [15, 60, 120] {
+            let r = Rig()
+            try expect(r.grantFree(callerIn(paneA), live: FakeLive(), minutes: m).map { $0.freeRun && $0.expiresAt - $0.startedAt == TimeInterval(m * 60) } == true,
+                       "\(m) min is a length")
+        }
+        let odd = Rig()
+        let o = odd.grantFree(callerIn(paneA), live: FakeLive(), minutes: 45)
+        try expect(o?.freeRun == false && o.map { $0.expiresAt - $0.startedAt } == 900, "45 is not a listed length: a plain 15-minute session")
+        let noLive = Rig()
+        let n = noLive.grantFree(callerIn(paneA), live: FakeLive(), minutes: 30, liveTicked: false)
+        try expect(n?.freeRun == false && n?.live == false, "without the live box there is no free run")
+        let pi = Rig()
+        let p = pi.grantFree(callerIn(paneB, ai: .pi), live: FakeLive(), minutes: 30)
+        try expect(p?.live == true && p?.freeRun == false, "an unverified AI never gets it")
+    }
+
+    static func testFreeRunRuns() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        func runs(_ tool: String, _ args: [String: Any], _ label: String, auto: Bool = true) throws {
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            var a = args; a["seq"] = seq
+            let before = fake.performed.count
+            let r = rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
+            try expect(r.status == "done", "\(label) runs: \(r.status) \(r.error ?? "")")
+            try expect(fake.performed.count == before + 1, "\(label) posted")
+            try expect((r.result?["auto"] as? Bool == true) == auto, "\(label) auto=\(auto): \(r.result ?? [:])")
+        }
+        fake.hit = HitInfo(role: "AXButton", title: "Search", pid: 500, bundleID: "com.apple.Safari")
+        try runs("click", ["x": 400, "y": 300], "a click in Safari")
+        fake.hit = HitInfo(role: "AXRow", title: "Documents", pid: 501, bundleID: "com.apple.finder")
+        try runs("click", ["x": 400, "y": 300], "a click in Finder")
+        fake.front = RunningApp(name: "Terminal", bundleID: "com.apple.Terminal", pid: 400, active: true)
+        try runs("type", ["text": "ls -la"], "typing a command without Enter in Terminal")
+        fake.front = RunningApp(name: "Slack", bundleID: "com.tinyspeck.slackmacgap", pid: 402, active: true)
+        try runs("type", ["text": "draft words"], "typing without Enter in Slack")
+        fake.front = RunningApp(name: "Safari", bundleID: "com.apple.Safari", pid: 500, active: true)
+        try runs("key", ["keys": "return"], "Enter in a browser (search, address bar)")
+        try runs("open", ["app": "com.apple.Safari"], "opening Safari")
+        fake.front = RunningApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 321, active: true)
+        fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 321, bundleID: "com.apple.TextEdit")
+        try runs("click", ["x": 400, "y": 300], "a click in TextEdit (never asked)", auto: false)
+    }
+
+    static func testFreeRunStillAsks() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        fake.elems = [LiveElement(role: "AXMenuItem", title: "Close Window", value: "", frame: CGRect(x: 80, y: 30, width: 200, height: 22), pid: 321, ref: NSObject())]
+        rig.grantFree(callerIn(paneA), live: fake)
+        func asks(_ tool: String, _ args: [String: Any], _ label: String) throws {
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            var a = args; a["seq"] = seq
+            let before = fake.performed.count
+            let r = rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
+            try expect(r.status == "waiting_for_person", "\(label) still asks: \(r.status) \(r.error ?? "")")
+            try expect(fake.performed.count == before, "\(label): nothing posted before the answer")
+            let m = rig.services.presented.last?.model
+            try expect(m?.actionLines.contains { $0.warn && $0.text == m?.strings.freeStillAsks } == true, "\(label): the panel says why it still asks")
+            guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step") }
+            rig.services.results[id]?(.deny)
+            _ = rig.settle(callerIn(paneA), id)
+        }
+        fake.hit = HitInfo(role: "AXButton", title: "送出", pid: 500, bundleID: "com.apple.Safari")
+        try asks("click", ["x": 400, "y": 300], "a 送出 button in Safari")
+        fake.hit = HitInfo(role: "AXButton", title: "Pay now", pid: 500, bundleID: "com.apple.Safari")
+        try asks("click", ["x": 400, "y": 300], "a Pay button in Safari")
+        fake.front = RunningApp(name: "Safari", bundleID: "com.apple.Safari", pid: 500, active: true)
+        try asks("key", ["keys": "cmd+w"], "cmd+w (closes, maybe unsaved)")
+        try asks("key", ["keys": "cmd+q"], "cmd+q")
+        try asks("key", ["keys": "cmd+return"], "cmd+Enter")
+        fake.front = RunningApp(name: "Finder", bundleID: "com.apple.finder", pid: 501, active: true)
+        try asks("key", ["keys": "cmd+delete"], "cmd+delete in Finder")
+        fake.front = RunningApp(name: "Slack", bundleID: "com.tinyspeck.slackmacgap", pid: 402, active: true)
+        try asks("key", ["keys": "return"], "Enter in Slack (sends)")
+        try asks("type", ["text": "hello\n"], "a line break typed in Slack")
+        fake.front = RunningApp(name: "Terminal", bundleID: "com.apple.Terminal", pid: 400, active: true)
+        try asks("key", ["keys": "return"], "Enter in Terminal (runs a command)")
+        try asks("type", ["text": "rm -rf build\n"], "a command with a line break in Terminal")
+        fake.front = RunningApp(name: "Codex", bundleID: "com.openai.codex", pid: 403, active: true)
+        try asks("key", ["keys": "return"], "Enter in an AI app")
+        fake.front = RunningApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 321, active: true)
+        try asks("press", ["element": 1], "a Close Window menu item")
+        fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 500, bundleID: "com.apple.Safari")
+        try asks("click", ["x": 400, "y": 300, "commit": true], "a step the AI marked commit")
+    }
+
+    static func testCloseButtonAndTrashAsk() throws {
+        // In a plain session too: TextEdit is general, so a click there runs unless it closes a window.
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        func step(_ tool: String, _ args: [String: Any]) throws -> Reply {
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            var a = args; a["seq"] = seq
+            return rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
+        }
+        func deny(_ r: Reply) { if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) } }
+        fake.hit = HitInfo(role: "AXCloseButton", title: "", pid: 321, bundleID: "com.apple.TextEdit")
+        let red = try step("click", ["x": 400, "y": 300])
+        try expect(red.status == "waiting_for_person", "AX says close button: asks: \(red.status)")
+        let m = rig.services.presented.last?.model
+        try expect(m?.actionLines.contains { $0.warn && $0.text == m?.strings.closeButtonWarn } == true, "red line: \(m?.actionLines.map { $0.text } ?? [])")
+        deny(red)
+        // AX knows only the window: the front window (100,100 600x400) top-left corner counts. Frame px 96 → screen 120.
+        fake.hit = HitInfo(role: "AXWindow", title: "Untitled", pid: 321, bundleID: "com.apple.TextEdit")
+        let corner = try step("click", ["x": 96, "y": 96])
+        try expect(corner.status == "waiting_for_person", "a vague hit in the window's top-left corner asks: \(corner.status)")
+        deny(corner)
+        let middle = try step("click", ["x": 400, "y": 300])
+        try expect(middle.status == "done", "the same vague hit in the middle runs: \(middle.status)")
+        fake.hit = HitInfo(role: "AXButton", title: "Bold", pid: 321, bundleID: "com.apple.TextEdit")
+        let precise = try step("click", ["x": 96, "y": 96])
+        try expect(precise.status == "done", "a precise control in the corner is not a close button: \(precise.status)")
+        fake.hit = HitInfo(role: "AXDockItem", title: "垃圾桶", pid: 600, bundleID: "com.apple.dock")
+        let drop = try step("drag", ["x": 400, "y": 300, "x2": 1200, "y2": 790])
+        try expect(drop.status == "waiting_for_person", "a drop on the Trash asks: \(drop.status)")
+        let dm = rig.services.presented.last?.model
+        try expect(dm?.actionLines.contains { $0.warn && $0.text == dm?.strings.trashDropWarn } == true, "trash red line")
+        deny(drop)
+        for t in ["Trash", "垃圾桶", "Bin", "ゴミ箱"] { try expect(LiveRules.dropDeletes(title: t), "trash: \(t)") }
+        for t in ["Binary Files", "Cabinet", "Documents", ""] { try expect(!LiveRules.dropDeletes(title: t), "not trash: \(t)") }
+        try expect(fake.performed.count == 2, "only the middle click and the Bold click ran: \(fake.performed)")
+    }
+
+    static func testFreeRunFinance() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        fake.hit = HitInfo(role: "AXButton", title: "Buy", pid: 700, bundleID: "com.apple.stocks")
+        let r = rig.broker.handle(line: req("click", ["x": 400, "y": 300, "seq": seq]), caller: callerIn(paneA))
+        try expect(r.status == "blocked_app", "a finance app is refused in a free run: \(r.status)")
+        try expect(rig.services.presented.last?.model.kind != .action, "no panel for it")
+        let plain = Rig()
+        let f2 = FakeLive()
+        plain.grantLive(callerIn(paneA), live: f2)
+        guard let s2 = plain.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq2") }
+        f2.hit = HitInfo(role: "AXButton", title: "Chart", pid: 700, bundleID: "com.apple.stocks")
+        let p = plain.broker.handle(line: req("click", ["x": 400, "y": 300, "seq": s2]), caller: callerIn(paneA))
+        try expect(p.status == "waiting_for_person", "in a plain session it asks, as before: \(p.status)")
+        try expect(fake.performed.isEmpty && f2.performed.isEmpty, "nothing posted")
+    }
+
+    static func testFreeRunLogAndEnd() throws {
+        let dir = testDir("freelog")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let rig = Rig(log: AuditLog(dir: dir))
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake, minutes: 60)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        fake.hit = HitInfo(role: "AXButton", title: "Search", pid: 500, bundleID: "com.apple.Safari")
+        let r = rig.broker.handle(line: req("click", ["x": 400, "y": 300, "seq": seq]), caller: callerIn(paneA))
+        try expect(r.status == "done", "ran: \(r.status)")
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
+        let lines = try String(contentsOfFile: dir + "/" + (files.first ?? "none"), encoding: .utf8).split(separator: "\n").compactMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        }
+        let decisions = lines.compactMap { $0["decision"] as? String }
+        try expect(decisions.contains("approved:free=60m"), "the grant is logged with its length: \(decisions)")
+        try expect(decisions.contains("auto:done"), "the step ran without a panel and says so: \(decisions)")
+        // The screen locks: the session ends, and the next step is refused.
+        rig.broker.endAll(reason: "screen_locked", personDenied: false)
+        try expect(rig.policy.session(for: paneA) == nil, "locked: the session is gone")
+        let after = rig.broker.handle(line: req("click", ["x": 400, "y": 300, "seq": seq]), caller: callerIn(paneA))
+        try expect(after.status == "no_session", "after the lock nothing runs: \(after.status)")
+        // The stop key ends a new one too.
+        let rig2 = Rig()
+        rig2.grantFree(callerIn(paneA), live: FakeLive())
+        rig2.broker.endAll(reason: "stop_key", personDenied: true)
+        try expect(rig2.policy.session(for: paneA) == nil, "the stop key ends it")
+        // The chosen time runs out.
+        let rig3 = Rig()
+        rig3.grantFree(callerIn(paneA), live: FakeLive(), minutes: 15)
+        rig3.clock.t += 15 * 60 + 1
+        try expect(rig3.policy.session(for: paneA) == nil, "15 minutes later it is over")
     }
 }

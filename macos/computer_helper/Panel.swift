@@ -19,6 +19,7 @@ struct PanelStrings: Equatable {
     let allow: String
     let deny: String
     let durationNote: String
+    let durationFreeNote: String
     let unverified: String
     let sessionLabel: String
     let unusual: String
@@ -37,6 +38,12 @@ struct PanelStrings: Equatable {
     let closeKeyWarn: String
     let closeMenuWarn: String
     let appChangedWarn: String  // first %@ = the app of the last step, second %@ = this step's app
+    let freeBox: String
+    let freeNote: String
+    let minutes: String         // %d = minutes
+    let freeStillAsks: String
+    let closeButtonWarn: String
+    let trashDropWarn: String
 
     static let en = PanelStrings(
         title: "An AI program asks to operate apps on this Mac",
@@ -45,6 +52,7 @@ struct PanelStrings: Equatable {
         appsLabel: "Apps", notInstalled: "not found on this Mac", aiSaysLabel: "AI says:",
         foregroundBox: "Allow foreground mode (moves the pointer)", allow: "Allow", deny: "Deny",
         durationNote: "If you allow it, this lasts 15 minutes.",
+        durationFreeNote: "If you allow it, this lasts 15 minutes, or the time chosen above when that box is ticked.",
         unverified: "unverified (any program could claim to be this)",
         sessionLabel: "Tab session", unusual: "unusual",
         covered: "Another window is covering this panel; move it away to continue",
@@ -61,7 +69,15 @@ struct PanelStrings: Equatable {
         actionLabel: "Step", typedLabel: "Text it will type", targetLabel: "On",
         closeKeyWarn: "This key closes or deletes something in that app",
         closeMenuWarn: "This menu item closes, quits, deletes or empties something in that app",
-        appChangedWarn: "The target changed app: the last step was in %@, this one is in %@")
+        appChangedWarn: "The target changed app: the last step was in %@, this one is in %@",
+        freeBox: "Don't ask each step for (experimental):",
+        freeNote: "For the time you choose it acts without asking you. It still asks before anything that sends, deletes, "
+            + "pays or closes, and before Enter in a terminal or AI app. Finance apps, remote desktop, VPN, passwords and "
+            + "System Settings stay off limits. The stop key ends it at any time; locking the screen ends it. Every step is logged.",
+        minutes: "%d min",
+        freeStillAsks: "Steps are not asked one by one now, but this one could send, delete, pay or close something, so it waits for you",
+        closeButtonWarn: "This click closes a window (unsaved work may be lost)",
+        trashDropWarn: "This drop puts things in the Trash")
 
     static let zhHant = PanelStrings(
         title: "有 AI 程式要求操作這台 Mac 上的 App",
@@ -70,6 +86,7 @@ struct PanelStrings: Equatable {
         appsLabel: "App", notInstalled: "這台 Mac 上找不到", aiSaysLabel: "AI 自述：",
         foregroundBox: "允許前景模式（會移動滑鼠指標）", allow: "允許", deny: "拒絕",
         durationNote: "允許後有效 15 分鐘。",
+        durationFreeNote: "允許後有效 15 分鐘；勾了上面的「不逐步問」就是選的時間。",
         unverified: "未驗證（任何程式都可以冒充）",
         sessionLabel: "分頁 session", unusual: "不尋常",
         covered: "有其他視窗蓋住這個面板，移開後才能按",
@@ -85,7 +102,14 @@ struct PanelStrings: Equatable {
         actionLabel: "動作", typedLabel: "要打的字", targetLabel: "對象",
         closeKeyWarn: "這個按鍵會關掉或刪掉那個 App 裡的東西",
         closeMenuWarn: "這個選單項會關掉、結束、刪除或清空那個 App 裡的東西",
-        appChangedWarn: "目標換了 App：上一步在 %@，這一步在 %@")
+        appChangedWarn: "目標換了 App：上一步在 %@，這一步在 %@",
+        freeBox: "這段時間不逐步問（實驗）：",
+        freeNote: "選的時間內它直接做、不再問你。會送出、刪除、付款、關閉的步驟，以及終端機和 AI 類 App 裡的 Enter，仍會先問你。"
+            + "金融 App、遠端桌面、VPN、密碼和系統設定一律不碰。停止鍵隨時有效，鎖定螢幕就結束。每一步都記在稽核紀錄。",
+        minutes: "%d 分鐘",
+        freeStillAsks: "現在不逐步問，但這一步可能會送出、刪除、付款或關閉東西，所以等你決定",
+        closeButtonWarn: "這一下會關掉視窗（沒存的內容可能會不見）",
+        trashDropWarn: "這樣放下會把東西丟到垃圾桶")
 
     /// Chosen by the macOS preferred languages. Traditional Chinese or English; Japanese can come later.
     static func choose(languages: [String]) -> PanelStrings {
@@ -223,7 +247,7 @@ struct PanelModel: Equatable {
 }
 
 enum PanelResult: Equatable {
-    case allow(foreground: Bool, live: Bool = false)
+    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0)
     case deny
     /// A hand-over panel: the person clicked the button, or closed the window.
     case handBack
@@ -371,6 +395,10 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     private var denyButton: FirstClickButton?
     private var foregroundBox: FirstClickButton?
     private var liveBox: FirstClickButton?
+    private var freeBox: FirstClickButton?
+    private var minuteButtons: [FirstClickButton] = []
+    /// The length the person chose for "don't ask each step"; 30 until a radio button is clicked.
+    private var chosenMinutes = 30
     private var coverLabel: NSTextField?
     private var gate = CoverGate(shownAt: .infinity)
     private var sampler: Timer?
@@ -488,8 +516,40 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
                 let note = label(s.liveNote, size: 11)
                 note.textColor = .systemRed
                 stack.addArrangedSubview(note)
+                if model.verified {
+                    // "Don't ask each step": a box and the lengths, each a control gated like the others (a hardware
+                    // click on a clean panel, or it is undone). Counts only with the live box ticked too.
+                    let fr = FirstClickButton()
+                    fr.setButtonType(.switch)
+                    fr.title = s.freeBox
+                    fr.target = self
+                    fr.action = #selector(freeToggled)
+                    fr.state = .off
+                    fr.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
+                    freeBox = fr
+                    var row: [NSView] = [fr]
+                    for m in Limits.freeRunMinutes {
+                        let b = FirstClickButton()
+                        b.setButtonType(.radio)
+                        b.title = String(format: s.minutes, m)
+                        b.tag = m
+                        b.target = self
+                        b.action = #selector(minutesClicked(_:))
+                        b.state = m == chosenMinutes ? .on : .off
+                        b.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
+                        minuteButtons.append(b)
+                        row.append(b)
+                    }
+                    let line = NSStackView(views: row)
+                    line.orientation = .horizontal
+                    line.spacing = 10
+                    stack.addArrangedSubview(line)
+                    let fn = label(s.freeNote, size: 11)
+                    fn.textColor = .systemRed
+                    stack.addArrangedSubview(fn)
+                }
             }
-            if model.kind == .approval { stack.addArrangedSubview(label(s.durationNote, size: 11)) }
+            if model.kind == .approval { stack.addArrangedSubview(label(freeBox != nil ? s.durationFreeNote : s.durationNote, size: 11)) }
 
             let allow = FirstClickButton(title: s.allow, target: self, action: #selector(allowClicked))
             let deny = FirstClickButton(title: s.deny, target: self, action: #selector(denyClicked))
@@ -620,13 +680,29 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    @objc private func freeToggled() {
+        guard !finished, let box = freeBox else { return }
+        if !accepts(box, "free") {
+            box.state = (box.state == .on) ? .off : .on
+        }
+    }
+
+    /// A length is chosen only by an accepted click; otherwise the radio buttons go back to the last accepted one.
+    @objc private func minutesClicked(_ sender: FirstClickButton) {
+        guard !finished else { return }
+        if accepts(sender, "minutes") && Limits.freeRunMinutes.contains(sender.tag) { chosenMinutes = sender.tag }
+        for b in minuteButtons { b.state = b.tag == chosenMinutes ? .on : .off }
+    }
+
     @objc private func allowClicked() {
         guard !finished else { return }
         guard accepts(allowButton, "allow") else { return }
         if model.kind == .action {
             finish(.allow(foreground: false, live: false))
         } else {
-            finish(.allow(foreground: foregroundBox?.state == .on, live: liveBox?.state == .on))
+            let live = liveBox?.state == .on
+            let free = live && freeBox?.state == .on ? chosenMinutes : 0
+            finish(.allow(foreground: foregroundBox?.state == .on, live: live, freeMinutes: free))
         }
     }
 

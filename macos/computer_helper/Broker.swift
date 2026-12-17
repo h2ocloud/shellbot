@@ -111,6 +111,8 @@ final class Broker {
         if let note = reply.logNote { refusal = note }
         var decision = reply.ok ? reply.status : "refused:" + refusal
         if reply.ok, let via = reply.result?["via"] as? String { decision += ":via=" + via }
+        // a step that ran without a panel only because the person chose "don't ask each step"
+        if reply.ok, reply.result?["auto"] as? Bool == true { decision = "auto:" + decision }
         log?.record(caller: caller, tool: logTool, tier: tier?.description, decision: decision,
                     session: session, approval: approval, apps: apps, tmux: reply.tmux)
         return reply
@@ -120,7 +122,7 @@ final class Broker {
 
     func summary(_ s: Session) -> [String: Any] {
         ["id": s.id, "ai": s.ai.rawValue, "verified": s.verified, "apps": s.apps, "mode": s.mode.rawValue,
-         "foreground_allowed": s.foregroundAllowed, "live": s.live,
+         "foreground_allowed": s.foregroundAllowed, "live": s.live, "free_run": s.freeRun,
          "seconds_left": max(0, Int(s.expiresAt - now()))]
     }
 
@@ -232,7 +234,7 @@ final class Broker {
     func applyPanelResult(approvalId: String, result: PanelResult, caller: CallerInfo?) {
         let outcome: PanelOutcome
         switch result {
-        case .allow(let fg, let live): outcome = .allow(foreground: fg, live: live)
+        case .allow(let fg, let live, let free): outcome = .allow(foreground: fg, live: live, freeMinutes: free)
         case .deny, .handBack: outcome = .deny      // .handBack belongs to a hand-over panel; here it would only ever mean "no"
         }
         let approval = policy.approval(approvalId)
@@ -247,7 +249,7 @@ final class Broker {
         // A panel closed after its approval was already settled (it timed out, or ShellBot ended it) is not the
         // person's answer: resolve() ignored it, so the log must not call it a denial either.
         let decision: String
-        if session != nil { decision = "approved" }
+        if let s = session { decision = s.freeRun ? "approved:free=\(Int(((s.expiresAt - s.startedAt) / 60).rounded()))m" : "approved" }
         else if a.state != .pending { decision = "closed_after_" + "\(a.state)" }
         else { decision = outcome == .deny ? "denied" : "ignored" }
         log?.record(caller: caller, tool: "panel", tier: nil, decision: decision,

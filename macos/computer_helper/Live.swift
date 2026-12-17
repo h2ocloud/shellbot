@@ -184,12 +184,45 @@ enum LiveRules {
     /// The tier of a live action: the existing Tiering, and an unverified AI (pi, opencode: nothing to check its
     /// signature against) asks the person for every action.
     static func tier(action: Action, category: Category, role: String?, title: String?, keys: String?, commit: Bool,
-                     verified: Bool) -> Tier {
+                     verified: Bool, free: Bool = false) -> Tier {
         let t = Tiering.tier(for: action, appCategory: category, elementRole: role, elementTitle: title, keys: keys,
                              commitFlag: commit, mode: .foreground)
         if action != .read && !verified { return .L3 }
         if action != .read && menuItemClosesOrDeletes(role: role, title: title) { return .L3 }
+        // "Don't ask each step": a step that asked only because of the app's kind (browser, file manager, chat,
+        // terminal) runs. Finance apps never get here (refused before the tier).
+        if free && action != .read && t == .L3
+            && !stillAsksWhenFree(category: category, title: title, keys: keys, commit: commit) {
+            return action == .coordinate ? .L2F : .L2
+        }
         return t
+    }
+
+    /// The steps that still ask the person while "don't ask each step" is on: the irreversible ones. A title that
+    /// sends, deletes or pays; a key that commits (cmd+Enter, cmd+delete, cmd+q, Enter in a chat); a key that closes
+    /// (cmd+w, maybe unsaved); Enter in a terminal, script tool or AI app (a command; the AI's tab has its own shell);
+    /// the AI's own commit flag (also set for a window's close button and a drop on the Trash).
+    static func stillAsksWhenFree(category: Category, title: String?, keys: String?, commit: Bool) -> Bool {
+        if commit || CommitRules.titleIsCommit(title) || CommitRules.keysAreCommit(keys, category: category)
+            || closesOrDeletes(keys) {
+            return true
+        }
+        return category == .powerTool && CommitRules.isEnter(keys)
+    }
+
+    /// A window's close button. AX says so (AXCloseButton); when AX only knows the window or nothing precise there,
+    /// a click in the top-left corner of the front window counts as one (the traffic lights sit there).
+    static func clickCloses(hitRole: String?, point: CGPoint?, frontWindow: CGRect?) -> Bool {
+        if hitRole == "AXCloseButton" { return true }
+        let vague: Set<String> = ["", "AXWindow", "AXUnknown", "AXGroup", "AXToolbar", "AXTitlebar"]
+        guard vague.contains(hitRole ?? ""), let p = point, let w = frontWindow else { return false }
+        return p.x >= w.minX && p.x <= w.minX + 80 && p.y >= w.minY && p.y <= w.minY + 40
+    }
+
+    /// A drop on the Trash (in the Dock or a Finder sidebar): the dragged things are deleted.
+    static func dropDeletes(title: String?) -> Bool {
+        guard let t = title?.lowercased(), !t.isEmpty else { return false }
+        return t == "bin" || ["trash", "垃圾桶", "废纸篓", "ゴミ箱"].contains { t.contains($0) }
     }
 
     /// Menu items that close, quit, delete, trash, empty or erase. Lowercase substrings; a false positive costs one approval.

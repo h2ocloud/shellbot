@@ -93,6 +93,12 @@ enum CommitRules {
         return (cmd, key)
     }
 
+    /// Enter (or Return), with or without modifiers.
+    static func isEnter(_ keys: String?) -> Bool {
+        guard let keys = keys, !keys.isEmpty else { return false }
+        return enterNames.contains(parseKeys(keys).key)
+    }
+
     static func keysAreCommit(_ keys: String?, category: Category) -> Bool {
         guard let keys = keys, !keys.isEmpty else { return false }
         let (cmd, key) = parseKeys(keys)
@@ -155,6 +161,9 @@ struct Session {
     let expiresAt: TimeInterval
     /// Live mode (experimental): the person ticked "see the whole screen and use the mouse and keyboard" in the panel.
     var live: Bool = false
+    /// "Don't ask each step" (experimental): the person also ticked that box and chose how long. Only with live and a
+    /// verified AI. Steps that were asked only because of the app's kind then run; the irreversible ones still ask.
+    var freeRun: Bool = false
 }
 
 enum ApprovalState: String {
@@ -186,7 +195,8 @@ enum Decision: Equatable {
 }
 
 enum PanelOutcome: Equatable {
-    case allow(foreground: Bool, live: Bool = false)
+    /// `freeMinutes`: 0, or the minutes the person chose with "don't ask each step" ticked (one of Limits.freeRunMinutes).
+    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0)
     case deny
 }
 
@@ -239,6 +249,8 @@ struct Limits {
     var cooldownAfterDeny: TimeInterval = 300
     var maxRequestsPerHour = 10
     var sessionTTL: TimeInterval = 900
+    /// The lengths a "don't ask each step" session can have; anything else is a plain session.
+    static let freeRunMinutes = [15, 30, 60, 120]
     /// Across all panes and sessions.
     var maxGlobalRequestsPerHour = 10
     /// This many denies in a row (no approval between them) lock every request.
@@ -361,14 +373,17 @@ final class PolicyEngine {
             recordDenyLocked(approval, at: t)
             approvals[approvalId] = approval
             return nil
-        case .allow(let foregroundBox, let liveBox):
+        case .allow(let foregroundBox, let liveBox, let freeMinutes):
             // Live needs the AI to have asked and the person to have ticked the box; it brings the pointer with it.
             let live = liveBox && approval.liveAsked
             let foreground = foregroundBox || live
+            // "Don't ask each step" needs live and a verified AI, and lasts exactly the minutes chosen.
+            let free = live && approval.verified && Limits.freeRunMinutes.contains(freeMinutes)
             let session = Session(id: newID("s"), pane: approval.pane, ai: approval.ai, verified: approval.verified, apps: approval.apps,
                                   mode: foreground ? .foreground : .background,
                                   foregroundAllowed: foreground,
-                                  startedAt: t, expiresAt: t + limits.sessionTTL, live: live)
+                                  startedAt: t, expiresAt: t + (free ? TimeInterval(freeMinutes * 60) : limits.sessionTTL),
+                                  live: live, freeRun: free)
             sessions[approval.pane] = session
             consecutiveDenies = 0
             approval.state = .approved

@@ -305,6 +305,7 @@ extension Broker {
         var desc: String
         var bundle: String?
         var typed: String?
+        var dropHit: HitInfo?
 
         switch tool {
         case "click", "drag", "scroll":
@@ -320,6 +321,7 @@ extension Broker {
             } else if tool == "drag" {
                 guard let z = point("x2", "y2") else { return refuse("bad_args", "\"x2\" and \"y2\" must be inside the frame.") }
                 op = .drag(p, z)
+                dropHit = live.hitTest(z)
                 desc = "drag"
             } else {
                 op = .scroll(p, Int(number(args["dy"]) ?? 0), Int(number(args["dx"]) ?? 0))
@@ -408,8 +410,21 @@ extension Broker {
         if LiveRules.personActive(secondsSinceInput: live.secondsSinceInput(), secondsSinceOwnPost: live.secondsSinceOwnPost()) {
             return refuse("person_active", "The person is using the mouse or keyboard. Wait a few seconds, then look again.")
         }
-        let tier = LiveRules.tier(action: action, category: LiveRules.category(bundleID: bundle), role: hit?.role,
-                                  title: hit?.title, keys: keys, commit: commit, verified: session.verified)
+        let category = LiveRules.category(bundleID: bundle)
+        if session.freeRun && category == .finance {
+            return refuse("blocked_app", "While steps are not asked one by one, finance apps are not touched at all. Stop and tell the person.")
+        }
+        // A window's close button (maybe unsaved work) and a drop on the Trash ask like a committing step, in every mode.
+        var frontRect: CGRect? = nil
+        if case .on(let w) = live.frontWindowState() { frontRect = w }
+        let closes = (tool == "click" || tool == "press")
+            && LiveRules.clickCloses(hitRole: hit?.role, point: tool == "click" ? target : nil, frontWindow: frontRect)
+        let drops = LiveRules.dropDeletes(title: dropHit?.title)
+        let asCommit = commit || closes || drops
+        let tier = LiveRules.tier(action: action, category: category, role: hit?.role,
+                                  title: hit?.title, keys: keys, commit: asCommit, verified: session.verified, free: session.freeRun)
+        let askedWithoutFree = LiveRules.tier(action: action, category: category, role: hit?.role, title: hit?.title, keys: keys,
+                                              commit: asCommit, verified: session.verified) == .L3
         let previousTarget = liveState.lastTarget(session.id)
         if let b = bundle { liveState.setLastTarget(session.id, b) }
         if tier < .L3 {
@@ -417,6 +432,7 @@ extension Broker {
             if case .type = op { via = live.typesWithKeys() ? "keys" : "insert" }
             if let err = live.perform(op) { return refuse(err, "The step could not be done.") }
             var result: [String: Any] = ["done": true, "step": op.kindName]
+            if session.freeRun && askedWithoutFree { result["auto"] = true }
             // how the text went in (key events, or put in directly past an input method): in the reply and the audit log
             if let v = via { result["via"] = v }
             if let h = hit { result["hit"] = ["role": h.role, "title": h.title, "app": h.bundleID ?? ""] }
@@ -451,6 +467,15 @@ extension Broker {
         }
         if LiveRules.closesOrDeletes(keys) {
             lines.append(PanelLine(text: s.closeKeyWarn, warn: true))
+        }
+        if closes {
+            lines.append(PanelLine(text: s.closeButtonWarn, warn: true))
+        }
+        if drops {
+            lines.append(PanelLine(text: s.trashDropWarn, warn: true))
+        }
+        if session.freeRun {
+            lines.append(PanelLine(text: s.freeStillAsks, warn: true))
         }
         if LiveRules.menuItemClosesOrDeletes(role: hit?.role, title: hit?.title) {
             lines.append(PanelLine(text: s.closeMenuWarn, warn: true))
