@@ -498,7 +498,7 @@ _BRACKETED = re.compile(r"\s*[(（\[【［〔《<].*[)）\]】］〕》>]\s*", r
 
 
 def made_up(text: str) -> bool:
-    """whisper's words that nobody said: a subtitle credit (「(字幕製作:貝爾)」), a video sign-off ("Thank you for
+    """whisper's words that nobody said: a subtitle credit (「(字幕製作:某某)」), a video sign-off ("Thank you for
     watching"), or nothing but a note in brackets (「(音樂)」). The caller uses Apple's words instead."""
     t = str(text or "")
     return bool(t.strip()) and (bool(_MADE_UP.search(t)) or _BRACKETED.fullmatch(t) is not None)

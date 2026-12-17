@@ -366,7 +366,7 @@ finally:
     stt_server.engine, stt_server.server_binary = real_engine, real_bin
 
 print("── made-up words")
-for t in ("(字幕製作:貝爾)", "字幕:J Chong", "(字幕:Zoom)", "字幕由 Amara.org 社群提供", "請不吝點贊訂閱轉發打賞支持明鏡與點點欄目",
+for t in ("(字幕製作:某某)", "字幕:某某", "(字幕:Zoom)", "字幕由 Amara.org 社群提供", "請不吝點贊訂閱轉發打賞支持明鏡與點點欄目",
           "Thank you for watching!", "thanks for watching", "Please subscribe", "謝謝大家的觀看", "谢谢观看", "(音樂)", "【掌聲】", "[Music]"):
     check(f"made up: {t}", stt_server.made_up(t))
 for t in ("幫我打開字幕", "打開 YouTube 訂閱這個頻道", "幫我打開 Chrome，然後搜尋 weather", "把(這個)檔案存起來", "謝謝", "", "  ",

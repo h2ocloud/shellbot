@@ -474,9 +474,9 @@ whisper.update(reply="關閉聲控。", calls=[])
 turn_on([{"sleep": 0.3}, {"u": "關閉生控", "end": 1.2, "lb": 0.8, "lp": 99}])
 check("…whisper's 「關閉聲控」 where Apple heard 「關閉生控」: off as well", until(lambda: api._vm()["on"] is False)
       and pages[-1].get("why") == "voice" and sent == [], (pages[-1:], sent))
-whisper.update(reply="(字幕製作:貝爾)", calls=[])
+whisper.update(reply="(字幕製作:某某)", calls=[])
 turn_on([{"sleep": 0.2}, {"u": "嗯", "end": 0.8, "lb": 0.3, "lp": 99}, {"sleep": 0.3}, {"u": "打開記事本", "end": 2.2, "lb": 1.0, "lp": 0.9}])
-check("「嗯」 alone (no words): not sent, whisper not asked for it; whisper's made-up 「(字幕製作:貝爾)」 for the next: Apple's words",
+check("「嗯」 alone (no words): not sent, whisper not asked for it; whisper's made-up 「(字幕製作:某某)」 for the next: Apple's words",
       until(lambda: len(sent) == 1) and sent[0][1].endswith("打開記事本") and len(whisper["calls"]) == 1, (sent, whisper["calls"]))
 api._vm_sentence("嗯，然後")
 time.sleep(0.3)

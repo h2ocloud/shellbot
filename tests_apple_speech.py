@@ -254,7 +254,7 @@ with patch.object(api_voice, "_dlog", lambda tag, msg: logged.append(msg)), \
         r = json.loads(api.mic_record_stop(""))
     check("whisper gives far more than Apple heard (a repeated line): Apple's words", r.get("text") == "幫我打開記事本，然後寫信。"
           and any("letters for 11" in m for m in logged), r)
-    for made in ("(字幕製作:貝爾)", "幫我打開記事本，然後寫信。請不吝點讚訂閱轉發打賞支持明鏡與點點欄目", "Thank you for watching."):
+    for made in ("(字幕製作:某某)", "幫我打開記事本，然後寫信。請不吝點讚訂閱轉發打賞支持明鏡與點點欄目", "Thank you for watching."):
         recording()
         logged.clear()
         with patch.object(stt_server, "text_within", lambda *a, made=made, **k: made):
