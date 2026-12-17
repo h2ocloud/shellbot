@@ -9,7 +9,9 @@
 # twice: once with SELFTEST for the unit tests, and once more via --test-base with --no-selftest
 # for the protocol smoke test.
 #
-# Signing is ad-hoc with the hardened runtime and no entitlements. No signing identity is used or listed.
+# Signing (scripts/sign_computer_helper.sh), always with the hardened runtime and no entitlements: with the local
+# self-signed identity "ShellBot Local Signing" when this account has one, so macOS keeps the permissions across
+# rebuilds; ad-hoc otherwise, and always for a test build. Apple developer identities are never used or listed.
 set -euo pipefail
 
 usage() { echo "usage: $0 <out_dir> [--test-base <dir>] [--no-selftest]" >&2; exit 2; }
@@ -78,6 +80,6 @@ if [ -n "$TEST_BASE" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.h2ocloud.shellframe.computer.selftest" "$APP/Contents/Info.plist"
 fi
 
-codesign -s - -f -o runtime "$APP" >/dev/null 2>&1
+if [ -n "$TEST_BASE" ]; then "$HERE/scripts/sign_computer_helper.sh" "$APP" --adhoc; else "$HERE/scripts/sign_computer_helper.sh" "$APP"; fi
 codesign -dvvv "$APP" 2>&1 | grep -E "CDHash|flags" || true
 echo "built: $APP"

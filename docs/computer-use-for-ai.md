@@ -12,7 +12,9 @@ while both switches are on, so turning the experimental one off turns it off) an
 each with a live status line:
 
 1. **The helper is installed.** The page looks for `build/computer/ShellBot Computer.app`. If it is not there it shows the
-   developer command `scripts/build_computer_helper.sh build/computer`; a signed build comes later. The page never runs
+   developer command `scripts/build_computer_helper.sh build/computer`. With the local identity from
+   `scripts/make_local_signing_identity.sh` the build is signed the same way every time and the permissions below stay
+   across rebuilds; without it the build is signed ad-hoc and they are granted again after each one. The page never runs
    the build.
 2. **Permissions for 「ShellBot Computer」** (not for ShellBot, and not for tmux). Two buttons open the System Settings
    panes for Accessibility and Screen Recording; opening a pane asks for nothing. The status lines come from the helper's own
