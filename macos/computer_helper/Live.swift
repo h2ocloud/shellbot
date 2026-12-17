@@ -188,7 +188,23 @@ enum LiveRules {
         let t = Tiering.tier(for: action, appCategory: category, elementRole: role, elementTitle: title, keys: keys,
                              commitFlag: commit, mode: .foreground)
         if action != .read && !verified { return .L3 }
+        if action != .read && menuItemClosesOrDeletes(role: role, title: title) { return .L3 }
         return t
+    }
+
+    /// Menu items that close, quit, delete, trash, empty or erase. Lowercase substrings; a false positive costs one approval.
+    static let closingMenuWords: [String] = [
+        "quit", "close", "delete", "trash", "move to bin", "empty", "erase", "remove", "clear", "discard", "revert",
+        "log out", "shut down", "restart", "force",
+        "結束", "關閉", "刪除", "垃圾桶", "清空", "清除", "抹除", "移除", "丟棄", "回復成", "登出", "關機", "重新開機", "強制",
+        "退出", "关闭", "删除", "废纸篓", "清除",
+        "終了", "閉じる", "削除", "ゴミ箱", "空にする", "消去",
+    ]
+
+    /// A menu item (pressed, or clicked at its place) that closes or deletes: it waits for the person, with a red line.
+    static func menuItemClosesOrDeletes(role: String?, title: String?) -> Bool {
+        guard role == "AXMenuItem", let t = title?.lowercased(), !t.isEmpty else { return false }
+        return closingMenuWords.contains { t.contains($0) }
     }
 
     static let frameMaxAge: TimeInterval = 15
@@ -304,6 +320,8 @@ protocol LiveBackend: AnyObject {
     func frontWindowState() -> FrontWindow
     /// Every active display's bounds, in global points.
     func displays() -> [CGRect]
+    /// mac_type sends key events (a plain keyboard layout) rather than putting the text in directly (an input method).
+    func typesWithKeys() -> Bool
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement])
     func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)]
     func hitTest(_ p: CGPoint) -> HitInfo?
@@ -392,6 +410,8 @@ final class RealLiveBackend: LiveBackend {
         }
         return LiveRules.frontWindowState(of: front.processIdentifier, in: windows)
     }
+
+    func typesWithKeys() -> Bool { LiveRules.keysTypeAsIs(inputSourceType: RealLiveBackend.inputSourceType()) }
 
     static func inputSourceType() -> String? {
         guard let src = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
@@ -610,17 +630,9 @@ final class RealLiveBackend: LiveBackend {
         let pid = app.processIdentifier
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, 0.4)
-        let win = (RealLiveBackend.attr(root, kAXFocusedWindowAttribute) ?? RealLiveBackend.attr(root, kAXMainWindowAttribute))
-        guard let w = win, CFGetTypeID(w) == AXUIElementGetTypeID() else { return ("", []) }
-        let window = w as! AXUIElement  // swiftlint:disable:this force_cast
-        let title = RealLiveBackend.string(window, kAXTitleAttribute)
         var out: [LiveElement] = []
-        var queue: [(AXUIElement, Int)] = [(window, 0)]
-        var visited = 0
-        let started = Date()
-        while !queue.isEmpty && visited < 1500 && out.count < limit && Date().timeIntervalSince(started) < 1.5 {
-            let (el, depth) = queue.removeFirst()
-            visited += 1
+        @discardableResult
+        func consider(_ el: AXUIElement) -> String {
             let role = RealLiveBackend.string(el, kAXRoleAttribute)
             if RealLiveBackend.actionable.contains(role), let f = RealLiveBackend.frame(el), f.width >= 2, f.height >= 2,
                display.intersects(f) {
@@ -632,9 +644,39 @@ final class RealLiveBackend: LiveBackend {
                     || role == "AXCheckBox" || role == "AXSlider" {
                     value = RealLiveBackend.string(el, kAXValueAttribute)
                 }
-                out.append(LiveElement(role: role, title: String(label.prefix(80)), value: String(value.prefix(80)),
-                                       frame: f, pid: pid, ref: el))
+                // a menu separator has no title and nothing to press
+                if !(role == "AXMenuItem" && label.isEmpty) {
+                    out.append(LiveElement(role: role, title: String(label.prefix(80)), value: String(value.prefix(80)),
+                                           frame: f, pid: pid, ref: el))
+                }
             }
+            return role
+        }
+        // The app's menu bar first, so it is there when the app has no window (keys are refused then) and is never cut
+        // off; the items of an open menu follow its title.
+        if let bar = RealLiveBackend.attr(root, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() {
+            let barEl = bar as! AXUIElement  // swiftlint:disable:this force_cast
+            for item in ((RealLiveBackend.attr(barEl, kAXChildrenAttribute) as? [AXUIElement]) ?? []).prefix(30) {
+                consider(item)
+                guard (RealLiveBackend.attr(item, kAXSelectedAttribute) as? Bool) == true else { continue }
+                for menu in ((RealLiveBackend.attr(item, kAXChildrenAttribute) as? [AXUIElement]) ?? []).prefix(2) {
+                    for entry in ((RealLiveBackend.attr(menu, kAXChildrenAttribute) as? [AXUIElement]) ?? []).prefix(80) {
+                        consider(entry)
+                    }
+                }
+            }
+        }
+        let win = (RealLiveBackend.attr(root, kAXFocusedWindowAttribute) ?? RealLiveBackend.attr(root, kAXMainWindowAttribute))
+        guard let w = win, CFGetTypeID(w) == AXUIElementGetTypeID() else { return ("", out) }
+        let window = w as! AXUIElement  // swiftlint:disable:this force_cast
+        let title = RealLiveBackend.string(window, kAXTitleAttribute)
+        var queue: [(AXUIElement, Int)] = [(window, 0)]
+        var visited = 0
+        let started = Date()
+        while !queue.isEmpty && visited < 1500 && out.count < limit && Date().timeIntervalSince(started) < 1.5 {
+            let (el, depth) = queue.removeFirst()
+            visited += 1
+            consider(el)
             if depth < 30, let kids = RealLiveBackend.attr(el, kAXChildrenAttribute) as? [AXUIElement] {
                 for k in kids.prefix(200) { queue.append((k, depth + 1)) }
             }
@@ -744,7 +786,7 @@ final class RealLiveBackend: LiveBackend {
             post(e)
         case .type(let text):
             // 12/17: with Zhuyin on, every chunk became Zhuyin letters and nothing reached the document.
-            if !LiveRules.keysTypeAsIs(inputSourceType: RealLiveBackend.inputSourceType()) {
+            if !typesWithKeys() {
                 return RealLiveBackend.insertIntoFocused(text)
             }
             let src = CGEventSource(stateID: .combinedSessionState)

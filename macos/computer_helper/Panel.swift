@@ -35,6 +35,7 @@ struct PanelStrings: Equatable {
     let typedLabel: String
     let targetLabel: String
     let closeKeyWarn: String
+    let closeMenuWarn: String
     let appChangedWarn: String  // first %@ = the app of the last step, second %@ = this step's app
 
     static let en = PanelStrings(
@@ -59,6 +60,7 @@ struct PanelStrings: Equatable {
         actionTitle: "An AI program asks to do this step",
         actionLabel: "Step", typedLabel: "Text it will type", targetLabel: "On",
         closeKeyWarn: "This key closes or deletes something in that app",
+        closeMenuWarn: "This menu item closes, quits, deletes or empties something in that app",
         appChangedWarn: "The target changed app: the last step was in %@, this one is in %@")
 
     static let zhHant = PanelStrings(
@@ -82,6 +84,7 @@ struct PanelStrings: Equatable {
         actionTitle: "有 AI 程式要做這一步",
         actionLabel: "動作", typedLabel: "要打的字", targetLabel: "對象",
         closeKeyWarn: "這個按鍵會關掉或刪掉那個 App 裡的東西",
+        closeMenuWarn: "這個選單項會關掉、結束、刪除或清空那個 App 裡的東西",
         appChangedWarn: "目標換了 App：上一步在 %@，這一步在 %@")
 
     /// Chosen by the macOS preferred languages. Traditional Chinese or English; Japanese can come later.

@@ -413,8 +413,12 @@ extension Broker {
         let previousTarget = liveState.lastTarget(session.id)
         if let b = bundle { liveState.setLastTarget(session.id, b) }
         if tier < .L3 {
+            var via: String? = nil
+            if case .type = op { via = live.typesWithKeys() ? "keys" : "insert" }
             if let err = live.perform(op) { return refuse(err, "The step could not be done.") }
             var result: [String: Any] = ["done": true, "step": op.kindName]
+            // how the text went in (key events, or put in directly past an input method): in the reply and the audit log
+            if let v = via { result["via"] = v }
             if let h = hit { result["hit"] = ["role": h.role, "title": h.title, "app": h.bundleID ?? ""] }
             if case .open(let app) = op {
                 // "done" only says the app was opened. Say whether it is in front, so nothing is typed into another app.
@@ -447,6 +451,9 @@ extension Broker {
         }
         if LiveRules.closesOrDeletes(keys) {
             lines.append(PanelLine(text: s.closeKeyWarn, warn: true))
+        }
+        if LiveRules.menuItemClosesOrDeletes(role: hit?.role, title: hit?.title) {
+            lines.append(PanelLine(text: s.closeMenuWarn, warn: true))
         }
         if let prev = previousTarget, let cur = bundle, prev.lowercased() != cur.lowercased() {
             let names = services.lookupApps(bundleIDs: [prev, cur]).map { $0.name ?? $0.bundleID }
@@ -482,6 +489,7 @@ extension Broker {
         liveState.queue.async { [weak self] in
             guard let self = self else { return }
             var error: String?
+            var via: String?
             if let live = self.live {
                 let session = self.policy.session(for: step.pane)
                 if session?.id != step.sessionId {
@@ -490,6 +498,7 @@ extension Broker {
                           let now = live.hitTest(p), now.role != before.role || now.title != before.title || now.bundleID != before.bundleID {
                     error = "screen_changed"
                 } else {
+                    if case .type = step.op { via = live.typesWithKeys() ? "keys" : "insert" }
                     error = live.perform(step.op)
                 }
             } else {
@@ -502,9 +511,11 @@ extension Broker {
                 } else {
                     s.state = .done
                     s.result = ["done": true, "step": s.op.kindName]
+                    if let v = via { s.result["via"] = v }
                 }
             }
-            self.log?.record(caller: caller, tool: "panel", tier: "L3", decision: error.map { "approved:failed:" + $0 } ?? "approved:done",
+            self.log?.record(caller: caller, tool: "panel", tier: "L3",
+                             decision: error.map { "approved:failed:" + $0 } ?? ("approved:done" + (via.map { ":via=" + $0 } ?? "")),
                              session: step.sessionId, approval: stepId, apps: [])
         }
     }

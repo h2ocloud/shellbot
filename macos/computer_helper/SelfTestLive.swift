@@ -43,6 +43,8 @@ final class FakeLive: LiveBackend {
     func frontApp() -> RunningApp? { front }
     var frontWindow: FrontWindow = .on(CGRect(x: 100, y: 100, width: 600, height: 400))
     func frontWindowState() -> FrontWindow { frontWindow }
+    var keysOK = true
+    func typesWithKeys() -> Bool { keysOK }
     func displays() -> [CGRect] { [CGRect(x: 0, y: 0, width: 1600, height: 1000), CGRect(x: 1600, y: 0, width: 1080, height: 1920)] }
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement]) { ("Untitled", elems) }
     func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)] { [("hello", CGRect(x: 160, y: 100, width: 160, height: 20))] }
@@ -108,6 +110,8 @@ extension SelfTest {
         ("test_live_capture_follows_the_front_window", testLiveCaptureFollowsFrontWindow),
         ("test_live_keys_refused_when_the_front_window_is_not_in_the_frame", testLiveKeysNeedVisibleWindow),
         ("test_live_keys_refused_when_the_front_app_has_no_window", testLiveKeysRefusedWithNoWindow),
+        ("test_live_type_says_how_the_text_went_in", testLiveTypeVia),
+        ("test_live_menu_items_that_close_or_delete_ask_in_red", testLiveClosingMenuItemsAsk),
         ("test_live_send_button_asks", testLiveSendAsks),
         ("test_live_typing_a_line_break_in_chat_asks", testLiveTypingEnterInChatAsks),
         ("test_live_person_active_pauses_steps", testLivePersonActive),
@@ -524,6 +528,72 @@ extension SelfTest {
         let c = rig.broker.handle(line: req("click", ["x": 10, "y": 5, "seq": seq]), caller: callerIn(paneA))
         try expect(c.status == "done", "a click (the menu bar) still goes: \(c.status)")
         try expect(fake.performed.count == 1, "only the click ran: \(fake.performed)")
+    }
+
+    /// e2e 4: the input source had changed by the time it was checked. Now the reply and the audit log say how text went in.
+    static func testLiveTypeVia() throws {
+        let dir = testDir("via")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let rig = Rig(log: AuditLog(dir: dir))
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        _ = rig.lookSeq(callerIn(paneA))
+        let k = rig.broker.handle(line: req("type", ["text": "hello"]), caller: callerIn(paneA))
+        try expect(k.status == "done" && k.result?["via"] as? String == "keys", "a keyboard layout: \(String(describing: k.result))")
+        fake.keysOK = false
+        let i = rig.broker.handle(line: req("type", ["text": "hello"]), caller: callerIn(paneA))
+        try expect(i.status == "done" && i.result?["via"] as? String == "insert", "an input method: \(String(describing: i.result))")
+        let c = rig.broker.handle(line: req("key", ["keys": "cmd+n"]), caller: callerIn(paneA))
+        try expect(c.status == "done" && c.result?["via"] == nil, "a key has no via: \(String(describing: c.result))")
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
+        let text = files.first.flatMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) } ?? ""
+        try expect(text.contains("\"done:via=keys\"") && text.contains("\"done:via=insert\""), "the audit log says how: \(text.suffix(400))")
+        try expect(!text.contains("hello"), "never the text itself")
+        // a step the person allows: the panel's log line and the wait result say it too
+        let pi = callerIn(paneB, ai: .pi)
+        rig.grantLive(pi, live: fake)
+        _ = rig.lookSeq(pi)
+        let p = rig.broker.handle(line: req("type", ["text": "ls"]), caller: pi)
+        guard let id = p.result?["approval_id"] as? String else { throw TestFailure(message: "no step: \(p.status)") }
+        rig.services.results[id]?(.allow(foreground: false))
+        let w = rig.settle(pi, id)
+        try expect((w.result?["action"] as? [String: Any])?["via"] as? String == "insert", "allowed step: \(String(describing: w.result))")
+        let text2 = files.first.flatMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) } ?? ""
+        try expect(text2.contains("approved:done:via=insert"), "the panel line says how")
+    }
+
+    /// e2e 4: OCR read the 1280-px menu bar wrong. The menu bar is in the element list (pressed by id), and menu items
+    /// that close, quit, delete, trash or empty wait for the person with a red line, pressed or clicked.
+    static func testLiveClosingMenuItemsAsk() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        fake.elems = [LiveElement(role: "AXMenuBarItem", title: "檔案", value: "", frame: CGRect(x: 80, y: 0, width: 40, height: 24), pid: 321, ref: NSObject()),
+                      LiveElement(role: "AXMenuItem", title: "新增", value: "", frame: CGRect(x: 80, y: 30, width: 200, height: 22), pid: 321, ref: NSObject()),
+                      LiveElement(role: "AXMenuItem", title: "結束文字編輯", value: "", frame: CGRect(x: 80, y: 60, width: 200, height: 22), pid: 321, ref: NSObject())]
+        rig.grantLive(callerIn(paneA), live: fake)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        let bar = rig.broker.handle(line: req("press", ["element": 1, "seq": seq]), caller: callerIn(paneA))
+        try expect(bar.status == "done", "the menu title: \(bar.status)")
+        let new = rig.broker.handle(line: req("press", ["element": 2, "seq": seq]), caller: callerIn(paneA))
+        try expect(new.status == "done", "New: \(new.status)")
+        let quit = rig.broker.handle(line: req("press", ["element": 3, "seq": seq]), caller: callerIn(paneA))
+        try expect(quit.status == "waiting_for_person", "Quit TextEdit asks: \(quit.status)")
+        let m = rig.services.presented.last?.model
+        try expect(m?.actionLines.contains { $0.warn && $0.text == m?.strings.closeMenuWarn } == true, "red line: \(m?.actionLines.map { $0.text } ?? [])")
+        if let id = quit.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+        fake.hit = HitInfo(role: "AXMenuItem", title: "Move to Trash", pid: 321, bundleID: "com.apple.TextEdit")
+        guard let seq2 = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq2") }
+        let click = rig.broker.handle(line: req("click", ["x": 100, "y": 70, "seq": seq2]), caller: callerIn(paneA))
+        try expect(click.status == "waiting_for_person", "clicking it at its place asks too: \(click.status)")
+        if let id = click.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+        for t in ["Close", "Quit Notes", "清空垃圾桶", "Empty Trash", "削除", "強制結束", "Erase…"] {
+            try expect(LiveRules.menuItemClosesOrDeletes(role: "AXMenuItem", title: t), "closes or deletes: \(t)")
+        }
+        for t in ["New", "新增", "Open…", "Save", "Copy", "Paste", "顯示方式"] {
+            try expect(!LiveRules.menuItemClosesOrDeletes(role: "AXMenuItem", title: t), "an ordinary item: \(t)")
+        }
+        try expect(!LiveRules.menuItemClosesOrDeletes(role: "AXButton", title: "Close"), "a Close button in a window is not a menu item")
+        try expect(fake.performed.count == 2, "only the menu title and New ran: \(fake.performed)")
     }
 
     static func testLiveSendAsks() throws {

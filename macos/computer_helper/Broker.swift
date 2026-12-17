@@ -109,7 +109,8 @@ final class Broker {
         var refusal = reply.status
         if refusal == "not_in_tab", let note = caller.refusalNote { refusal = note }
         if let note = reply.logNote { refusal = note }
-        let decision = reply.ok ? reply.status : "refused:" + refusal
+        var decision = reply.ok ? reply.status : "refused:" + refusal
+        if reply.ok, let via = reply.result?["via"] as? String { decision += ":via=" + via }
         log?.record(caller: caller, tool: logTool, tier: tier?.description, decision: decision,
                     session: session, approval: approval, apps: apps, tmux: reply.tmux)
         return reply
