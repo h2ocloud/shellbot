@@ -783,6 +783,7 @@ final class RealLiveBackend: LiveBackend {
 
     func hitTest(_ p: CGPoint) -> HitInfo? {
         guard AXIsProcessTrusted() else { return nil }
+        fx.hideCursorNow()      // a glow still fading from the last step must not be what the lookup finds
         let sys = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(sys, 0.4)
         var el: AXUIElement?

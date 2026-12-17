@@ -289,7 +289,7 @@ else:
         check(f"fx: {label}: fx_flags() and the request line say {want}", uu.fx_flags() == want and H.requests[-1]["fx"] == want, H.requests[-1])
     uu = up(H, settings=dict(ON, fx_cursor=False))
     uu.call("apps", {"fx": {"cursor": True, "screen": True}})
-    check("fx: an AI cannot pass its own: `fx` in the tool arguments is dropped, the person's switch is sent",
+    check("fx: a tool call cannot pass its own: `fx` in the tool arguments is dropped, the person's switch is sent",
           H.requests[-1]["args"] == {} and H.requests[-1]["fx"] == {"cursor": False, "screen": True}, H.requests[-1])
     r = u.call("request", {"apps": ["com.apple.Notes"], "reason": "take a note", "mode": "foreground", "commit": True, "junk": 1})
     sent = H.requests[-1]

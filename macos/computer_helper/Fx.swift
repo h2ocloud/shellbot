@@ -13,6 +13,8 @@ import QuartzCore
 
 /// The rules, with no AppKit window in them, so the self-test can run them.
 enum FxRules {
+    /// Every effect window sits one level below the approval panel's (`.floating`), so the panel is always drawn on top of them.
+    static let belowApprovalPanel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
     /// The glow stays this long after the AI's last pointer action, then fades.
     static let cursorFade: TimeInterval = 1.5
     /// How wide the screen frame is, in points: a thin band at the edges, nothing across the middle of the screen.
@@ -124,13 +126,19 @@ final class FxOverlay {
         DispatchQueue.main.async { [self] in showCursor(at: p, down: down) }
     }
 
+    /// Takes the glow down at once and waits for it: the helper looks at what is under the pointer (an AX hit test) right before
+    /// it acts, and its own window must not be what that finds.
+    func hideCursorNow() {
+        if Thread.isMainThread { hideCursor() } else { DispatchQueue.main.sync { hideCursor() } }
+    }
+
     // MARK: the cursor glow
 
     private func makeGlow() -> FxPanel {
         let size = FxRules.glowWindow
         let panel = FxPanel(contentRect: NSRect(x: 0, y: 0, width: size, height: size),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        FxOverlay.configureWindow(panel, level: .statusBar)
+        FxOverlay.configureWindow(panel, level: FxRules.belowApprovalPanel)
         let view = NSView(frame: NSRect(x: 0, y: 0, width: size, height: size))
         view.wantsLayer = true
         let halo = CAGradientLayer()
@@ -278,45 +286,50 @@ final class FxOverlay {
         }
         let animates = FxRules.animates(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         for screen in NSScreen.screens {
-            // below the approval panel's level: the panel is always on top of the frame
-            let panel = FxPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            FxOverlay.configureWindow(panel, level: NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1))
             let topInset = max(0, screen.frame.maxY - screen.visibleFrame.maxY)
-            panel.contentView = FxOverlay.frameView(size: screen.frame.size, topInset: topInset, animates: animates)
-            panel.setFrame(screen.frame, display: false)
-            panel.orderFrontRegardless()
-            frames.append(panel)
+            // One small panel per band: no helper window ever covers the middle of a screen.
+            for (i, band) in FxRules.bands(in: CGRect(origin: .zero, size: screen.frame.size), topInset: topInset).enumerated() where band.width > 0 && band.height > 0 {
+                let rect = band.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
+                let panel = FxPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                FxOverlay.configureWindow(panel, level: FxRules.belowApprovalPanel)
+                panel.contentView = FxOverlay.bandView(size: band.size, side: i, animates: animates)
+                panel.setFrame(rect, display: false)
+                panel.orderFrontRegardless()
+                frames.append(panel)
+            }
         }
     }
 
-    private static func frameView(size: CGSize, topInset: CGFloat, animates: Bool) -> NSView {
+    /// One band of the frame: strong at the screen's edge, nothing at its inner side. `side`: 0 top, 1 bottom, 2 left, 3 right.
+    private static func bandView(size: CGSize, side: Int, animates: Bool) -> NSView {
         let bounds = CGRect(origin: .zero, size: size)
         let view = NSView(frame: bounds)
         view.wantsLayer = true
         let root = CALayer()
         root.frame = bounds
         let edge = NSColor(calibratedRed: 0.45, green: 0.62, blue: 1.0, alpha: 1)
-        let bands = FxRules.bands(in: bounds, topInset: topInset)
-        // from the edge (strong) to the inside (nothing)
-        let directions: [(CGPoint, CGPoint)] = [
-            (CGPoint(x: 0.5, y: 1), CGPoint(x: 0.5, y: 0)),
-            (CGPoint(x: 0.5, y: 0), CGPoint(x: 0.5, y: 1)),
-            (CGPoint(x: 0, y: 0.5), CGPoint(x: 1, y: 0.5)),
-            (CGPoint(x: 1, y: 0.5), CGPoint(x: 0, y: 0.5)),
-        ]
-        for (rect, dir) in zip(bands, directions) {
-            let g = CAGradientLayer()
-            g.frame = rect
-            g.colors = [edge.withAlphaComponent(0.8).cgColor, edge.withAlphaComponent(0.3).cgColor, edge.withAlphaComponent(0).cgColor]
-            g.locations = [0, 0.4, 1]
-            g.startPoint = dir.0
-            g.endPoint = dir.1
-            root.addSublayer(g)
-        }
+        let g = CAGradientLayer()
+        g.frame = bounds
+        g.colors = [edge.withAlphaComponent(0.8).cgColor, edge.withAlphaComponent(0.3).cgColor, edge.withAlphaComponent(0).cgColor]
+        g.locations = [0, 0.4, 1]
+        let w: CGFloat = 2
         let line = CALayer()
-        line.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - topInset))
-        line.borderWidth = 2
-        line.borderColor = edge.withAlphaComponent(0.85).cgColor
+        line.backgroundColor = edge.withAlphaComponent(0.85).cgColor
+        switch side {
+        case 0:
+            g.startPoint = CGPoint(x: 0.5, y: 1); g.endPoint = CGPoint(x: 0.5, y: 0)
+            line.frame = CGRect(x: 0, y: bounds.height - w, width: bounds.width, height: w)
+        case 1:
+            g.startPoint = CGPoint(x: 0.5, y: 0); g.endPoint = CGPoint(x: 0.5, y: 1)
+            line.frame = CGRect(x: 0, y: 0, width: bounds.width, height: w)
+        case 2:
+            g.startPoint = CGPoint(x: 0, y: 0.5); g.endPoint = CGPoint(x: 1, y: 0.5)
+            line.frame = CGRect(x: 0, y: 0, width: w, height: bounds.height)
+        default:
+            g.startPoint = CGPoint(x: 1, y: 0.5); g.endPoint = CGPoint(x: 0, y: 0.5)
+            line.frame = CGRect(x: bounds.width - w, y: 0, width: w, height: bounds.height)
+        }
+        root.addSublayer(g)
         root.addSublayer(line)
         if animates {
             let breathe = CABasicAnimation(keyPath: "opacity")

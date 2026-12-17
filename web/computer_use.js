@@ -146,8 +146,8 @@
       '</div><button type="button" class="toggle-switch" id="setting-computer-use-fx-cursor" role="switch"></button></div>' +
       '<div class="sfcu-enable sfcu-fx"><div class="sx-txt">' +
         `<div class="sx-label">${esc(t('Frame around the screen', '螢幕邊緣光框'))}</div>` +
-        `<div class="sx-hint">${esc(t('While an AI session is live, a thin glowing frame runs along the edges of the screen it works on. It does not cover your content and goes away when the session ends. Only a visual effect. On by default.',
-          'AI 的即時 session 進行中，它操作的那個螢幕邊緣會有一圈細細的發光外框，不會蓋住內容，session 結束就消失。只是視覺效果，預設開啟。'))}</div>` +
+        `<div class="sx-hint">${esc(t('While an AI session is live, a thin glowing frame runs along the edges of your screens. It does not cover your content and goes away when the session ends. Only a visual effect. On by default.',
+          'AI 的即時 session 進行中，螢幕邊緣會有一圈細細的發光外框，不會蓋住內容，session 結束就消失。只是視覺效果，預設開啟。'))}</div>` +
       '</div><button type="button" class="toggle-switch" id="setting-computer-use-fx-screen" role="switch"></button></div>' +
       `<div class="sfcu-warn"><div class="sfcu-h">${esc(t('Read this first', '先看這幾點'))}</div><ul>${warn}</ul></div>` +
       '<ol class="sfcu-steps">' +

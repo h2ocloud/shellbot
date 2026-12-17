@@ -108,8 +108,10 @@ try:
     check("Fx.swift: never activates anything, and reads nothing of sessions, tiers or approvals (it cannot start, extend or approve)",
           not re.search(r"\bactivate\(|makeKey|makeMain|becomesKeyOnlyIfNeeded|Policy|Session|Tier|approv|Broker|PendingStep", fx_src))
     check("Fx.swift: reduce motion is honoured", "accessibilityDisplayShouldReduceMotion" in fx_src and "FxRules.animates(" in fx_src)
-    check("Fx.swift: the screen frame sits below the approval panel's window level, the glow only draws, the cursor effect is called from the helper's own pointer posts only",
-          ".floating.rawValue - 1" in fx_src and sources["Live.swift"].count("fx.pointer(") == 1 and "fx.pointer(p, down:" in sources["Live.swift"].split("private func mouse(")[1].split("func perform(")[0])
+    check("Fx.swift: the frame and the glow sit below the approval panel's window level, the glow is taken down before every hit test, the cursor effect is called from the helper's own pointer posts only",
+          ".floating.rawValue - 1" in fx_src and fx_src.count("level: FxRules.belowApprovalPanel") == 2 and ".statusBar" not in fx_src
+          and "fx.hideCursorNow()" in sources["Live.swift"].split("func hitTest(")[-1].split("func focused(")[0]
+          and sources["Live.swift"].count("fx.pointer(") == 1 and "fx.pointer(p, down:" in sources["Live.swift"].split("private func mouse(")[1].split("func perform(")[0])
     check("the effects' flags arrive as `fx` next to args, read in one place in Broker.swift, and no tool reads them",
           sources["Broker.swift"].count('obj["fx"]') == 1 and "FxRules.flags(" in sources["Broker.swift"]
           and not re.search(r'args\["fx"\]|\.setFx\(', re.sub(r"//.*", "", sources["BrokerLive.swift"] + sources["Policy.swift"])))

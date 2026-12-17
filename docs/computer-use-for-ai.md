@@ -162,8 +162,10 @@ So the person can tell whose pointer it is, the helper also draws two purely vis
 through the AI's moves and clicks (a small ripple on each press, gone about 1.5 seconds after the last action), and, while a live
 session exists, a thin translucent frame along the edges of each screen. Both are borderless windows that ignore the mouse, never take
 focus and are left out of the AI's screen pictures; they decide, start, extend and approve nothing, they sit below the approval
-panel, and with "reduce motion" on they do not pulse. An AI cannot set them: ShellBot's side sends the person's switches with every
-request, outside the tool arguments.
+panel, and with "reduce motion" on they do not pulse. ShellBot's side sends the person's two switches with every request, outside the tool arguments, so a tool call cannot change them. Like
+the settings switch they are a convenience, not a boundary (a program on the same account can write to the socket or edit config.json),
+and all they change is what is drawn. Before the helper looks at what is under the pointer it takes the glow down, so its own window is
+never what that lookup finds.
 
 ```text
 Live view (the person turned it on; experimental)
