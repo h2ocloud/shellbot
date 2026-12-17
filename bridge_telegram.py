@@ -583,6 +583,28 @@ def load_user_instructions(max_chars: int | None = None) -> str:
     return combined
 
 
+_WHISPER_STAMP = re.compile(r"^\[\d{2}:\d{2}(?::\d{2})?\.\d{3} --> \d{2}:\d{2}(?::\d{2})?\.\d{3}\]\s*")
+_WHISPER_MARK = re.compile(r"^[\[(][A-Z_ ]+[\])]$")   # [BLANK_AUDIO], [MUSIC], (SILENCE)
+_CJK = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]")
+
+
+def _whisper_text(out: str) -> str:
+    """The words in whisper-cli's printout: its log lines, timestamps and markers left out; segments joined with a
+    space, except between Chinese or Japanese characters."""
+    text = ""
+    for line in (out or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("whisper_") or line.startswith("system_info"):
+            continue
+        line = _WHISPER_STAMP.sub("", line).strip()
+        if not line or _WHISPER_MARK.match(line):
+            continue
+        if text and not (_CJK.match(text[-1]) and _CJK.match(line[0])):
+            text += " "
+        text += line
+    return text.strip()
+
+
 @dataclass
 class TelegramBridgeConfig(BridgeConfigBase):
     bot_token: str = ""
@@ -3882,26 +3904,17 @@ class TelegramBridge(BridgeBase):
                 _Path(wav_path).unlink(missing_ok=True)
                 return ""
 
-            # no --output-txt: whisper-cli prints the text, and "--output-txt false" left a .txt next to the audio
+            # no --output-txt: whisper-cli prints the text, and "--output-txt false" left a .txt next to the audio.
+            # No -nt either: decoding without timestamps drops the first sentence of a recording (12/17, measured on
+            # the same audio with auto and zh); the timestamps it prints instead are taken off below.
             try:
                 r = subprocess.run(
-                    [binary, "-m", model, "-f", wav_path, "-l", "auto", "-nt", "-np"],
+                    [binary, "-m", model, "-f", wav_path, "-l", "auto", "-np"],
                     capture_output=True, text=True, timeout=180,
                 )
             finally:
                 _Path(wav_path).unlink(missing_ok=True)
-            lines = []
-            for line in r.stdout.splitlines():
-                line = line.strip()
-                if not line or line.startswith("whisper_") or line.startswith("system_info"):
-                    continue
-                if line.startswith("["):
-                    parts = line.split("]", 1)
-                    if len(parts) == 2:
-                        lines.append(parts[1].strip())
-                else:
-                    lines.append(line)
-            text = " ".join(lines).strip()
+            text = _whisper_text(r.stdout)   # module level: mic_partial calls this method on a stand-in object
             _blog(f"  local STT transcribed: {len(text)} chars\n")
             return text
         except Exception as e:

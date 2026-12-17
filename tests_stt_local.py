@@ -5,7 +5,7 @@
 ("Error opening output files"), the engine never ran and the person got nothing back. Checked with fake ffmpeg and
 whisper-cli calls (no audio, no binaries):
   - the converted file is a path of its own, never the input, and it is removed afterwards, also when whisper fails
-  - whisper-cli is not given "--output-txt false" (that left a .txt beside the audio)
+  - whisper-cli is not given "--output-txt false" (that left a .txt beside the audio), nor -nt (drops the first sentence)
   - the text whisper prints comes back, timestamps and its log lines left out
   - a new recording drops the one kept for a retry and any older than an hour, nothing else in the folder
 
@@ -64,6 +64,20 @@ wh = next((c for c in calls if c[0].endswith("whisper-cli")), [])
 check("ffmpeg writes a file of its own, not the .wav it reads", ff and ff[-1] != str(audio) and ff[ff.index("-i") + 1] == str(audio), ff)
 check("the text comes back without timestamps or log lines", text == "今天天氣很好", text)
 check("whisper-cli gets no --output-txt", wh and "--output-txt" not in wh and "-otxt" not in wh and "false" not in wh, wh)
+check("whisper-cli gets no -nt (decoding without timestamps drops the first sentence)", wh and "-nt" not in wh, wh)
+
+print("── reading whisper's printout")
+W = bridge_telegram._whisper_text
+out = ("whisper_init_from_file: loading\n"
+       "[00:00:00.000 --> 00:00:04.200]   我打開記事本，\n"
+       "[00:00:04.200 --> 00:00:09.000]   然後寫一封信給大家。\n"
+       "[00:00:09.000 --> 00:00:10.000]   [BLANK_AUDIO]\n")
+check("timestamps and markers go; Chinese segments join without a space", W(out) == "我打開記事本，然後寫一封信給大家。", W(out))
+check("English segments join with a space", W("[00:00:00.000 --> 00:00:02.000]  Open the notes\n[00:00:02.000 --> 00:00:03.000]  please.\n")
+      == "Open the notes please.", W("[00:00:00.000 --> 00:00:02.000]  Open the notes\n[00:00:02.000 --> 00:00:03.000]  please.\n"))
+check("words in brackets that are not a timestamp or marker stay", W("[00:00:00.000 --> 00:00:01.000]  [笑] 好\n") == "[笑] 好",
+      W("[00:00:00.000 --> 00:00:01.000]  [笑] 好\n"))
+check("only a marker gives no text", W("[00:00:00.000 --> 00:00:30.000]   [BLANK_AUDIO]\n") == "")
 check("the converted file is removed; the recording is left to its owner",
       not Path(ff[-1]).exists() and audio.exists(), [p.name for p in tmp.iterdir()])
 
