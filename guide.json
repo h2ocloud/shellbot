@@ -227,6 +227,22 @@
       }
     },
     {
+      "id": "stt-models",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.75.5",
+      "open": "settings:bridge",
+      "title": {
+        "en": "Microphone speech models",
+        "zh": "麥克風語音模型"
+      },
+      "body": {
+        "en": "Pick the model that types your words while you talk, the language you speak, and whether to transcribe once more with the most accurate model after you stop. Models download only when you press Download.",
+        "zh": "選擇你說話時打出字的模型、你說的語言，以及停止後要不要再用最準的模型轉一次。模型只有你按「下載」才會下載。"
+      }
+    },
+    {
       "id": "line",
       "surfaces": [
         "desktop"

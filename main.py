@@ -87,6 +87,7 @@ from api_remote import RemoteApiMixin
 from api_status import StatusApiMixin
 from api_update import UpdateApiMixin
 from api_voice import VoiceApiMixin
+from api_stt_models import SttModelsApiMixin
 from api_voice_control import VoiceControlApiMixin
 from api_tmux import TmuxApiMixin
 from api_bots import BotsApiMixin
@@ -2056,7 +2057,7 @@ def _ends_manifest_hold(fn):
 class Api(HistoryApiMixin, SchedulesApiMixin,
           AccountsApiMixin, BridgesApiMixin, DesktopApiMixin, ExtensionsApiMixin,
           LinkApiMixin, RemoteApiMixin, StatusApiMixin,
-          UpdateApiMixin, VoiceApiMixin, VoiceControlApiMixin, TmuxApiMixin, BotsApiMixin, BotsExternalApiMixin, BotsPrimaryApiMixin, BotMemoryApiMixin, ChatApiMixin, PushApiMixin,
+          UpdateApiMixin, VoiceApiMixin, SttModelsApiMixin, VoiceControlApiMixin, TmuxApiMixin, BotsApiMixin, BotsExternalApiMixin, BotsPrimaryApiMixin, BotMemoryApiMixin, ChatApiMixin, PushApiMixin,
           ConnectApiMixin, TabModelApiMixin, GuideApiMixin, OfficeApiMixin, OfficeObjectsApiMixin, OpsApiMixin, EvenApiMixin, ComputerApiMixin, GrokLinkApiMixin, DeliverablesApiMixin, TasksApiMixin, MentionsApiMixin):
     """JS <-> Python bridge."""
 

@@ -34,6 +34,7 @@
 .sx-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 28px; padding: 14px 0; border-top: 1px solid #2f354d; }
 .sx-card > .sx-row:first-child { border-top: 0; }
 .sx-label { display: block; font-size: 13px; line-height: 1.45; color: #c0caf5; }
+.toggle-switch:disabled { opacity: .4; cursor: not-allowed; }
 .sx-hint { margin-top: 3px; max-width: 660px; font-size: 12px; line-height: 1.55; color: #787c99; }
 .sx-ctl { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .sx-field { grid-template-columns: 190px minmax(0, 1fr); }

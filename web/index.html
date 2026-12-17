@@ -1123,6 +1123,35 @@
           </div>
           <div id="stt-detail" class="sx-hint sx-mono"></div>
         </div>
+        <div class="sx-row sx-field" id="stt-models-live-row" data-guide="stt-models">
+          <div class="sx-txt"><label class="sx-label" for="stt-live-model" data-i18n="sttModelsLive">Live words model</label>
+            <div class="sx-hint" id="stt-engine-hint"></div></div>
+          <div class="sx-ctl">
+            <select id="stt-live-model" class="sx-input"></select>
+            <button class="btn btn-ghost" id="btn-stt-dl-live" hidden><span data-i18n="sttModelDownload">Download</span> small-q5_1</button>
+            <span class="sx-hint" id="stt-dl-live-status"></span>
+          </div>
+        </div>
+        <div class="sx-row">
+          <div class="sx-txt"><div class="sx-label" id="stt-final-label" data-i18n="sttModelsFinal">After you stop, transcribe again with the most accurate model (large-v3-turbo, 574 MB; about 1 s more)</div>
+            <div class="sx-hint" id="stt-dl-final-status"></div></div>
+          <div class="sx-ctl">
+            <button class="btn btn-ghost" id="btn-stt-dl-final" hidden><span data-i18n="sttModelDownload">Download</span> large-v3-turbo</button>
+            <button type="button" class="toggle-switch" id="setting-stt-final" role="switch" aria-checked="false" aria-labelledby="stt-final-label" disabled></button>
+          </div>
+        </div>
+        <div class="sx-row sx-field">
+          <div class="sx-txt"><label class="sx-label" for="stt-language" data-i18n="sttModelsLanguage">Recognition language</label></div>
+          <div class="sx-ctl">
+            <select id="stt-language" class="sx-input">
+              <option value="" data-i18n="sttLangFollow">Follow the interface language</option>
+              <option value="auto" data-i18n="sttLangAuto">Detect automatically</option>
+              <option value="zh">中文</option>
+              <option value="en">English</option>
+              <option value="ja">日本語</option>
+            </select>
+          </div>
+        </div>
         <div class="sx-row">
           <div class="sx-txt"><div class="sx-label" data-i18n="micButtonLabel">介面錄音按鈕</div>
             <div class="sx-hint" data-i18n="micButtonHelp">在終端右下角顯示麥克風：錄音 → STT → 帶語音標籤送入當前分頁，不必再透過 Telegram 傳語音。</div></div>
@@ -6716,6 +6745,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       disconnectBtn.style.display = 'none';
     }
     syncSttPanel();
+    sttModelsSync();
   }
 
   async function syncSttPanel() {
@@ -6777,7 +6807,119 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
   }
 
-  document.getElementById('btn-stt-refresh').addEventListener('click', syncSttPanel);
+  // Microphone speech models (api_stt_models.py): the live model, the optional second pass, the language.
+  const sttm = {state: null, timer: null, live: '', final: '', language: ''};
+  const sttmMB = size => Math.round(size / 1e6);
+
+  async function sttModelsSync() {
+    try {
+      sttm.state = JSON.parse(await pywebview.api.stt_models());
+    } catch (e) { return; }
+    const st = sttm.state;
+    if (!st || !st.live || !st.final || !Array.isArray(st.models)) return;
+    sttm.live = st.live.choice || '';
+    sttm.final = st.final.choice || '';
+    sttm.language = st.language || '';
+    sttModelsRender();
+    if (st.download && st.download.state === 'downloading') sttModelsPoll();
+  }
+
+  function sttModelsRender() {
+    const st = sttm.state;
+    if (!st) return;
+    const by = {};
+    st.models.forEach(m => { by[m.name] = m; });
+    const sel = document.getElementById('stt-live-model');
+    sel.innerHTML = '';
+    ['base', 'small-q5_1'].forEach(name => {
+      const m = by[name];
+      if (!m) return;
+      const o = document.createElement('option');
+      o.value = name;
+      o.textContent = name + ' · ' + sttmMB(m.size) + ' MB · ' + t(m.installed ? 'sttModelInstalled' : 'sttModelNotInstalled');
+      sel.appendChild(o);
+    });
+    sel.value = sttm.live || st.live.active || 'small-q5_1';
+    const finalName = 'large-v3-turbo-q5_0';
+    const fin = by[finalName];
+    const sw = document.getElementById('setting-stt-final');
+    const finOk = !!(fin && fin.installed);
+    sw.disabled = !finOk;
+    const finOn = finOk && sttm.final === finalName;
+    sw.classList.toggle('on', finOn);
+    sw.setAttribute('aria-checked', String(finOn));
+    document.getElementById('stt-language').value = sttm.language;
+    document.getElementById('stt-engine-hint').textContent = t(st.server ? 'sttEngineFast' : 'sttEngineSlow');
+    const dl = st.download || {};
+    const busy = dl.state === 'downloading';
+    [['small-q5_1', 'btn-stt-dl-live', 'stt-dl-live-status'], [finalName, 'btn-stt-dl-final', 'stt-dl-final-status']].forEach(([name, btnId, statusId]) => {
+      const m = by[name];
+      const btn = document.getElementById(btnId);
+      const status = document.getElementById(statusId);
+      btn.hidden = !m || m.installed || (busy && dl.name === name);
+      btn.disabled = busy;
+      let text = '';
+      if (dl.name === name && busy) {
+        text = tf('sttModelDownloading', {pct: dl.total ? Math.floor(100 * dl.done / dl.total) : 0});
+      } else if (dl.name === name && dl.state === 'failed') {
+        text = tf('sttModelDownloadFailed', {why: dl.error || ''});
+      } else if (dl.name === name && dl.state === 'done' && m && m.installed) {
+        text = t('sttModelDownloaded');
+      }
+      status.textContent = text;
+    });
+  }
+
+  function sttModelsPoll() {
+    if (sttm.timer) return;
+    sttm.timer = setInterval(async () => {
+      let dl;
+      try { dl = JSON.parse(await pywebview.api.stt_model_progress()); } catch (e) { return; }
+      if (dl.state === 'downloading') {
+        if (sttm.state) { sttm.state.download = dl; sttModelsRender(); }
+        return;
+      }
+      clearInterval(sttm.timer);
+      sttm.timer = null;
+      await sttModelsSync();
+    }, 700);
+  }
+
+  async function sttModelsSave() {
+    try {
+      const r = JSON.parse(await pywebview.api.stt_models_save(sttm.live, sttm.final, sttm.language));
+      if (!r.ok) throw new Error(r.reason || 'failed');
+    } catch (e) {
+      document.getElementById('stt-engine-hint').textContent = t('sttModelsSaveFailed');
+    }
+  }
+
+  async function sttModelDownload(name) {
+    let r;
+    try { r = JSON.parse(await pywebview.api.stt_model_download(name)); } catch (e) { r = {ok: false}; }
+    await sttModelsSync();
+    if (r.ok) sttModelsPoll();
+  }
+
+  document.getElementById('stt-live-model').addEventListener('change', function() {
+    sttm.live = this.value;
+    sttModelsSave();
+  });
+  document.getElementById('stt-language').addEventListener('change', function() {
+    sttm.language = this.value;
+    sttModelsSave();
+  });
+  document.getElementById('setting-stt-final').addEventListener('click', function() {
+    if (this.disabled) return;
+    sttm.final = this.classList.contains('on') ? '' : 'large-v3-turbo-q5_0';
+    this.classList.toggle('on', sttm.final !== '');
+    this.setAttribute('aria-checked', String(sttm.final !== ''));
+    sttModelsSave();
+  });
+  document.getElementById('btn-stt-dl-live').addEventListener('click', () => sttModelDownload('small-q5_1'));
+  document.getElementById('btn-stt-dl-final').addEventListener('click', () => sttModelDownload('large-v3-turbo-q5_0'));
+
+  document.getElementById('btn-stt-refresh').addEventListener('click', () => { syncSttPanel(); sttModelsSync(); });
 
   document.getElementById('btn-stt-save').addEventListener('click', async () => {
     const backend = document.getElementById('stt-backend').value;
@@ -6817,6 +6959,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       if (result.success) {
         btn.textContent = t('sttInstalled');
         syncSttPanel();
+        sttModelsSync();
       } else {
         btn.textContent = '✗ ' + (result.message || 'failed').substring(0, 30);
       }
