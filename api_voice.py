@@ -78,8 +78,9 @@ class VoiceApiMixin:
 
     def _stt_warm_start(self) -> None:
         """ShellBot started: the first words of the first recording should not wait for a model to load. When Apple's
-        recognition gives the live words (sf-speech built, macOS 26+) only a chosen second-pass model is warmed;
-        otherwise the whisper live model too (it stops after 30 idle minutes). sf-speech is built when missing.
+        recognition gives the live words (sf-speech built, macOS 26+) only the model that writes the text is warmed
+        (none with "all Apple"); otherwise the whisper live model too (it stops after 30 idle minutes). sf-speech is
+        built when missing.
         Nothing happens without whisper-server and a model; never raises, never blocks."""
         try:
             self._stt_configure()
@@ -296,10 +297,33 @@ class VoiceApiMixin:
         return True
 
     def _mic_apple_final_wanted(self) -> bool:
-        """Apple's text is the final text unless the person chose otherwise: the second pass with a more accurate
-        whisper model, or a speech backend other than auto/local (a plugin or a remote provider)."""
+        """Apple's whole text is kept when the recording stops (the text itself with "all Apple", else what is sent when
+        whisper fails or is late), unless the person chose the second pass with a more accurate whisper model, or a
+        speech backend other than auto/local (a plugin or a remote provider): those go their own way."""
         c = stt_server.choices()
         return c.get("backend", "auto") in ("auto", "local") and not stt_server.final_chosen()
+
+    def _mic_whisper_or_apple(self, apple_text: str, wav_path: str = "", pcm: bytes = None) -> str:
+        """Apple's words are in hand (its live words ran). Unless the person chose all Apple, whisper writes the text
+        from the same audio (a file, or `pcm` kept in memory), within stt_server.TEXT_BUDGET_S; when it fails or is
+        late, Apple's words are the text. The log says which, with the time, never the words."""
+        if not stt_server.text_by_whisper():
+            return apple_text
+        t0 = time.time()
+        words = stt_server.text_within(stt_server.TEXT_BUDGET_S, wav_path=wav_path, pcm=pcm)
+        ms = (time.time() - t0) * 1000
+        words = (words or "").strip()
+        n_w, n_a = (len(re.sub(r"[\W_]+", "", x)) for x in (words, apple_text))
+        if words and n_w > 2 * n_a + 12:
+            # far more than Apple heard (letters, punctuation aside): whisper's made-up endings or a repeated line.
+            # Loose on purpose: whisper often gets words Apple dropped, which is why it writes the text
+            _dlog("mic", f"text: Apple's words (whisper gave {n_w} letters for {n_a}, {ms:.0f} ms)")
+            return apple_text
+        if words:
+            _dlog("mic", f"text: whisper in {ms:.0f} ms")
+            return words
+        _dlog("mic", f"text: Apple's words (whisper {'late' if ms >= stt_server.TEXT_BUDGET_S * 1000 - 50 else 'gave none'}, {ms:.0f} ms)")
+        return apple_text
 
     def _mic_halt(self, apple: bool = False) -> str:
         """Stop the ffmpeg that is recording and return the recording's path ('' when none was started). Apple's
@@ -470,9 +494,9 @@ class VoiceApiMixin:
         path = self._mic_wav(path)
         text = getattr(self, "_mic_apple_text", "")
         self._mic_apple_text = ""
-        if text:   # Apple's whole text, the same words the person watched: no second pass
-            _dlog("mic", f"stopped: {size} bytes, Apple's text")
-            return self._mic_finish_text(path, text, sid)
+        if text:   # Apple's whole text: the text with "all Apple", else whisper's within 2 s with this as the fallback
+            _dlog("mic", f"stopped: {size} bytes, Apple's words in hand")
+            return self._mic_finish_text(path, self._mic_whisper_or_apple(text, wav_path=path), sid)
         _dlog("mic", f"stopped: {size} bytes, transcribing")
         return self._mic_transcribe_inject(path, sid)
 

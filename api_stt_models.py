@@ -67,7 +67,9 @@ class SttModelsApiMixin:
         apple_live = offered and live_choice in ("", "apple")
         return json.dumps({
             "models": models,
-            "live": {"choice": live_choice, "active": "apple" if apple_live else stt_server.live_name()},
+            "live": {"choice": live_choice, "active": "apple" if apple_live else stt_server.live_name(),
+                     # who writes the text that is sent: whisper unless all Apple was chosen (Apple when whisper is late)
+                     "text": "whisper" if stt_server.text_by_whisper() else "apple"},
             "apple": {"offered": bool(offered), "ready": ready},
             "final": {"choice": final_choice, "active": stt_server.final_model(final_choice)[0]},
             "language": bridge.get(KEYS["language"]) or "",

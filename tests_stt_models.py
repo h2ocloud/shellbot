@@ -365,16 +365,22 @@ def run(browser, base, engine):
     open_stt(page, base)
     a = page.evaluate("""() => ({opts: Array.from(document.getElementById('stt-live-model').options).map(x => [x.value, x.textContent]),
         sel: document.getElementById('stt-live-model').value, hint: document.getElementById('stt-engine-hint').textContent})""")
-    check("Apple is the first live words choice, and the default", a["opts"][0] == ["apple", "Apple 裝置端辨識（最快，這台內建）"]
-          and a["sel"] == "apple", a)
-    check("…its hint says how to go back to whisper", a["hint"] == "Apple 裝置端辨識：不用授權，聲音不離開這台電腦。選 base 或 small-q5_1 就改回 whisper", a["hint"])
+    check("the default, first: Apple's live words, whisper writes the text (''); then all Apple ('apple')",
+          a["opts"][0] == ["", "Apple 即時字＋whisper 定稿（建議）"] and a["opts"][1] == ["apple", "全用 Apple（最快，不等 whisper）"]
+          and a["sel"] == "", a)
+    check("…its hint: whisper writes what is sent, 2 s at most, then Apple's words", "whisper 用同一段聲音重寫" in a["hint"]
+          and "超過 2 秒就送 Apple 的字" in a["hint"], a["hint"])
     page.select_option("#stt-live-model", "base")
     page.wait_for_timeout(200)
     check("choosing base goes back to whisper: saved, the whisper hint shows", saves(page)[-1][0] == "base"
           and page.inner_text("#stt-engine-hint") == "找到 whisper-server：即時字很快", (saves(page), page.inner_text("#stt-engine-hint")))
     page.select_option("#stt-live-model", "apple")
     page.wait_for_timeout(200)
-    check("…and Apple again: saved as 'apple'", saves(page)[-1][0] == "apple", saves(page))
+    check("…all Apple: saved as 'apple', its hint says English names are misheard more often", saves(page)[-1][0] == "apple"
+          and "英文 App 名稱比較容易聽錯" in page.inner_text("#stt-engine-hint"), (saves(page), page.inner_text("#stt-engine-hint")))
+    page.select_option("#stt-live-model", "")
+    page.wait_for_timeout(200)
+    check("…and the default again: saved as ''", saves(page)[-1][0] == "", saves(page))
     page.close()
     page = new_page(browser, errors)
     open_stt(page, base)

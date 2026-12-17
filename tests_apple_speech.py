@@ -234,12 +234,37 @@ with patch.object(api_voice, "_dlog", lambda tag, msg: logged.append(msg)), \
     r = json.loads(api.mic_partial())
     check("mic_partial: Apple's words, whisper not asked", r == {"ok": True, "text": "幫我打開記事本，然後", "model": "apple", "next": 150}
           and not asked, (r, asked))
-    r = json.loads(api.mic_record_stop(""))
-    check("stop: Apple's whole text is the text, no whisper pass", r.get("text") == "幫我打開記事本，然後寫信。" and not whisper, (r, whisper))
+    tw = []
+    with patch.object(stt_server, "text_within", lambda budget, wav_path="", pcm=None, **k: tw.append((budget, wav_path)) or None):
+        r = json.loads(api.mic_record_stop(""))
+    check("stop, whisper gives nothing in 2 s: Apple's whole text is the text", r.get("text") == "幫我打開記事本，然後寫信。"
+          and tw and tw[0][0] == 2.0 and tw[0][1].endswith(".wav") and not whisper, (r, tw, whisper))
     check("…the recording is gone", not pcm.exists() and not pcm.with_suffix(".wav").exists())
-    check("…the log: Apple's update count and final length, never the words",
+    check("…the log: Apple's update count, final length and that Apple's words went, never the words",
           any("updates via apple" in m for m in logged) and any(m.startswith("apple final: 13 chars") for m in logged)
+          and any(m.startswith("text: Apple's words (whisper gave none") for m in logged)
           and not any("記事本" in m for m in logged), logged)
+    recording()
+    with patch.object(stt_server, "text_within", lambda budget, wav_path="", pcm=None, **k: "幫我打開 Chrome，然後寫信。"):
+        r = json.loads(api.mic_record_stop(""))
+    check("stop, the default: whisper writes the text (Apple only showed the live words)", r.get("text") == "幫我打開 Chrome，然後寫信。"
+          and not whisper and any(m.startswith("text: whisper in") for m in logged), r)
+    recording()
+    with patch.object(stt_server, "text_within", lambda *a, **k: "幫我打開記事本，然後寫信。" + "請不吝點讚、訂閱、轉發、打賞支持明鏡與點點欄目。" * 2):
+        r = json.loads(api.mic_record_stop(""))
+    check("whisper gives far more than Apple heard (a made-up line, repeated): Apple's words", r.get("text") == "幫我打開記事本，然後寫信。"
+          and any("letters for 11" in m for m in logged), r)
+    recording()
+    with patch.object(stt_server, "text_within", lambda *a, **k: "幫我打開記事本 Notes，然後寫 meeting notes 的信。"):
+        r = json.loads(api.mic_record_stop(""))
+    check("…but some more than Apple (words Apple dropped): whisper's", r.get("text") == "幫我打開記事本 Notes，然後寫 meeting notes 的信。", r)
+    stt_server.configure(live="apple")
+    tw.clear()
+    recording()
+    with patch.object(stt_server, "text_within", lambda *a, **k: tw.append(a) or "不該用到"):
+        r = json.loads(api.mic_record_stop(""))
+    check("all Apple chosen: Apple's text, whisper not asked", r.get("text") == "幫我打開記事本，然後寫信。" and not tw, (r, tw))
+    stt_server.configure()
 
     with patch.object(stt_server, "final_chosen", lambda *a: True):
         recording()

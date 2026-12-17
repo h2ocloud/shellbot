@@ -22,6 +22,7 @@ download() checks both and keeps nothing that does not match. Nothing downloads 
 模型的大小和 sha256 寫死在這裡，下載不符就刪，不會自己下載。沒有 whisper-server 時回 None，呼叫端退回 whisper-cli。
 """
 import hashlib
+import io
 import json
 import os
 import secrets
@@ -36,6 +37,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import wave
 from pathlib import Path
 
 MODEL_DIR = Path.home() / ".local" / "share" / "shellframe" / "whisper-models"
@@ -54,6 +56,7 @@ LIVE_CHOICES = ("small-q5_1", "base")          # the default live model: the fir
 FINAL_CHOICES = ("large-v3-turbo-q5_0",)       # optional second pass after the recording stops; off unless chosen
 LANGUAGES = ("", "auto", "zh", "en", "ja")     # "" follows the interface language
 ZH_PROMPT = "以下是繁體中文的句子。"            # without it the small models often answer in simplified characters
+TEXT_BUDGET_S = 2.0        # whisper writes the text sent unless it takes longer: then Apple's words go
 IDLE_SECONDS = 1800        # 30 minutes: about 350 MB for small-q5_1 while it waits (agreed 12/17)
 READY_SECONDS = 30
 FAIL_BACKOFF = 60
@@ -308,14 +311,16 @@ class Engine:
             time.sleep(0.15)
         return False
 
-    def transcribe(self, wav_path: str, language: str = "auto", prompt: str = "", timeout: float = 120):
-        """The words in a 16 kHz mono .wav, or None when the server is not available (the caller uses whisper-cli)."""
+    def transcribe(self, wav_path: str, language: str = "auto", prompt: str = "", timeout: float = 120, data: bytes = None):
+        """The words in a 16 kHz mono .wav (a file, or `data`: the .wav's bytes, for audio that is never written to
+        disk), or None when the server is not available (the caller uses whisper-cli)."""
         if not self.start():
             return None
-        try:
-            data = Path(wav_path).read_bytes()
-        except OSError:
-            return None
+        if data is None:
+            try:
+                data = Path(wav_path).read_bytes()
+            except OSError:
+                return None
         b = uuid.uuid4().hex
         fields = {"response_format": "text", "language": language or "auto", "temperature": "0"}
         if prompt:
@@ -428,6 +433,60 @@ def live_name(model_dir=None) -> str:
     return live_model(_CHOICES["live"], model_dir)[0]
 
 
+def text_by_whisper() -> bool:
+    """The text that is sent (and the text a recording ends with) comes from whisper unless the person chose
+    "all Apple" (bridge.stt_live_model = 'apple'). The default ('') has Apple show the live words, where it can, and
+    whisper write the text: English app names come out right far more often, at about 0.5 s more."""
+    return _CHOICES["live"] != "apple"
+
+
+def text_model(model_dir=None) -> str:
+    """The model that writes the text: the second-pass one when chosen, else the live one (the best installed when
+    the live words are Apple's). '' when none is installed."""
+    return final_model(_CHOICES["final"], model_dir)[1] or live_model(_CHOICES["live"], model_dir)[1]
+
+
+def wav_bytes(pcm: bytes, rate: int = 16000) -> bytes:
+    """16-bit mono PCM as the bytes of a .wav, in memory."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return buf.getvalue()
+
+
+def _running_tests() -> bool:
+    return os.environ.get("SHELLFRAME_TESTS") == "1"
+
+
+def text_within(budget: float, wav_path: str = "", pcm: bytes = None, model_dir=None, run_dir=None):
+    """The resident engine's words for a recording (a .wav file, or `pcm` kept in memory only), or None when they are
+    not there within `budget` seconds: no whisper-server or model, the engine still loading or busy, or a failure.
+    The caller then sends Apple's words: nothing waits longer than `budget`. A late answer is thrown away. In a test
+    nothing starts unless the test names its own run_dir."""
+    if not server_binary() or (_running_tests() and run_dir is None):
+        return None
+    path = text_model(model_dir)
+    if not path or (not wav_path and not pcm):
+        return None
+    lang, prompt = language_for(_CHOICES["language"], _CHOICES["ui"])
+    eng = engine(path, run_dir or RUN_DIR)
+    data = wav_bytes(pcm) if pcm else None
+    box = []
+
+    def run():
+        try:
+            box.append(eng.transcribe(wav_path, lang, prompt, timeout=max(budget, 1.0) + 30, data=data))
+        except Exception:
+            box.append(None)
+    t = threading.Thread(target=run, daemon=True, name="stt-text")
+    t.start()
+    t.join(budget)
+    return (box[0] or None) if box else None
+
+
 def resident(wav_path: str, final: bool = False, model_dir=None, run_dir=None):
     """The words in a 16 kHz mono .wav from the resident engine, or None when it cannot run here (no whisper-server,
     no model, the server failed): then the caller uses whisper-cli. `final`: the pass after the recording stopped,
@@ -443,10 +502,13 @@ def resident(wav_path: str, final: bool = False, model_dir=None, run_dir=None):
 
 
 def warm_for_recording(model_dir=None, run_dir=None, live: bool = True) -> None:
-    """A recording starts, or ShellBot did: start the live engine (unless `live` is False: Apple's on-device
-    recognition gives the live words) and the final one, when chosen, while the person talks."""
+    """A recording starts, voice mode does, or ShellBot did: start the live engine (unless `live` is False: Apple's
+    on-device recognition gives the live words) and the one that writes the text (unless the person chose all Apple),
+    while the person talks."""
     if not server_binary():
         return
-    for path in (live_model(_CHOICES["live"], model_dir)[1] if live else "", final_model(_CHOICES["final"], model_dir)[1]):
-        if path:
-            warm(path, run_dir or RUN_DIR)
+    paths = [live_model(_CHOICES["live"], model_dir)[1] if live else "", final_model(_CHOICES["final"], model_dir)[1]]
+    if text_by_whisper():
+        paths.append(text_model(model_dir))
+    for path in dict.fromkeys(p for p in paths if p):
+        warm(path, run_dir or RUN_DIR)

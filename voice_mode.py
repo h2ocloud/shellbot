@@ -15,11 +15,15 @@ api_voice_mode.py runs that; this module holds what it decides with:
     loop, the person's approval for important steps as always), then the words.
   * `why_unsupported`: "" or why this Mac cannot run it (unsupported / no_ffmpeg / no_speech).
 
+  * `PcmRing`, `span`: the last RING_S seconds of the microphone, in memory only, and the part of it one sentence
+    covers (from sf-speech's sentence ends): whisper writes the text sent from it, unless the person chose all Apple.
+
 What voice mode never does: press "allow" (approvals are clicks in the helper's window; a spoken "allow" is only words
 to the AI), open a tab or a bot, send anything off the Mac (the recognition is Apple's on-device one; nothing is
 downloaded). Leaf module: standard library only; no `import main`.
 """
 import re
+import threading
 
 HOTKEY_LABEL = "Ctrl+Option+M"
 GAP_S = 0.8                     # the pause that ends a sentence
@@ -30,9 +34,50 @@ STOP_TAIL_PAUSE_S = 0.25        # … after a pause: 「幫我刪掉這個檔案
 _NOT_STOP_TAIL = re.compile(r"(?:暫|暂|叫|調|调|(?:不|沒|没|別|别|未|勿)(?:要|能|用|會|会|可以|准|必|得)?)停$|(?:dont|donot|never|non)stop$")
 IDLE_OFF_S = 15 * 60            # nothing heard for this long: the microphone goes off
 DROP_AFTER_STOP_S = 2.5         # a sentence that comes out this soon after a stop is part of what was stopped
+RING_S = 60                     # the microphone kept in memory for whisper (about 1.9 MB), never written to disk
+SENTENCE_MAX_S = 30             # one sentence's audio at most
+MARGIN_S = 0.3                  # around a sentence's audio: its first and last sounds are not cut
+RATE = 16000
 
 _PUNCT = re.compile(r"[\s　-〿＀-／：-＠［-｀｛-･.,!?;:'\"()\[\]{}<>…—-]+")
 _WORD = re.compile(r"[0-9A-Za-z㐀-鿿豈-﫿぀-ヿ가-힯]")
+
+
+class PcmRing:
+    """The last `keep_s` seconds of 16 kHz 16-bit mono PCM, in memory only. Positions are seconds from the start of
+    the stream (the same clock as sf-speech's sentence ends: both count the samples that went through)."""
+
+    def __init__(self, keep_s: float = RING_S, rate: int = RATE):
+        self.rate, self.cap = rate, int(keep_s * rate) * 2
+        self.buf, self.start = bytearray(), 0          # start: the stream byte offset of buf[0]
+        self.lock = threading.Lock()
+
+    def add(self, data: bytes) -> None:
+        with self.lock:
+            self.buf += data
+            extra = len(self.buf) - self.cap
+            if extra > self.rate * 2 * 5:              # trim in 5 s steps, not on every chunk
+                extra += extra % 2
+                del self.buf[:extra]
+                self.start += extra
+
+    def seconds(self) -> float:
+        with self.lock:
+            return (self.start + len(self.buf)) / (self.rate * 2)
+
+    def slice(self, a_s: float, b_s: float) -> bytes:
+        with self.lock:
+            a = max(int(max(a_s, 0) * self.rate) * 2, self.start)
+            b = min(int(max(b_s, 0) * self.rate) * 2, self.start + len(self.buf))
+            return bytes(self.buf[a - self.start:b - self.start]) if b > a else b""
+
+
+def span(prev_end: float, end: float, now_s: float) -> tuple:
+    """(from, to) in seconds for one sentence's audio: from the end of the one before it to its own end, a margin
+    around both, at most SENTENCE_MAX_S. `end` < 0 (not known): the pause that cut it is taken off `now_s`."""
+    end = end if end >= 0 else max(now_s - GAP_S, 0)
+    a = max(prev_end - MARGIN_S, end - SENTENCE_MAX_S, 0)
+    return a, min(end + MARGIN_S, max(now_s, end))
 
 
 def read(settings) -> dict:
@@ -62,6 +107,13 @@ def is_stop(text: str, burst=None) -> bool:
     if not (0 < last <= STOP_TAIL_MAX_S and STOP_TAIL_PAUSE_S <= pause < 99):
         return False
     return any(t.endswith(w) for w in STOP_WORDS) and not _NOT_STOP_TAIL.search(t)
+
+
+def stop_at_end(text: str) -> bool:
+    """The words end with a stop word that is not a negation or part of another word: no timing needed. Used on
+    whisper's text, when it heard a 「停」 at the end that Apple's words do not have: then it is a stop."""
+    t = _PUNCT.sub("", str(text or "")).lower()
+    return t in STOP_WORDS or (any(t.endswith(w) for w in STOP_WORDS) and not _NOT_STOP_TAIL.search(t))
 
 
 def has_words(text: str) -> bool:

@@ -298,5 +298,58 @@ else:
         e.stop()
 
 shutil.rmtree(tmp, ignore_errors=True)
+print("── the text: whisper's, within 2 s")
+import io as _io  # noqa: E402
+import wave as _wave  # noqa: E402
+w = _wave.open(_io.BytesIO(stt_server.wav_bytes(b"\1\0" * 16000)))
+check("wav_bytes: 16 kHz mono 16-bit, in memory", (w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getnframes()) == (16000, 1, 2, 16000))
+stt_server.configure()
+check("the default: whisper writes the text", stt_server.text_by_whisper() is True)
+stt_server.configure(live="apple")
+check("all Apple: it does not", stt_server.text_by_whisper() is False)
+stt_server.configure(live="small-q5_1")
+check("a whisper model chosen: whisper", stt_server.text_by_whisper() is True)
+stt_server.configure()
+mdir = Path(tempfile.mkdtemp(prefix="sf-tw-"))
+with open(mdir / stt_server.MODELS["small-q5_1"]["file"], "wb") as f:   # sparse: the full size, no disk
+    f.seek(stt_server.MODELS["small-q5_1"]["size"] - 1)
+    f.write(b"\0")
+check("text_model: the best installed live model when nothing else is chosen", stt_server.text_model(mdir).endswith("ggml-small-q5_1.bin"))
+check("…none installed: ''", stt_server.text_model(Path(tempfile.mkdtemp())) == "")
+
+
+class SlowEngine:
+    def __init__(self, delay, reply):
+        self.delay, self.reply, self.got = delay, reply, []
+
+    def transcribe(self, wav_path, lang, prompt, timeout=120, data=None):
+        self.got.append((wav_path, data))
+        time.sleep(self.delay)
+        return self.reply
+
+
+real_engine, real_bin = stt_server.engine, stt_server.server_binary
+try:
+    stt_server.server_binary = lambda: "/x/whisper-server"
+    fast = SlowEngine(0.05, "打開 Chrome。")
+    stt_server.engine = lambda path, run_dir, **kw: fast
+    r = stt_server.text_within(2.0, pcm=b"\1\0" * 8000, model_dir=mdir, run_dir=str(mdir))
+    check("in time: whisper's words; the audio goes as .wav bytes, no file", r == "打開 Chrome。" and fast.got[0][0] == ""
+          and fast.got[0][1][:4] == b"RIFF", (r, fast.got[:1]))
+    slow = SlowEngine(1.5, "太晚了")
+    stt_server.engine = lambda path, run_dir, **kw: slow
+    t0 = time.time()
+    r = stt_server.text_within(0.4, pcm=b"\1\0" * 8000, model_dir=mdir, run_dir=str(mdir))
+    check("late: None after the budget, nothing waits for it", r is None and time.time() - t0 < 0.8, (r, time.time() - t0))
+    stt_server.engine = lambda path, run_dir, **kw: SlowEngine(0, "")
+    check("an empty answer is None", stt_server.text_within(1.0, pcm=b"\1\0" * 800, model_dir=mdir, run_dir=str(mdir)) is None)
+    stt_server.engine = lambda path, run_dir, **kw: fast
+    check("in a test, nothing starts unless the test names its run_dir", os.environ.get("SHELLFRAME_TESTS") != "1"
+          or stt_server.text_within(1.0, pcm=b"\1\0" * 800, model_dir=mdir) is None)
+    check("no whisper-server: None", (setattr(stt_server, "server_binary", lambda: "") or
+                                      stt_server.text_within(1.0, pcm=b"\1\0" * 800, model_dir=mdir, run_dir=str(mdir))) is None)
+finally:
+    stt_server.engine, stt_server.server_binary = real_engine, real_bin
+
 print(f"Results: {passed} passed, {failed} failed, {skipped} skipped")
 sys.exit(1 if failed else 0)

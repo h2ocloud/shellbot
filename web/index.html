@@ -6832,11 +6832,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     st.models.forEach(m => { by[m.name] = m; });
     const sel = document.getElementById('stt-live-model');
     sel.innerHTML = '';
-    if (st.apple && st.apple.offered) {   // Apple's on-device recognition (macOS 26+): the default when it is offered
-      const o = document.createElement('option');
-      o.value = 'apple';
-      o.textContent = t('sttModelApple');
-      sel.appendChild(o);
+    const apple = !!(st.apple && st.apple.offered);   // Apple's on-device recognition (macOS 26+)
+    if (apple) {   // '' (the default): Apple's live words, whisper writes the text; 'apple': all Apple
+      [['', 'sttModelAppleWhisper'], ['apple', 'sttModelApple']].forEach(([value, key]) => {
+        const o = document.createElement('option');
+        o.value = value;
+        o.textContent = t(key);
+        sel.appendChild(o);
+      });
     }
     ['base', 'small-q5_1'].forEach(name => {
       const m = by[name];
@@ -6846,7 +6849,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       o.textContent = name + ' · ' + sttmMB(m.size) + ' MB · ' + t(m.installed ? 'sttModelInstalled' : 'sttModelNotInstalled');
       sel.appendChild(o);
     });
-    sel.value = sttm.live || st.live.active || 'small-q5_1';
+    sel.value = apple && (sttm.live === '' || sttm.live === 'apple') ? sttm.live : (sttm.live || st.live.active || 'small-q5_1');
+    if (sel.value === '' && !apple) sel.value = st.live.active || 'small-q5_1';
     const finalName = 'large-v3-turbo-q5_0';
     const fin = by[finalName];
     const sw = document.getElementById('setting-stt-final');
@@ -6880,7 +6884,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   function sttHint() {
     const st = sttm.state || {};
     document.getElementById('stt-engine-hint').textContent =
-      t(document.getElementById('stt-live-model').value === 'apple' ? 'sttEngineApple' : (st.server ? 'sttEngineFast' : 'sttEngineSlow'));
+      t({'': 'sttEngineAppleWhisper', apple: 'sttEngineApple'}[document.getElementById('stt-live-model').value] || (st.server ? 'sttEngineFast' : 'sttEngineSlow'));
   }
 
   function sttModelsPoll() {

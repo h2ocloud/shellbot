@@ -45,6 +45,7 @@ sys.modules.setdefault("webview", MagicMock())
 sys.modules["bridge_telegram"] = MagicMock()
 import api_voice_mode  # noqa: E402
 import apple_speech  # noqa: E402
+import stt_server  # noqa: E402
 import voice_control  # noqa: E402
 import voice_mode as VM  # noqa: E402
 import main as MAIN  # noqa: E402
@@ -111,7 +112,8 @@ print("── the mixin")
 TMP = Path(tempfile.mkdtemp(prefix="sf-vm-"))
 CTL = TMP / "control.txt"
 FAKE_FFMPEG = TMP / "ffmpeg"
-FAKE_FFMPEG.write_text(f"#!{sys.executable}\nimport sys\nsys.stdin.read(1)   # 'q' ends it, as it ends ffmpeg\n")
+FAKE_FFMPEG.write_text(f"#!{sys.executable}\nimport sys\nsys.stdout.buffer.write(bytes(range(256)) * 250); sys.stdout.flush()   # 2 s of PCM\n"
+                       "sys.stdin.read(1)   # 'q' ends it, as it ends ffmpeg\n")
 FAKE_FFMPEG.chmod(0o755)
 FAKE_SPEECH = TMP / "sf-speech"
 FAKE_SPEECH.write_text(f"""#!{sys.executable}
@@ -183,7 +185,19 @@ api._mic_ffmpeg = lambda: str(FAKE_FFMPEG)
 locked = [False]
 api._vm_screen_locked = lambda: locked[0]
 
-P = [patch.object(apple_speech, "binary", lambda *a: str(FAKE_SPEECH)), patch.object(apple_speech, "macos_major", lambda: 26),
+whisper = {"reply": None, "delay": 0.0, "calls": []}
+
+
+def fake_text_within(budget, wav_path="", pcm=None, **kw):
+    whisper["calls"].append((budget, len(pcm or b""), wav_path))
+    if whisper["delay"]:
+        time.sleep(whisper["delay"])
+    return whisper["reply"]
+
+
+warmed = []
+P = [patch.object(stt_server, "text_within", fake_text_within), patch.object(stt_server, "warm_for_recording", lambda **kw: warmed.append(kw)),
+     patch.object(apple_speech, "binary", lambda *a: str(FAKE_SPEECH)), patch.object(apple_speech, "macos_major", lambda: 26),
      patch.object(MAIN, "load_config", lambda: {"settings": settings}),
      patch.object(api_voice_mode, "_dlog", lambda tag, msg: logs.append(msg))]
 for p in P:
@@ -274,20 +288,70 @@ with patch.object(api, "_agent_status_snapshot", lambda sid: "Allow mac_click? 1
         patch.object(api_voice_mode.sf_notify, "classify", lambda snap: "BLOCKED" if "Allow" in snap else "IDLE"):
     voice_control.SOUNDS.clear()
     api._vm_sentence("好")
-    check("the tab shows its own question: the sentence is not typed (it would answer it)", sent == [] and api._vm()["blocked"] == 1, sent)
+    check("the tab shows its own question: the sentence is not typed (it would answer it)", until(lambda: api._vm()["blocked"] == 1)
+          and sent == [], sent)
     check("…a sound and a line on the bar say so", "Basso" in voice_control.SOUNDS
           and until(lambda: "waiting on a decision" in CTL.read_text() or "正在等你做決定" in CTL.read_text()), CTL.read_text()[-200:])
     blocked_screen[0] = False
     api._vm_sentence("打開記事本")
-    check("…once it is answered, sentences go again", len(sent) == 1 and sent[0][1].endswith("打開記事本"), sent)
+    check("…once it is answered, sentences go again", until(lambda: len(sent) == 1) and sent[0][1].endswith("打開記事本"), sent)
 sent.clear()
 api._vm_sentence("暫停一下音樂")
-check("暫停一下 is sent like any sentence", sent and sent[-1][1].endswith("暫停一下音樂"), sent)
+check("暫停一下 is sent like any sentence", until(lambda: len(sent) == 1) and sent[-1][1].endswith("暫停一下音樂"), sent)
 asks.clear(); interrupts.clear()
+api._vm()["cut_end"] = 0.0
+until(lambda: api._vm()["ring"] is not None and api._vm()["ring"].seconds() >= 1.0)
+api._vm_halt_now("test")
+check("a stop: the next sentence's audio starts where the stop was (sf-speech dropped what came before, 停 included)",
+      api._vm()["ring"] is not None and abs(api._vm()["cut_end"] - api._vm()["ring"].seconds()) < 0.2, api._vm()["cut_end"])
+interrupts.clear(); asks.clear()
 check("Esc in the window: the same stop", json.loads(api.voice_mode_halt()) == {"ok": True, "stopped": True}
       and ("voice", {"action": "stop"}) in asks and interrupts == [api.sessions["s1"]])
 off()
 check("Esc while off: nothing", json.loads(api.voice_mode_halt()) == {"ok": True, "stopped": False})
+
+print("── whisper writes the text")
+off()
+stt_server.configure(live="")
+whisper.update(reply="打開 Chrome，然後搜尋 weather。", delay=0.0, calls=[])
+turn_on([{"sleep": 0.3}, {"u": "打開 Prome，然後搜尋 weaver", "end": 1.5, "lb": 1.2, "lp": 99}])
+check("the default: whisper's words are sent, not Apple's", until(lambda: len(sent) == 1) and sent[0][1].endswith("打開 Chrome，然後搜尋 weather。"), sent)
+budget, nbytes, path = whisper["calls"][-1] if whisper["calls"] else (0, 0, "x")
+check("…from the sentence's own audio in memory (no file), within 2 s", budget == 2.0 and path == "" and 0 < nbytes <= int(1.8 * 32000), whisper["calls"])
+check("…the model that writes it is warmed when voice mode starts", warmed and warmed[-1] == {"live": False}, warmed)
+check("…the bar shows the words sent", until(lambda: "Chrome" in CTL.read_text()), CTL.read_text()[-200:])
+off()
+whisper.update(reply=None, calls=[])
+turn_on([{"sleep": 0.3}, {"u": "打開記事本", "end": 1.2, "lb": 1.0, "lp": 99}])
+check("whisper fails or is late (None): Apple's words are sent", until(lambda: len(sent) == 1) and sent[0][1].endswith("打開記事本") and whisper["calls"], sent)
+off()
+stt_server.configure(live="apple")
+whisper.update(reply="不該用到", calls=[])
+turn_on([{"sleep": 0.3}, {"u": "打開記事本", "end": 1.2, "lb": 1.0, "lp": 99}])
+check("all Apple: Apple's words, whisper not asked", until(lambda: len(sent) == 1) and sent[0][1].endswith("打開記事本") and not whisper["calls"], (sent, whisper["calls"]))
+off()
+stt_server.configure(live="")
+whisper.update(reply="幫我刪掉這個檔案。", delay=1.2, calls=[])
+turn_on([{"sleep": 0.3}, {"u": "幫我刪掉這個檔案", "end": 1.2, "lb": 1.0, "lp": 99}, {"sleep": 0.3}, {"v": "停", "lb": 0.4, "lp": 0.5}])
+t_stop = time.time()
+check("「停」 while whisper is still writing the sentence before it: the stop does not wait for whisper",
+      until(lambda: interrupts == [api.sessions["s1"]], 1.0) and time.time() - t_stop < 1.0, interrupts)
+time.sleep(1.5)
+check("…and that sentence is dropped when whisper finishes", sent == [] and api._vm()["dropped"] >= 1, sent)
+off()
+whisper.update(reply="幫我刪掉這個檔案，停。", delay=0.0, calls=[])
+interrupts.clear()
+turn_on([{"sleep": 0.3}, {"u": "幫我刪掉這個檔案", "end": 1.2, "lb": 1.0, "lp": 99}])
+check("whisper hears a 「停」 at the end that Apple missed: a stop, nothing sent", until(lambda: interrupts == [api.sessions["s1"]])
+      and sent == [], (sent, interrupts))
+off()
+whisper.update(reply="把音樂停。", calls=[])
+interrupts.clear()
+turn_on([{"sleep": 0.3}, {"u": "把音樂停", "end": 1.2, "lb": 1.1, "lp": 99}])
+check("…both end in 停 and Apple's timing said it was one sentence: sent, no stop", until(lambda: len(sent) == 1)
+      and sent[0][1].endswith("把音樂停。") and interrupts == [], (sent, interrupts))
+whisper.update(reply=None, delay=0.0, calls=[])
+off()
 
 print("── what turns it off")
 for reason in ("stop_key", "screen_locked", "expired"):
@@ -352,7 +416,7 @@ for p in P:
 print("── static")
 src = (HERE / "voice_mode.py").read_text(encoding="utf-8")
 mods = {a.name.split(".")[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import) for a in n.names}
-check("voice_mode.py: standard library only, no network", mods <= {"re"}, mods)
+check("voice_mode.py: standard library only, no network", mods <= {"re", "threading"}, mods)
 msrc = (HERE / "api_voice_mode.py").read_text(encoding="utf-8")
 check("the mixin never writes the recording to a file: the recorder's output is a pipe",
       '"pcm_s16le", "-"]' in msrc and ".pcm" not in msrc and ".wav" not in msrc)

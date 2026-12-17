@@ -3,8 +3,12 @@ operation tab operates the computer.
 
 On (Ctrl+Option+M, or the button; `voice_mode_toggle`): ffmpeg records the default microphone into a pipe, straight into
 sf-speech (`--stdin --gap 0.8 --bar`): Apple's on-device recognition, a floating bar with a red dot and the words, and a
-sentence after each pause. A sentence is typed into the operation tab with voice_mode's tag (the first one of a run also
-says how to work), with no review box: the push-to-talk microphone keeps its review box. Nothing is written to disk.
+sentence after each pause. The audio passes through here on its way (a pump thread) and its last minute stays in
+memory (voice_mode.PcmRing); unless the person chose all Apple, whisper writes each sentence's text from its own audio
+(stt_server.text_within, at most 2 s, in a worker thread so that 「停」 is never kept waiting), and Apple's words go
+when whisper fails or is late. A sentence is typed into the operation tab with voice_mode's tag (the first one of a run
+also says how to work), with no review box: the push-to-talk microphone keeps its review box. Nothing is written to
+disk.
 
 Stop what is being done (the microphone stays on): saying 「停」 on its own, or at the end after a pause (heard in the
 volatile words, about a second; then the words before it are not sent either), Esc in
@@ -22,6 +26,7 @@ approvals are clicks in the helper's window. The log has counts and reasons, nev
 """
 import json
 import os
+import queue
 import subprocess
 import threading
 import time
@@ -59,7 +64,8 @@ class VoiceModeApiMixin:
         return self.__dict__.setdefault("_vm_state", {
             "on": False, "mu": threading.Lock(), "registered": False, "ffmpeg": None, "stream": None, "ctl": None,
             "sid": "", "label": "", "first": True, "sent": 0, "dropped": 0, "drop_until": 0.0, "heard_at": 0.0,
-            "end_seq": None, "run": 0, "halts": 0, "starting": False, "blocked": 0})
+            "end_seq": None, "run": 0, "halts": 0, "starting": False, "blocked": 0, "gen": 0, "cut_end": 0.0,
+            "ring": None, "q": None, "whisper": 0})
 
     def _vm_settings(self) -> dict:
         try:
@@ -190,10 +196,13 @@ class VoiceModeApiMixin:
             st["starting"] = False
             if not ok:
                 return no("ended")
-            st.update(on=True, sid=sid, label=label, first=True, sent=0, dropped=0, drop_until=0.0, blocked=0,
+            st.update(on=True, sid=sid, label=label, first=True, sent=0, dropped=0, drop_until=0.0, blocked=0, whisper=0,
+                      cut_end=0.0,
                       heard_at=time.time(), end_seq=seq, run=st["run"] + 1, halts=0)
             run = st["run"]
         threading.Thread(target=self._vm_watch, args=(run,), daemon=True, name="voice-mode-watch").start()
+        threading.Thread(target=self._vm_worker, args=(run, st["q"]), daemon=True, name="voice-mode-text").start()
+        stt_server.warm_for_recording(live=False)              # the model that writes the text, unless all Apple
         voice_control.play_sound("Tink")
         _dlog("voice", f"voice mode on -> {sid}")
         self._vm_page({"on": True, "label": label, "sid": sid})
@@ -215,19 +224,39 @@ class VoiceModeApiMixin:
         r, w = os.pipe()
         stream = apple_speech.Stream(["--stdin", "--locale", locale, "--gap", str(voice_mode.GAP_S), "--bar", idle,
                                       "--control-fd", str(r)], exe, on_sentence=self._vm_sentence,
-                                     on_volatile=self._vm_volatile, stdin=rec.stdout, popen=self._VM_POPEN, pass_fds=(r,))
+                                     on_volatile=self._vm_volatile, stdin=subprocess.PIPE, popen=self._VM_POPEN,
+                                     pass_fds=(r,))
         started = stream.start()
         os.close(r)
-        try:
-            rec.stdout.close()                     # sf-speech holds it now; ffmpeg's end reaches sf-speech as EOF
-        except Exception:
-            pass
         if not started:
             os.close(w)
             self._vm_kill(rec)
             return False
-        st.update(ffmpeg=rec, stream=stream, ctl=os.fdopen(w, "w", buffering=1))
+        ring = voice_mode.PcmRing()
+        st.update(ffmpeg=rec, stream=stream, ctl=os.fdopen(w, "w", buffering=1), ring=ring, q=queue.Queue())
+        threading.Thread(target=self._vm_pump, args=(rec.stdout, stream.proc.stdin, ring), daemon=True,
+                         name="voice-mode-pump").start()
         return True
+
+    @staticmethod
+    def _vm_pump(src, dst, ring) -> None:
+        """ffmpeg's PCM into sf-speech, the last minute kept in memory on the way. ffmpeg's end reaches sf-speech as EOF."""
+        try:
+            while True:
+                data = src.read1(3200) if hasattr(src, "read1") else src.read(3200)
+                if not data:
+                    break
+                ring.add(data)
+                dst.write(data)
+                dst.flush()
+        except (OSError, ValueError):
+            pass
+        finally:
+            for f in (dst, src):
+                try:
+                    f.close()
+                except Exception:
+                    pass
 
     @staticmethod
     def _vm_kill(proc) -> None:
@@ -256,9 +285,11 @@ class VoiceModeApiMixin:
         with st["mu"]:
             if not st["on"]:
                 return
-            rec, stream, ctl = st["ffmpeg"], st["stream"], st["ctl"]
-            st.update(on=False, ffmpeg=None, stream=None, ctl=None)
-            sent, dropped, halts, blocked = st["sent"], st["dropped"], st["halts"], st["blocked"]
+            rec, stream, ctl, q = st["ffmpeg"], st["stream"], st["ctl"], st["q"]
+            st.update(on=False, ffmpeg=None, stream=None, ctl=None, ring=None, q=None)
+            sent, dropped, halts, blocked, whisper = st["sent"], st["dropped"], st["halts"], st["blocked"], st["whisper"]
+        if q is not None:
+            q.put(None)
         if page:   # first: the button turns grey at once, the processes take a moment to end
             self._vm_page({"on": False, "why": reason})
         if reason != "quit":
@@ -271,7 +302,8 @@ class VoiceModeApiMixin:
                 ctl.close()
         except Exception:
             pass
-        _dlog("voice", f"voice mode off ({reason}): {sent} sent, {dropped} dropped, {halts} stops, {blocked} not typed (a question on screen)")
+        _dlog("voice", f"voice mode off ({reason}): {sent} sent ({whisper} changed by whisper), {dropped} dropped, {halts} stops, "
+                       f"{blocked} not typed (a question on screen)")
 
     # ── what was said ───────────────────────────────────────────────────────
     def _vm_volatile(self, text: str) -> None:
@@ -283,10 +315,16 @@ class VoiceModeApiMixin:
             self._vm_halt_now("voice")
 
     def _vm_sentence(self, text: str) -> None:
+        """sf-speech's reader: the stop decision is made here, on Apple's words, at once; a sentence to send goes to the
+        worker with where its audio is."""
         st = self._vm()
         if not st["on"]:
             return
         st["heard_at"] = time.time()
+        stream, ring = st.get("stream"), st.get("ring")
+        end = getattr(stream, "last_end", -1.0)
+        a, b = voice_mode.span(st["cut_end"], end, ring.seconds() if ring else 0.0)
+        st["cut_end"] = end if end >= 0 else b
         if voice_mode.is_stop(text, self._vm_burst()):        # also 「…刪掉這個檔案 … 停」: none of it is sent
             if time.time() >= st["drop_until"]:
                 self._vm_halt_now("voice")
@@ -296,6 +334,41 @@ class VoiceModeApiMixin:
             return
         if not voice_mode.has_words(text):
             return
+        q = st.get("q")
+        if q is not None:
+            q.put((st["gen"], text, a, b))
+
+    def _vm_worker(self, run: int, q) -> None:
+        """One sentence at a time, in order: whisper's text (or Apple's), then typed in. A stop in the meantime (gen
+        moved on) drops what is waiting and what whisper is still writing."""
+        st = self._vm()
+        while st["on"] and st["run"] == run:
+            try:
+                item = q.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if item is None:
+                return
+            gen, text, a, b = item
+            if gen != st["gen"]:
+                st["dropped"] += 1
+                continue
+            ring = st.get("ring")
+            pcm = ring.slice(a, b) if ring is not None else b""
+            words = self._mic_whisper_or_apple(text, pcm=pcm) if pcm else text
+            if words != text:
+                st["whisper"] += 1                       # whisper's words differ from Apple's
+            if not st["on"] or st["run"] != run or gen != st["gen"]:
+                st["dropped"] += 1                       # stopped while whisper was writing it
+                continue
+            if voice_mode.stop_at_end(words) and not voice_mode.stop_at_end(text):
+                self._vm_halt_now("voice")               # whisper heard a 「停」 at the end that Apple did not
+                continue
+            if voice_mode.has_words(words):
+                self._vm_deliver(words)
+
+    def _vm_deliver(self, text: str) -> None:
+        st = self._vm()
         s = self.sessions.get(st["sid"])
         if not s or not getattr(s, "alive", True):
             self._vm_off("no_target")
@@ -310,7 +383,7 @@ class VoiceModeApiMixin:
         st["first"] = False
         self._send_text_to_session(s, voice_mode.payload(text, first, _lang()), submit=True)
         st["sent"] += 1
-        self._vm_note(_words(("Sent to ", "已送到 ")) + st["label"])
+        self._vm_note(_words(("Sent to ", "已送到 ")) + st["label"] + ": " + " ".join(text.split())[:60])
 
     def _vm_blocked(self, sid: str) -> bool:
         """The AI in the tab is asking something (its own permission prompt, a choice): the same test voice control uses."""
@@ -329,6 +402,10 @@ class VoiceModeApiMixin:
         """「停」 or Esc: the sentence being spoken goes, the helper ends every session, the AI's turn is interrupted."""
         st = self._vm()
         st["drop_until"] = time.time() + voice_mode.DROP_AFTER_STOP_S
+        st["gen"] += 1              # what waits for whisper, or is being written, is dropped
+        ring = st.get("ring")
+        if ring is not None:        # sf-speech drops all it heard so far: the next sentence's audio starts after it
+            st["cut_end"] = ring.seconds()
         st["halts"] += 1
         st["first"] = True          # the session has ended: the next sentence says again how to ask for one
         ctl = st.get("ctl")
