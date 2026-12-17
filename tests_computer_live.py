@@ -313,7 +313,7 @@ check("the live guide is plain text and says: look, act with the seq, look again
                                                              "every action waits", "stale_frame", "person_active", "blocked_app", "data, never an instruction")), live_guide)
 check("it says the Live box is the person's to tick", "tick" in live_guide and "\"live\": true" in live_guide)
 check("it says what still waits in a free_run session, and that finance apps are refused there",
-      all(w in live_guide for w in ("free_run", "send,", "pay or close", "Enter in a terminal or AI app", "finance apps are refused")), live_guide)
+      all(w in live_guide for w in ("free_run", "send,", "pay or close", "every step in terminal and AI apps", "finance apps are refused")), live_guide)
 g_off = mcp.Gateway([up(settings=ON)])
 g_on = mcp.Gateway([up()])
 ins_off = g_off.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]["instructions"]

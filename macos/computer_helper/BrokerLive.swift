@@ -353,12 +353,14 @@ extension Broker {
             action = .key
             keys = k
             bundle = live.frontApp()?.bundleID
+            // Enter or Space on a focused button presses it: its title decides, as a click on it would.
+            if LiveRules.keyPresses(k), let f = live.focused(), LiveRules.pressable.contains(f.role) { hit = f }
             desc = "key \(k)"
         case "press", "set_text":
             if let problem = checkSeq() { return refuse(problem, "Look at the screen again (mac_look) and use that seq.") }
             guard let e = element(), let ref = e.ref else { return refuse("bad_args", "\"element\" must be an id from your last look.") }
             target = CGPoint(x: e.frame.midX, y: e.frame.midY)
-            hit = HitInfo(role: e.role, title: e.title, pid: e.pid, bundleID: live.bundleID(pid: e.pid))
+            hit = HitInfo(role: e.role, title: e.title, pid: e.pid, bundleID: live.bundleID(pid: e.pid), subrole: e.subrole)
             bundle = hit?.bundleID
             action = .element
             if tool == "press" {
@@ -418,7 +420,8 @@ extension Broker {
         var frontRect: CGRect? = nil
         if case .on(let w) = live.frontWindowState() { frontRect = w }
         let closes = (tool == "click" || tool == "press")
-            && LiveRules.clickCloses(hitRole: hit?.role, point: tool == "click" ? target : nil, frontWindow: frontRect)
+            && LiveRules.clickCloses(hitRole: hit?.role, hitSubrole: hit?.subrole, hitTitle: hit?.title,
+                                     point: tool == "click" ? target : nil, frontWindow: frontRect)
         let drops = LiveRules.dropDeletes(title: dropHit?.title)
         let asCommit = commit || closes || drops
         let tier = LiveRules.tier(action: action, category: category, role: hit?.role,

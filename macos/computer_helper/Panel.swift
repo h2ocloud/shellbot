@@ -72,7 +72,7 @@ struct PanelStrings: Equatable {
         appChangedWarn: "The target changed app: the last step was in %@, this one is in %@",
         freeBox: "Don't ask each step for (experimental):",
         freeNote: "For the time you choose it acts without asking you. It still asks before anything that sends, deletes, "
-            + "pays or closes, and before Enter in a terminal or AI app. Finance apps, remote desktop, VPN, passwords and "
+            + "pays or closes, and before every step in terminals and AI apps. Finance apps, remote desktop, VPN, passwords and "
             + "System Settings stay off limits. The stop key ends it at any time; locking the screen ends it. Every step is logged.",
         minutes: "%d min",
         freeStillAsks: "Steps are not asked one by one now, but this one could send, delete, pay or close something, so it waits for you",
@@ -104,7 +104,7 @@ struct PanelStrings: Equatable {
         closeMenuWarn: "這個選單項會關掉、結束、刪除或清空那個 App 裡的東西",
         appChangedWarn: "目標換了 App：上一步在 %@，這一步在 %@",
         freeBox: "這段時間不逐步問（實驗）：",
-        freeNote: "選的時間內它直接做、不再問你。會送出、刪除、付款、關閉的步驟，以及終端機和 AI 類 App 裡的 Enter，仍會先問你。"
+        freeNote: "選的時間內它直接做、不再問你。會送出、刪除、付款、關閉的步驟，以及終端機和 AI 類 App 裡的每一步，仍會先問你。"
             + "金融 App、遠端桌面、VPN、密碼和系統設定一律不碰。停止鍵隨時有效，鎖定螢幕就結束。每一步都記在稽核紀錄。",
         minutes: "%d 分鐘",
         freeStillAsks: "現在不逐步問，但這一步可能會送出、刪除、付款或關閉東西，所以等你決定",

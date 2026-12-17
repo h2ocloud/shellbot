@@ -45,6 +45,8 @@ struct HitInfo: Equatable {
     let title: String
     let pid: Int32
     let bundleID: String?
+    /// AX subrole: a window's close button is role AXButton with subrole AXCloseButton.
+    var subrole: String = ""
 }
 
 /// An element the helper read from the front window, in global points. `ref` is the accessibility element (opaque here
@@ -56,6 +58,7 @@ struct LiveElement {
     let frame: CGRect
     let pid: Int32
     let ref: AnyObject?
+    var subrole: String = ""
 }
 
 enum MouseButton: String { case left, right }
@@ -203,19 +206,39 @@ enum LiveRules {
     /// (cmd+w, maybe unsaved); Enter in a terminal, script tool or AI app (a command; the AI's tab has its own shell);
     /// the AI's own commit flag (also set for a window's close button and a drop on the Trash).
     static func stillAsksWhenFree(category: Category, title: String?, keys: String?, commit: Bool) -> Bool {
-        if commit || CommitRules.titleIsCommit(title) || CommitRules.keysAreCommit(keys, category: category)
-            || closesOrDeletes(keys) {
-            return true
-        }
-        return category == .powerTool && CommitRules.isEnter(keys)
+        // Terminals, script tools, launchers, editors with a terminal and AI apps: every step still asks. Enter is not
+        // the only way to run something there (ctrl+m, ctrl+j, a pasted line break, a Run button), and the AI's own tab
+        // already has a shell.
+        if category == .powerTool { return true }
+        return commit || CommitRules.titleIsCommit(title) || CommitRules.keysAreCommit(keys, category: category)
+            || closesOrDeletes(keys) || titleCloses(title)
     }
 
-    /// A window's close button. AX says so (AXCloseButton); when AX only knows the window or nothing precise there,
-    /// a click in the top-left corner of the front window counts as one (the traffic lights sit there).
-    static func clickCloses(hitRole: String?, point: CGPoint?, frontWindow: CGRect?) -> Bool {
-        if hitRole == "AXCloseButton" { return true }
+    /// A control whose title closes, quits, deletes, clears or empties (a browser tab's Close button, Remove, Clear ...):
+    /// the menu words, for any role.
+    static func titleCloses(_ title: String?) -> Bool {
+        guard let t = title?.lowercased(), !t.isEmpty else { return false }
+        return closingMenuWords.contains { t.contains($0) }
+    }
+
+    /// Roles that Enter or Space presses when focused: then the focused control's title decides, as a click on it would.
+    static let pressable: Set<String> = ["AXButton", "AXMenuItem", "AXMenuButton", "AXLink", "AXPopUpButton", "AXRadioButton",
+                                         "AXCheckBox", "AXDisclosureTriangle"]
+
+    static func keyPresses(_ keys: String?) -> Bool {
+        guard let k = keys, !k.isEmpty else { return false }
+        return CommitRules.isEnter(k) || CommitRules.parseKeys(k).key == "space"
+    }
+
+    /// A window's close button. AX says so (subrole AXCloseButton); when AX only knows the window, or an untitled button
+    /// with no subrole, a click in the top-left corner of the front window counts as one (the traffic lights sit there).
+    static func clickCloses(hitRole: String?, hitSubrole: String?, hitTitle: String?, point: CGPoint?, frontWindow: CGRect?) -> Bool {
+        if hitSubrole == "AXCloseButton" || hitRole == "AXCloseButton" { return true }
+        if ["AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"].contains(hitSubrole ?? "") { return false }
+        // AX knows nothing precise here: the window itself, or an untitled button (the traffic lights have no title).
         let vague: Set<String> = ["", "AXWindow", "AXUnknown", "AXGroup", "AXToolbar", "AXTitlebar"]
-        guard vague.contains(hitRole ?? ""), let p = point, let w = frontWindow else { return false }
+        let untitledButton = hitRole == "AXButton" && (hitTitle ?? "").isEmpty
+        guard vague.contains(hitRole ?? "") || untitledButton, let p = point, let w = frontWindow else { return false }
         return p.x >= w.minX && p.x <= w.minX + 80 && p.y >= w.minY && p.y <= w.minY + 40
     }
 
@@ -359,6 +382,8 @@ protocol LiveBackend: AnyObject {
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement])
     func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)]
     func hitTest(_ p: CGPoint) -> HitInfo?
+    /// The front app's focused element (nil when there is none, or it belongs to another app).
+    func focused() -> HitInfo?
     func bundleID(pid: Int32) -> String?
     func perform(_ op: LiveOp) -> String?
     func secondsSinceInput() -> TimeInterval
@@ -681,7 +706,7 @@ final class RealLiveBackend: LiveBackend {
                 // a menu separator has no title and nothing to press
                 if !(role == "AXMenuItem" && label.isEmpty) {
                     out.append(LiveElement(role: role, title: String(label.prefix(80)), value: String(value.prefix(80)),
-                                           frame: f, pid: pid, ref: el))
+                                           frame: f, pid: pid, ref: el, subrole: RealLiveBackend.string(el, kAXSubroleAttribute)))
                 }
             }
             return role
@@ -769,7 +794,24 @@ final class RealLiveBackend: LiveBackend {
         var label = RealLiveBackend.string(e, kAXTitleAttribute)
         if label.isEmpty { label = RealLiveBackend.string(e, kAXDescriptionAttribute) }
         return HitInfo(role: RealLiveBackend.string(e, kAXRoleAttribute), title: String(label.prefix(120)), pid: pid,
-                       bundleID: bundleID(pid: pid))
+                       bundleID: bundleID(pid: pid), subrole: RealLiveBackend.string(e, kAXSubroleAttribute))
+    }
+
+    /// The front app's focused element, when it is one: what Enter or Space would press.
+    func focused() -> HitInfo? {
+        guard AXIsProcessTrusted() else { return nil }
+        let sys = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(sys, 0.4)
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute as CFString, &ref) == .success,
+              let r = ref, CFGetTypeID(r) == AXUIElementGetTypeID() else { return nil }
+        let el = r as! AXUIElement  // swiftlint:disable:this force_cast
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(el, &pid) == .success, pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        var label = RealLiveBackend.string(el, kAXTitleAttribute)
+        if label.isEmpty { label = RealLiveBackend.string(el, kAXDescriptionAttribute) }
+        return HitInfo(role: RealLiveBackend.string(el, kAXRoleAttribute), title: String(label.prefix(120)), pid: pid,
+                       bundleID: bundleID(pid: pid), subrole: RealLiveBackend.string(el, kAXSubroleAttribute))
     }
 
     // MARK: input

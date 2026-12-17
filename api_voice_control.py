@@ -103,14 +103,15 @@ class VoiceControlApiMixin:
             if st["registered"]:
                 self._VC_HOTKEY.unregister()
                 st["registered"] = False
-            self._voice_control_abort()
+            self._voice_control_abort(page=False)          # the window is closing: no evaluate_js now
             if st.get("wav"):
                 voice_control._remove(st["wav"])
         except Exception:
             _swallow("voice_control:shutdown")
 
-    def _voice_control_abort(self) -> None:
-        """Stop a recording that is under way and delete it unheard (the switch went off, or the app is closing)."""
+    def _voice_control_abort(self, page: bool = True) -> None:
+        """Stop a recording that is under way and delete it unheard (the switch went off, or the app is closing; then
+        `page` is False, so nothing waits on a window that is going away)."""
         st = self._vc()
         with st["mu"]:
             was = st["phase"] == "recording"
@@ -118,7 +119,8 @@ class VoiceControlApiMixin:
                 st["phase"] = "idle"
         self._vc_cancel_timer()
         if was:
-            self._vc_live(False)
+            if page:
+                self._vc_live(False)
             voice_control._remove(self._mic_halt())
 
     def _vc_cancel_timer(self) -> None:

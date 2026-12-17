@@ -49,6 +49,8 @@ final class FakeLive: LiveBackend {
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement]) { ("Untitled", elems) }
     func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)] { [("hello", CGRect(x: 160, y: 100, width: 160, height: 20))] }
     func hitTest(_ p: CGPoint) -> HitInfo? { hit }
+    var focusedHit: HitInfo? = nil
+    func focused() -> HitInfo? { focusedHit }
     func bundleID(pid: Int32) -> String? { "com.apple.TextEdit" }
     func perform(_ op: LiveOp) -> String? { lock.lock(); _performed.append(op.kindName); lock.unlock(); return nil }
     func secondsSinceInput() -> TimeInterval { input }
@@ -844,12 +846,14 @@ extension SelfTest {
         try runs("click", ["x": 400, "y": 300], "a click in Safari")
         fake.hit = HitInfo(role: "AXRow", title: "Documents", pid: 501, bundleID: "com.apple.finder")
         try runs("click", ["x": 400, "y": 300], "a click in Finder")
-        fake.front = RunningApp(name: "Terminal", bundleID: "com.apple.Terminal", pid: 400, active: true)
-        try runs("type", ["text": "ls -la"], "typing a command without Enter in Terminal")
         fake.front = RunningApp(name: "Slack", bundleID: "com.tinyspeck.slackmacgap", pid: 402, active: true)
         try runs("type", ["text": "draft words"], "typing without Enter in Slack")
         fake.front = RunningApp(name: "Safari", bundleID: "com.apple.Safari", pid: 500, active: true)
-        try runs("key", ["keys": "return"], "Enter in a browser (search, address bar)")
+        fake.focusedHit = HitInfo(role: "AXTextField", title: "Search", pid: 500, bundleID: "com.apple.Safari")
+        try runs("key", ["keys": "return"], "Enter in a browser's search field")
+        fake.focusedHit = HitInfo(role: "AXTextField", title: "Send a message", pid: 500, bundleID: "com.apple.Safari")
+        try runs("key", ["keys": "a"], "a letter in a field titled Send a message (a field's title does not decide)")
+        fake.focusedHit = nil
         try runs("open", ["app": "com.apple.Safari"], "opening Safari")
         fake.front = RunningApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 321, active: true)
         fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 321, bundleID: "com.apple.TextEdit")
@@ -890,6 +894,19 @@ extension SelfTest {
         fake.front = RunningApp(name: "Terminal", bundleID: "com.apple.Terminal", pid: 400, active: true)
         try asks("key", ["keys": "return"], "Enter in Terminal (runs a command)")
         try asks("type", ["text": "rm -rf build\n"], "a command with a line break in Terminal")
+        try asks("type", ["text": "ls"], "any typing in Terminal")
+        try asks("key", ["keys": "ctrl+m"], "ctrl+m in Terminal (also Enter)")
+        try asks("key", ["keys": "cmd+v"], "a paste in Terminal (may hold a line break)")
+        fake.hit = HitInfo(role: "AXButton", title: "Run", pid: 404, bundleID: "com.apple.ScriptEditor2")
+        try asks("click", ["x": 400, "y": 300], "a Run button in Script Editor")
+        fake.hit = HitInfo(role: "AXButton", title: "Close", pid: 505, bundleID: "com.google.Chrome")
+        try asks("click", ["x": 400, "y": 300], "a browser tab's Close button")
+        fake.front = RunningApp(name: "Safari", bundleID: "com.apple.Safari", pid: 500, active: true)
+        fake.focusedHit = HitInfo(role: "AXButton", title: "送出", pid: 500, bundleID: "com.apple.Safari")
+        try asks("key", ["keys": "return"], "Enter on a focused 送出 button")
+        fake.focusedHit = HitInfo(role: "AXButton", title: "Delete account", pid: 500, bundleID: "com.apple.Safari")
+        try asks("key", ["keys": "space"], "Space on a focused Delete button")
+        fake.focusedHit = nil
         fake.front = RunningApp(name: "Codex", bundleID: "com.openai.codex", pid: 403, active: true)
         try asks("key", ["keys": "return"], "Enter in an AI app")
         fake.front = RunningApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 321, active: true)
@@ -909,7 +926,8 @@ extension SelfTest {
             return rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
         }
         func deny(_ r: Reply) { if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) } }
-        fake.hit = HitInfo(role: "AXCloseButton", title: "", pid: 321, bundleID: "com.apple.TextEdit")
+        // As macOS reports it: role AXButton, subrole AXCloseButton, no title.
+        fake.hit = HitInfo(role: "AXButton", title: "", pid: 321, bundleID: "com.apple.TextEdit", subrole: "AXCloseButton")
         let red = try step("click", ["x": 400, "y": 300])
         try expect(red.status == "waiting_for_person", "AX says close button: asks: \(red.status)")
         let m = rig.services.presented.last?.model
@@ -922,6 +940,13 @@ extension SelfTest {
         deny(corner)
         let middle = try step("click", ["x": 400, "y": 300])
         try expect(middle.status == "done", "the same vague hit in the middle runs: \(middle.status)")
+        fake.hit = HitInfo(role: "AXButton", title: "", pid: 321, bundleID: "com.apple.TextEdit")
+        let untitled = try step("click", ["x": 96, "y": 96])
+        try expect(untitled.status == "waiting_for_person", "an untitled button with no subrole in the corner asks: \(untitled.status)")
+        deny(untitled)
+        fake.hit = HitInfo(role: "AXButton", title: "", pid: 321, bundleID: "com.apple.TextEdit", subrole: "AXMinimizeButton")
+        let minimize = try step("click", ["x": 96, "y": 96])
+        try expect(minimize.status == "done", "the minimize button runs: \(minimize.status)")
         fake.hit = HitInfo(role: "AXButton", title: "Bold", pid: 321, bundleID: "com.apple.TextEdit")
         let precise = try step("click", ["x": 96, "y": 96])
         try expect(precise.status == "done", "a precise control in the corner is not a close button: \(precise.status)")
@@ -933,7 +958,17 @@ extension SelfTest {
         deny(drop)
         for t in ["Trash", "垃圾桶", "Bin", "ゴミ箱"] { try expect(LiveRules.dropDeletes(title: t), "trash: \(t)") }
         for t in ["Binary Files", "Cabinet", "Documents", ""] { try expect(!LiveRules.dropDeletes(title: t), "not trash: \(t)") }
-        try expect(fake.performed.count == 2, "only the middle click and the Bold click ran: \(fake.performed)")
+        fake.elems = [LiveElement(role: "AXButton", title: "", value: "", frame: CGRect(x: 108, y: 106, width: 14, height: 14), pid: 321,
+                                  ref: NSObject(), subrole: "AXCloseButton")]
+        let pressed = try step("press", ["element": 1])
+        try expect(pressed.status == "waiting_for_person", "pressing the close button by its element id asks: \(pressed.status)")
+        deny(pressed)
+        fake.focusedHit = HitInfo(role: "AXButton", title: "送出", pid: 321, bundleID: "com.apple.TextEdit")
+        let enter = try step("key", ["keys": "return"])
+        try expect(enter.status == "waiting_for_person", "a plain session too: Enter on a focused 送出 button asks: \(enter.status)")
+        deny(enter)
+        fake.focusedHit = nil
+        try expect(fake.performed.count == 3, "only the middle, Bold and minimize clicks ran: \(fake.performed)")
     }
 
     static func testFreeRunFinance() throws {

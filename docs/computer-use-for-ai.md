@@ -174,7 +174,7 @@ Live view (the person turned it on; experimental)
 13. An important step waits for the person: waiting_for_person and an approval_id; call mac_wait. On approved it is done:
    do not send it again, look. If you are pi or opencode, every action waits. Else every step in browsers, mail, chat,
    file, terminal and AI apps waits, unless the session is free_run (the person chose "don't ask each step"): then only
-   steps that send, delete, pay or close, and Enter in a terminal or AI app, wait; finance apps are refused. Say it first.
+   steps that send, delete, pay or close, and every step in terminal and AI apps, wait; finance apps are refused.
 14. person_active: the person is using the computer, wait a few seconds. screen_changed: the target moved, look again.
    blocked_app (System Settings, password apps, remote desktop, VPN, ShellBot): stop and tell the person.
    app_unknown (the target app cannot be told): look again or ask the person. mac_stop ends the session.
