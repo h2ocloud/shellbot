@@ -193,10 +193,26 @@ for p in sorted(HERE.glob("*.py")):
     if p.name.startswith(("tests_", "test_")) or p.name in allowed_files:
         continue
     text = p.read_text(encoding="utf-8")
+    if p.name == "api_voice_mode.py":     # voice mode: the module's import and voice() (stop or state), nothing else of it
+        text = text.replace("import computer_panel\n", "").replace("computer_panel.voice", "")
     if any(m in text for m in METHODS) or "computer_panel" in text or "api_computer" in text.replace("ComputerApiMixin", ""):
         hits.append(p.name)
 check("no other Python module (sfctl dispatcher, command-file RPC, local HTTP API, Frame Link, A2A, phone and office lists, bridges) "
       "names the panel module or its methods; main.py only imports the mixin", hits == ["main.py"] or not hits, hits)
+vm_src = (HERE / "api_voice_mode.py").read_text(encoding="utf-8")
+check("voice mode names only computer_panel.voice, and the helper's voice tool only through it",
+      "import computer_panel\n" in vm_src and vm_src.replace("computer_panel.voice", "").replace("import computer_panel\n", "").count("computer_panel") == 0
+      and '"voice", {' not in vm_src)
+sent_voice = []
+real_ask = cp.ask
+cp.ask = lambda sock, tool, args, timeout=1.0: sent_voice.append((tool, dict(args))) or {"ok": True}
+try:
+    check("voice(): stop and state go to the helper's voice tool", cp.voice("stop") == {"ok": True} and cp.voice("state") == {"ok": True}
+          and sent_voice == [("voice", {"action": "stop"}), ("voice", {"action": "state"})], sent_voice)
+    check("voice(): anything else is refused without asking (no start, no extend)",
+          all(cp.voice(a) is None for a in ("start", "extend", "grant", "", "STOP")) and len(sent_voice) == 2, sent_voice)
+finally:
+    cp.ask = real_ask
 main_src = (HERE / "main.py").read_text(encoding="utf-8")
 check("main.py defines none of the methods and only mixes the class in",
       not any(m in main_src for m in METHODS) and "from api_computer import ComputerApiMixin" in main_src

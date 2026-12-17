@@ -89,6 +89,7 @@ from api_update import UpdateApiMixin
 from api_voice import VoiceApiMixin
 from api_stt_models import SttModelsApiMixin
 from api_voice_control import VoiceControlApiMixin
+from api_voice_mode import VoiceModeApiMixin
 from api_tmux import TmuxApiMixin
 from api_bots import BotsApiMixin
 from api_bots_external import BotsExternalApiMixin
@@ -2057,7 +2058,7 @@ def _ends_manifest_hold(fn):
 class Api(HistoryApiMixin, SchedulesApiMixin,
           AccountsApiMixin, BridgesApiMixin, DesktopApiMixin, ExtensionsApiMixin,
           LinkApiMixin, RemoteApiMixin, StatusApiMixin,
-          UpdateApiMixin, VoiceApiMixin, SttModelsApiMixin, VoiceControlApiMixin, TmuxApiMixin, BotsApiMixin, BotsExternalApiMixin, BotsPrimaryApiMixin, BotMemoryApiMixin, ChatApiMixin, PushApiMixin,
+          UpdateApiMixin, VoiceApiMixin, SttModelsApiMixin, VoiceControlApiMixin, VoiceModeApiMixin, TmuxApiMixin, BotsApiMixin, BotsExternalApiMixin, BotsPrimaryApiMixin, BotMemoryApiMixin, ChatApiMixin, PushApiMixin,
           ConnectApiMixin, TabModelApiMixin, GuideApiMixin, OfficeApiMixin, OfficeObjectsApiMixin, OpsApiMixin, EvenApiMixin, ComputerApiMixin, GrokLinkApiMixin, DeliverablesApiMixin, TasksApiMixin, MentionsApiMixin):
     """JS <-> Python bridge."""
 
@@ -3351,6 +3352,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         self._ops_sync()
         self._even_sync()
         self._voice_control_sync()
+        self._voice_mode_sync()
         # don't need to restart for the setting to take effect.
         new_hotkey = cfg["settings"].get("global_hotkey_enabled", True)
         if old_hotkey != new_hotkey:
@@ -4651,6 +4653,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             _swallow("Api.cleanup_all:6035")
         self._ops_shutdown()
         self._even_shutdown()
+        self._voice_mode_shutdown()
         self._voice_control_shutdown()
         self._grok_shutdown()
         if self.bridge:
@@ -5723,6 +5726,7 @@ def main():
     api._even_sync()
     api._grok_sync()
     api._voice_control_sync()
+    api._voice_mode_sync()
     api._stt_warm_start()
     api._computer_shots_start()
     # Telegram must not depend on the window rendering: a dialog or a stalled

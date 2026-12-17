@@ -285,7 +285,10 @@ if sys.platform == "darwin":
     except (OSError, AttributeError) as e:
         print(f"  [skip] Carbon event test: {e}")
 hsrc = (HERE / "voice_hotkey.py").read_text(encoding="utf-8")
-check("the voice handler acts only on a positive (ShVC, 2) read", "pressed_id(carbon, event) != (fourcc(SIGNATURE), HOTKEY_ID)" in hsrc)
+check("the voice handler acts only on a positive read of its own (signature, id)", "if pressed_id(carbon, event) != mine:" in hsrc
+      and "mine = (fourcc(self.signature), self.hotkey_id)" in hsrc and VH.VOICE.signature == "ShVC" and VH.VOICE.hotkey_id == 2)
+check("voice mode's hotkey: Ctrl+Option+M, its own id, not Space, V or Escape", (VH.MODE.keycode, VH.MODE.signature, VH.MODE.hotkey_id) == (46, "ShVM", 3)
+      and VH.MODE.keycode not in (49, 53, 9))
 
 # ── which tab ─────────────────────────────────────────────────────────────────
 print("target")

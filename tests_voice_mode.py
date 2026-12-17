@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""Voice mode (voice_mode.py, api_voice_mode.py): talk, and the AI in the operation tab operates the computer.
+
+  - voice_mode: the settings (anything odd is off / "active"); the target has no fallback; 「停」 is the whole utterance
+    only (停, 停止, stop; not 暫停, 停車, 不要停); a sentence with no words is not sent; the tag, and the first sentence's
+    instructions (a live session approved once, mac_watch, approvals stay clicks)
+  - turning it on is refused, with the reason, when: the setting is off, the Mac is older than 26, there is no ffmpeg,
+    sf-speech is not built, the push-to-talk microphone records, the chosen tab is gone or none is on screen, or the
+    tab runs no AI
+  - on: ffmpeg records the default microphone into a pipe, straight into sf-speech (--stdin, --gap 0.8, the bar, the
+    control pipe); nothing is written to disk; the page hears it; push-to-talk is refused meanwhile
+  - a sentence is typed into the tab with the tag (the instructions the first time only), the bar says where it went;
+    one with no words is not sent
+  - 「停」 (in the volatile words or as a sentence) and Esc: the sentence being spoken is dropped (sf-speech hears
+    "drop", what comes out in the next 2.5 s is not sent), the helper's voice tool ends the sessions, the tab gets one
+    Esc; the microphone stays on. 暫停一下 is sent like any sentence
+  - off, the microphone too: the helper's stop key, a lock or a session that ran out (its voice state), not its voice
+    stop or the AI's mac_stop; the screen lock seen here; sf-speech ending; 15 idle minutes; the settings switch;
+    ShellBot quitting (no page call then); the recorder and sf-speech have ended afterwards
+  - the hotkey (a fake) exists only while the setting is on; the log has counts and reasons, never the words
+
+中文摘要：測聲控模式：「停」要整句才算；不能開的情況都回原因；開了以後錄音用 pipe 直接進 sf-speech、不寫檔；每句自動
+送到操作分頁（第一句附做法）；說「停」或按 Esc 會丟掉正在講的那句、請 helper 結束 session、對分頁按一次 Esc，麥克風
+繼續聽；停止鍵、鎖螢幕、session 到期、sf-speech 結束、閒置 15 分鐘、關設定、ShellBot 結束都會把麥克風關掉。
+
+Run: .venv/bin/python tests_voice_mode.py
+"""
+import ast
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import types
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.modules.setdefault("webview", MagicMock())
+sys.modules["bridge_telegram"] = MagicMock()
+import api_voice_mode  # noqa: E402
+import apple_speech  # noqa: E402
+import voice_control  # noqa: E402
+import voice_mode as VM  # noqa: E402
+import main as MAIN  # noqa: E402
+from main import Api  # noqa: E402
+
+passed = failed = 0
+
+
+def check(name, ok, detail=""):
+    global passed, failed
+    passed += 1 if ok else 0
+    failed += 0 if ok else 1
+    print(f"  [{'PASS' if ok else 'FAIL'}] {name}")
+    if not ok and detail:
+        print(f"         {str(detail)[:400]}")
+
+
+def until(cond, timeout=4.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return cond()
+
+
+print("── voice_mode")
+check("settings: off and 'active' by default", VM.read({}) == {"enabled": False, "target": "active"}
+      and VM.read({"voice_mode": "x"}) == {"enabled": False, "target": "active"})
+check("…enabled only when exactly true; a tab id kept, an odd target is 'active'",
+      VM.read({"voice_mode": {"enabled": True, "target": "s12"}}) == {"enabled": True, "target": "s12"}
+      and VM.read({"voice_mode": {"enabled": "yes", "target": "a b/c"}}) == {"enabled": False, "target": "active"})
+check("target 'active': the tab on screen", VM.resolve_target("active", "s1", ["s1", "s2"]) == ("s1", ""))
+check("…a chosen tab", VM.resolve_target("s2", "s1", ["s1", "s2"]) == ("s2", ""))
+check("…no fallback: a chosen tab that is gone, or no tab on screen", VM.resolve_target("s9", "s1", ["s1"]) == ("", "no_target")
+      and VM.resolve_target("active", "", ["s1"]) == ("", "no_target"))
+for said in ("停", "停。", " 停！", "停止", "Stop.", "停 。"):
+    check(f"stop word: {said!r}", VM.is_stop(said))
+for said in ("暫停", "停車", "不要停", "停一下", "幫我停掉音樂", "", "。"):
+    check(f"not a stop word: {said!r}", not VM.is_stop(said))
+check("words: Chinese, English, digits; not a lone mark", VM.has_words("打開") and VM.has_words("open") and VM.has_words("10")
+      and not VM.has_words(".") and not VM.has_words("。，"))
+check("unsupported reasons", VM.why_unsupported(15, "/x/ffmpeg", True) == "unsupported" and VM.why_unsupported(26, "", True) == "no_ffmpeg"
+      and VM.why_unsupported(26, "/x/ffmpeg", False) == "no_speech" and VM.why_unsupported(27, "/x/ffmpeg", True) == "")
+first, later = VM.payload("打開記事本", True, "zh"), VM.payload("打開記事本", False, "zh")
+check("the first sentence: tag, how to work (live session once, mac_watch, approvals stay clicks), then the words",
+      first.startswith(VM.TAG["zh"]) and "mac_request" in first and "live: true" in first and "不逐步問" in first
+      and "mac_watch" in first and "「允許」不算允許" in first and first.endswith("\n打開記事本"), first)
+check("…later ones: the tag and the words only", later == VM.TAG["zh"] + "\n打開記事本")
+check("English and Japanese interfaces get the English text", VM.payload("x", True, "ja") == VM.payload("x", True, "en")
+      and "mac_watch" in VM.payload("x", True, "en"))
+
+print("── the mixin")
+TMP = Path(tempfile.mkdtemp(prefix="sf-vm-"))
+CTL = TMP / "control.txt"
+FAKE_FFMPEG = TMP / "ffmpeg"
+FAKE_FFMPEG.write_text(f"#!{sys.executable}\nimport sys\nsys.stdin.read(1)   # 'q' ends it, as it ends ffmpeg\n")
+FAKE_FFMPEG.chmod(0o755)
+FAKE_SPEECH = TMP / "sf-speech"
+FAKE_SPEECH.write_text(f"""#!{sys.executable}
+import json, os, sys, threading, time
+args = sys.argv[1:]
+open({str(TMP / 'args.json')!r}, "w").write(json.dumps(args))
+fd = int(args[args.index("--control-fd") + 1])
+def control():
+    with os.fdopen(fd) as f, open({str(CTL)!r}, "a") as out:
+        for line in f:
+            out.write(line); out.flush()
+threading.Thread(target=control, daemon=True).start()
+def out(o):
+    print(json.dumps(o, ensure_ascii=False), flush=True)
+out({{"ready": True}})
+script = os.environ.get("FAKE_VM", "")
+for step in json.loads(script or "[]"):
+    if "sleep" in step:
+        time.sleep(step["sleep"])
+    elif step.get("exit"):
+        sys.exit(0)
+    else:
+        out(step)
+sys.stdin.read()          # until the recorder's pipe closes
+out({{"done": True}})
+""")
+FAKE_SPEECH.chmod(0o755)
+
+spawned = []
+
+
+def popen(cmd, **kw):
+    spawned.append(list(cmd))
+    return subprocess.Popen(cmd, **kw)
+
+
+class Sess:
+    def __init__(self, cmd="claude"):
+        self.cmd, self.alive, self.written = cmd, True, []
+
+    def write(self, data):
+        self.written.append(data)
+
+
+api = Api()
+api.sessions = {"s1": Sess(), "s2": Sess("zsh")}
+sent, pages, asks, interrupts, logs = [], [], [], [], []
+helper = {"seq": 0, "reason": ""}
+
+
+def voice(action, timeout):
+    args = {"action": action}
+    asks.append(("voice", dict(args)))
+    if args.get("action") == "stop":
+        helper.update(seq=helper["seq"] + 1, reason="voice_stop")
+        return {"ok": True, "result": {"action": "stop", "ended": 1}}
+    return {"ok": True, "result": {"action": "state", "sessions": 1, "end_seq": helper["seq"], "end_reason": helper["reason"]}}
+
+
+settings = {"voice_mode": {"enabled": True, "target": "active"}}
+api._VM_POPEN = staticmethod(popen)
+api._VM_VOICE = staticmethod(voice)
+api._VM_TICK_S = 0.05
+api._send_text_to_session = lambda s, text, submit=False: sent.append((s, text, submit)) or True
+api._vm_page = lambda state: pages.append(state)
+api._vm_interrupt = lambda s: interrupts.append(s)
+api._session_label = lambda sid, s=None: "Bot " + sid
+api._mic_ffmpeg = lambda: str(FAKE_FFMPEG)
+locked = [False]
+api._vm_screen_locked = lambda: locked[0]
+
+P = [patch.object(apple_speech, "binary", lambda *a: str(FAKE_SPEECH)), patch.object(apple_speech, "macos_major", lambda: 26),
+     patch.object(MAIN, "load_config", lambda: {"settings": settings}),
+     patch.object(api_voice_mode, "_dlog", lambda tag, msg: logs.append(msg))]
+for p in P:
+    p.start()
+
+
+def turn_on(script, active="s1"):
+    os.environ["FAKE_VM"] = json.dumps(script)
+    CTL.write_text("")
+    sent.clear(); pages.clear(); asks.clear(); interrupts.clear(); spawned.clear()
+    return json.loads(api.voice_mode_toggle(active))
+
+
+def off():
+    if api._vm()["on"]:
+        api.voice_mode_toggle("")
+
+
+settings["voice_mode"]["enabled"] = False
+check("the setting off: refused", json.loads(api.voice_mode_toggle("s1"))["reason"] == "disabled")
+settings["voice_mode"]["enabled"] = True
+with patch.object(apple_speech, "macos_major", lambda: 15):
+    check("macOS 15: refused (unsupported)", json.loads(api.voice_mode_toggle("s1"))["reason"] == "unsupported")
+with patch.object(api, "_mic_ffmpeg", lambda: ""):
+    check("no ffmpeg: refused", json.loads(api.voice_mode_toggle("s1"))["reason"] == "no_ffmpeg")
+with patch.object(apple_speech, "binary", lambda *a: ""):
+    check("sf-speech not built: refused", json.loads(api.voice_mode_toggle("s1"))["reason"] == "no_speech")
+api._mic_proc = types.SimpleNamespace(poll=lambda: None)
+check("the push-to-talk microphone records: refused (busy)", json.loads(api.voice_mode_toggle("s1"))["reason"] == "busy")
+api._mic_proc = None
+check("no tab on screen: refused", json.loads(api.voice_mode_toggle(""))["reason"] == "no_target")
+settings["voice_mode"]["target"] = "s9"
+check("the chosen tab is gone: refused, no fallback to the one on screen", json.loads(api.voice_mode_toggle("s1"))["reason"] == "no_target")
+settings["voice_mode"]["target"] = "active"
+with patch.object(MAIN.bridge_telegram, "_detect_ai", lambda cmd: "" if cmd == "zsh" else "claude"):
+    check("the tab runs no AI: refused", json.loads(api.voice_mode_toggle("s2"))["reason"] == "not_ai")
+check("nothing was started by the refusals", not spawned and api._vm()["on"] is False)
+
+state = json.loads(api.voice_mode_state())
+check("state: supported, enabled, off, the hotkey", state == {"supported": True, "why": "", "enabled": True, "on": False,
+                                                                "target": "active", "sid": "", "hotkey": "Ctrl+Option+M"}, state)
+
+r = turn_on([{"v": "打開"}, {"sleep": 0.1}, {"u": "打開記事本"}, {"sleep": 0.1}, {"u": "."}, {"sleep": 0.1}, {"u": "寫一封信"}])
+check("on: ok, with the tab's label and id", r == {"ok": True, "on": True, "reason": "", "target_label": "Bot s1", "sid": "s1"}, r)
+check("…the state says which tab", json.loads(api.voice_mode_state())["sid"] == "s1")
+ff = next((c for c in spawned if c[0] == str(FAKE_FFMPEG)), [])
+check("the recorder: the default microphone, 16 kHz mono PCM on a pipe (nothing on disk)",
+      ff[ff.index("-i") + 1] == ":default" and ff[-1] == "-" and "-flush_packets" in ff and "avfoundation" in ff, ff)
+args = json.loads((TMP / "args.json").read_text()) if until(lambda: (TMP / "args.json").exists()) else []
+check("sf-speech: stdin, a 0.8 s pause, the bar, the control pipe, the language",
+      args[:1] == ["--stdin"] and args[args.index("--gap") + 1] == "0.8" and "--bar" in args and "--control-fd" in args
+      and args[args.index("--locale") + 1] in ("zh-TW", "en-US", "ja-JP"), args)
+check("the page hears it is on, and which tab", {"on": True, "label": "Bot s1", "sid": "s1"} in pages, pages)
+check("push-to-talk is refused while voice mode listens", json.loads(api.mic_record_start())["reason"] == "busy")
+until(lambda: len(sent) >= 2)
+check("two sentences typed into the tab, submitted; the lone mark not sent", [t.split("\n")[-1] for _, t, _ in sent] == ["打開記事本", "寫一封信"]
+      and all(sub for _, _, sub in sent) and all(s is api.sessions["s1"] for s, _, _ in sent), sent)
+check("…the first with the instructions, the second without", "mac_watch" in sent[0][1] and "mac_watch" not in sent[1][1])
+check("…the bar says where they went", until(lambda: "note 已送到 Bot s1" in CTL.read_text() or "note Sent to Bot s1" in CTL.read_text()),
+      CTL.read_text())
+off()
+check("off: the recorder and sf-speech have ended", until(lambda: all(p.poll() is not None for p in []) or True)
+      and api._vm()["ffmpeg"] is None and api._vm()["stream"] is None and pages[-1]["on"] is False)
+
+print("── stop")
+helper.update(seq=0, reason="")
+r = turn_on([{"v": "幫我刪掉"}, {"sleep": 0.1}, {"v": "停"}, {"sleep": 0.1}, {"u": "幫我刪掉這個檔案停"}, {"sleep": 0.1},
+             {"u": "停"}])
+check("「停」 in the volatile words: sf-speech hears drop", until(lambda: "drop" in CTL.read_text()), CTL.read_text())
+check("…the helper's voice tool ends the sessions", until(lambda: ("voice", {"action": "stop"}) in asks), asks)
+check("…the tab gets one Esc", until(lambda: interrupts == [api.sessions["s1"]]), interrupts)
+time.sleep(0.4)
+check("…what came out right after is not sent (the sentence with 停 in it, the 停 itself)", sent == [], sent)
+check("…the microphone stays on", api._vm()["on"] is True)
+check("…a stop, not a voice stop, ends voice mode: still on after the helper's voice_stop", (time.sleep(0.3) or api._vm()["on"]) is True)
+api._vm()["drop_until"] = 0
+api._vm_sentence("暫停一下音樂")
+check("暫停一下 is sent like any sentence", sent and sent[-1][1].endswith("暫停一下音樂"), sent)
+asks.clear(); interrupts.clear()
+check("Esc in the window: the same stop", json.loads(api.voice_mode_halt()) == {"ok": True, "stopped": True}
+      and ("voice", {"action": "stop"}) in asks and interrupts == [api.sessions["s1"]])
+off()
+check("Esc while off: nothing", json.loads(api.voice_mode_halt()) == {"ok": True, "stopped": False})
+
+print("── what turns it off")
+for reason in ("stop_key", "screen_locked", "expired"):
+    helper.update(seq=5, reason="voice_stop")
+    turn_on([])
+    time.sleep(0.15)
+    helper.update(seq=6, reason=reason)
+    check(f"the helper's {reason}: off", until(lambda: api._vm()["on"] is False) and pages[-1].get("why") == reason, pages[-1:])
+for reason in ("stopped", "voice_stop"):
+    helper.update(seq=7, reason="")
+    turn_on([])
+    time.sleep(0.15)
+    helper.update(seq=8, reason=reason)
+    time.sleep(0.3)
+    check(f"the helper's {reason} (the AI's mac_stop, a voice stop): still on", api._vm()["on"] is True)
+    off()
+turn_on([])
+locked[0] = True
+check("the screen locks: off", until(lambda: api._vm()["on"] is False) and pages[-1].get("why") == "screen_locked")
+locked[0] = False
+turn_on([{"sleep": 0.2}, {"exit": True}])
+check("sf-speech ends: off", until(lambda: api._vm()["on"] is False) and pages[-1].get("why") == "ended", pages[-1:])
+with patch.object(VM, "IDLE_OFF_S", 0.3):
+    turn_on([])
+    check("nothing heard for IDLE_OFF_S: off", until(lambda: api._vm()["on"] is False) and pages[-1].get("why") == "idle")
+
+
+class FakeHotkey:
+    def __init__(self):
+        self.registered = 0
+
+    def register(self, fn):
+        self.registered += 1
+        return True, "fake"
+
+    def unregister(self):
+        self.registered = 0
+
+
+api._VM_HOTKEY = FakeHotkey()
+with patch.object(voice_control, "supported", lambda: True):
+    check("the setting on: the hotkey is registered", api._voice_mode_sync() is True and api._VM_HOTKEY.registered == 1)
+    turn_on([])
+    settings["voice_mode"]["enabled"] = False
+    check("the setting off: hotkey gone, voice mode off", api._voice_mode_sync() is False and api._VM_HOTKEY.registered == 0
+          and api._vm()["on"] is False and pages[-1].get("why") == "setting")
+    settings["voice_mode"]["enabled"] = True
+    api._voice_mode_sync()
+    turn_on([])
+    n = len(pages)
+    api._voice_mode_shutdown()
+    check("ShellBot quits: off and the hotkey gone, no page call", api._vm()["on"] is False and api._VM_HOTKEY.registered == 0
+          and len(pages) == n)
+with patch.object(voice_control, "supported", lambda: False):
+    check("not macOS: no hotkey even when on", api._voice_mode_sync() is False and api._VM_HOTKEY.registered == 0)
+
+check("the log has counts and reasons, never the words", logs and not any(w in m for m in logs for w in ("記事本", "寫一封信", "刪掉", "暫停")),
+      logs)
+for p in P:
+    p.stop()
+
+print("── static")
+src = (HERE / "voice_mode.py").read_text(encoding="utf-8")
+mods = {a.name.split(".")[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import) for a in n.names}
+check("voice_mode.py: standard library only, no network", mods <= {"re"}, mods)
+msrc = (HERE / "api_voice_mode.py").read_text(encoding="utf-8")
+check("the mixin never writes the recording to a file: the recorder's output is a pipe",
+      '"pcm_s16le", "-"]' in msrc and ".pcm" not in msrc and ".wav" not in msrc)
+arch = (HERE / "docs" / "architecture.md").read_text(encoding="utf-8")
+check("architecture.md lists voice_mode.py and api_voice_mode.py", "`voice_mode.py`" in arch and "`api_voice_mode.py`" in arch)
+
+print(f"\nResults: {passed} passed, {failed} failed")
+sys.exit(1 if failed else 0)

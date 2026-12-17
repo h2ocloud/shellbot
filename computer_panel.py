@@ -59,9 +59,28 @@ def ask_status(socket_path, timeout: float = STATE_TIMEOUT_S):
     """One `status` request to the helper. None when nobody listens (no socket, refused): the helper is not running.
     A dict when something is there: the helper's reply, or {"ok": False} when it did not answer properly in time.
     Never starts anything."""
+    return ask(socket_path, "status", {}, timeout)
+
+
+VOICE_ACTIONS = ("stop", "state")
+
+
+def voice(action: str, timeout: float = STATE_TIMEOUT_S):
+    """Voice mode's one way to the helper (its `voice` tool, which takes calls from ShellBot itself and not from a tab):
+    "stop" ends every session, like the stop key; "state" reads how many there are and why the last one ended. Nothing
+    else: it cannot start or lengthen a session. Same answers as ask_status; None for any other action."""
+    if action not in VOICE_ACTIONS:
+        return None
+    import computer_upstream
+    return ask(computer_upstream.default_socket(), "voice", {"action": action}, timeout)
+
+
+def ask(socket_path, tool: str, args: dict, timeout: float = STATE_TIMEOUT_S):
+    """One request to the helper, from ShellBot itself (not a tab): `status`, or `voice` (through voice()). Same answers
+    as ask_status. Never starts anything."""
     if not hasattr(socket, "AF_UNIX"):
         return None
-    request = {"id": str(uuid.uuid4()), "tool": "status", "args": {}}
+    request = {"id": str(uuid.uuid4()), "tool": tool, "args": dict(args or {})}
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         s.settimeout(timeout)

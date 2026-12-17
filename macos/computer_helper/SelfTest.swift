@@ -243,6 +243,7 @@ enum SelfTest {
         ("test_apps_lists_only_session_apps", testApps),
         ("test_stop_key_unavailable_refuses_l1", testStopKeyUnavailable),
         ("test_end_all_denies_pending_and_ends_sessions", testEndAll),
+        ("test_voice_tool_only_ends_and_reads_counts", testVoiceTool),
         ("test_gate_l3_and_foreground", testGate),
         ("test_unknown_tool_and_bad_request", testUnknownTool),
         ("test_log_holds_no_caller_text", testLogHoldsNoCallerText),
@@ -1948,6 +1949,56 @@ enum SelfTest {
         rig2.broker.endAll(reason: "screen_locked", personDenied: false)
         try expect(rig2.policy.session(for: paneA) == nil, "lock ends the session")
         try expect(rig2.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a).status == "waiting_for_person", "no cooldown after a lock")
+    }
+
+    static func testVoiceTool() throws {
+        let dir = testDir("voice")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let rig = Rig(log: AuditLog(dir: dir))
+        let shellbot = callerIn(nil)               // ShellBot itself: not in a tab
+        let a = callerIn(paneA)
+        func state() -> [String: Any] { rig.broker.handle(line: req("voice", ["action": "state"]), caller: shellbot).result ?? [:] }
+        let s0 = state()
+        try expect(s0["sessions"] as? Int == 0 && s0["end_seq"] as? Int == 0 && s0["end_reason"] as? String == "", "empty state: \(s0)")
+        try expect(Set(s0.keys) == ["action", "sessions", "end_reason", "end_seq"], "state holds counts and the reason only: \(s0.keys)")
+        guard rig.grant(a, apps: ["com.apple.Notes"]) != nil else { throw TestFailure(message: "no session") }
+        let s1 = state()
+        try expect(s1["sessions"] as? Int == 1 && s1["apps"] == nil, "one session, no app names: \(s1)")
+        // an AI in a tab cannot use it, neither to stop nor to read
+        for action in ["stop", "state"] {
+            let r = rig.broker.handle(line: req("voice", ["action": action]), caller: a)
+            try expect(!r.ok && r.status == "not_from_a_tab", "a tab is refused (\(action)): \(r.status)")
+        }
+        try expect(rig.policy.session(for: paneA) != nil, "the refused stop ended nothing")
+        let bad = rig.broker.handle(line: req("voice", ["action": "start"]), caller: shellbot)
+        try expect(!bad.ok && bad.status == "bad_args", "no other action (no start, no extend): \(bad.status)")
+        let expires = rig.policy.session(for: paneA)?.expiresAt
+        _ = state()
+        try expect(rig.policy.session(for: paneA)?.expiresAt == expires, "reading the state does not lengthen the session")
+        let stop = rig.broker.handle(line: req("voice", ["action": "stop"]), caller: shellbot)
+        try expect(stop.ok && stop.result?["ended"] as? Int == 1, "stop: \(stop.status) \(String(describing: stop.result))")
+        try expect(rig.policy.session(for: paneA) == nil, "the session is over")
+        let s2 = state()
+        try expect(s2["sessions"] as? Int == 0 && s2["end_reason"] as? String == "voice_stop" && s2["end_seq"] as? Int == 1, "after: \(s2)")
+        let again = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a)
+        try expect(again.status == "waiting_for_person", "no cooldown after a voice stop, and a new session still needs the person: \(again.status)")
+        // the other ends move the counter too: the stop key, a lock, the AI's own mac_stop, the time running out
+        rig.broker.endAll(reason: "stop_key", personDenied: true)
+        try expect(state()["end_reason"] as? String == "stop_key" && state()["end_seq"] as? Int == 2, "stop key")
+        let rig2 = Rig()
+        guard rig2.grant(a) != nil else { throw TestFailure(message: "no session 2") }
+        _ = rig2.broker.handle(line: req("stop"), caller: a)
+        let st2 = rig2.broker.handle(line: req("voice", ["action": "state"]), caller: shellbot).result ?? [:]
+        try expect(st2["end_reason"] as? String == "stopped", "the AI's mac_stop: \(st2)")
+        guard rig2.grant(a) != nil else { throw TestFailure(message: "no session 3") }
+        rig2.clock.t += 24 * 3600
+        rig2.broker.tick()
+        let st3 = rig2.broker.handle(line: req("voice", ["action": "state"]), caller: shellbot).result ?? [:]
+        try expect(st3["end_reason"] as? String == "expired" && st3["sessions"] as? Int == 0, "time ran out: \(st3)")
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
+        let text = files.isEmpty ? "" : ((try? String(contentsOfFile: dir + "/" + files[0], encoding: .utf8)) ?? "")
+        try expect(text.contains("\"voice:stop\"") && text.contains("voice_stop:sessions=1"), "the audit log has voice:stop")
+        try expect(text.contains("refused:not_from_a_tab"), "the refused tab calls are logged")
     }
 
     // MARK: the helper ends with ShellBot

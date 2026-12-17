@@ -34,7 +34,7 @@ final class Broker {
     static let maxApps = 20
     static let tmuxChangedMessage = "tmux was updated or replaced and ShellBot has not been restarted since; "
         + "restart ShellBot (or quit and reopen it) and try again."
-    static let knownTools: Set<String> = ["status", "session_request", "wait", "apps", "stop", "ask_human", "permissions",
+    static let knownTools: Set<String> = ["status", "session_request", "wait", "apps", "stop", "ask_human", "permissions", "voice",
                                           "look", "watch", "click", "drag", "scroll", "type", "key", "press", "set_text", "open"]
     static let liveTools: Set<String> = ["look", "watch", "click", "drag", "scroll", "type", "key", "press", "set_text", "open"]
     static let reasonLimit = 300
@@ -58,6 +58,15 @@ final class Broker {
     var waitLimit: TimeInterval = 30
     /// How long mac_open waits for the app to be the front app before it answers front: false.
     var openFrontWait: TimeInterval = 2
+    /// Why sessions last ended (stop_key, screen_locked, the sleep notices, expired, stopped, voice_stop, shellbot_gone)
+    /// and a counter that goes up at every end: ShellBot's voice mode reads it (the `voice` tool) to turn the microphone
+    /// off when the person used the stop key, locked the screen or the session ran out.
+    private let endLock = NSLock()
+    private var lastEnd = ("", 0)
+
+    func noteEnd(_ reason: String) {
+        endLock.lock(); lastEnd = (reason, lastEnd.1 + 1); endLock.unlock()
+    }
 
     init(policy: PolicyEngine, services: Services, log: AuditLog?, tabs: TabVerifier, trust: TmuxTrustStore? = nil,
          now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 }) {
@@ -102,6 +111,11 @@ final class Broker {
         // refused: it can neither make macOS ask the person nor restart the helper.
         case "permissions": out = caller.kind == .notInTab ? permissionsTool(id, args)
             : (Reply.fail(id, "not_from_a_tab", "Permissions are asked from ShellBot's settings, not from a tab."), .L0, nil, nil, [])
+        // ShellBot's voice mode, which runs in ShellBot itself (not in a tab): end every session (like the stop key) or
+        // read how many there are and why they last ended. It can neither start nor lengthen a session; an AI in a tab
+        // is refused.
+        case "voice": out = caller.kind == .notInTab ? voiceTool(id, args)
+            : (Reply.fail(id, "not_from_a_tab", "Voice mode is ShellBot's own, not a tab's."), .L0, nil, nil, [])
         case _ where Broker.liveTools.contains(tool): out = liveTool(tool, id, caller, args)
         default: out = (Reply.fail(id, "not_implemented", "This tool is not available yet."), nil, nil, nil, [])
         }
@@ -113,6 +127,7 @@ final class Broker {
         if reply.ok, let via = reply.result?["via"] as? String { decision += ":via=" + via }
         // a step that ran without a panel only because the person chose "don't ask each step"
         if reply.ok, reply.result?["auto"] as? Bool == true { decision = "auto:" + decision }
+        if reply.ok, tool == "voice", let action = reply.result?["action"] as? String { decision = "voice:" + action }   // a fixed word
         log?.record(caller: caller, tool: logTool, tier: tier?.description, decision: decision,
                     session: session, approval: approval, apps: apps, tmux: reply.tmux)
         return reply
@@ -413,7 +428,26 @@ final class Broker {
         }
         let sid = policy.session(for: pane)?.id
         let had = endPane(pane)
+        if had { noteEnd("stopped") }
         return (Reply(id: id, ok: true, status: "stopped", result: ["had_session": had], error: nil), .L0, sid, nil, [])
+    }
+
+    /// The `voice` tool. "stop": every session ends (as with the stop key, but no cooldown: the person stopped by voice,
+    /// they did not say no). "state": the number of sessions and why they last ended, nothing else (no apps, no screen).
+    private func voiceTool(_ id: Any?, _ args: [String: Any]) -> Out {
+        switch args["action"] as? String {
+        case "stop":
+            let had = policy.sessionCount
+            endAll(reason: "voice_stop", personDenied: false)
+            return (Reply(id: id, ok: true, status: "ok", result: ["action": "stop", "ended": had], error: nil), .L0, nil, nil, [])
+        case "state":
+            endLock.lock(); let end = lastEnd; endLock.unlock()
+            return (Reply(id: id, ok: true, status: "ok",
+                          result: ["action": "state", "sessions": policy.sessionCount, "end_reason": end.0, "end_seq": end.1],
+                          error: nil), .L0, nil, nil, [])
+        default:
+            return (Reply.fail(id, "bad_args", "\"action\" is \"stop\" or \"state\"."), .L0, nil, nil, [])
+        }
     }
 
     // MARK: lifecycle events
@@ -423,6 +457,7 @@ final class Broker {
         let pending = policy.pendingApprovals()
         let handoffs = policy.openHandoffs()
         let ended = policy.endAll(personDenied: personDenied)
+        noteEnd(reason)
         for a in pending { services.dismissPanel(panelId: a.id) }
         for h in handoffs { services.dismissPanel(panelId: h.id) }
         for step in liveState.cancel(pane: nil) { services.dismissPanel(panelId: step) }
@@ -449,6 +484,7 @@ final class Broker {
                 services.dismissPanel(panelId: id)
                 log?.record(caller: nil, tool: "panel", tier: nil, decision: "expired", session: nil, approval: id, apps: [])
             case .sessionExpired(let sid):
+                noteEnd("expired")
                 log?.record(caller: nil, tool: "session", tier: nil, decision: "expired", session: sid, approval: nil, apps: [])
             case .handoffEnded(let id):
                 services.dismissPanel(panelId: id)

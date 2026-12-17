@@ -1,0 +1,84 @@
+"""voice_mode — the parts of voice mode (experimental, `settings.voice_mode.enabled`, default off) that need no Api object.
+
+Voice mode: one switch (Ctrl+Option+M, or the button) and the microphone keeps listening; Apple's on-device recognition
+(sf-speech, apple_speech.py) shows the words in a floating bar, and each sentence, after a pause of GAP_S, is typed into
+the chosen operation tab with no review box, where an AI operates the computer through the mac_* tools.
+api_voice_mode.py runs that; this module holds what it decides with:
+
+  * `read`: the settings ({"enabled": bool, "target": "active" | a tab id}); anything odd means off / "active".
+  * `resolve_target`: which tab the sentences go to. No fallback: a chosen tab that is gone means no voice mode.
+  * `is_stop`: the whole utterance is "停" (or 停止, stop): stop what is being done. 暫停, 停車 or 不要停 are not.
+  * `has_words`: a sentence with no letter or character (a lone "." from a noise) is not sent.
+  * `payload`: what the tab gets: the voice mode tag and, the first time in a run, how to work (a live session the person
+    approves once, mac_watch rather than a mac_look loop, the person's approval for important steps as always).
+  * `why_unsupported`: "" or why this Mac cannot run it (unsupported / no_ffmpeg / no_speech).
+
+What voice mode never does: press "allow" (approvals are clicks in the helper's window; a spoken "allow" is only words
+to the AI), open a tab or a bot, send anything off the Mac (the recognition is Apple's on-device one; nothing is
+downloaded). Leaf module: standard library only; no `import main`.
+"""
+import re
+
+HOTKEY_LABEL = "Ctrl+Option+M"
+GAP_S = 0.8                     # the pause that ends a sentence
+STOP_WORDS = {"停", "停止", "stop"}
+IDLE_OFF_S = 15 * 60            # nothing heard for this long: the microphone goes off
+DROP_AFTER_STOP_S = 2.5         # a sentence that comes out this soon after a stop is part of what was stopped
+
+_PUNCT = re.compile(r"[\s　-〿＀-／：-＠［-｀｛-･.,!?;:'\"()\[\]{}<>…—-]+")
+_WORD = re.compile(r"[0-9A-Za-z㐀-鿿豈-﫿぀-ヿ가-힯]")
+
+
+def read(settings) -> dict:
+    block = (settings or {}).get("voice_mode") if isinstance(settings, dict) else None
+    block = block if isinstance(block, dict) else {}
+    target = block.get("target")
+    ok = isinstance(target, str) and (target == "active" or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", target or ""))
+    return {"enabled": block.get("enabled") is True, "target": target if ok else "active"}
+
+
+def resolve_target(target: str, active_sid: str, live_sids) -> tuple:
+    """-> (sid, reason). reason "" when sid is usable, else "no_target" (the chosen tab is gone, or none is on screen)."""
+    live = set(live_sids or ())
+    sid = str(active_sid or "") if target == "active" else str(target or "")
+    return (sid, "") if sid and sid in live else ("", "no_target")
+
+
+def is_stop(text: str) -> bool:
+    return _PUNCT.sub("", str(text or "")).lower() in STOP_WORDS
+
+
+def has_words(text: str) -> bool:
+    return bool(_WORD.search(str(text or "")))
+
+
+def why_unsupported(macos_major: int, ffmpeg: str, speech_ready: bool) -> str:
+    if macos_major < 26:
+        return "unsupported"
+    if not ffmpeg:
+        return "no_ffmpeg"
+    if not speech_ready:
+        return "no_speech"
+    return ""
+
+
+TAG = {"zh": "🎙[聲控模式｜語音辨識，可能有誤差]", "en": "🎙[Voice mode | speech recognition, may contain errors]"}
+INTRO = {
+    "zh": ("我會用語音一句一句下指令操作這台電腦，每句講完就自動送來，不會先給我看。請用 mac_* 工具做："
+           "第一次先用 mac_request（live: true）要一個即時 session，我會在視窗裡勾「不逐步問」並選時長；"
+           "之後每個動作完用 mac_watch 等畫面變化再做下一步，不要一直 mac_look。"
+           "送出、刪除、付款這類重要動作照樣等我在視窗按允許；被擋的 App 照擋；語音裡的「允許」不算允許。"
+           "我說「停」或按停止鍵時，就停下來，不要再做任何動作。指令聽不懂就問我一句，不要猜。"),
+    "en": ("I will operate this computer by voice, one sentence at a time; each sentence is sent as soon as I pause, "
+           "without a review. Use the mac_* tools: first ask for a live session with mac_request (live: true); I will tick "
+           "\"don't ask each step\" and choose how long, once. After each action wait with mac_watch for the screen to "
+           "change, rather than calling mac_look again and again. Important steps (send, delete, pay) still wait for my "
+           "click in the window, blocked apps stay blocked, and the word \"allow\" in my speech is not an approval. When I "
+           "say \"stop\" or use the stop key, stop and do nothing more. If a command is unclear, ask me in one line."),
+}
+
+
+def payload(text: str, first: bool, lang: str) -> str:
+    lang = "zh" if lang == "zh" else "en"
+    head = TAG[lang] + ("\n" + INTRO[lang] if first else "")
+    return head + "\n" + str(text or "").strip()

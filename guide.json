@@ -227,6 +227,22 @@
       }
     },
     {
+      "id": "voice-mode",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.75.5",
+      "open": "settings:bridge",
+      "title": {
+        "en": "Voice mode (experimental)",
+        "zh": "聲控模式（實驗性）"
+      },
+      "body": {
+        "en": "Mac only. Press Ctrl+Option+M and speak: each sentence goes to one tab where an AI operates the computer, no review box. Say 「停」, press Esc or Ctrl+Option+Esc to stop. Speaker sounds are heard too. Off by default.",
+        "zh": "只有 Mac 有。按 Ctrl+Option+M 開口說話：每說完一句就直接送到一個分頁，由裡面的 AI 操作電腦，不經確認框。說「停」、按 Esc 或 Ctrl+Option+Esc 就會停止。喇叭播出的聲音也會被聽到。預設關閉。"
+      }
+    },
+    {
       "id": "stt-models",
       "surfaces": [
         "desktop"

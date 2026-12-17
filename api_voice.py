@@ -198,6 +198,8 @@ class VoiceApiMixin:
         proc = getattr(self, "_mic_proc", None)
         if proc is not None and proc.poll() is None:
             return json.dumps({"ok": False, "reason": "busy"})
+        if (getattr(self, "_vm_state", None) or {}).get("on"):   # voice mode has the microphone
+            return json.dumps({"ok": False, "reason": "busy"})
         ffmpeg = self._mic_ffmpeg()
         if not ffmpeg:
             return json.dumps({"ok": False, "reason": "no_ffmpeg"})

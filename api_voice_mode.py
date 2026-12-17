@@ -1,0 +1,377 @@
+"""Api mixin — voice mode (experimental, `settings.voice_mode.enabled`, default off, macOS 26+): talk, and an AI in the
+operation tab operates the computer.
+
+On (Ctrl+Option+M, or the button; `voice_mode_toggle`): ffmpeg records the default microphone into a pipe, straight into
+sf-speech (`--stdin --gap 0.8 --bar`): Apple's on-device recognition, a floating bar with a red dot and the words, and a
+sentence after each pause. A sentence is typed into the operation tab with voice_mode's tag (the first one of a run also
+says how to work), with no review box: the push-to-talk microphone keeps its review box. Nothing is written to disk.
+
+Stop what is being done (the microphone stays on): saying 「停」 (heard in the volatile words, about a second), Esc in
+ShellBot's window (`voice_mode_halt`). Then the sentence being spoken is dropped, the helper ends every session (its
+`voice` tool: like the stop key, it can only end), and the tab gets one Esc, which interrupts the AI's turn.
+Off (the microphone too): the switch or the hotkey again, the settings switch, the helper's stop key, the screen locking,
+a session that ran out (the helper's `voice` state), IDLE_OFF_S with nothing heard, sf-speech or ffmpeg ending, and
+ShellBot quitting.
+
+Sounds from the speakers are heard as well and sent; the settings say so. The page words every reason (web/voice_mode.js);
+here only the bar's words, which sf-speech draws. A spoken "allow" is only words to the AI:
+approvals are clicks in the helper's window. The log has counts and reasons, never the words.
+"""
+import json
+import os
+import subprocess
+import threading
+import time
+
+import apple_speech
+import computer_panel
+import sf_lang
+import stt_server
+import tmux_sessions
+import voice_control
+import voice_hotkey
+import voice_mode
+from api_host import main
+from sf_log import _dlog, _swallow
+
+_HELPER_OFF = {"stop_key", "screen_locked", "expired"}
+
+
+def _lang() -> str:
+    return "zh" if sf_lang._UI_LANG == "zh" else "en"
+
+
+def _words(pair) -> str:
+    return pair[1] if _lang() == "zh" else pair[0]
+
+
+class VoiceModeApiMixin:
+    _VM_HOTKEY = voice_hotkey.MODE           # tests put a fake here: no test registers a real hotkey
+    _VM_POPEN = subprocess.Popen             # tests put a fake here: no test opens the microphone
+    _VM_VOICE = staticmethod(computer_panel.voice)   # tests put a fake here: no test reaches the helper
+    _VM_TICK_S = 1.0
+
+    def _vm(self) -> dict:
+        return self.__dict__.setdefault("_vm_state", {
+            "on": False, "mu": threading.Lock(), "registered": False, "ffmpeg": None, "stream": None, "ctl": None,
+            "sid": "", "label": "", "first": True, "sent": 0, "dropped": 0, "drop_until": 0.0, "heard_at": 0.0,
+            "end_seq": None, "run": 0, "halts": 0, "starting": False})
+
+    def _vm_settings(self) -> dict:
+        try:
+            return voice_mode.read(main.load_config().get("settings") or {})
+        except Exception:
+            return voice_mode.read({})
+
+    def _vm_why(self) -> str:
+        return voice_mode.why_unsupported(apple_speech.macos_major(), self._mic_ffmpeg(), bool(apple_speech.binary()))
+
+    def _vm_page(self, state: dict) -> None:
+        win = getattr(self, "_window", None)
+        if not win:
+            return
+        try:
+            win.evaluate_js(f"window.__sfVoiceMode && window.__sfVoiceMode({json.dumps(state, ensure_ascii=False)})")
+        except Exception:
+            _swallow("voice_mode:page")
+
+    def _vm_note(self, text: str) -> None:
+        """A line on the bar's second row."""
+        ctl = self._vm().get("ctl")
+        if ctl is None or not text:
+            return
+        try:
+            ctl.write("note " + " ".join(str(text).split())[:200] + "\n")
+            ctl.flush()
+        except (OSError, ValueError):
+            pass
+
+    # ── js_api ──────────────────────────────────────────────────────────────
+    def voice_mode_state(self) -> str:
+        cfg, why = self._vm_settings(), self._vm_why()
+        st = self._vm()
+        return json.dumps({"supported": not why, "why": why, "enabled": cfg["enabled"], "on": st["on"],
+                           "target": cfg["target"], "sid": st["sid"] if st["on"] else "", "hotkey": voice_mode.HOTKEY_LABEL})
+
+    def voice_mode_toggle(self, active_sid: str = "") -> str:
+        if self._vm()["on"]:
+            self._vm_off("toggle")
+            return json.dumps({"ok": True, "on": False, "reason": "", "target_label": "", "sid": ""})
+        return json.dumps(self._vm_start(str(active_sid or "")))
+
+    def voice_mode_halt(self) -> str:
+        """Esc in ShellBot's window: stop what the AI is doing; the microphone stays on."""
+        if not self._vm()["on"]:
+            return json.dumps({"ok": True, "stopped": False})
+        self._vm_halt_now("esc")
+        return json.dumps({"ok": True, "stopped": True})
+
+    # ── hotkey life ─────────────────────────────────────────────────────────
+    def _voice_mode_sync(self) -> bool:
+        """The hotkey exists while the setting is on (macOS); turning the setting off also turns voice mode off."""
+        try:
+            st, cfg = self._vm(), self._vm_settings()
+            want = cfg["enabled"] and voice_control.supported()
+            if want and not st["registered"]:
+                ok, msg = self._VM_HOTKEY.register(self._voice_mode_press)
+                st["registered"] = bool(ok)
+                _dlog("voice", f"voice mode hotkey register ok={ok}: {msg}")
+            elif not want and st["registered"]:
+                self._VM_HOTKEY.unregister()
+                st["registered"] = False
+            if not cfg["enabled"] and st["on"]:
+                self._vm_off("setting")
+            return st["registered"]
+        except Exception:
+            _swallow("voice_mode:sync")
+            return False
+
+    def _voice_mode_shutdown(self) -> None:
+        try:
+            st = self._vm()
+            if st["registered"]:
+                self._VM_HOTKEY.unregister()
+                st["registered"] = False
+            self._vm_off("quit", page=False)
+        except Exception:
+            _swallow("voice_mode:shutdown")
+
+    def _voice_mode_press(self) -> None:
+        threading.Thread(target=self._vm_press_run, daemon=True, name="voice-mode-press").start()
+
+    def _vm_press_run(self) -> None:
+        if self._vm()["on"]:
+            self._vm_off("hotkey")
+            return
+        active = getattr(self, "_active_sid", "") or main.load_config().get("last_active_tab", "") or ""
+        r = self._vm_start(active)
+        if not r["ok"]:
+            voice_control.play_sound("Basso")
+            self._vm_page({"on": False, "why": r["reason"]})
+
+    # ── on / off ────────────────────────────────────────────────────────────
+    def _vm_start(self, active_sid: str) -> dict:
+        def no(reason):
+            return {"ok": False, "on": False, "reason": reason, "target_label": "", "sid": ""}
+        st, cfg = self._vm(), self._vm_settings()
+        if not cfg["enabled"]:
+            return no("disabled")
+        why = self._vm_why()
+        if why:
+            return no(why)
+        proc = getattr(self, "_mic_proc", None)
+        if proc is not None and proc.poll() is None:
+            return no("busy")                                  # the push-to-talk microphone is recording
+        live = [s for s, x in list(self.sessions.items()) if getattr(x, "alive", True)]
+        sid, reason = voice_mode.resolve_target(cfg["target"], active_sid, live)
+        if not sid:
+            return no(reason)
+        s = self.sessions.get(sid)
+        if not main.bridge_telegram._detect_ai(getattr(s, "cmd", "") or ""):
+            return no("not_ai")
+        label = self._session_label(sid, s)
+        with st["mu"]:
+            if st["on"]:
+                return {"ok": True, "on": True, "reason": "", "target_label": st["label"], "sid": st["sid"]}
+            if st["starting"]:
+                return no("busy")
+            st["starting"] = True
+        try:                                                   # no lock held while the processes start
+            ok = self._vm_spawn(st)
+            seq = self._vm_helper_seq() if ok else None
+        except Exception:
+            _swallow("voice_mode:start")
+            ok, seq = False, None
+        with st["mu"]:
+            st["starting"] = False
+            if not ok:
+                return no("ended")
+            st.update(on=True, sid=sid, label=label, first=True, sent=0, dropped=0, drop_until=0.0,
+                      heard_at=time.time(), end_seq=seq, run=st["run"] + 1, halts=0)
+            run = st["run"]
+        threading.Thread(target=self._vm_watch, args=(run,), daemon=True, name="voice-mode-watch").start()
+        voice_control.play_sound("Tink")
+        _dlog("voice", f"voice mode on -> {sid}")
+        self._vm_page({"on": True, "label": label, "sid": sid})
+        return {"ok": True, "on": True, "reason": "", "target_label": label, "sid": sid}
+
+    def _vm_spawn(self, st: dict) -> bool:
+        """ffmpeg (the default microphone, 16 kHz mono PCM on a pipe) into sf-speech, with a control pipe for the bar."""
+        exe, ffmpeg = apple_speech.binary(), self._mic_ffmpeg()
+        c = stt_server.choices()
+        locale = apple_speech.locale_for(c["language"], c["ui"])
+        idle = _words(("Listening… say “stop” to stop", "聆聽中…說「停」就停"))
+        try:
+            rec = self._VM_POPEN([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "avfoundation", "-i", ":default",
+                                  "-ac", "1", "-ar", "16000", "-flush_packets", "1", "-f", "s16le", "-acodec", "pcm_s16le", "-"],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            _dlog("voice", f"voice mode: the recorder did not start: {e}")
+            return False
+        r, w = os.pipe()
+        stream = apple_speech.Stream(["--stdin", "--locale", locale, "--gap", str(voice_mode.GAP_S), "--bar", idle,
+                                      "--control-fd", str(r)], exe, on_sentence=self._vm_sentence,
+                                     on_volatile=self._vm_volatile, stdin=rec.stdout, popen=self._VM_POPEN, pass_fds=(r,))
+        started = stream.start()
+        os.close(r)
+        try:
+            rec.stdout.close()                     # sf-speech holds it now; ffmpeg's end reaches sf-speech as EOF
+        except Exception:
+            pass
+        if not started:
+            os.close(w)
+            self._vm_kill(rec)
+            return False
+        st.update(ffmpeg=rec, stream=stream, ctl=os.fdopen(w, "w", buffering=1))
+        return True
+
+    @staticmethod
+    def _vm_kill(proc) -> None:
+        if proc is None:
+            return
+        try:
+            if proc.poll() is None:
+                try:
+                    proc.stdin.write(b"q")
+                    proc.stdin.flush()
+                except Exception:
+                    pass
+                try:
+                    proc.wait(timeout=2)
+                except Exception:
+                    proc.terminate()
+                    proc.wait(timeout=2)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    def _vm_off(self, reason: str, page: bool = True) -> None:
+        st = self._vm()
+        with st["mu"]:
+            if not st["on"]:
+                return
+            rec, stream, ctl = st["ffmpeg"], st["stream"], st["ctl"]
+            st.update(on=False, ffmpeg=None, stream=None, ctl=None)
+            sent, dropped, halts = st["sent"], st["dropped"], st["halts"]
+        if page:   # first: the button turns grey at once, the processes take a moment to end
+            self._vm_page({"on": False, "why": reason})
+        if reason != "quit":
+            voice_control.play_sound("Pop")
+        self._vm_kill(rec)
+        if stream is not None:
+            stream.stop()
+        try:
+            if ctl is not None:
+                ctl.close()
+        except Exception:
+            pass
+        _dlog("voice", f"voice mode off ({reason}): {sent} sent, {dropped} dropped, {halts} stops")
+
+    # ── what was said ───────────────────────────────────────────────────────
+    def _vm_volatile(self, text: str) -> None:
+        st = self._vm()
+        if not st["on"]:
+            return
+        st["heard_at"] = time.time()
+        if voice_mode.is_stop(text) and time.time() >= st["drop_until"]:
+            self._vm_halt_now("voice")
+
+    def _vm_sentence(self, text: str) -> None:
+        st = self._vm()
+        if not st["on"]:
+            return
+        st["heard_at"] = time.time()
+        if voice_mode.is_stop(text):
+            if time.time() >= st["drop_until"]:
+                self._vm_halt_now("voice")
+            return
+        if time.time() < st["drop_until"]:                  # part of what was just stopped
+            st["dropped"] += 1
+            return
+        if not voice_mode.has_words(text):
+            return
+        s = self.sessions.get(st["sid"])
+        if not s or not getattr(s, "alive", True):
+            self._vm_off("no_target")
+            return
+        first = st["first"]
+        st["first"] = False
+        self._send_text_to_session(s, voice_mode.payload(text, first, _lang()), submit=True)
+        st["sent"] += 1
+        self._vm_note(_words(("Sent to ", "已送到 ")) + st["label"])
+
+    def _vm_halt_now(self, source: str) -> None:
+        """「停」 or Esc: the sentence being spoken goes, the helper ends every session, the AI's turn is interrupted."""
+        st = self._vm()
+        st["drop_until"] = time.time() + voice_mode.DROP_AFTER_STOP_S
+        st["halts"] += 1
+        ctl = st.get("ctl")
+        if ctl is not None:
+            try:
+                ctl.write("drop\n")
+                ctl.flush()
+            except (OSError, ValueError):
+                pass
+        reply = self._VM_VOICE("stop", 2.0)
+        ended = (reply or {}).get("result", {}).get("ended", 0) if isinstance(reply, dict) else 0
+        s = self.sessions.get(st["sid"])
+        if s is not None:
+            self._vm_interrupt(s)
+        _dlog("voice", f"voice mode stop ({source}): {ended} session(s) ended")
+        self._vm_note(_words(("Stopped. Still listening", "已停止，還在聽")))
+
+    def _vm_interrupt(self, s) -> None:
+        """One Esc to the operation tab: the AI's turn stops (one only: two would open the AI's own menus)."""
+        try:
+            name = getattr(s, "_tmux_name", None)
+            if name:
+                subprocess.run(["tmux", "send-keys", "-t", tmux_sessions.pane_target(name), "Escape"],
+                               capture_output=True, timeout=2)
+            else:
+                s.write("\x1b")
+        except Exception:
+            _swallow("voice_mode:interrupt")
+
+    # ── what turns it off ───────────────────────────────────────────────────
+    def _vm_helper_seq(self):
+        reply = self._VM_VOICE("state", 1.0)
+        res = reply.get("result") if isinstance(reply, dict) and reply.get("ok") else None
+        return (res.get("end_seq"), res.get("end_reason")) if isinstance(res, dict) else None
+
+    @staticmethod
+    def _vm_screen_locked() -> bool:
+        try:
+            import Quartz
+            d = Quartz.CGSessionCopyCurrentDictionary() or {}
+            return bool(d.get("CGSSessionScreenIsLocked"))
+        except Exception:
+            return False
+
+    def _vm_watch(self, run: int) -> None:
+        """Once a second while on: the helper's ends (stop key, lock, time out), the screen lock, sf-speech or ffmpeg
+        ending, and IDLE_OFF_S with nothing heard."""
+        st = self._vm()
+        while True:
+            time.sleep(self._VM_TICK_S)
+            if not st["on"] or st["run"] != run:
+                return
+            reason = ""
+            seq = self._vm_helper_seq()
+            if seq is not None and st["end_seq"] is not None and seq[0] != st["end_seq"][0]:
+                st["end_seq"] = seq
+                if seq[1] in _HELPER_OFF:
+                    reason = seq[1]
+            elif seq is not None and st["end_seq"] is None:
+                st["end_seq"] = seq          # the helper started after voice mode did: its ends count from here on
+            if not reason and self._vm_screen_locked():
+                reason = "screen_locked"
+            stream, rec = st.get("stream"), st.get("ffmpeg")
+            if not reason and (stream is None or stream.done.is_set() or (rec is not None and rec.poll() is not None)):
+                reason = "ended"
+            if not reason and time.time() - st["heard_at"] >= voice_mode.IDLE_OFF_S:
+                reason = "idle"
+            if reason:
+                self._vm_off(reason)
+                return

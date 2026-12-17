@@ -135,9 +135,10 @@ def build_in_background(log=None, bin_dir=None, run=subprocess.run, tools=dev_to
 class Stream:
     """One run of sf-speech. `args`: ["--file", pcm] or ["--stdin"], then the locale (and --gap for sentences)."""
 
-    def __init__(self, args, exe: str, on_sentence=None, stdin=None, popen=subprocess.Popen):
-        self.args, self.exe, self.on_sentence = list(args), exe, on_sentence
-        self.stdin_src, self.popen = stdin, popen
+    def __init__(self, args, exe: str, on_sentence=None, stdin=None, popen=subprocess.Popen, on_volatile=None,
+                 pass_fds=()):
+        self.args, self.exe, self.on_sentence, self.on_volatile = list(args), exe, on_sentence, on_volatile
+        self.stdin_src, self.popen, self.pass_fds = stdin, popen, tuple(pass_fds)
         self.proc = None
         self.started = 0.0
         self.ready = False
@@ -153,7 +154,8 @@ class Stream:
         try:
             self.proc = self.popen([self.exe] + self.args,
                                    stdin=self.stdin_src if self.stdin_src is not None else subprocess.PIPE,
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, close_fds=True)
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, close_fds=True,
+                                   pass_fds=self.pass_fds)
         except OSError as e:
             self.error = f"start: {e}"
             return False
@@ -185,6 +187,11 @@ class Stream:
                 if "u" in msg and self.on_sentence:
                     try:
                         self.on_sentence(tidy(str(msg["u"])))
+                    except Exception:
+                        pass
+                elif "v" in msg and self.on_volatile:
+                    try:
+                        self.on_volatile(tidy(str(msg["v"])))
                     except Exception:
                         pass
         finally:
