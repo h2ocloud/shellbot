@@ -20,8 +20,8 @@ enum FxRules {
     /// How wide the screen frame is, in points: a thin band at the edges, nothing across the middle of the screen.
     static let frameThickness: CGFloat = 18
     /// The cursor glow's window (it holds the ripple too) and the halo inside it, in points.
-    static let glowWindow: CGFloat = 160
-    static let glowHalo: CGFloat = 100
+    static let glowWindow: CGFloat = 220
+    static let glowHalo: CGFloat = 140
 
     /// The flags a request carries: `fx` = {"cursor": bool, "screen": bool}. A flag that is missing, or not a boolean, is on.
     /// Only the exact value `false` turns one off.
@@ -145,8 +145,9 @@ final class FxOverlay {
         halo.type = .radial
         let core = NSColor(calibratedRed: 0.45, green: 0.62, blue: 1.0, alpha: 1)
         let rim = NSColor(calibratedRed: 0.62, green: 0.45, blue: 1.0, alpha: 1)
-        halo.colors = [core.withAlphaComponent(0.95).cgColor, rim.withAlphaComponent(0.6).cgColor, rim.withAlphaComponent(0).cgColor]
-        halo.locations = [0, 0.5, 1]
+        // A bright ring around the pointer, light in the middle: what the AI is about to click stays visible under it.
+        halo.colors = [core.withAlphaComponent(0.28).cgColor, rim.withAlphaComponent(0.85).cgColor, rim.withAlphaComponent(0).cgColor]
+        halo.locations = [0, 0.55, 1]
         halo.startPoint = CGPoint(x: 0.5, y: 0.5)
         halo.endPoint = CGPoint(x: 1, y: 1)
         let h = FxRules.glowHalo
