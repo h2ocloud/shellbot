@@ -99,6 +99,8 @@ extension SelfTest {
         ("test_live_unknown_target_app_is_refused", testLiveUnknownApp),
         ("test_live_remote_desktop_and_vpn_are_refused", testLiveRemoteAndVPNBlocked),
         ("test_live_typing_into_terminal_and_power_tools_asks", testLivePowerToolsAsk),
+        ("test_live_open_says_whether_the_app_came_forward", testLiveOpenFront),
+        ("test_live_step_panel_warns_on_close_keys_and_app_change", testLiveStepWarnings),
         ("test_live_send_button_asks", testLiveSendAsks),
         ("test_live_typing_a_line_break_in_chat_asks", testLiveTypingEnterInChatAsks),
         ("test_live_person_active_pauses_steps", testLivePersonActive),
@@ -383,6 +385,60 @@ extension SelfTest {
         guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
         let t = rig.broker.handle(line: req("type", ["text": "hello", "seq": seq]), caller: callerIn(paneA))
         try expect(t.status == "done", "typing into TextEdit does not ask: \(t.status)")
+    }
+
+    /// 12/17 09:20: mac_open said done, the app stayed behind, and the next keys went elsewhere. Now open says front.
+    static func testLiveOpenFront() throws {
+        let rig = Rig()
+        rig.broker.openFrontWait = 0
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        fake.front = RunningApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 321, active: true)
+        let a = rig.broker.handle(line: req("open", ["app": "com.apple.TextEdit", "seq": seq]), caller: callerIn(paneA))
+        try expect(a.status == "done" && a.result?["front"] as? Bool == true, "in front: \(a.status) \(String(describing: a.result))")
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 500, active: true)
+        let b = rig.broker.handle(line: req("open", ["app": "com.apple.TextEdit", "seq": seq]), caller: callerIn(paneA))
+        try expect(b.status == "done" && b.result?["front"] as? Bool == false, "still behind: \(String(describing: b.result))")
+        try expect(b.result?["front_app"] as? String == "com.google.Chrome", "names the app in front: \(String(describing: b.result))")
+    }
+
+    /// A step panel says in red when the key closes or deletes, and when the target is another app than the last step's.
+    static func testLiveStepWarnings() throws {
+        let rig = Rig()
+        rig.services.names["com.apple.TextEdit"] = "TextEdit"
+        rig.services.names["com.google.Chrome"] = "Google Chrome"
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 321, bundleID: "com.apple.TextEdit")
+        let first = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq]), caller: callerIn(paneA))
+        try expect(first.status == "done", "a plain click in TextEdit runs: \(first.status)")
+        fake.hit = HitInfo(role: "AXButton", title: "File", pid: 500, bundleID: "com.google.Chrome")
+        guard let seq2 = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq2") }
+        let c = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq2]), caller: callerIn(paneA))
+        try expect(c.status == "waiting_for_person", "a browser step asks: \(c.status)")
+        let lines = rig.services.presented.last?.model.actionLines ?? []
+        try expect(lines.contains { $0.warn && $0.text.contains("TextEdit") && $0.text.contains("Google Chrome") },
+                   "red line: the target changed app: \(lines.map { $0.text })")
+        try expect(!lines.contains { $0.text == rig.services.presented.last?.model.strings.closeKeyWarn }, "a click is no close key")
+        guard let id = c.result?["approval_id"] as? String else { throw TestFailure(message: "no step") }
+        rig.services.results[id]?(.deny)
+        _ = rig.settle(callerIn(paneA), id)
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 500, active: true)
+        guard let seq3 = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq3") }
+        let k = rig.broker.handle(line: req("key", ["keys": "cmd+w", "seq": seq3]), caller: callerIn(paneA))
+        try expect(k.status == "waiting_for_person", "cmd+w in a browser asks: \(k.status)")
+        let m = rig.services.presented.last?.model
+        let kl = m?.actionLines ?? []
+        try expect(kl.contains { $0.warn && $0.text == m?.strings.closeKeyWarn }, "red line: closes or deletes: \(kl.map { $0.text })")
+        try expect(!kl.contains { $0.text.contains("TextEdit") }, "same app as the last step: no change warning: \(kl.map { $0.text })")
+        try expect(LiveRules.closesOrDeletes("cmd+q") && LiveRules.closesOrDeletes("cmd+delete") && !LiveRules.closesOrDeletes("cmd+t")
+                   && !LiveRules.closesOrDeletes("w"), "close keys")
+        guard let id2 = k.result?["approval_id"] as? String else { throw TestFailure(message: "no step 2") }
+        rig.services.results[id2]?(.deny)
+        _ = rig.settle(callerIn(paneA), id2)
+        try expect(fake.performed.count == 1, "only the first click ran: \(fake.performed.count)")
     }
 
     static func testLiveSendAsks() throws {

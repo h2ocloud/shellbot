@@ -71,6 +71,18 @@ final class LiveState {
         cond.lock(); looks.removeAll(); cond.unlock()
     }
 
+    private var lastTargets: [String: String] = [:]
+
+    /// The app the session's last step acted on or asked about (bundle id), for the "target changed app" warning.
+    func lastTarget(_ session: String) -> String? {
+        cond.lock(); defer { cond.unlock() }
+        return lastTargets[session]
+    }
+
+    func setLastTarget(_ session: String, _ bundle: String) {
+        cond.lock(); lastTargets[session] = bundle; cond.unlock()
+    }
+
     func hasPending() -> Bool {
         cond.lock(); defer { cond.unlock() }
         return steps.values.contains { $0.state == .pending || $0.state == .running }
@@ -377,10 +389,23 @@ extension Broker {
         }
         let tier = LiveRules.tier(action: action, category: LiveRules.category(bundleID: bundle), role: hit?.role,
                                   title: hit?.title, keys: keys, commit: commit, verified: session.verified)
+        let previousTarget = liveState.lastTarget(session.id)
+        if let b = bundle { liveState.setLastTarget(session.id, b) }
         if tier < .L3 {
             if let err = live.perform(op) { return refuse(err, "The step could not be done.") }
             var result: [String: Any] = ["done": true, "step": op.kindName]
             if let h = hit { result["hit"] = ["role": h.role, "title": h.title, "app": h.bundleID ?? ""] }
+            if case .open(let app) = op {
+                // "done" only says the app was opened. Say whether it is in front, so nothing is typed into another app.
+                let deadline = now() + openFrontWait
+                var front = live.frontApp()?.bundleID ?? ""
+                while front.lowercased() != app.lowercased() && now() < deadline {
+                    usleep(100_000)
+                    front = live.frontApp()?.bundleID ?? ""
+                }
+                result["front"] = front.lowercased() == app.lowercased()
+                result["front_app"] = front
+            }
             return (Reply(id: id, ok: true, status: "done", result: result, error: nil), tier, session.id, nil, [])
         }
 
@@ -398,6 +423,15 @@ extension Broker {
                      PanelLine(text: "\(s.targetLabel): \(appName)" + (bundle.map { " (\($0))" } ?? ""), warn: false)]
         if let text = typed {
             lines.append(PanelLine(text: "\(s.typedLabel): \(PanelModel.sanitize(text, limit: LiveRules.maxText))", warn: true))
+        }
+        if LiveRules.closesOrDeletes(keys) {
+            lines.append(PanelLine(text: s.closeKeyWarn, warn: true))
+        }
+        if let prev = previousTarget, let cur = bundle, prev.lowercased() != cur.lowercased() {
+            let names = services.lookupApps(bundleIDs: [prev, cur]).map { $0.name ?? $0.bundleID }
+            if names.count == 2 {
+                lines.append(PanelLine(text: String(format: s.appChangedWarn, names[0], names[1]), warn: true))
+            }
         }
         model.actionLines = lines
         if let f = live.latest() {

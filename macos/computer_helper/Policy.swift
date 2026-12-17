@@ -71,7 +71,7 @@ enum CommitRules {
     private static let enterNames: Set<String> = [
         "enter", "return", "kpenter", "numpadenter", "keypadenter", "\u{23CE}", "\u{21A9}",
     ]
-    private static let deleteNames: Set<String> = [
+    static let deleteNames: Set<String> = [
         "delete", "del", "backspace", "forwarddelete", "\u{232B}", "\u{2326}",
     ]
 

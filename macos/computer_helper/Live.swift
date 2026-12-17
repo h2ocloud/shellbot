@@ -91,6 +91,13 @@ enum LiveRules {
     ]
 
     /// Blocked, and also when the app cannot be told: a step whose target app is unknown is refused (fail closed).
+    /// A key that closes or deletes (cmd+w, cmd+q, cmd+delete and the like): the step panel says so in red.
+    static func closesOrDeletes(_ keys: String?) -> Bool {
+        guard let keys = keys, !keys.isEmpty else { return false }
+        let (cmd, key) = CommitRules.parseKeys(keys)
+        return cmd && (["w", "q"].contains(key) || CommitRules.deleteNames.contains(key))
+    }
+
     static func isBlocked(bundleID: String?) -> Bool {
         guard let id = bundleID?.lowercased(), !id.isEmpty else { return true }
         return blockedPrefixes.contains { id == $0 || id.hasPrefix($0 + ".") || id.hasPrefix($0) }
@@ -669,8 +676,11 @@ final class RealLiveBackend: LiveBackend {
             guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return "app_not_found" }
             let sem = DispatchSemaphore(value: 0)
             var failed = false
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, err in
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { app, err in
                 failed = err != nil
+                // macOS may keep the person's app in front (cooperative activation); ask once more. Whether it
+                // worked is checked by the caller against the front app, not assumed.
+                app?.activate(options: [.activateAllWindows])
                 sem.signal()
             }
             _ = sem.wait(timeout: .now() + 5)

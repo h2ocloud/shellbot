@@ -56,6 +56,8 @@ final class Broker {
     var onRelaunch: (() -> Void)?
     /// How long `wait` blocks. 30 s in the product; a test can shorten it.
     var waitLimit: TimeInterval = 30
+    /// How long mac_open waits for the app to be the front app before it answers front: false.
+    var openFrontWait: TimeInterval = 2
 
     init(policy: PolicyEngine, services: Services, log: AuditLog?, tabs: TabVerifier, trust: TmuxTrustStore? = nil,
          now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 }) {

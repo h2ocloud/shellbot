@@ -34,6 +34,8 @@ struct PanelStrings: Equatable {
     let actionLabel: String
     let typedLabel: String
     let targetLabel: String
+    let closeKeyWarn: String
+    let appChangedWarn: String  // first %@ = the app of the last step, second %@ = this step's app
 
     static let en = PanelStrings(
         title: "An AI program asks to operate apps on this Mac",
@@ -53,9 +55,11 @@ struct PanelStrings: Equatable {
         liveBox: "Live (experimental): let it see the whole screen and use the mouse and keyboard",
         liveNote: "Live: each time this AI looks during the session (it may look again and again), a picture of the whole screen "
             + "goes to it and its provider. "
-            + "Browsers, mail and chat, money and file apps still ask you before every step.",
+            + "Browsers, mail and chat, money and file apps, terminals and other AI apps still ask you before every step.",
         actionTitle: "An AI program asks to do this step",
-        actionLabel: "Step", typedLabel: "Text it will type", targetLabel: "On")
+        actionLabel: "Step", typedLabel: "Text it will type", targetLabel: "On",
+        closeKeyWarn: "This key closes or deletes something in that app",
+        appChangedWarn: "The target changed app: the last step was in %@, this one is in %@")
 
     static let zhHant = PanelStrings(
         title: "有 AI 程式要求操作這台 Mac 上的 App",
@@ -74,9 +78,11 @@ struct PanelStrings: Equatable {
         handoffNote: "這個視窗開著的時候，AI 在這個 session 裡不能讀也不能動。做完再按。",
         liveBox: "即時模式（實驗）：讓它看整個螢幕，並使用滑鼠和鍵盤",
         liveNote: "即時模式：session 期間，這個 AI 每看一次畫面（它可以一直看），整個螢幕的畫面就會送給它和它的供應商。"
-            + "瀏覽器、郵件和聊天、金錢、檔案類 App 每一步仍會先問你。",
+            + "瀏覽器、郵件和聊天、金錢、檔案、終端機和其他 AI 類 App 每一步仍會先問你。",
         actionTitle: "有 AI 程式要做這一步",
-        actionLabel: "動作", typedLabel: "要打的字", targetLabel: "對象")
+        actionLabel: "動作", typedLabel: "要打的字", targetLabel: "對象",
+        closeKeyWarn: "這個按鍵會關掉或刪掉那個 App 裡的東西",
+        appChangedWarn: "目標換了 App：上一步在 %@，這一步在 %@")
 
     /// Chosen by the macOS preferred languages. Traditional Chinese or English; Japanese can come later.
     static func choose(languages: [String]) -> PanelStrings {
