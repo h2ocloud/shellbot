@@ -1002,8 +1002,10 @@ extension SelfTest {
         }
         let terminal = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"
         let textEdit = "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit"
+        let dir = testDir("unreadlog")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
         for free in [false, true] {
-            let rig = Rig()
+            let rig = Rig(log: AuditLog(dir: dir))
             let fake = FakeLive()
             if free { rig.grantFree(callerIn(paneA), live: fake) } else { guard rig.grantLive(callerIn(paneA), live: fake) != nil else { throw TestFailure(message: "no session") } }
             func asks(_ hit: HitInfo?, _ label: String) throws {
@@ -1016,6 +1018,7 @@ extension SelfTest {
                 let m = rig.services.presented.last?.model
                 try expect(m?.actionLines.contains { $0.warn && $0.text == m?.strings.unreadWarn } == (hit?.unread == true),
                            "\(label): the panel says it could not read the target only when it could not")
+                try expect((r.result?["unread"] as? Bool == true) == (hit?.unread == true), "\(label): the reply says unread only when it was")
                 guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step") }
                 rig.services.results[id]?(.deny)
                 _ = rig.settle(callerIn(paneA), id)
@@ -1034,6 +1037,16 @@ extension SelfTest {
             let r = rig.broker.handle(line: req("click", ["x": 400, "y": 300, "seq": seq]), caller: callerIn(paneA))
             try expect(r.status == "done", "an OK button in TextEdit, read, runs (free=\(free)): \(r.status) \(r.error ?? "")")
         }
+        // The audit log counts them: two unread asks per mode, and only those carry the word.
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
+        let decisions = files.flatMap { f in
+            ((try? String(contentsOfFile: dir + "/" + f, encoding: .utf8)) ?? "").split(separator: "\n").compactMap {
+                (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["decision"] as? String
+            }
+        }
+        try expect(decisions.filter { $0 == "waiting_for_person:unread" }.count == 4,
+                   "four unread asks logged as waiting_for_person:unread: \(decisions)")
+        try expect(decisions.filter { $0.hasSuffix(":unread") }.count == 4, "no other line carries it")
     }
 
     static func testCloseButtonAndTrashAsk() throws {

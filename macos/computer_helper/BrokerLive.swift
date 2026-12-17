@@ -505,7 +505,11 @@ extension Broker {
             self?.log?.record(caller: caller, tool: "panel", tier: nil, decision: "ignored:" + why,
                               session: session.id, approval: stepId, apps: [])
         })
-        return (Reply(id: id, ok: true, status: "waiting_for_person", result: ["approval_id": stepId], error: nil),
+        // Asked only because what is under the pointer could not be read: say so to the AI and in the audit log
+        // (a fixed word), so it can be counted how often the screen-edge rule asks.
+        var waiting: [String: Any] = ["approval_id": stepId]
+        if unread { waiting["unread"] = true }
+        return (Reply(id: id, ok: true, status: "waiting_for_person", result: waiting, error: nil),
                 .L3, session.id, stepId, [])
     }
 
