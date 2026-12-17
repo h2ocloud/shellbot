@@ -1430,6 +1430,17 @@ enum SelfTest {
         let ncLayer = WindowInfo(ownerPid: 1079, alpha: 1, bounds: screens[0], systemScreenLayer: true)
         try expect(!PanelOcclusion.blocked(windows: [ncLayer], control: mid, ownPid: 4242), "the panel under Notification Center's layer can be clicked")
         try expect(PanelOcclusion.blocked(windows: [ncLayer, lockedScreen[0]], control: mid, ownPid: 4242), "…but not when the screen is locked too")
+        // an ordinary app's see-through window over the whole screen (alpha 1 or nearly 0) is still a cover
+        let app = "/Applications/Overlay.app/Contents/MacOS/Overlay"
+        try expect(!PanelOcclusion.isSystemScreenLayer(ownerPath: app, bounds: screens[0], screens: screens), "an app's window over a whole screen is not exempt")
+        try expect(!PanelOcclusion.isSystemScreenLayer(ownerPath: "", bounds: screens[0], screens: screens), "an owner whose path cannot be read is not exempt")
+        for a in [1.0, 0.01] {
+            let w = WindowInfo(ownerPid: 5150, alpha: a, bounds: screens[0],
+                               systemScreenLayer: PanelOcclusion.isSystemScreenLayer(ownerPath: app, bounds: screens[0], screens: screens))
+            try expect(PanelOcclusion.blocked(windows: [w], control: mid, ownPid: 4242), "an app's whole-screen window (alpha \(a)) blocks")
+        }
+        try expect(!PanelOcclusion.isSystemScreenLayer(ownerPath: nc, bounds: CGRect(x: 0, y: 0, width: 2560, height: 1400), screens: screens),
+                   "Notification Center's window a little smaller than the screen is a cover")
         let own = lockedScreen.map { WindowInfo(ownerPid: 4242, alpha: $0.alpha, bounds: $0.bounds) }
         try expect(!PanelOcclusion.blocked(windows: own, control: mid, ownPid: 4242), "the helper's own windows do not block")
         try expect(!PanelOcclusion.blocked(windows: [], control: mid, ownPid: 4242), "nothing above the panel")
