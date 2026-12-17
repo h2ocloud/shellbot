@@ -2057,5 +2057,6 @@ window.SF_JA = {
   "Switch on ShellBot Computer in both lists (Accessibility and Screen Recording), then press Recheck.": "2つの一覧（アクセシビリティ、画面収録）の両方で「ShellBot Computer」をオンにしてから、「権限を再確認」を押してください。",
   "Already allowed.": "すでに許可されています。",
   "Restarting the helper…": "ヘルパーを再起動しています…",
-  "Both permissions are allowed.": "2つの権限とも許可されています。"
+  "Both permissions are allowed.": "2つの権限とも許可されています。",
+  "Mac only. An AI tab can ask to operate apps here. Live view lets it see the screen and use the mouse while you watch, with a glowing pointer and frame (each can be off). You allow each session, important steps ask again, Ctrl+Option+Esc stops. Off by default.": "Macのみ。AIタブがこのMacのアプリを操作するよう求められます。「ライブ画面」では、あなたが見ている間に画面を見てマウスとキーボードを使い、ポインタが光り画面の縁に光の枠が出ます（それぞれオフにできます）。セッションごとにあなたが許可し、重要な操作は改めて確認し、Ctrl+Option+Escで止まります。既定はオフです。"
 };

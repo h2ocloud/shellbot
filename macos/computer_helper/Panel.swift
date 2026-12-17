@@ -44,6 +44,7 @@ struct PanelStrings: Equatable {
     let freeStillAsks: String
     let closeButtonWarn: String
     let trashDropWarn: String
+    let unreadWarn: String
 
     static let en = PanelStrings(
         title: "An AI program asks to operate apps on this Mac",
@@ -77,7 +78,8 @@ struct PanelStrings: Equatable {
         minutes: "%d min",
         freeStillAsks: "Steps are not asked one by one now, but this one could send, delete, pay or close something, so it waits for you",
         closeButtonWarn: "This click closes a window (unsaved work may be lost)",
-        trashDropWarn: "This drop puts things in the Trash")
+        trashDropWarn: "This drop puts things in the Trash",
+        unreadWarn: "What is under the pointer could not be read (screen edge), so this step waits for you")
 
     static let zhHant = PanelStrings(
         title: "有 AI 程式要求操作這台 Mac 上的 App",
@@ -109,7 +111,8 @@ struct PanelStrings: Equatable {
         minutes: "%d 分鐘",
         freeStillAsks: "現在不逐步問，但這一步可能會送出、刪除、付款或關閉東西，所以等你決定",
         closeButtonWarn: "這一下會關掉視窗（沒存的內容可能會不見）",
-        trashDropWarn: "這樣放下會把東西丟到垃圾桶")
+        trashDropWarn: "這樣放下會把東西丟到垃圾桶",
+        unreadWarn: "讀不到指標下面是什麼（螢幕邊緣），所以這一步等你決定")
 
     /// Chosen by the macOS preferred languages. Traditional Chinese or English; Japanese can come later.
     static func choose(languages: [String]) -> PanelStrings {

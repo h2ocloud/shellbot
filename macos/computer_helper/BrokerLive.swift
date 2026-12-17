@@ -423,7 +423,9 @@ extension Broker {
             && LiveRules.clickCloses(hitRole: hit?.role, hitSubrole: hit?.subrole, hitTitle: hit?.title,
                                      point: tool == "click" ? target : nil, frontWindow: frontRect)
         let drops = LiveRules.dropDeletes(title: dropHit?.title)
-        let asCommit = commit || closes || drops
+        // Under the effects' frame or a see-through screen layer, with nothing read underneath: ask (fail closed).
+        let unread = hit?.unread == true || dropHit?.unread == true
+        let asCommit = commit || closes || drops || unread
         let tier = LiveRules.tier(action: action, category: category, role: hit?.role,
                                   title: hit?.title, keys: keys, commit: asCommit, verified: session.verified, free: session.freeRun)
         let askedWithoutFree = LiveRules.tier(action: action, category: category, role: hit?.role, title: hit?.title, keys: keys,
@@ -476,6 +478,9 @@ extension Broker {
         }
         if drops {
             lines.append(PanelLine(text: s.trashDropWarn, warn: true))
+        }
+        if unread {
+            lines.append(PanelLine(text: s.unreadWarn, warn: true))
         }
         if session.freeRun {
             lines.append(PanelLine(text: s.freeStillAsks, warn: true))

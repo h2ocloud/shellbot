@@ -140,6 +140,8 @@ extension SelfTest {
         ("test_free_run_steps_asked_only_for_the_app_kind_run", testFreeRunRuns),
         ("test_free_run_irreversible_steps_still_ask", testFreeRunStillAsks),
         ("test_close_button_and_trash_drop_ask_in_every_mode", testCloseButtonAndTrashAsk),
+        ("test_hit_under_the_frame_skips_macos_screen_layers_and_finds_the_app", testHitUnderFrameOwner),
+        ("test_hit_under_the_frame_terminal_and_send_still_ask_unread_asks", testHitUnderFrameAsks),
         ("test_free_run_refuses_finance_apps", testFreeRunFinance),
         ("test_free_run_is_logged_and_ends_with_lock_stop_or_time", testFreeRunLogAndEnd),
         ("test_real_backend_image_helpers_without_permissions", testRealImageHelpers),
@@ -921,6 +923,117 @@ extension SelfTest {
         try asks("press", ["element": 1], "a Close Window menu item")
         fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 500, bundleID: "com.apple.Safari")
         try asks("click", ["x": 400, "y": 300, "commit": true], "a step the AI marked commit")
+    }
+
+    /// The effects' frame (the helper's own window) over the top edge of the main screen, macOS's see-through layers
+    /// above it (Notification Center over the main screen, the Dock over its screen: both front of the apps, alpha 1),
+    /// and a Terminal window underneath: the app found under the frame is Terminal, never Notification Center.
+    static let underFrameScreens = [CGRect(x: 0, y: 0, width: 1512, height: 982), CGRect(x: 1512, y: 0, width: 1920, height: 1080)]
+    static let ncPath = "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter"
+    static let dockPath = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+    static func underFrameWindows(own: Int32, under: ListedWindow) -> [ListedWindow] {
+        [ListedWindow(pid: 90, path: ncPath, bounds: underFrameScreens[0], alpha: 1),
+         ListedWindow(pid: 91, path: dockPath, bounds: underFrameScreens[1], alpha: 1),
+         ListedWindow(pid: own, path: "/Applications/ShellBot.app/Contents/MacOS/sf-computer-helper", bounds: underFrameScreens[0], alpha: 1),
+         ListedWindow(pid: 91, path: dockPath, bounds: CGRect(x: 300, y: 900, width: 900, height: 80), alpha: 1),   // its bar (layer 20)
+         ListedWindow(pid: 92, path: "/Applications/Faded.app/Contents/MacOS/Faded", bounds: underFrameScreens[0], alpha: 0),
+         under]
+    }
+
+    static func testHitUnderFrameOwner() throws {
+        let own: Int32 = 77
+        let term = ListedWindow(pid: 400, path: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+                                bounds: CGRect(x: 0, y: 0, width: 1512, height: 982), alpha: 1)
+        let ws = underFrameWindows(own: own, under: term)
+        let top = CGPoint(x: 700, y: 8)          // inside the frame's 18 pt band, over the tab bar
+        try expect(LiveRules.owner(at: top, windows: ws, ownPid: own, screens: underFrameScreens) == 400,
+                   "under the frame at the top edge: Terminal, not Notification Center's layer")
+        try expect(LiveRules.owner(at: CGPoint(x: 1600, y: 500), windows: ws, ownPid: own, screens: underFrameScreens) == nil,
+                   "the Dock's layer over the second screen is skipped too (nothing else there)")
+        try expect(LiveRules.owner(at: CGPoint(x: 500, y: 940), windows: ws, ownPid: own, screens: underFrameScreens) == 91,
+                   "under the frame over the Dock's bar: the Dock (its bar is a real window, in front of the apps)")
+        try expect(LiveRules.owner(at: CGPoint(x: 100, y: 940), windows: ws, ownPid: own, screens: underFrameScreens) == 400,
+                   "under the frame at the bottom edge beside the bar: Terminal")
+        try expect(LiveRules.hitIsScreenLayer(pid: 90, at: top, windows: ws, screens: underFrameScreens),
+                   "an accessibility answer from Notification Center at a point its layer covers is checked")
+        try expect(!LiveRules.hitIsScreenLayer(pid: 400, at: top, windows: ws, screens: underFrameScreens), "an answer from Terminal is used")
+        let ids: (Int32) -> String? = { [90: "com.apple.notificationcenterui", 91: "com.apple.dock", 400: "com.apple.Terminal"][$0] }
+        let unsure = LiveRules.layerAnswer(pid: 90, at: top, windows: ws, ownPid: own, screens: underFrameScreens, bundleID: ids)
+        try expect(unsure?.unread == true && unsure?.pid == 400 && unsure?.bundleID == "com.apple.Terminal",
+                   "Notification Center answered with no window of its own there: Terminal's kind, unread (asks)")
+        let dockBar = CGPoint(x: 500, y: 940)
+        try expect(LiveRules.layerAnswer(pid: 91, at: dockBar, windows: ws, ownPid: own, screens: underFrameScreens, bundleID: ids) == nil,
+                   "the Dock answered over its own bar: the answer stands")
+        try expect(LiveRules.layerAnswer(pid: 91, at: CGPoint(x: 1600, y: 500), windows: ws, ownPid: own, screens: underFrameScreens,
+                                         bundleID: ids).map { $0.unread && $0.pid == 91 } == true,
+                   "the Dock answered over the second screen with nothing under it: unread")
+        // What still counts: a notification banner (Notification Center, not a whole screen), an app's full-screen
+        // see-through window, a program claiming the name from another path, a window a little smaller than the screen.
+        let banner = [ListedWindow(pid: 90, path: ncPath, bounds: CGRect(x: 1150, y: 40, width: 350, height: 90), alpha: 1)] + ws
+        try expect(LiveRules.owner(at: CGPoint(x: 1300, y: 80), windows: banner, ownPid: own, screens: underFrameScreens) == 90,
+                   "a notification banner is a real target: Notification Center")
+        try expect(LiveRules.layerAnswer(pid: 90, at: CGPoint(x: 1300, y: 80), windows: banner, ownPid: own, screens: underFrameScreens,
+                                         bundleID: ids) == nil, "Notification Center answering over its banner window: the answer stands")
+        try expect(!LiveRules.hitIsScreenLayer(pid: 90, at: CGPoint(x: 1300, y: 80), windows: [banner[0]], screens: underFrameScreens),
+                   "a banner alone is not a screen layer")
+        for (path, bounds, label) in [("/Applications/Overlay.app/Contents/MacOS/Overlay", underFrameScreens[0], "an app's full-screen see-through window"),
+                                      ("/tmp/NotificationCenter", underFrameScreens[0], "the name from another path"),
+                                      ("", underFrameScreens[0], "a program whose path cannot be read"),
+                                      (ncPath, CGRect(x: 0, y: 0, width: 1500, height: 982), "Notification Center smaller than the screen")] {
+            let w = [ListedWindow(pid: 95, path: path, bounds: bounds, alpha: 1)] + ws
+            try expect(LiveRules.owner(at: top, windows: w, ownPid: own, screens: underFrameScreens) == 95, "\(label) is not skipped")
+        }
+        // Underneath: only an element of that app counts; else the app, marked unread.
+        let send = HitInfo(role: "AXButton", title: "Send", pid: 400, bundleID: "com.apple.Terminal")
+        try expect(LiveRules.underneath(appElement: send, owner: 400, bundleID: "com.apple.Terminal") == send, "the app's element is used")
+        let other = HitInfo(role: "AXButton", title: "OK", pid: 90, bundleID: "com.apple.notificationcenterui")
+        let u = LiveRules.underneath(appElement: other, owner: 400, bundleID: "com.apple.Terminal")
+        try expect(u.unread && u.pid == 400 && u.bundleID == "com.apple.Terminal" && u.title.isEmpty, "another program's element is not: unread")
+        try expect(LiveRules.underneath(appElement: nil, owner: 400, bundleID: "com.apple.Terminal").unread, "nothing read: unread")
+    }
+
+    static func testHitUnderFrameAsks() throws {
+        // As the real hit test composes it: the owner under the frame, then that app's element or unread.
+        func under(_ path: String, _ bundle: String, _ element: HitInfo?) -> HitInfo? {
+            let w = ListedWindow(pid: 400, path: path, bounds: CGRect(x: 0, y: 0, width: 1512, height: 982), alpha: 1)
+            guard let o = LiveRules.owner(at: CGPoint(x: 700, y: 8), windows: underFrameWindows(own: 77, under: w), ownPid: 77,
+                                          screens: underFrameScreens) else { return nil }
+            return LiveRules.underneath(appElement: element, owner: o, bundleID: bundle)
+        }
+        let terminal = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"
+        let textEdit = "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit"
+        for free in [false, true] {
+            let rig = Rig()
+            let fake = FakeLive()
+            if free { rig.grantFree(callerIn(paneA), live: fake) } else { guard rig.grantLive(callerIn(paneA), live: fake) != nil else { throw TestFailure(message: "no session") } }
+            func asks(_ hit: HitInfo?, _ label: String) throws {
+                fake.hit = hit
+                guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+                let before = fake.performed.count
+                let r = rig.broker.handle(line: req("click", ["x": 700, "y": 8, "seq": seq]), caller: callerIn(paneA))
+                try expect(r.status == "waiting_for_person", "\(label) asks (free=\(free)): \(r.status) \(r.error ?? "")")
+                try expect(fake.performed.count == before, "\(label): nothing posted before the answer")
+                let m = rig.services.presented.last?.model
+                try expect(m?.actionLines.contains { $0.warn && $0.text == m?.strings.unreadWarn } == (hit?.unread == true),
+                           "\(label): the panel says it could not read the target only when it could not")
+                guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step") }
+                rig.services.results[id]?(.deny)
+                _ = rig.settle(callerIn(paneA), id)
+            }
+            try asks(under(terminal, "com.apple.Terminal", HitInfo(role: "AXTab", title: "zsh", pid: 400, bundleID: "com.apple.Terminal")),
+                     "Terminal's tab bar under the frame")
+            try asks(under(terminal, "com.apple.Terminal", nil), "Terminal under the frame, nothing read")
+            try asks(under(textEdit, "com.apple.TextEdit", HitInfo(role: "AXButton", title: "Send", pid: 400, bundleID: "com.apple.TextEdit")),
+                     "a Send button under the frame")
+            try asks(under(textEdit, "com.apple.TextEdit", HitInfo(role: "AXButton", title: "刪除", pid: 400, bundleID: "com.apple.TextEdit")),
+                     "a 刪除 button under the frame")
+            try asks(under(textEdit, "com.apple.TextEdit", nil), "TextEdit under the frame, nothing read (fail closed)")
+            // The same TextEdit button read normally runs, so the asking above comes from the frame rules alone.
+            fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 321, bundleID: "com.apple.TextEdit")
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            let r = rig.broker.handle(line: req("click", ["x": 400, "y": 300, "seq": seq]), caller: callerIn(paneA))
+            try expect(r.status == "done", "an OK button in TextEdit, read, runs (free=\(free)): \(r.status) \(r.error ?? "")")
+        }
     }
 
     static func testCloseButtonAndTrashAsk() throws {

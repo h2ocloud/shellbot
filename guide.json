@@ -625,8 +625,8 @@
         "zh": "操作這台電腦"
       },
       "body": {
-        "en": "Mac only. Lets an AI tab ask to operate apps here. Live view lets it see the screen and use the mouse while you watch, with a glowing pointer and screen frame (each can be switched off). You allow each session; Ctrl+Option+Esc stops. Off by default.",
-        "zh": "只有 Mac 有。讓 AI 分頁可以要求操作這台 Mac 上的 App；「即時畫面」讓它在你看著時看整個畫面、用滑鼠和鍵盤，指標會發光、螢幕邊緣有光框（可分別關掉）。每次 session 都由你允許，按 Ctrl+Option+Esc 就停止。預設關閉。"
+        "en": "Mac only. An AI tab can ask to operate apps here. Live view lets it see the screen and use the mouse while you watch, with a glowing pointer and frame (each can be off). You allow each session, important steps ask again, Ctrl+Option+Esc stops. Off by default.",
+        "zh": "只有 Mac 有。讓 AI 分頁可以要求操作這台 Mac 上的 App；「即時畫面」讓它在你看著時看整個畫面、用滑鼠和鍵盤，指標會發光、螢幕邊緣有光框（可分別關掉）。每次 session 都由你允許，重要動作會再問你，按 Ctrl+Option+Esc 就停止。預設關閉。"
       }
     },
     {

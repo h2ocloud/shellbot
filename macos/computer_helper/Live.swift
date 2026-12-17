@@ -47,6 +47,17 @@ struct HitInfo: Equatable {
     let bundleID: String?
     /// AX subrole: a window's close button is role AXButton with subrole AXCloseButton.
     var subrole: String = ""
+    /// The helper's own window (the effects' screen-edge frame) or macOS's see-through layer over a whole screen was on
+    /// top, and the app underneath could not say what is at the point: the step asks, like a committing one (fail closed).
+    var unread: Bool = false
+}
+
+/// One on-screen window as the window list gives it, front to back: pure data for the rules below.
+struct ListedWindow: Equatable {
+    let pid: Int32
+    let path: String          // the owner's executable, from the kernel (proc_pidpath), not its name
+    let bounds: CGRect
+    let alpha: Double
 }
 
 /// An element the helper read from the front window, in global points. `ref` is the accessibility element (opaque here
@@ -199,6 +210,42 @@ enum LiveRules {
             return action == .coordinate ? .L2F : .L2
         }
         return t
+    }
+
+    /// The program that owns the frontmost window under `p`: the helper's own windows, fully transparent ones and macOS's
+    /// own see-through layers over a whole screen (Notification Center, the Dock: PanelOcclusion) skipped.
+    static func owner(at p: CGPoint, windows: [ListedWindow], ownPid: Int32, screens: [CGRect]) -> Int32? {
+        windows.first { w in
+            w.pid != ownPid && w.alpha > 0 && w.bounds.contains(p)
+                && !PanelOcclusion.isSystemScreenLayer(ownerPath: w.path, bounds: w.bounds, screens: screens)
+        }?.pid
+    }
+
+    /// The accessibility lookup at `p` answered with a program that has one of those see-through layers over the point
+    /// (Notification Center, the Dock).
+    static func hitIsScreenLayer(pid: Int32, at p: CGPoint, windows: [ListedWindow], screens: [CGRect]) -> Bool {
+        windows.contains { w in
+            w.pid == pid && w.bounds.contains(p)
+                && PanelOcclusion.isSystemScreenLayer(ownerPath: w.path, bounds: w.bounds, screens: screens)
+        }
+    }
+
+    /// Such an answer stands (nil) when that program also has a window of its own at the point (a banner, the Dock's bar).
+    /// Else it cannot be told whether the click reaches it or the app underneath: that app (its kind still counts),
+    /// marked unread, so the step asks (fail closed).
+    static func layerAnswer(pid: Int32, at p: CGPoint, windows: [ListedWindow], ownPid: Int32, screens: [CGRect],
+                            bundleID: (Int32) -> String?) -> HitInfo? {
+        let under = owner(at: p, windows: windows, ownPid: ownPid, screens: screens)
+        if under == pid { return nil }
+        let who = under ?? pid
+        return HitInfo(role: "", title: "", pid: who, bundleID: bundleID(who), unread: true)
+    }
+
+    /// What a lookup that hit the helper's own window stands for: the element the app underneath gave,
+    /// else that app marked `unread`, and the step asks like a committing one (fail closed).
+    static func underneath(appElement: HitInfo?, owner: Int32, bundleID: String?) -> HitInfo {
+        if let e = appElement, e.pid == owner { return e }
+        return HitInfo(role: "", title: "", pid: owner, bundleID: bundleID, unread: true)
     }
 
     /// The steps that still ask the person while "don't ask each step" is on: the irreversible ones. A title that
@@ -767,20 +814,6 @@ final class RealLiveBackend: LiveBackend {
         return out
     }
 
-    /// The program that owns the frontmost window under `p`, the helper's own windows (banner, ring, panels) skipped.
-    /// The window list gives owners and bounds without any permission.
-    static func windowOwner(at p: CGPoint) -> Int32? {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        for w in list {
-            guard let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != getpid(),
-                  let dict = w[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation: dict), bounds.contains(p),
-                  ((w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0 else { continue }
-            return pid
-        }
-        return nil
-    }
-
     func hitTest(_ p: CGPoint) -> HitInfo? {
         guard AXIsProcessTrusted() else { return nil }
         fx.hideCursorNow()      // a glow still fading from the last step must not be what the lookup finds
@@ -790,22 +823,33 @@ final class RealLiveBackend: LiveBackend {
         let found = AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success
         var pid: pid_t = 0
         if found, let e = el { AXUIElementGetPid(e, &pid) }
-        // Nothing found, or the helper's own window (the screen-edge frame of the effects): find the app underneath
-        // from the window list and ask that app alone what is at the point, so a 「Send」 or 「Delete」 under the frame
-        // still has its role and title. When the app cannot say, its name only (the tier comes from its kind alone).
-        guard found, let e = el, pid != getpid() else {
-            guard let owner = RealLiveBackend.windowOwner(at: p) else { return nil }
-            let app = AXUIElementCreateApplication(owner)
-            AXUIElementSetMessagingTimeout(app, 0.4)
-            var inner: AXUIElement?
-            var innerPid: pid_t = 0
-            if AXUIElementCopyElementAtPosition(app, Float(p.x), Float(p.y), &inner) == .success, let ie = inner,
-               AXUIElementGetPid(ie, &innerPid) == .success, innerPid == owner {
-                return info(ie, pid: owner)
+        let windows = RealLiveBackend.listedWindows(), screens = RealLiveBackend.screenFrames()
+        if found, let e = el, pid != getpid() {
+            // Notification Center or the Dock answered where its see-through layer covers the whole screen: the answer
+            // stands only when it has a window of its own there (a banner, the Dock's bar); else the step asks.
+            if LiveRules.hitIsScreenLayer(pid: pid, at: p, windows: windows, screens: screens),
+               let unsure = LiveRules.layerAnswer(pid: pid, at: p, windows: windows, ownPid: getpid(), screens: screens,
+                                                  bundleID: { self.bundleID(pid: $0) }) {
+                return unsure
             }
-            return HitInfo(role: "", title: "", pid: owner, bundleID: bundleID(pid: owner))
+            return info(e, pid: pid)
         }
-        return info(e, pid: pid)
+        guard let owner = LiveRules.owner(at: p, windows: windows, ownPid: getpid(), screens: screens) else { return nil }
+        // Nothing answered at all: the app's name only, as before (the tier comes from its kind).
+        guard found else { return HitInfo(role: "", title: "", pid: owner, bundleID: bundleID(pid: owner)) }
+        // The helper's own window (the effects' screen-edge frame) answered: ask the app underneath (macOS's
+        // see-through screen layers skipped) alone what is at the point, so a 「Send」 under the frame keeps its title.
+        // When it cannot say, the step asks (LiveRules.underneath).
+        let app = AXUIElementCreateApplication(owner)
+        AXUIElementSetMessagingTimeout(app, 0.4)
+        var inner: AXUIElement?
+        var innerPid: pid_t = 0
+        var appHit: HitInfo? = nil
+        if AXUIElementCopyElementAtPosition(app, Float(p.x), Float(p.y), &inner) == .success, let ie = inner,
+           AXUIElementGetPid(ie, &innerPid) == .success {
+            appHit = info(ie, pid: innerPid)
+        }
+        return LiveRules.underneath(appElement: appHit, owner: owner, bundleID: bundleID(pid: owner))
     }
 
     private func info(_ e: AXUIElement, pid: pid_t) -> HitInfo {
@@ -813,6 +857,29 @@ final class RealLiveBackend: LiveBackend {
         if label.isEmpty { label = RealLiveBackend.string(e, kAXDescriptionAttribute) }
         return HitInfo(role: RealLiveBackend.string(e, kAXRoleAttribute), title: String(label.prefix(120)), pid: pid,
                        bundleID: bundleID(pid: pid), subrole: RealLiveBackend.string(e, kAXSubroleAttribute))
+    }
+
+    /// A ListedWindow for each on-screen window, front to back. The window list gives owners and bounds without any permission.
+    static func listedWindows() -> [ListedWindow] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.compactMap { w in
+            guard let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let dict = w[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict) else { return nil }
+            var buf = [CChar](repeating: 0, count: 4096)
+            let path = proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
+            return ListedWindow(pid: pid, path: path, bounds: bounds,
+                                alpha: (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1)
+        }
+    }
+
+    /// Every display's frame in global (top-left) coordinates, the window list's: safe off the main thread.
+    static func screenFrames() -> [CGRect] {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).map { CGDisplayBounds($0) }
     }
 
     /// The front app's focused element, when it is one: what Enter or Space would press.

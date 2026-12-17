@@ -113,10 +113,14 @@ try:
           and "fx.hideCursorNow()" in sources["Live.swift"].split("func hitTest(")[-1].split("func focused(")[0]
           and sources["Live.swift"].count("fx.pointer(") == 1 and "fx.pointer(p, down:" in sources["Live.swift"].split("private func mouse(")[1].split("func perform(")[0])
     hit_src = sources["Live.swift"].split("func hitTest(")[-1].split("func focused(")[0]
-    check("hit test on the helper's own window (the screen-edge frame): the app underneath is asked for the element at that point, "
-          "and only an element of that app counts; else the app's name alone",
-          "AXUIElementCreateApplication(owner)" in hit_src and "innerPid == owner" in hit_src
-          and 'HitInfo(role: "", title: "", pid: owner' in hit_src and "pid != getpid()" in hit_src)
+    check("hit test on the helper's own window (the screen-edge frame) or macOS's see-through screen layer: the app underneath "
+          "(those layers skipped, LiveRules.owner) is asked for the element at that point, and nothing read there asks (unread)",
+          "AXUIElementCreateApplication(owner)" in hit_src and "LiveRules.owner(at: p, windows:" in hit_src
+          and "LiveRules.hitIsScreenLayer(" in hit_src and "LiveRules.layerAnswer(" in hit_src
+          and "LiveRules.underneath(" in hit_src and "pid != getpid()" in hit_src
+          and "windowOwner" not in sources["Live.swift"]
+          and "PanelOcclusion.isSystemScreenLayer(" in sources["Live.swift"].split("static func owner(at p:")[1].split("static func underneath(")[0]
+          and "|| unread" in sources["BrokerLive.swift"])
     check("the effects' flags arrive as `fx` next to args, read in one place in Broker.swift, and no tool reads them",
           sources["Broker.swift"].count('obj["fx"]') == 1 and "FxRules.flags(" in sources["Broker.swift"]
           and not re.search(r'args\["fx"\]|\.setFx\(', re.sub(r"//.*", "", sources["BrokerLive.swift"] + sources["Policy.swift"])))
@@ -167,6 +171,8 @@ try:
                      "test_runner_environment_is_minimal", "test_socket_peer_probe_returns_listener_pid",
                      "test_ai_kind_uses_strict_dynamic_check", "test_real_strict_check_on_own_process",
                      "test_occlusion_blocks_clicks", "test_new_window_does_not_reset_cooldown",
+                     "test_hit_under_the_frame_skips_macos_screen_layers_and_finds_the_app",
+                     "test_hit_under_the_frame_terminal_and_send_still_ask_unread_asks",
                      "test_global_rate_limit", "test_three_denies_lock_out",
                      "test_cover_over_facts_area_blocks_allow", "test_cover_removed_between_down_and_up_is_rejected",
                      "test_click_too_soon_after_cover_is_rejected", "test_clean_press_is_accepted",
