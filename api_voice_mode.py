@@ -211,10 +211,10 @@ class VoiceModeApiMixin:
         stt_server.warm_for_recording(live=False)              # the model that writes the text, unless all Apple
         voice_control.play_sound("Tink")
         _dlog("voice", f"voice mode on -> {sid}")
+        self._vm_page({"on": True, "label": label, "sid": sid})     # the button turns red before the typing
         target = self.sessions.get(sid)
         if target is not None and not self._vm_blocked(sid):
             self._vm_intro(target)
-        self._vm_page({"on": True, "label": label, "sid": sid})
         return {"ok": True, "on": True, "reason": "", "target_label": label, "sid": sid}
 
     def _vm_spawn(self, st: dict) -> bool:
