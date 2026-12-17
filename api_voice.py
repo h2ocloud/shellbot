@@ -20,7 +20,9 @@ import urllib.request
 from sf_config import CONFIG_LOCK
 from sf_log import _dlog
 from api_host import main
+import mic_segments
 import sf_lang
+import stt_server
 
 
 def _lang(en, zh):
@@ -61,6 +63,16 @@ class VoiceApiMixin:
         if self.bridge:
             self.bridge.config.stt_backend = bridge_cfg.get("stt_backend", "auto")
         return json.dumps({"success": True})
+
+    def _stt_configure(self) -> None:
+        """Hand the person's local speech choices (bridge.stt_live_model / stt_final_model / stt_language) and the
+        interface language to the resident engine. Never raises."""
+        try:
+            b = main.load_config().get("bridge", {}) or {}
+            stt_server.configure(b.get("stt_live_model", ""), b.get("stt_final_model", ""), b.get("stt_language", ""),
+                                 sf_lang._UI_LANG)
+        except Exception as e:
+            _dlog("mic", f"stt configure failed: {e}")
 
     def stt_get_providers(self) -> str:
         """Return the configured provider chain (for the settings UI)."""
@@ -218,6 +230,10 @@ class VoiceApiMixin:
             return json.dumps({"ok": False, "reason": "record_failed", "detail": detail})
         self._mic_proc = proc
         self._mic_path = out
+        self._mic_seg = mic_segments.Segmenter()
+        self._mic_live_stats = {"n": 0, "ms": 0.0, "max": 0.0, "engine": ""}
+        self._stt_configure()
+        stt_server.warm_for_recording()       # the model loads while the person starts talking
         _dlog("mic", f"recording → {out}")
         return json.dumps({"ok": True})
 
@@ -243,6 +259,11 @@ class VoiceApiMixin:
         proc = getattr(self, "_mic_proc", None)
         path = getattr(self, "_mic_path", "") or ""
         self._mic_proc = None
+        st = getattr(self, "_mic_live_stats", None) or {}
+        if st.get("n"):   # how the live words went: counts and times only, never the words
+            _dlog("mic", f"live words: {st['n']} updates via {st['engine']}, avg {st['ms'] / st['n']:.0f} ms, "
+                         f"max {st['max']:.0f} ms")
+        self._mic_live_stats = None
         if proc is not None and proc.poll() is None:
             try:
                 proc.stdin.write(b"q")
@@ -288,11 +309,10 @@ class VoiceApiMixin:
             pass
         return wav
 
-    _MIC_PARTIAL_WINDOW = 120 * 32000   # the last two minutes, so a long recording does not slow the captions down
-
     def mic_partial(self) -> str:
-        """The words so far while the microphone records, from the local engine only (never a remote provider).
-        One at a time: a call while one runs gets the last text back at once."""
+        """The words so far while the microphone records, from the local engine only (never a remote provider): the
+        resident engine when it runs here, else whisper-cli; a segment at a time (mic_segments). One at a time: a call
+        while one runs gets the last text back at once. `model` is the live model, so the page can suggest a better one."""
         proc = getattr(self, "_mic_proc", None)
         path = getattr(self, "_mic_path", "") or ""
         if proc is None or proc.poll() is not None or not path.endswith(".pcm"):
@@ -302,25 +322,46 @@ class VoiceApiMixin:
             return json.dumps({"ok": True, "text": getattr(self, "_mic_partial_text", ""), "busy": True})
         part = path[:-4] + ".part.wav"
         try:
-            tb = main.TelegramBridge
-            if not (tb._stt_local_binary() and tb._stt_local_model_path()):
-                return json.dumps({"ok": False, "reason": "no_local"})
             try:
                 with open(path, "rb") as f:
                     pcm = f.read()
             except OSError:
                 return json.dumps({"ok": False, "reason": "not_recording"})
-            if len(pcm) < 32000:   # under a second: nothing to show yet
+            if len(pcm) < mic_segments.MIN_AUDIO:   # under a second: nothing to show yet
                 return json.dumps({"ok": True, "text": ""})
-            cut = len(pcm) > self._MIC_PARTIAL_WINDOW
-            self._pcm_to_wav(pcm[-self._MIC_PARTIAL_WINDOW:] if cut else pcm, part)
-            shim = types.SimpleNamespace(_stt_local_binary=tb._stt_local_binary,
-                                         _stt_local_model_path=tb._stt_local_model_path)
-            text = (tb._transcribe_local(shim, part) or "").strip()
-            if cut and text:
-                text = "…" + text
+            seg = getattr(self, "_mic_seg", None)
+            if seg is None:
+                seg = self._mic_seg = mic_segments.Segmenter()
+            t0 = time.time()
+
+            def resident(chunk):
+                self._pcm_to_wav(chunk, part)
+                return stt_server.resident(part)
+
+            engine, model = "server", stt_server.live_name()
+            text = seg.step(pcm, resident)
+            if text is None:   # no resident engine here (or it failed): whisper-cli on the same segments
+                tb = main.TelegramBridge
+                if not (tb._stt_local_binary() and tb._stt_local_model_path()):
+                    return json.dumps({"ok": False, "reason": "no_local"})
+                shim = types.SimpleNamespace(_stt_local_binary=tb._stt_local_binary,
+                                             _stt_local_model_path=tb._stt_local_model_path)
+
+                def cli(chunk):
+                    self._pcm_to_wav(chunk, part)
+                    return (tb._transcribe_local(shim, part, resident=False) or "").strip()
+
+                engine, model = "cli", "base"
+                text = seg.step(pcm, cli) or ""
+            ms = (time.time() - t0) * 1000
+            st = getattr(self, "_mic_live_stats", None)
+            if st is not None:
+                st["n"] += 1
+                st["ms"] += ms
+                st["max"] = max(st["max"], ms)
+                st["engine"] = f"{engine}/{model}"
             self._mic_partial_text = text
-            return json.dumps({"ok": True, "text": text})
+            return json.dumps({"ok": True, "text": text, "model": model})
         finally:
             try:
                 os.unlink(part)

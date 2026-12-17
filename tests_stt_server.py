@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""The resident speech engine (stt_server.py): its safety and its lifecycle.
+
+With a fake whisper-server (a small Python HTTP server that answers only under the token path):
+  - start: 127.0.0.1, a random port, the token path; a pidfile with the watchdog's pid and the token
+  - transcribe: the text comes back on one line (markers out, no space between Chinese lines); None without a binary;
+    a proxy in the environment is not used for 127.0.0.1
+  - idle: it stops by itself and removes its pidfile
+  - ShellBot dies without quitting: the watchdog ends the server within a few seconds
+  - stale cleanup: a pidfile naming someone else's process (no whisper-server, or another token) ends nothing
+  - stop_all ends every engine
+  - download: kept only when the size and sha256 match; no .part left either way
+  - which model and language: the best installed live model, the final pass only when chosen, zh gets the prompt
+With the real whisper-server and base model (skipped when absent): no route answers without the token, /load included.
+
+中文摘要：常駐語音引擎的安全和生命週期測試。用假的 whisper-server 測：只聽本機＋token 路徑、閒置自關、ShellBot 死掉
+看門狗收掉、殘留只殺核對過的、下載只留 sha256 相符的。有真的 whisper-server 時加測：沒 token 打 /load 等都是 404。
+
+Run: .venv/bin/python tests_stt_server.py
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).parent))
+import stt_server  # noqa: E402
+
+passed = failed = skipped = 0
+
+
+def check(name, ok, detail=""):
+    global passed, failed
+    passed += 1 if ok else 0
+    failed += 0 if ok else 1
+    print(f"  [{'PASS' if ok else 'FAIL'}] {name}")
+    if not ok and detail:
+        print(f"         {str(detail)[:400]}")
+
+
+def skip(name, why):
+    global skipped
+    skipped += 1
+    print(f"  [SKIP] {name}: {why}")
+
+
+def wait_for(cond, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.1)
+    return cond()
+
+
+def gone(pid):
+    try:
+        os.kill(pid, 0)
+        return False
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+
+
+def get(url, method="GET"):
+    req = urllib.request.Request(url, method=method, data=b"" if method == "POST" else None)
+    try:
+        with stt_server._NO_PROXY.open(req, timeout=3) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception as e:
+        return str(e)
+
+
+tmp = Path(tempfile.mkdtemp(prefix="sf-stt-srv-"))
+FAKE = tmp / "bin" / "fake-whisper-server"
+FAKE.parent.mkdir()
+FAKE.write_text(f"""#!{sys.executable}
+import sys, http.server
+a = sys.argv[1:]
+port, path = int(a[a.index("--port") + 1]), a[a.index("--request-path") + 1]
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *x): pass
+    def answer(self, code, body=b""):
+        self.send_response(code); self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        self.answer(200 if self.path == path + "/" else 404)
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0); self.rfile.read(n)
+        if self.path == path + "/inference":
+            self.answer(200, "我打開記事本，\\n然後寫一封信。\\n[BLANK_AUDIO]\\n".encode())
+        else:
+            self.answer(404)
+http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
+""", encoding="utf-8")
+FAKE.chmod(0o755)
+wav = tmp / "a.wav"
+wav.write_bytes(b"RIFF" + b"\0" * 2000)
+model = tmp / "models" / "ggml-fake.bin"
+model.parent.mkdir()
+model.write_bytes(b"model")
+run = tmp / "run"
+
+if sys.platform == "win32":
+    print("whisper-server is not used on Windows: only the pure parts")
+else:
+    print("── start, routes, transcribe")
+    e = stt_server.Engine(str(model), run, binary=str(FAKE), idle=60)
+    check("it starts", e.start())
+    info = json.loads(e.pidfile.read_text())
+    check("a pidfile with the watchdog's pid and the token", info["pid"] == e.proc.pid and info["token"] == e.token
+          and len(e.token) >= 24, info)
+    cmd = stt_server._command_line(e.proc.pid)
+    check("bound to 127.0.0.1 with the token path", "--host 127.0.0.1" in cmd and f"--request-path /{e.token}" in cmd, cmd)
+    check("nothing answers without the token", all(get(f"http://127.0.0.1:{e.port}{r}", m) == 404
+                                                   for r in ("/", "/inference", "/load") for m in ("GET", "POST")))
+    with patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9"}):
+        text = e.transcribe(str(wav), language="zh", prompt=stt_server.ZH_PROMPT)
+    check("the text comes back on one line, markers out (a proxy in the environment is not used)",
+          text == "我打開記事本，然後寫一封信。", text)
+    check("start again is the same server", e.start() and stt_server._command_line(e.proc.pid) == cmd)
+    pid = e.proc.pid
+    pub = e.public
+    e.stop()
+    check("stop ends the watchdog and the server, and removes the pidfile and its empty public folder",
+          wait_for(lambda: gone(pid), 3) and not e.pidfile.exists() and not e.alive() and pub and not Path(pub).exists())
+
+    print("── a server that will not start")
+    bad = tmp / "bin" / "broken-whisper-server"
+    bad.write_text("#!/bin/sh\nexit 1\n")
+    bad.chmod(0o755)
+    e = stt_server.Engine(str(model), run, binary=str(bad), ready_seconds=2)
+    t0 = time.time()
+    first = e.start()
+    t1 = time.time()
+    second = e.start()
+    check("a failed start gives up, and the next try within a minute returns at once (whisper-cli meanwhile)",
+          not first and not second and time.time() - t1 < 0.2 and not e.pidfile.exists(), (first, second, t1 - t0))
+
+    print("── no binary")
+    check("transcribe gives None without whisper-server (the caller uses whisper-cli)",
+          stt_server.Engine(str(model), run, binary="").transcribe(str(wav)) is None)
+
+    print("── idle")
+    e = stt_server.Engine(str(model), run, binary=str(FAKE), idle=0.4)
+    e.start()
+    pid = e.proc.pid
+    check("it stops by itself when idle and removes its pidfile",
+          wait_for(lambda: gone(pid) and not e.pidfile.exists(), 4))
+    check("and starts again on the next request", e.transcribe(str(wav)) == "我打開記事本，然後寫一封信。")
+    e.stop()
+
+    print("── ShellBot dies without quitting")
+    owner = subprocess.Popen(["sleep", "60"])
+    e = stt_server.Engine(str(model), run, binary=str(FAKE), idle=600, owner_pid=owner.pid)
+    e.start()
+    port = e.port
+    owner.kill()
+    owner.wait()
+    check("the watchdog ends the server within a few seconds",
+          wait_for(lambda: not isinstance(get(f"http://127.0.0.1:{port}/{e.token}/"), int), 8)
+          and wait_for(lambda: e.proc.poll() is not None, 3))
+    e.stop()
+
+    print("── stale cleanup")
+    other = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    pf = run / "stt-server-x.json"
+    pf.write_text(json.dumps({"pid": other.pid, "token": "t" * 32}))
+    check("a pidfile naming a process that is not whisper-server ends nothing", not stt_server.clean_stale(pf)
+          and other.poll() is None and not pf.exists())
+    other.kill()
+    other.wait()
+    a = stt_server.Engine(str(model), run, binary=str(FAKE), idle=600)
+    a.start()
+    pf.write_text(json.dumps({"pid": a.proc.pid, "token": "another-token-of-24-chars"}))
+    check("a whisper-server with another token is left alone", not stt_server.clean_stale(pf) and a.alive())
+    pf.write_text(json.dumps({"pid": a.proc.pid, "token": a.token}))
+    check("the one its pidfile names (command line and token match) is ended",
+          stt_server.clean_stale(pf) and wait_for(lambda: a.proc.poll() is not None, 3))
+    a.stop()
+    pf.write_text("not json")
+    check("a broken pidfile is removed", not stt_server.clean_stale(pf) and not pf.exists())
+
+    print("── stop_all")
+    with patch.object(stt_server, "server_binary", return_value=str(FAKE)):
+        m2 = tmp / "models" / "ggml-fake2.bin"
+        m2.write_bytes(b"m")
+        e1, e2 = stt_server.engine(str(model), run), stt_server.engine(str(m2), run)
+        e1.start()
+        e2.start()
+        check("one engine per model file", stt_server.engine(str(model), run) is e1 and e1 is not e2)
+        stt_server.stop_all()
+        check("stop_all ends them all", not e1.alive() and not e2.alive() and not list(run.glob("stt-server-*.json")))
+
+print("── download")
+
+
+class Resp:
+    def __init__(self, data):
+        self.data, self.at = data, 0
+
+    def read(self, n):
+        out = self.data[self.at:self.at + n]
+        self.at += n
+        return out
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+good = b"x" * 3000
+mdir = tmp / "dl"
+with patch.dict(stt_server.MODELS, {"t": {"file": "ggml-t.bin", "size": len(good),
+                                          "sha256": hashlib.sha256(good).hexdigest()}}):
+    seen = []
+    path = stt_server.download("t", mdir, progress=lambda d, t: seen.append(d), opener=lambda u, timeout: Resp(good))
+    check("a matching download is kept, with progress", Path(path).read_bytes() == good and seen[-1] == len(good))
+    Path(path).unlink()
+    for name, data in (("a checksum mismatch", b"y" * 3000), ("a short file", b"x" * 10), ("a longer file", good + b"z")):
+        try:
+            stt_server.download("t", mdir, opener=lambda u, timeout, d=data: Resp(d))
+            ok = False
+        except ValueError:
+            ok = True
+        check(f"{name} raises and keeps nothing (no .part either)", ok and not any(mdir.iterdir()),
+              [p.name for p in mdir.iterdir()])
+try:
+    stt_server.download("nope", mdir)
+    check("an unknown model raises", False)
+except ValueError:
+    check("an unknown model raises", True)
+check("every pinned model has a 64-hex sha256 and a size", all(len(m["sha256"]) == 64 and m["size"] > 10 ** 8
+                                                              for m in stt_server.MODELS.values()))
+
+print("── which model, which language")
+md = tmp / "pick"
+md.mkdir()
+with patch.object(stt_server, "BASE_FALLBACKS", ()):
+    check("nothing installed: no live model", stt_server.live_model("", md) == ("", ""))
+    with patch.dict(stt_server.MODELS, {"base": {**stt_server.MODELS["base"], "size": 4},
+                                        "small-q5_1": {**stt_server.MODELS["small-q5_1"], "size": 5},
+                                        "large-v3-turbo-q5_0": {**stt_server.MODELS["large-v3-turbo-q5_0"], "size": 6}}):
+        (md / "ggml-base.bin").write_bytes(b"bbbb")
+        check("only base: base", stt_server.live_model("", md)[0] == "base")
+        (md / "ggml-small-q5_1.bin").write_bytes(b"sss")
+        check("a partial small-q5_1 (wrong size) is not used", stt_server.live_model("", md)[0] == "base")
+        (md / "ggml-small-q5_1.bin").write_bytes(b"sssss")
+        check("small-q5_1 installed: it is the default", stt_server.live_model("", md)[0] == "small-q5_1")
+        check("base when the person chose base", stt_server.live_model("base", md)[0] == "base")
+        check("no final pass unless chosen", stt_server.final_model("", md) == ("", ""))
+        check("the chosen final model only when installed", stt_server.final_model("large-v3-turbo-q5_0", md) == ("", ""))
+        (md / "ggml-large-v3-turbo-q5_0.bin").write_bytes(b"tttttt")
+        check("chosen and installed: the final pass", stt_server.final_model("large-v3-turbo-q5_0", md)[0]
+              == "large-v3-turbo-q5_0")
+check("Chinese interface: zh with the traditional prompt", stt_server.language_for("", "zh") == ("zh", stt_server.ZH_PROMPT))
+check("English and Japanese interfaces: their language, no prompt",
+      stt_server.language_for("", "en") == ("en", "") and stt_server.language_for("", "ja") == ("ja", ""))
+check("the setting wins; auto has no prompt", stt_server.language_for("auto", "zh") == ("auto", "")
+      and stt_server.language_for("en", "zh") == ("en", ""))
+check("an unknown setting or interface: auto", stt_server.language_for("xx", "") == ("auto", ""))
+
+print("── the real whisper-server (if installed)")
+real, base = stt_server.server_binary(), stt_server.model_path("base")
+if not (real and base):
+    skip("routes of the real server", "no whisper-server or base model here")
+else:
+    e = stt_server.Engine(base, run, binary=real, idle=60)
+    if not e.start():
+        check("the real whisper-server starts", False)
+    else:
+        u = f"http://127.0.0.1:{e.port}"
+        res = {(r, m): get(u + r, m) for r in ("/", "/inference", "/load", "/index.html") for m in ("GET", "POST")}
+        check("real server: every route without the token is 404, /load included", set(res.values()) == {404}, res)
+        check("real server: /load exists only under the token", get(f"{u}/{e.token}/load", "POST") != 404)
+        out = subprocess.run(["ps", "-o", "command=", "-p", str(e.proc.pid)], capture_output=True, text=True).stdout
+        check("real server: bound to 127.0.0.1", "--host 127.0.0.1" in out)
+        if shutil.which("say") and shutil.which("ffmpeg"):
+            a = tmp / "say.aiff"
+            subprocess.run(["say", "-o", str(a), "Open the notes app."], timeout=30)
+            w = tmp / "say.wav"
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(a), "-ac", "1", "-ar", "16000", str(w)],
+                           timeout=30)
+            text = e.transcribe(str(w), language="en") or ""
+            check("real server: it transcribes", "note" in text.lower(), text)
+        e.stop()
+
+shutil.rmtree(tmp, ignore_errors=True)
+print(f"Results: {passed} passed, {failed} failed, {skipped} skipped")
+sys.exit(1 if failed else 0)

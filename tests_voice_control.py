@@ -32,6 +32,12 @@ import voice_control as VC  # noqa: E402
 import voice_hotkey as VH  # noqa: E402
 
 import sf_lang  # noqa: E402
+import stt_server  # noqa: E402
+
+# These checks fake whisper-cli. The resident engine (a whisper-server) would run first on a machine that has one,
+# so it is "not here" unless a case below puts it back; it has its own tests in tests_stt_server.py.
+RESIDENT = {"text": None, "calls": []}
+stt_server.resident = lambda path, final=False, **k: (RESIDENT["calls"].append((Path(path).suffix, final)), RESIDENT["text"])[1]
 sf_lang.set_ui_language("en")
 
 passed = failed = 0
@@ -398,6 +404,29 @@ api._voice_control_run()
 check("raw PCM from the recorder: the engine reads a .wav with its header", heard == [(".wav", b"RIFF")], str(heard))
 check("…and neither the .pcm nor the .wav is left", not made[0].exists() and not made[0].with_suffix(".wav").exists())
 check("…and the words still reach the review box", api._window.reviews() == [("hello there", "s2", "label-s2")] and api.sent == [], str(api._window.js))
+install_engine(eng)
+
+# the resident engine, when it runs here: its words go to the review box; whisper-cli is not run
+eng_res = Engine()
+install_engine(eng_res)
+RESIDENT.update(text="from the resident engine", calls=[])
+api = new_api()
+made = fake_recorder(api, ext="pcm")
+api._voice_control_run()
+api._voice_control_run()
+check("resident engine: it gets the .wav, as the final pass", RESIDENT["calls"] == [(".wav", True)], str(RESIDENT["calls"]))
+check("…its words reach the review box; whisper-cli is not run", api._window.reviews() == [("from the resident engine", "s2", "label-s2")]
+      and not eng_res.calls and api.sent == [], str((api._window.js, eng_res.calls)))
+check("…and neither the .pcm nor the .wav is left", not made[0].exists() and not made[0].with_suffix(".wav").exists())
+RESIDENT.update(text="", calls=[])
+api = new_api()
+fake_recorder(api, ext="pcm")
+reset_notices()
+api._voice_control_run()
+api._voice_control_run()
+check("resident engine heard nothing: says so, nothing to review or send",
+      api._window.reviews() == [] and api.sent == [] and any("could not make out any words" in n for n in notices()), str(notices()))
+RESIDENT.update(text=None, calls=[])
 install_engine(eng)
 
 api = new_api(target="active")

@@ -20,6 +20,7 @@ import threading
 import desktop_notify
 import sf_lang
 import sf_notify
+import stt_server
 import voice_control
 import voice_hotkey
 from api_host import main
@@ -79,6 +80,8 @@ class VoiceControlApiMixin:
     # ── hotkey life ──────────────────────────────────────────────────────────
     def _voice_control_sync(self) -> bool:
         """Register the hotkey when the setting is on, take it down when it is off. -> whether it is registered. Never raises."""
+        if hasattr(self, "_stt_configure"):
+            self._stt_configure()                          # at start and on every settings save: the speech choices
         try:
             st, cfg = self._vc(), self._vc_settings()
             want = cfg["enabled"] and voice_control.supported()
@@ -108,6 +111,10 @@ class VoiceControlApiMixin:
                 voice_control._remove(st["wav"])
         except Exception:
             _swallow("voice_control:shutdown")
+        try:
+            stt_server.stop_all()                          # the resident speech engines go with ShellBot
+        except Exception:
+            _swallow("voice_control:stt_stop")
 
     def _voice_control_abort(self, page: bool = True) -> None:
         """Stop a recording that is under way and delete it unheard (the switch went off, or the app is closing; then
@@ -234,7 +241,12 @@ class VoiceControlApiMixin:
                 _say("Voice control heard nothing. Nothing was sent", "語音控制沒有聽到聲音，沒有送出任何東西")
                 return
             path = st["wav"] = self._mic_wav(path)                 # the recorder writes raw PCM; the engine reads a .wav
-            text, why = voice_control.transcribe_local(path)       # deletes the recording, whatever happens
+            text = stt_server.resident(path, final=True)           # the resident engine, when it runs here
+            if text is not None:
+                voice_control._remove(path)
+                why = "" if text else "empty"
+            else:
+                text, why = voice_control.transcribe_local(path)   # deletes the recording, whatever happens
             path = st["wav"] = ""
             if not text:
                 if why == "no_engine":

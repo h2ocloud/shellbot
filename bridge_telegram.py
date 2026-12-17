@@ -3880,8 +3880,10 @@ class TelegramBridge(BridgeBase):
             },
         }
 
-    def _transcribe_local(self, audio_path: str) -> str:
-        """Run whisper-cli locally on the audio file. Returns '' on failure."""
+    def _transcribe_local(self, audio_path: str, resident: bool = True) -> str:
+        """The words in an audio file, made on this computer: the resident engine (stt_server: a whisper-server kept
+        running for a few minutes) when it runs here, else whisper-cli. Returns '' on failure. `resident` False: the
+        caller already tried it (the live words)."""
         binary = self._stt_local_binary()
         model = self._stt_local_model_path()
         if not binary or not model:
@@ -3903,6 +3905,17 @@ class TelegramBridge(BridgeBase):
                 _blog(f"  ffmpeg convert failed: {r.stderr[:200]}\n")
                 _Path(wav_path).unlink(missing_ok=True)
                 return ""
+            if resident:
+                try:
+                    import stt_server
+                    text = stt_server.resident(wav_path, final=True)
+                except Exception as e:
+                    _blog(f"  resident STT failed: {e}\n")
+                    text = None
+                if text is not None:
+                    _Path(wav_path).unlink(missing_ok=True)
+                    _blog(f"  local STT (resident) transcribed: {len(text)} chars\n")
+                    return text
 
             # no --output-txt: whisper-cli prints the text, and "--output-txt false" left a .txt next to the audio.
             # No -nt either: decoding without timestamps drops the first sentence of a recording (12/17, measured on

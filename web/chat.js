@@ -1155,8 +1155,10 @@
   let micLiveOn = false;
   async function micLive() {
     micLiveOn = true;
+    let wait = 900;   // the first words need about a second of sound; then ask again soon after each answer
     while (micLiveOn && micState === 'rec') {
-      await new Promise(res => setTimeout(res, 1200));
+      await new Promise(res => setTimeout(res, wait));
+      wait = 250;
       if (!micLiveOn || micState !== 'rec') break;
       let r;
       try { r = JSON.parse(await api().mic_partial()); } catch (_) { break; }

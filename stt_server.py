@@ -1,0 +1,422 @@
+"""A resident local speech engine for the microphone: whisper-server kept running while the person records.
+
+whisper-cli loads its model on every call: about 0.6 s on an M4 before it hears anything, so the live words came
+every two seconds. A whisper-server that keeps the model loaded answers 20 s of audio in about 0.3 s (base) or
+0.6 s (small-q5_1), measured 12/17. Where there is no whisper-server (Windows, an install with only whisper-cli) or
+it fails, the callers go back to whisper-cli: transcribe() returns None for "not here", never raises.
+
+Safety:
+- it listens on 127.0.0.1 only, on a random port, and every route sits under a random path (--request-path), so a
+  web page that POSTs to 127.0.0.1 gets 404 on /, /inference and /load (the route that swaps the model), checked
+  12/17; its folder of public files is an empty one of its own;
+- it stops after IDLE_SECONDS without a request, when ShellBot quits (stop_all), and, when ShellBot dies without
+  quitting, a small shell watchdog around it ends it within 5 seconds;
+- one left over from an earlier run is ended only when its command line holds whisper-server and the token written
+  in its pidfile, never by name.
+Models: MODELS pins each file's size and sha256 (the Hugging Face LFS ids, checked against the files 12/17).
+download() checks both and keeps nothing that does not match. Nothing downloads on its own.
+
+中文摘要：麥克風用的常駐本機語音引擎。whisper-cli 每次都重載模型（M4 上約 0.6 秒），常駐的 whisper-server 轉 20 秒
+錄音只要 0.3～0.6 秒。只聽 127.0.0.1、隨機埠、所有路徑藏在隨機 token 底下（網頁打 /、/inference、/load 都是 404）；
+閒置 5 分鐘、ShellBot 結束或當掉時都會收掉；殘留的只有在 command line 核對到 whisper-server 和自己的 token 才殺。
+模型的大小和 sha256 寫死在這裡，下載不符就刪，不會自己下載。沒有 whisper-server 時回 None，呼叫端退回 whisper-cli。
+"""
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+MODEL_DIR = Path.home() / ".local" / "share" / "shellframe" / "whisper-models"
+MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
+MODELS = {
+    "base": {"file": "ggml-base.bin", "size": 147951465,
+             "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"},
+    "small-q5_1": {"file": "ggml-small-q5_1.bin", "size": 190085487,
+                   "sha256": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"},
+    "large-v3-turbo-q5_0": {"file": "ggml-large-v3-turbo-q5_0.bin", "size": 574041195,
+                            "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"},
+}
+BASE_FALLBACKS = (Path.home() / ".cache" / "whisper-models" / "ggml-base.bin",
+                  Path("/opt/homebrew/share/whisper-cpp/ggml-base.bin"))
+LIVE_CHOICES = ("small-q5_1", "base")          # the default live model: the first one installed
+FINAL_CHOICES = ("large-v3-turbo-q5_0",)       # optional second pass after the recording stops; off unless chosen
+LANGUAGES = ("", "auto", "zh", "en", "ja")     # "" follows the interface language
+ZH_PROMPT = "以下是繁體中文的句子。"            # without it the small models often answer in simplified characters
+IDLE_SECONDS = 300
+READY_SECONDS = 30
+FAIL_BACKOFF = 60
+RUN_DIR = Path(tempfile.gettempdir()) / "shellframe-stt"   # pidfiles: per user on macOS
+
+_WATCHDOG = r'''srv="$1"; owner="$2"; shift 2
+"$srv" "$@" </dev/null >/dev/null 2>&1 &
+s=$!
+trap 'kill "$s" 2>/dev/null; wait "$s" 2>/dev/null; exit 0' TERM INT HUP
+while kill -0 "$owner" 2>/dev/null && kill -0 "$s" 2>/dev/null; do sleep 5 & wait $!; done
+kill "$s" 2>/dev/null; wait "$s" 2>/dev/null'''
+_NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def server_binary() -> str:
+    """whisper-server's path, or '' (then the callers use whisper-cli). Not on Windows: the watchdog is a sh script."""
+    if sys.platform == "win32":
+        return ""
+    return shutil.which("whisper-server") or ""
+
+
+def model_path(name: str, model_dir=None) -> str:
+    """The file of model `name` when it is there and has its full size, else ''. The size is the cheap check here;
+    the sha256 was checked when download() wrote it."""
+    m = MODELS.get(name)
+    if not m:
+        return ""
+    places = [Path(model_dir or MODEL_DIR) / m["file"]] + (list(BASE_FALLBACKS) if name == "base" else [])
+    for p in places:
+        try:
+            if p.stat().st_size == m["size"]:
+                return str(p)
+        except OSError:
+            continue
+    return ""
+
+
+def live_model(choice: str = "", model_dir=None):
+    """(name, path) for the live words: the chosen model when it is installed, else the best installed one."""
+    for name in ((choice,) if choice in LIVE_CHOICES else ()) + LIVE_CHOICES:
+        p = model_path(name, model_dir)
+        if p:
+            return name, p
+    return "", ""
+
+
+def final_model(choice: str = "", model_dir=None):
+    """(name, path) for the pass after the recording stops, or ('', '') for "the live model's text is the text"."""
+    if choice in FINAL_CHOICES:
+        p = model_path(choice, model_dir)
+        if p:
+            return choice, p
+    return "", ""
+
+
+def language_for(setting: str, ui_lang: str):
+    """(language, prompt) for whisper: the setting, or the interface language when the setting is ''."""
+    lang = setting if setting in LANGUAGES and setting else (ui_lang if ui_lang in ("zh", "en", "ja") else "auto")
+    return lang, (ZH_PROMPT if lang == "zh" else "")
+
+
+def download(name: str, model_dir=None, progress=None, url_base: str = MODEL_URL, opener=None) -> str:
+    """Fetch model `name` into the model folder. Checks its size and sha256 against MODELS, writes a .part file
+    and renames it only when both match; anything else is deleted. Returns the path; raises ValueError or OSError."""
+    m = MODELS.get(name)
+    if not m:
+        raise ValueError(f"unknown model: {name}")
+    folder = Path(model_dir or MODEL_DIR)
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / m["file"]
+    part = folder / (m["file"] + ".part")
+    digest, done = hashlib.sha256(), 0
+    try:
+        with (opener or urllib.request.urlopen)(url_base + m["file"], timeout=60) as resp, open(part, "wb") as out:
+            while True:
+                chunk = resp.read(1 << 20)
+                if not chunk:
+                    break
+                out.write(chunk)
+                digest.update(chunk)
+                done += len(chunk)
+                if done > m["size"]:
+                    raise ValueError("bigger than expected")
+                if progress:
+                    progress(done, m["size"])
+        if done != m["size"] or digest.hexdigest() != m["sha256"]:
+            raise ValueError("the download does not match its checksum")
+        os.replace(part, dest)
+        return str(dest)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def _free_port() -> int:
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
+
+
+def _command_line(pid: int) -> str:
+    try:
+        return subprocess.run(["ps", "-o", "command=", "-p", str(int(pid))], capture_output=True, text=True,
+                              timeout=5).stdout.strip()
+    except Exception:
+        return ""
+
+
+def _end_group(pid: int, wait=None) -> None:
+    """SIGTERM the process group led by `pid` (the watchdog and its whisper-server), then SIGKILL after 2 s."""
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        return
+    deadline = time.time() + 2
+    while time.time() < deadline:
+        if wait is not None and wait() is not None:
+            return
+        try:
+            os.killpg(pid, 0)
+        except (ProcessLookupError, PermissionError, OSError):
+            return
+        time.sleep(0.1)
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
+
+def clean_stale(pidfile: Path) -> bool:
+    """End the engine a pidfile names when it outlived its ShellBot. Only when its command line holds whisper-server
+    and that file's token: a reused pid belongs to someone else. Removes the file. True when one was ended."""
+    try:
+        info = json.loads(Path(pidfile).read_text(encoding="utf-8"))
+        pid, token = int(info["pid"]), str(info["token"])
+    except (OSError, ValueError, KeyError, TypeError):
+        Path(pidfile).unlink(missing_ok=True)
+        return False
+    ended = False
+    if pid > 1 and len(token) >= 16:
+        cmd = _command_line(pid)
+        if "whisper-server" in cmd and token in cmd:
+            _end_group(pid)
+            ended = True
+    Path(pidfile).unlink(missing_ok=True)
+    return ended
+
+
+def _join(text: str) -> str:
+    """whisper-server's text answer as one line: markers such as [BLANK_AUDIO] out, no space between CJK lines."""
+    out = ""
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or (line[0] in "[(" and line[-1] in "])" and line[1:-1].replace("_", " ").replace(" ", "").isupper()):
+            continue
+        if out and not (_cjk(out[-1]) and _cjk(line[0])):
+            out += " "
+        out += line
+    return out.strip()
+
+
+def _cjk(ch: str) -> bool:
+    o = ord(ch)
+    return 0x3000 <= o <= 0x30FF or 0x3400 <= o <= 0x9FFF or 0xF900 <= o <= 0xFAFF or 0xFF00 <= o <= 0xFFEF
+
+
+class Engine:
+    """One whisper-server for one model file."""
+
+    def __init__(self, model: str, run_dir, binary: str = "", idle: float = IDLE_SECONDS, owner_pid: int = 0,
+                 popen=subprocess.Popen, ready_seconds: float = READY_SECONDS):
+        self.model = model
+        self.run_dir = Path(run_dir)
+        self.binary = binary
+        self.idle = idle
+        self.owner_pid = owner_pid or os.getpid()
+        self.popen = popen
+        self.ready_seconds = ready_seconds
+        self.proc = None
+        self.port = 0
+        self.token = ""
+        self.last_used = 0.0
+        self.busy = 0
+        self.failed_at = 0.0
+        self.public = ""
+        self._lock = threading.Lock()
+        self.pidfile = self.run_dir / f"stt-server-{Path(model).stem}.json"
+
+    def url(self, route: str = "") -> str:
+        return f"http://127.0.0.1:{self.port}/{self.token}{route}"
+
+    def alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self) -> bool:
+        """Start the server and wait until it answers. Idempotent. False when it cannot run here."""
+        with self._lock:
+            if self.alive():
+                return True
+            if not (self.binary and Path(self.model).is_file()):
+                return False
+            if time.time() - self.failed_at < FAIL_BACKOFF:   # it just failed: whisper-cli meanwhile, no stalls
+                return False
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+            clean_stale(self.pidfile)
+            public = Path(tempfile.mkdtemp(prefix="sf-stt-public-"))   # empty: the server's folder of public files
+            self.public = str(public)
+            for _ in range(3):
+                self.port, self.token = _free_port(), secrets.token_urlsafe(24)
+                try:
+                    self.proc = self.popen(
+                        ["/bin/sh", "-c", _WATCHDOG, "sf-stt-watchdog", self.binary, str(self.owner_pid),
+                         "-m", self.model, "--host", "127.0.0.1", "--port", str(self.port),
+                         "--request-path", "/" + self.token, "--public", str(public), "-l", "auto"],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        close_fds=True, start_new_session=True, cwd=str(public))
+                except OSError:
+                    self.proc = None
+                    break
+                self.pidfile.write_text(json.dumps({"pid": self.proc.pid, "token": self.token,
+                                                    "model": Path(self.model).name}), encoding="utf-8")
+                if self._wait_ready():
+                    self.last_used = time.time()
+                    threading.Thread(target=self._idle_watch, args=(self.proc,), daemon=True,
+                                     name="stt-idle").start()
+                    return True
+                self._stop_locked(keep_public=True)   # the port was taken in between, or the model would not load
+            self.failed_at = time.time()
+            shutil.rmtree(public, ignore_errors=True)
+            self.public = ""
+            return False
+
+    def _wait_ready(self) -> bool:
+        deadline = time.time() + self.ready_seconds
+        while time.time() < deadline:
+            if self.proc.poll() is not None:
+                return False
+            try:
+                with _NO_PROXY.open(self.url("/"), timeout=0.5) as r:
+                    if r.status < 500:
+                        return True
+            except urllib.error.HTTPError as e:
+                if e.code < 500:
+                    return True
+            except Exception:
+                pass
+            time.sleep(0.15)
+        return False
+
+    def transcribe(self, wav_path: str, language: str = "auto", prompt: str = "", timeout: float = 120):
+        """The words in a 16 kHz mono .wav, or None when the server is not available (the caller uses whisper-cli)."""
+        if not self.start():
+            return None
+        try:
+            data = Path(wav_path).read_bytes()
+        except OSError:
+            return None
+        b = uuid.uuid4().hex
+        fields = {"response_format": "text", "language": language or "auto", "temperature": "0"}
+        if prompt:
+            fields["prompt"] = prompt
+        body = b"".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                        for k, v in fields.items())
+        body += (f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\n'
+                 f'Content-Type: audio/wav\r\n\r\n').encode() + data + f"\r\n--{b}--\r\n".encode()
+        req = urllib.request.Request(self.url("/inference"), data=body, method="POST",
+                                     headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+        self.busy += 1
+        try:
+            with _NO_PROXY.open(req, timeout=timeout) as r:
+                return _join(r.read().decode("utf-8", "replace"))
+        except Exception:
+            return None
+        finally:
+            self.busy -= 1
+            self.last_used = time.time()
+
+    def _idle_watch(self, proc) -> None:
+        while self.proc is proc and proc.poll() is None:
+            time.sleep(min(30.0, max(0.05, self.idle / 4)))
+            if self.proc is proc and not self.busy and time.time() - self.last_used >= self.idle:
+                self.stop()
+                return
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stop_locked()
+
+    def _stop_locked(self, keep_public: bool = False) -> None:
+        proc, self.proc = self.proc, None
+        if proc is not None and proc.poll() is None:
+            _end_group(proc.pid, wait=proc.poll)
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                pass
+        self.pidfile.unlink(missing_ok=True)
+        if self.public and not keep_public:
+            shutil.rmtree(self.public, ignore_errors=True)
+            self.public = ""
+
+
+_ENGINES = {}
+_ENGINES_LOCK = threading.Lock()
+
+
+def engine(model: str, run_dir, **kw) -> Engine:
+    """The one Engine for this model file (made on first use; it starts on its first transcribe or warm)."""
+    with _ENGINES_LOCK:
+        e = _ENGINES.get(model)
+        if e is None:
+            e = _ENGINES[model] = Engine(model, run_dir, binary=kw.pop("binary", None) or server_binary(), **kw)
+        return e
+
+
+def warm(model: str, run_dir) -> None:
+    """Start the engine in the background (the person is talking meanwhile), so the first live words come sooner."""
+    e = engine(model, run_dir)
+    if e.binary and not e.alive():
+        threading.Thread(target=e.start, daemon=True, name="stt-warm").start()
+
+
+def stop_all() -> None:
+    """ShellBot is quitting: end every engine."""
+    with _ENGINES_LOCK:
+        engines = list(_ENGINES.values())
+    for e in engines:
+        e.stop()
+
+
+_CHOICES = {"live": "", "final": "", "language": "", "ui": ""}
+
+
+def configure(live: str = "", final: str = "", language: str = "", ui_lang: str = "") -> None:
+    """The person's choices (config bridge.stt_live_model / stt_final_model / stt_language) and the interface language."""
+    _CHOICES.update(live=live or "", final=final or "", language=language or "", ui=ui_lang or "")
+
+
+def live_name(model_dir=None) -> str:
+    """The model the live words use now ('' when none is installed)."""
+    return live_model(_CHOICES["live"], model_dir)[0]
+
+
+def resident(wav_path: str, final: bool = False, model_dir=None, run_dir=None):
+    """The words in a 16 kHz mono .wav from the resident engine, or None when it cannot run here (no whisper-server,
+    no model, the server failed): then the caller uses whisper-cli. `final`: the pass after the recording stopped,
+    which uses the chosen final model when there is one."""
+    if not server_binary():
+        return None
+    path = final_model(_CHOICES["final"], model_dir)[1] if final else ""
+    path = path or live_model(_CHOICES["live"], model_dir)[1]
+    if not path:
+        return None
+    lang, prompt = language_for(_CHOICES["language"], _CHOICES["ui"])
+    return engine(path, run_dir or RUN_DIR).transcribe(wav_path, lang, prompt)
+
+
+def warm_for_recording(model_dir=None, run_dir=None) -> None:
+    """A recording starts: start the live engine (and the final one, when chosen) while the person talks."""
+    if not server_binary():
+        return
+    for path in (live_model(_CHOICES["live"], model_dir)[1], final_model(_CHOICES["final"], model_dir)[1]):
+        if path:
+            warm(path, run_dir or RUN_DIR)

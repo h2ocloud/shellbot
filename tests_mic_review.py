@@ -44,6 +44,8 @@ def check(name, ok, detail=""):
 
 
 import main  # noqa: E402
+import api_voice  # noqa: E402
+import stt_server  # noqa: E402
 from main import Api  # noqa: E402
 
 print("── Python side")
@@ -57,38 +59,81 @@ check("not recording: no words", json.loads(api.mic_partial()) == {"ok": False, 
 seen = {}
 
 
-def fake_local(shim, path):
+def fake_local(shim, path, resident=True):
     data = pathlib.Path(path).read_bytes()
-    seen["path"], seen["size"], seen["head"] = path, len(data), data[:44]
+    seen["path"], seen["size"], seen["head"], seen["resident"] = path, len(data), data[:44], resident
     return "今天下午"
 
 
 tb = types.SimpleNamespace(_stt_local_binary=lambda: "/fake/whisper-cli", _stt_local_model_path=lambda: "/fake/m.bin",
                            _transcribe_local=fake_local, _transcribe_remote=MagicMock(return_value="REMOTE"),
                            _transcribe_voice=MagicMock(return_value="REMOTE"))
-with patch.object(main, "TelegramBridge", tb):
+print("  (no resident engine: whisper-cli)")
+with patch.object(main, "TelegramBridge", tb), patch.object(stt_server, "resident", lambda *a, **k: None):
     api._mic_proc, api._mic_path = running, str(pcm)
     pcm.write_bytes(b"\1\0" * 8000)                       # half a second
     check("under a second: no words yet", json.loads(api.mic_partial()) == {"ok": True, "text": ""})
     pcm.write_bytes(b"\1\0" * 48000)                      # three seconds
     r = json.loads(api.mic_partial())
-    check("the words so far, from the local engine", r == {"ok": True, "text": "今天下午"}, r)
+    check("the words so far, from the local engine", r == {"ok": True, "text": "今天下午", "model": "base"}, r)
+    check("…whisper-cli is not asked to try the resident engine again", seen.get("resident") is False, seen.get("resident"))
     check("…never a remote provider", not tb._transcribe_remote.called and not tb._transcribe_voice.called)
     head = seen.get("head", b"")
     ok_head = (head[:4] == b"RIFF" and head[8:16] == b"WAVEfmt " and struct.unpack("<HHII", head[20:32]) == (1, 1, 16000, 32000)
                and head[36:40] == b"data" and struct.unpack("<I", head[40:44])[0] == 96000 and seen["size"] == 96044)
     check("…on a 16 kHz mono .wav of what was recorded so far", ok_head, (head, seen.get("size")))
     check("…and that copy is removed", not pathlib.Path(seen["path"]).exists())
-    pcm.write_bytes(b"\1\0" * (16000 * 150))              # 150 s
+    api._mic_seg = None
+    pcm.write_bytes(b"\1\0" * (16000 * 150))              # 150 s (the same loudness all through: cuts at 18 s)
     r = json.loads(api.mic_partial())
-    check("a long recording: its last two minutes, marked as cut", r["text"].startswith("…") and seen["size"] == 44 + 120 * 32000, (r, seen.get("size")))
+    check("a long recording: kept in segments, the update reads only the last part",
+          r["text"] == "今天下午" * 8 and seen["size"] == 44 + 24 * 32000, (r, seen.get("size")))
+    pcm.write_bytes(b"\1\0" * (16000 * 152))
+    json.loads(api.mic_partial())
+    check("…the next update cuts again past 25 s and reads only what came after (8 s)", seen["size"] == 44 + 8 * 32000,
+          seen.get("size"))
     lock = api._mic_partial_lock
     lock.acquire()
     r = json.loads(api.mic_partial())
     lock.release()
-    check("one at a time: a second call gets the last words at once", r.get("busy") is True and r.get("text") == "…今天下午", r)
+    check("one at a time: a second call gets the last words at once", r.get("busy") is True and r.get("text", "").startswith("今天下午"), r)
     tb._stt_local_binary = lambda: ""
     check("no local engine: says so (no captions, nothing sent anywhere)", json.loads(api.mic_partial()) == {"ok": False, "reason": "no_local"})
+
+print("  (the resident engine)")
+chunks = []
+tb2 = types.SimpleNamespace(_stt_local_binary=lambda: "/fake/whisper-cli", _stt_local_model_path=lambda: "/fake/m.bin",
+                            _transcribe_local=MagicMock(return_value="CLI"))
+
+
+def fake_resident(path, final=False, **k):
+    chunks.append((len(pathlib.Path(path).read_bytes()), final))
+    return "伺服器聽到"
+
+
+logs = []
+with patch.object(main, "TelegramBridge", tb2), patch.object(stt_server, "resident", fake_resident), \
+        patch.object(stt_server, "live_name", lambda *a: "small-q5_1"), \
+        patch.object(api_voice, "_dlog", lambda tag, msg: logs.append(msg)):
+    api._mic_proc, api._mic_path, api._mic_seg = running, str(pcm), None
+    api._mic_live_stats = {"n": 0, "ms": 0.0, "max": 0.0, "engine": ""}
+    pcm.write_bytes(b"\1\0" * 48000)
+    r = json.loads(api.mic_partial())
+    check("resident engine: the live words come from it, with the model's name", r == {"ok": True, "text": "伺服器聽到", "model": "small-q5_1"}, r)
+    check("…as the live model (not the final pass), on a .wav of what was recorded", chunks == [(96044, False)], chunks)
+    check("…whisper-cli is not run", not tb2._transcribe_local.called)
+    api._mic_halt()
+    check("stopping logs how the live words went: counts and times, never the words",
+          any(m.startswith("live words: 1 updates via server/small-q5_1") for m in logs) and not any("伺服器" in m for m in logs), logs)
+
+print("  (choices for the resident engine)")
+with patch.object(main, "load_config", lambda: {"bridge": {"stt_live_model": "base", "stt_final_model": "large-v3-turbo-q5_0",
+                                                           "stt_language": "auto"}}), \
+        patch.object(api_voice.sf_lang, "_UI_LANG", "zh"):
+    api._stt_configure()
+check("the person's choices and the interface language reach the engine",
+      stt_server._CHOICES == {"live": "base", "final": "large-v3-turbo-q5_0", "language": "auto", "ui": "zh"}, stt_server._CHOICES)
+stt_server.configure()
 
 api._mic_proc = None
 pcm.write_bytes(b"\1\0" * 32000)
