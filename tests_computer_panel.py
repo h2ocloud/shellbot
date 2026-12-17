@@ -98,6 +98,8 @@ r = cp.snapshot(socket_path=H.path, app_path=APP, platform="darwin")
 check("installed and running: the helper's own answer, permissions as booleans", r["helper"] == "running" and r["accessibility"] is True
       and r["screen_recording"] is False and r["stop_key_ok"] is True and r["version"] == "0.1.0", r)
 check("one request, the helper's L0 `status`, no arguments", len(H.requests) == 1 and H.requests[0]["tool"] == "status" and H.requests[0]["args"] == {}, H.requests)
+check("the request carries the two visual-effect switches (fx), on when nothing is saved, outside the arguments",
+      H.requests[0].get("fx") == {"cursor": True, "screen": True}, H.requests)
 H.stop()
 H = FakeHelper({"ok": False, "status": "bad_request", "error": "x"})
 r = cp.snapshot(socket_path=H.path, app_path=APP, platform="darwin")

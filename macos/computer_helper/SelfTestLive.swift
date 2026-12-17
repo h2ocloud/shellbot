@@ -21,6 +21,7 @@ final class FakeLive: LiveBackend {
     var front: RunningApp? = RunningApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 321, active: true)
     var elems: [LiveElement] = []
     var banner = false
+    var fx: [String] = []
     var requested = 0
 
     init() { frame = FakeLive.makeFrame(seq: 1, shade: 10) }
@@ -58,6 +59,7 @@ final class FakeLive: LiveBackend {
     func ownPanelFrames() -> [CGRect] { panels }
     func crop(_ frame: LiveFrame, around: CGRect?) -> Data? { Data([9]) }
     func setBanner(_ on: Bool) { banner = on }
+    func setFx(cursor: Bool, screen: Bool) { fx.append("\(cursor),\(screen)") }
     func requestPermissions() { requested += 1 }
 }
 
@@ -141,6 +143,12 @@ extension SelfTest {
         ("test_free_run_refuses_finance_apps", testFreeRunFinance),
         ("test_free_run_is_logged_and_ends_with_lock_stop_or_time", testFreeRunLogAndEnd),
         ("test_real_backend_image_helpers_without_permissions", testRealImageHelpers),
+        ("test_fx_flags_absent_or_odd_is_on_only_false_is_off", testFxFlags),
+        ("test_fx_screen_frame_shows_only_for_a_live_session_with_its_switch_on", testFxScreenDecision),
+        ("test_fx_cursor_glow_fades_1_5_seconds_after_the_last_action", testFxCursorFade),
+        ("test_fx_reduce_motion_means_no_animation", testFxReduceMotion),
+        ("test_fx_geometry_is_a_thin_ring_and_a_centred_glow", testFxGeometry),
+        ("test_fx_switches_reach_the_backend_and_change_nothing_else", testFxRequestFlags),
     ]
 
     static func testLiveNeedsAskAndTick() throws {
@@ -1022,5 +1030,116 @@ extension SelfTest {
         rig3.grantFree(callerIn(paneA), live: FakeLive(), minutes: 15)
         rig3.clock.t += 15 * 60 + 1
         try expect(rig3.policy.session(for: paneA) == nil, "15 minutes later it is over")
+    }
+
+    // MARK: visual effects (Fx.swift): only the rules, no window
+
+    static func testFxFlags() throws {
+        var f = FxRules.flags(from: [:])
+        try expect(f.cursor && f.screen, "nothing said: both on")
+        f = FxRules.flags(from: ["cursor": false])
+        try expect(!f.cursor && f.screen, "cursor off, screen on (a missing flag is on)")
+        f = FxRules.flags(from: ["screen": false])
+        try expect(f.cursor && !f.screen, "screen off, cursor on")
+        f = FxRules.flags(from: ["cursor": false, "screen": false])
+        try expect(!f.cursor && !f.screen, "both off")
+        f = FxRules.flags(from: ["cursor": "no", "screen": NSNull()])
+        try expect(f.cursor && f.screen, "a value that is not a boolean is on")
+        f = FxRules.flags(from: ["cursor": true, "screen": true, "extra": false])
+        try expect(f.cursor && f.screen, "true is on, other keys are ignored")
+    }
+
+    static func testFxScreenDecision() throws {
+        try expect(FxRules.screenShown(active: true, enabled: true), "live session and switch on: shown")
+        try expect(!FxRules.screenShown(active: true, enabled: false), "switch off: not shown")
+        try expect(!FxRules.screenShown(active: false, enabled: true), "no live session: not shown")
+        try expect(!FxRules.screenShown(active: false, enabled: false), "neither: not shown")
+        // the same lifetime as the banner: up with a live session, down when it ends or the stop key is pressed
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.broker.live = fake
+        rig.grant(callerIn(paneA), foreground: true)
+        try expect(!FxRules.screenShown(active: fake.banner, enabled: true), "a plain session shows no frame")
+        _ = rig.broker.handle(line: req("stop"), caller: callerIn(paneA))
+        rig.grantLive(callerIn(paneA), live: fake)
+        try expect(FxRules.screenShown(active: fake.banner, enabled: true), "a live session shows it")
+        rig.broker.endAll(reason: "stop_key", personDenied: true)
+        try expect(!FxRules.screenShown(active: fake.banner, enabled: true), "the stop key takes it down")
+    }
+
+    static func testFxCursorFade() throws {
+        try expect(FxRules.cursorFade == 1.5, "about 1.5 seconds")
+        try expect(FxRules.cursorRemaining(enabled: true, secondsSinceAction: nil) == 0, "no action yet: no glow")
+        try expect(FxRules.cursorRemaining(enabled: true, secondsSinceAction: 0) == 1.5, "just acted: the whole time is left")
+        try expect(abs(FxRules.cursorRemaining(enabled: true, secondsSinceAction: 1.0) - 0.5) < 1e-9, "1.0 s later: 0.5 s left")
+        try expect(FxRules.cursorRemaining(enabled: true, secondsSinceAction: 1.5) == 0, "1.5 s later: over")
+        try expect(FxRules.cursorRemaining(enabled: true, secondsSinceAction: 30) == 0, "long after: over")
+        try expect(FxRules.cursorRemaining(enabled: true, secondsSinceAction: -1) == 0, "a clock that went back shows nothing")
+        try expect(FxRules.cursorRemaining(enabled: false, secondsSinceAction: 0) == 0, "switch off: never")
+    }
+
+    static func testFxReduceMotion() throws {
+        try expect(FxRules.animates(reduceMotion: false), "motion allowed: it pulses")
+        try expect(!FxRules.animates(reduceMotion: true), "reduce motion: a static glow, no pulse, no ripple, no breathing")
+    }
+
+    static func testFxGeometry() throws {
+        let screen = CGRect(x: 0, y: 0, width: 1600, height: 1000)
+        for inset in [CGFloat(0), 24] {
+            let bands = FxRules.bands(in: screen, topInset: inset)
+            try expect(bands.count == 4, "four bands")
+            var area: CGFloat = 0
+            for (i, b) in bands.enumerated() {
+                try expect(screen.contains(b) && b.width > 0 && b.height > 0, "band \(i) is inside the screen: \(b)")
+                try expect(min(b.width, b.height) <= FxRules.frameThickness + 0.001, "band \(i) is thin: \(b)")
+                area += b.width * b.height
+                for (j, c) in bands.enumerated() where j > i {
+                    let both = b.intersection(c)
+                    try expect(both.isNull || both.width * both.height == 0, "bands \(i) and \(j) do not overlap")
+                }
+            }
+            try expect(area < screen.width * screen.height * 0.06, "a thin ring, not a veil: \(area)")
+            if inset > 0 { try expect(bands[0].maxY == screen.maxY - inset, "the top band sits under the menu bar") }
+            // the middle of the screen, where an approval panel is put (centred, a little high), is never touched
+            let centre = FxRules.clearCentre(in: screen, topInset: inset)
+            let panel = CGRect(x: screen.midX - 280, y: screen.midY - 240 + screen.height / 6, width: 560, height: 480)
+            try expect(centre.contains(panel), "the approval panel's place is clear of the frame")
+            for b in bands { try expect(!b.intersects(panel), "no band touches the panel's place") }
+        }
+        // a tiny screen cannot make the bands run out of it
+        for b in FxRules.bands(in: CGRect(x: 0, y: 0, width: 40, height: 30), topInset: 500) {
+            try expect(CGRect(x: 0, y: 0, width: 40, height: 30).contains(b), "tiny screen: \(b)")
+        }
+        // the glow is centred on the pointer, with the Core Graphics y turned over
+        let g = FxRules.glowFrame(at: CGPoint(x: 400, y: 100), primaryHeight: 1000)
+        try expect(g.midX == 400 && g.midY == 900, "centred on the pointer: \(g)")
+        try expect(g.width == FxRules.glowWindow && g.height == FxRules.glowWindow, "fixed size")
+    }
+
+    static func testFxRequestFlags() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.broker.live = fake
+        func send(_ tool: String, fx: Any?) -> Reply {
+            var obj: [String: Any] = ["id": "r1", "tool": tool, "args": [:] as [String: Any]]
+            if let fx = fx { obj["fx"] = fx }
+            return rig.broker.handle(line: (try? JSONSerialization.data(withJSONObject: obj)) ?? Data(), caller: callerIn(paneA))
+        }
+        _ = send("status", fx: nil)
+        try expect(fake.fx.isEmpty, "a request with no fx leaves the effects as they were")
+        _ = send("status", fx: ["cursor": false, "screen": true])
+        try expect(fake.fx == ["false,true"], "the flags reach the backend: \(fake.fx)")
+        _ = send("status", fx: [:] as [String: Any])
+        try expect(fake.fx.last == "true,true", "an empty fx is on again: \(fake.fx)")
+        _ = send("status", fx: "nonsense")
+        try expect(fake.fx.count == 2, "an fx that is not an object is ignored")
+        // purely visual: with the effects on or off, nothing is started, extended or approved
+        let r = send("apps", fx: ["cursor": true, "screen": true])
+        try expect(r.status == "no_session", "an fx does not make a session: \(r.status)")
+        try expect(rig.policy.session(for: paneA) == nil, "still no session")
+        let ask = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.TextEdit"], "reason": "fx", "fx": ["screen": false]]),
+                                    caller: callerIn(paneA))
+        try expect(ask.status == "waiting_for_person", "an fx inside args is not read, the person is still asked: \(ask.status)")
+        try expect(fake.fx.count == 3, "and it did not reach the backend: \(fake.fx)")
     }
 }

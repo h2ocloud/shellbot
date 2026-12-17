@@ -19,6 +19,9 @@
  * The only timer: after "Grant permissions" the state is read every 3 seconds for at most 2 minutes, while the section is visible,
  * and it stops when both permissions show allowed.
  *
+ * Two more switches, settings.computer_use.fx_cursor ("Glow around the pointer") and fx_screen ("Frame around the screen"), both on unless
+ * saved as false: purely visual, the helper draws them while an AI moves the mouse / while a live session exists. They never decide anything.
+ *
  * A third switch, settings.computer_use.live ("Live view (experimental)"; the guide entry "computer-use" describes it, since the row exists only while the section shows), is what lets the AI side
  * offer mac_look / mac_click ...; the person still ticks a Live box in the helper's window for each session.
  */
@@ -40,6 +43,8 @@
   const flagOn = () => { const s = settings(); return !!s && s.experimental_computer_use === true; };
   const enabledOn = () => { const s = settings(), b = s && s.computer_use; return !!(b && typeof b === 'object' && b.enabled === true); };
   const liveOn = () => { const s = settings(), b = s && s.computer_use; return !!(b && typeof b === 'object' && b.live === true); };
+  // The two visual effects (the helper draws them; computer_upstream.fx_flags sends the switches with every request): absent means on.
+  const fxOn = key => { const s = settings(), b = s && s.computer_use; return !(b && typeof b === 'object' && b[key] === false); };
 
   async function save(mutate) {
     const H = host(), c = H && H.cfg && H.cfg(), a = api();
@@ -134,6 +139,16 @@
         `<div class="sx-hint">${esc(t('Lets an AI see the whole screen and use the mouse and keyboard while you watch. Each session still needs you to tick the Live box in the ShellBot Computer window, important actions still ask you, and Ctrl+Option+Esc stops it. Off by default.',
           '讓 AI 在你看著的時候，看整個畫面、使用滑鼠和鍵盤。每次 session 還是要你在「ShellBot Computer」視窗勾選「即時」，重要動作照樣會問你，按 Ctrl+Option+Esc 就會停止。預設關閉。'))}</div>` +
       '</div><button type="button" class="toggle-switch" id="setting-computer-use-live" role="switch"></button></div>' +
+      '<div class="sfcu-enable sfcu-fx"><div class="sx-txt">' +
+        `<div class="sx-label">${esc(t('Glow around the pointer', '指標光暈'))}</div>` +
+        `<div class="sx-hint">${esc(t('While an AI moves or clicks the mouse, a soft glow follows the pointer and ripples on each click, so you can tell it is not you. It fades about 1.5 seconds after the last move. Only a visual effect. On by default.',
+          'AI 動滑鼠或點擊時，指標周圍會有一圈柔和的光暈跟著走，每次點擊還有一圈漣漪，讓你看得出這不是你在操作；最後一個動作後約 1.5 秒淡出。只是視覺效果，預設開啟。'))}</div>` +
+      '</div><button type="button" class="toggle-switch" id="setting-computer-use-fx-cursor" role="switch"></button></div>' +
+      '<div class="sfcu-enable sfcu-fx"><div class="sx-txt">' +
+        `<div class="sx-label">${esc(t('Frame around the screen', '螢幕邊緣光框'))}</div>` +
+        `<div class="sx-hint">${esc(t('While an AI session is live, a thin glowing frame runs along the edges of the screen it works on. It does not cover your content and goes away when the session ends. Only a visual effect. On by default.',
+          'AI 的即時 session 進行中，它操作的那個螢幕邊緣會有一圈細細的發光外框，不會蓋住內容，session 結束就消失。只是視覺效果，預設開啟。'))}</div>` +
+      '</div><button type="button" class="toggle-switch" id="setting-computer-use-fx-screen" role="switch"></button></div>' +
       `<div class="sfcu-warn"><div class="sfcu-h">${esc(t('Read this first', '先看這幾點'))}</div><ul>${warn}</ul></div>` +
       '<ol class="sfcu-steps">' +
         `<li class="sfcu-step" data-step="1"><div class="sfcu-sh"><b>${esc(t('1. The helper is installed', '1. 安裝輔助程式'))}</b></div>` +
@@ -175,6 +190,13 @@
     lv.classList.toggle('on', liveOn());
     lv.setAttribute('aria-checked', String(liveOn()));
     lv.setAttribute('aria-label', t('Live view (experimental)', '即時畫面（實驗性）'));
+    for (const [id, key, en, zh] of [['setting-computer-use-fx-cursor', 'fx_cursor', 'Glow around the pointer', '指標光暈'],
+      ['setting-computer-use-fx-screen', 'fx_screen', 'Frame around the screen', '螢幕邊緣光框']]) {
+      const b = p.querySelector('#' + id);
+      b.classList.toggle('on', fxOn(key));
+      b.setAttribute('aria-checked', String(fxOn(key)));
+      b.setAttribute('aria-label', t(en, zh));
+    }
   }
 
   async function onClick(e) {
@@ -193,6 +215,17 @@
         s.computer_use = Object.assign({}, b, { live: b.live !== true });
       });
       render();
+      return;
+    }
+    const fxBtn = e.target.closest('#setting-computer-use-fx-cursor, #setting-computer-use-fx-screen');
+    if (fxBtn) {
+      const key = fxBtn.id === 'setting-computer-use-fx-cursor' ? 'fx_cursor' : 'fx_screen';
+      await save(s => {
+        const b = s.computer_use && typeof s.computer_use === 'object' ? s.computer_use : {};
+        s.computer_use = Object.assign({}, b, { [key]: !fxOn(key) });
+      });
+      render();
+      load(true);          // the state read also tells a running helper the new switch (computer_panel.ask carries the flags)
       return;
     }
     if (e.target.closest('#setting-computer-use-enabled')) {

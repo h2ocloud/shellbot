@@ -98,6 +98,21 @@ try:
     callers = [n for n, t in sources.items() if n not in ("SelfTest.swift", "SelfTestLive.swift", "Live.swift")
                and "requestPermissions()" in re.sub(r"//.*", "", t)]
     check("only BrokerLive.swift (the permissions tool) calls requestPermissions()", callers == ["BrokerLive.swift"])
+    # The visual effects (Fx.swift): purely visual, never in the way, nothing running while no effect is shown.
+    fx_src = re.sub(r"//.*", "", sources.get("Fx.swift", ""))
+    check("Fx.swift: every effect window ignores the mouse, never becomes key or main, joins all spaces, and is borderless and non-activating",
+          fx_src.count("ignoresMouseEvents = true") == 1 and "canBecomeKey: Bool { false }" in fx_src and "canBecomeMain: Bool { false }" in fx_src
+          and ".canJoinAllSpaces" in fx_src and ".borderless, .nonactivatingPanel" in fx_src and "FxPanel(" in fx_src and "NSPanel(" not in fx_src.replace("NSPanel {", ""))
+    check("Fx.swift: no repeating timer and no run loop work (Core Animation and one pending fade only)",
+          not re.search(r"Timer|makeTimerSource|scheduledTimer|CADisplayLink|repeating", fx_src) and "asyncAfter" in fx_src)
+    check("Fx.swift: never activates anything, and reads nothing of sessions, tiers or approvals (it cannot start, extend or approve)",
+          not re.search(r"\bactivate\(|makeKey|makeMain|becomesKeyOnlyIfNeeded|Policy|Session|Tier|approv|Broker|PendingStep", fx_src))
+    check("Fx.swift: reduce motion is honoured", "accessibilityDisplayShouldReduceMotion" in fx_src and "FxRules.animates(" in fx_src)
+    check("Fx.swift: the screen frame sits below the approval panel's window level, the glow only draws, the cursor effect is called from the helper's own pointer posts only",
+          ".floating.rawValue - 1" in fx_src and sources["Live.swift"].count("fx.pointer(") == 1 and "fx.pointer(p, down:" in sources["Live.swift"].split("private func mouse(")[1].split("func perform(")[0])
+    check("the effects' flags arrive as `fx` next to args, read in one place in Broker.swift, and no tool reads them",
+          sources["Broker.swift"].count('obj["fx"]') == 1 and "FxRules.flags(" in sources["Broker.swift"]
+          and not re.search(r'args\["fx"\]|\.setFx\(', re.sub(r"//.*", "", sources["BrokerLive.swift"] + sources["Policy.swift"])))
     # The lifetime and the hand-over: shape checks on the source, so a later edit cannot quietly drop them.
     check("the helper watches its ShellBot launcher with a kqueue exit source, not a poll",
           "makeProcessSource" in sources["Lifetime.swift"] and ".exit" in sources["Lifetime.swift"]
@@ -159,7 +174,11 @@ try:
                      "test_helper_exits_when_shellbot_exits", "test_helper_exits_without_shellbot_at_start",
                      "test_shellbot_exit_cancels_sessions_without_cooldown", "test_launcher_rule_is_the_tab_checks_rule",
                      "test_ask_human_freezes_session_until_handed_back", "test_ask_human_needs_hardware_click",
-                     "test_ask_human_ends_without_cooldown", "test_ask_human_is_l0_and_needs_a_session"):
+                     "test_ask_human_ends_without_cooldown", "test_ask_human_is_l0_and_needs_a_session",
+                     "test_fx_flags_absent_or_odd_is_on_only_false_is_off",
+                     "test_fx_screen_frame_shows_only_for_a_live_session_with_its_switch_on",
+                     "test_fx_cursor_glow_fades_1_5_seconds_after_the_last_action", "test_fx_reduce_motion_means_no_animation",
+                     "test_fx_geometry_is_a_thin_ring_and_a_centred_glow", "test_fx_switches_reach_the_backend_and_change_nothing_else"):
             check(f"SELFTEST: ok {name}", f"ok {name}" in lines)
         check("SELFTEST never opens the socket", not (st_base / "helper.sock").exists())
         print("  " + (results[-1] if results else "(no Results line)"))

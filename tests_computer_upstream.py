@@ -276,7 +276,21 @@ else:
           and j["status"] == "ok" and j["guide"] == cu.AI_GUIDE and j["id"] == H.requests[-1]["id"], text_of(r))
     r = u.call("status", {})
     check("status: no guide the second time", "guide" not in json_of(r))
-    check("the request line is {id, tool, args}, with a uuid id", set(H.requests[-1]) == {"id", "tool", "args"} and uuid.UUID(H.requests[-1]["id"]))
+    check("the request line is {id, tool, args, fx}, with a uuid id", set(H.requests[-1]) == {"id", "tool", "args", "fx"} and uuid.UUID(H.requests[-1]["id"]))
+    # the two visual-effect switches (settings.computer_use.fx_cursor / fx_screen) ride along outside `args`; absent is on
+    check("fx: absent switches are both on, and the request carries them", H.requests[-1]["fx"] == {"cursor": True, "screen": True} and "fx" not in H.requests[-1]["args"], H.requests[-1])
+    for label, block, want in (("cursor off", {"fx_cursor": False}, {"cursor": False, "screen": True}),
+                               ("screen off", {"fx_screen": False}, {"cursor": True, "screen": False}),
+                               ("both off", {"fx_cursor": False, "fx_screen": False}, {"cursor": False, "screen": False}),
+                               ("both true", {"fx_cursor": True, "fx_screen": True}, {"cursor": True, "screen": True}),
+                               ("odd values are on", {"fx_cursor": "no", "fx_screen": 0}, {"cursor": True, "screen": True})):
+        uu = up(H, settings=dict(ON, **block))
+        uu.call("status", {})
+        check(f"fx: {label}: fx_flags() and the request line say {want}", uu.fx_flags() == want and H.requests[-1]["fx"] == want, H.requests[-1])
+    uu = up(H, settings=dict(ON, fx_cursor=False))
+    uu.call("apps", {"fx": {"cursor": True, "screen": True}})
+    check("fx: an AI cannot pass its own: `fx` in the tool arguments is dropped, the person's switch is sent",
+          H.requests[-1]["args"] == {} and H.requests[-1]["fx"] == {"cursor": False, "screen": True}, H.requests[-1])
     r = u.call("request", {"apps": ["com.apple.Notes"], "reason": "take a note", "mode": "foreground", "commit": True, "junk": 1})
     sent = H.requests[-1]
     check("request is sent as session_request", sent["tool"] == "session_request", sent)

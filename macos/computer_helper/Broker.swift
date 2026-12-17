@@ -95,6 +95,12 @@ final class Broker {
             return r
         }
         let args = obj["args"] as? [String: Any] ?? [:]
+        // The two visual-effect switches ShellBot's settings page keeps (Fx.swift). They only change how the pointer and the
+        // screen are drawn: no tool reads them, so they decide, start, extend and approve nothing. Not an audit line.
+        if let fx = obj["fx"] as? [String: Any] {
+            let f = FxRules.flags(from: fx)
+            live?.setFx(cursor: f.cursor, screen: f.screen)
+        }
         // A "mode" in args is never read: the mode of a session is decided by the person, in the panel.
         // Only the known tool names reach the log; anything else is one fixed token, so no free
         // text from the caller is ever written down.

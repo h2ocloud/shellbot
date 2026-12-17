@@ -75,12 +75,22 @@ def voice(action: str, timeout: float = STATE_TIMEOUT_S):
     return ask(computer_upstream.default_socket(), "voice", {"action": action}, timeout)
 
 
+def _fx_flags() -> dict:
+    """The two visual-effect switches (settings.computer_use.fx_cursor / fx_screen), sent with every request so the helper follows the
+    settings page too (it reads no config). Absent is on."""
+    try:
+        import computer_upstream
+        return computer_upstream.MacUpstream().fx_flags()
+    except Exception:
+        return {"cursor": True, "screen": True}
+
+
 def ask(socket_path, tool: str, args: dict, timeout: float = STATE_TIMEOUT_S):
     """One request to the helper, from ShellBot itself (not a tab): `status`, or `voice` (through voice()). Same answers
     as ask_status. Never starts anything."""
     if not hasattr(socket, "AF_UNIX"):
         return None
-    request = {"id": str(uuid.uuid4()), "tool": tool, "args": dict(args or {})}
+    request = {"id": str(uuid.uuid4()), "tool": tool, "args": dict(args or {}), "fx": _fx_flags()}
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         s.settimeout(timeout)

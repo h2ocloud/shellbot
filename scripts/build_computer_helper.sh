@@ -39,7 +39,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/sf-computer-build.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 # Fixed order; main.swift last.
-FILES=(PathsCommon Log Policy CodeCheck Caller Tab Lifetime Panel Services Live Broker BrokerLive Server)
+FILES=(PathsCommon Log Policy CodeCheck Caller Tab Lifetime Panel Services Fx Live Broker BrokerLive Server)
 SWIFT_FILES=()
 FLAGS=(-O -swift-version 5)
 

@@ -391,6 +391,8 @@ protocol LiveBackend: AnyObject {
     func ownPanelFrames() -> [CGRect]
     func crop(_ frame: LiveFrame, around: CGRect?) -> Data?
     func setBanner(_ on: Bool)
+    /// The two visual effects' switches, as the last request carried them (Fx.swift). Purely visual.
+    func setFx(cursor: Bool, screen: Bool)
     func requestPermissions()
 }
 
@@ -405,6 +407,8 @@ final class RealLiveBackend: LiveBackend {
     private var content: (SCShareableContent, TimeInterval)?
     private var lastOwnPost: TimeInterval = 0
     private var banner: [NSPanel] = []
+    /// The cursor glow and the screen frame: the person sees whose pointer it is (Fx.swift).
+    private let fx = FxOverlay()
     private let queue = DispatchQueue(label: "shellbot.computer.live")
 
     var accessibility: Bool { AXIsProcessTrusted() }
@@ -825,6 +829,7 @@ final class RealLiveBackend: LiveBackend {
         let e = CGEvent(mouseEventSource: CGEventSource(stateID: .combinedSessionState), mouseType: type,
                         mouseCursorPosition: p, mouseButton: b)
         e?.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
+        fx.pointer(p, down: type == .leftMouseDown || type == .rightMouseDown)
         post(e)
     }
 
@@ -965,7 +970,10 @@ final class RealLiveBackend: LiveBackend {
         return out
     }
 
+    func setFx(cursor: Bool, screen: Bool) { fx.configure(cursor: cursor, screen: screen) }
+
     func setBanner(_ on: Bool) {
+        fx.setActive(on)
         DispatchQueue.main.async { [self] in
             banner.forEach { $0.orderOut(nil) }
             banner = []

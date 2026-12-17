@@ -157,6 +157,14 @@ whole screen and use the mouse and keyboard (experimental)", unchecked, and only
 While a live session exists the helper keeps the newest frame of the screen under the pointer in memory (about 2 a second, never
 written to disk) and shows a thin banner at the top of the screen with the stop key.
 
+So the person can tell whose pointer it is, the helper also draws two purely visual effects, each with its own switch in Settings
+(`settings.computer_use.fx_cursor` and `fx_screen`, both on unless saved as false): a soft glowing halo that follows the pointer
+through the AI's moves and clicks (a small ripple on each press, gone about 1.5 seconds after the last action), and, while a live
+session exists, a thin translucent frame along the edges of each screen. Both are borderless windows that ignore the mouse, never take
+focus and are left out of the AI's screen pictures; they decide, start, extend and approve nothing, they sit below the approval
+panel, and with "reduce motion" on they do not pulse. An AI cannot set them: ShellBot's side sends the person's switches with every
+request, outside the tool arguments.
+
 ```text
 Live view (the person turned it on; experimental)
 9. For a live session call mac_request with "live": true (name no app if you need none). The person has to tick the

@@ -313,6 +313,41 @@ def run(browser, base, engine):
     page.click("#setting-computer-use-live")
     page.wait_for_timeout(300)
     check("off again: live false", page.evaluate("window.__cfg.settings.computer_use.live") is False)
+
+    # ── the two visual-effect switches: on unless saved as false, saved next to the other keys, each its own ─────────────
+    print(f"{tag} the two visual-effect switches")
+    fx = page.evaluate("""() => ['cursor', 'screen'].map(k => { const b = document.getElementById('setting-computer-use-fx-' + k); if (!b) return null;
+        const r = b.closest('.sfcu-fx'); return {on: b.classList.contains('on'), aria: b.getAttribute('aria-checked'), label: r.querySelector('.sx-label').textContent,
+        hint: r.querySelector('.sx-hint').textContent, role: b.getAttribute('role')}; })""")
+    check("both switches are in the section, ON by default (nothing saved), worded 指標光暈 / 螢幕邊緣光框, role switch",
+          all(fx) and all(f["on"] and f["aria"] == "true" and f["role"] == "switch" for f in fx) and fx[0]["label"] == "指標光暈" and fx[1]["label"] == "螢幕邊緣光框", fx)
+    check("the hints say it is only a visual effect, how long the glow stays, and that the frame does not cover content",
+          fx[0] and "1.5 秒" in fx[0]["hint"] and "只是視覺效果" in fx[0]["hint"] and "不會蓋住內容" in fx[1]["hint"] and "只是視覺效果" in fx[1]["hint"], fx)
+    base_cu = page.evaluate("JSON.parse(JSON.stringify(window.__cfg.settings.computer_use))")
+    state_calls = calls(page, "computer_panel_state")
+    page.click("#setting-computer-use-fx-cursor")
+    page.wait_for_timeout(300)
+    cu1 = page.evaluate("window.__cfg.settings.computer_use")
+    check("cursor off: fx_cursor false saved, fx_screen untouched, the other computer_use keys and all other settings kept",
+          cu1 == dict(base_cu, fx_cursor=False) and {k: v for k, v in page.evaluate("window.__cfg.settings").items() if k != "computer_use"} == {k: v for k, v in before.items() if k != "computer_use"}, cu1)
+    check("the cursor switch shows off, the screen switch still on",
+          page.evaluate("[document.getElementById('setting-computer-use-fx-cursor').classList.contains('on'), document.getElementById('setting-computer-use-fx-screen').classList.contains('on')]") == [False, True])
+    check("a click asks Python for the state once more (the helper learns the switch from that request), nothing else of the section is called",
+          calls(page, "computer_panel_state") == state_calls + 1, (state_calls, calls(page, "computer_panel_state")))
+    page.click("#setting-computer-use-fx-screen")
+    page.wait_for_timeout(300)
+    cu2 = page.evaluate("window.__cfg.settings.computer_use")
+    check("screen off too: both false, nothing else changed", cu2 == dict(base_cu, fx_cursor=False, fx_screen=False), cu2)
+    if shot_on:
+        shot(page, "computer-use-settings-fx-off-zh.png", engine, "top")
+    page.click("#setting-computer-use-fx-cursor")
+    page.click("#setting-computer-use-fx-screen")
+    page.wait_for_timeout(300)
+    cu3 = page.evaluate("window.__cfg.settings.computer_use")
+    check("both back on: saved as true, the switches show on", cu3 == dict(base_cu, fx_cursor=True, fx_screen=True)
+          and page.evaluate("document.getElementById('setting-computer-use-fx-cursor').classList.contains('on') && document.getElementById('setting-computer-use-fx-screen').classList.contains('on')"), cu3)
+    if shot_on:
+        shot(page, "computer-use-settings-fx-on-zh.png", engine, "top")
     set_state(page, MISSING, "還沒允許")
     check("before Grant permissions: the button is there, Recheck is not, and no note",
           page.evaluate("!!document.querySelector('#sfcu-panel [data-act=\"grant\"]:not([disabled])')") and page.evaluate("!document.querySelector('#sfcu-panel [data-act=\"relaunch\"]')")
@@ -415,6 +450,9 @@ def run(browser, base, engine):
           and "Not running (it starts by itself the first time an AI needs it)" in texts["en"][1], texts["en"][1][:300])
     check("the live switch and the permission button are worded in all three languages", "Live view (experimental)" in texts["en"][1] and "Grant permissions" in texts["en"][1]
           and "即時畫面（實驗性）" in texts["zh-TW"][1] and "授予權限" in texts["zh-TW"][1] and "ライブ画面（試験的）" in texts["ja"][1] and "権限を付与" in texts["ja"][1], texts["ja"][1][:600])
+    check("the two effect switches are worded in all three languages",
+          "Glow around the pointer" in texts["en"][1] and "Frame around the screen" in texts["en"][1] and "指標光暈" in texts["zh-TW"][1]
+          and "螢幕邊緣光框" in texts["zh-TW"][1] and "ポインターの光" in texts["ja"][1] and "画面の縁の光のフレーム" in texts["ja"][1], texts["ja"][1][:900])
     check("the enable switch's hint says it is a convenience, not a lock (zh, en)", "它不是鎖" in texts["zh-TW"][1] and "It is not a lock" in texts["en"][1])
 
     check(f"{tag} no page error or console error", not errors, errors[:5])

@@ -359,6 +359,13 @@ class MacUpstream(Upstream):
         """The third switch, `settings.computer_use.live`: the live tools are offered only while it and `enabled()` are on."""
         return self.enabled() and self.settings().get("live") is True
 
+    def fx_flags(self) -> dict:
+        """The two visual-effect switches, `settings.computer_use.fx_cursor` / `fx_screen`, as the helper takes them: every request carries
+        {"cursor": bool, "screen": bool} next to `args` (the helper reads no config). Only an explicit `false` turns one off; absent is on.
+        They draw a glow around the pointer and a frame along the screen's edges while an AI session is live, nothing else."""
+        s = self.settings()
+        return {"cursor": s.get("fx_cursor") is not False, "screen": s.get("fx_screen") is not False}
+
     def available(self) -> str:
         return "unsupported" if self.platform != "darwin" else ""
 
@@ -463,7 +470,8 @@ class MacUpstream(Upstream):
         try:
             deadline = time.monotonic() + self.timeout
             s.settimeout(self.timeout)
-            s.sendall(json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+            wire = {**request, "fx": self.fx_flags()}               # the visual-effect switches ride along, outside `args`
+            s.sendall(json.dumps(wire, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
             buf = b""
             while b"\n" not in buf:
                 left = deadline - time.monotonic()
