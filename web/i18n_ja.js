@@ -604,6 +604,8 @@ window.SF_JA = {
   "Nothing heard for 15 minutes: voice mode and the microphone are off.": "15分間音が聞こえなかったため、音声モードとマイクはオフになりました。",
   "The microphone stopped: voice mode is off.": "マイクが停止したため、音声モードはオフになりました。",
   "The operation tab is gone: voice mode and the microphone are off.": "操作するタブがなくなったため、音声モードとマイクはオフになりました。",
+  "You said to turn voice mode off: the microphone is off.": "音声モードをオフにするよう話したため、マイクはオフになりました。",
+  "The AI in the operation tab turned voice mode off, as you asked: the microphone is off.": "操作タブの AI が依頼どおり音声モードをオフにしたため、マイクはオフになりました。",
   "Confirm tidy": "タスクボードの整理を確認",
   "Confirm voice before sending (Apply)": "音声の文字起こしを送信前に確認",
   "Connect LINE": "LINEに接続",

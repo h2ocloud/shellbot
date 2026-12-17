@@ -31,6 +31,7 @@ import subprocess
 import threading
 import time
 
+import agent_status
 import apple_speech
 import computer_panel
 import sf_lang
@@ -210,6 +211,9 @@ class VoiceModeApiMixin:
         stt_server.warm_for_recording(live=False)              # the model that writes the text, unless all Apple
         voice_control.play_sound("Tink")
         _dlog("voice", f"voice mode on -> {sid}")
+        target = self.sessions.get(sid)
+        if target is not None and not self._vm_blocked(sid):
+            self._vm_intro(target)
         self._vm_page({"on": True, "label": label, "sid": sid})
         return {"ok": True, "on": True, "reason": "", "target_label": label, "sid": sid}
 
@@ -228,7 +232,7 @@ class VoiceModeApiMixin:
             return False
         r, w = os.pipe()
         stream = apple_speech.Stream(["--stdin", "--locale", locale, "--gap", str(voice_mode.GAP_S), "--bar", idle,
-                                      "--control-fd", str(r)], exe, on_sentence=self._vm_sentence,
+                                      "--control-fd", str(r)] + apple_speech.context_args(), exe, on_sentence=self._vm_sentence,
                                      on_volatile=self._vm_volatile, stdin=subprocess.PIPE, popen=self._VM_POPEN,
                                      pass_fds=(r,))
         started = stream.start()
@@ -285,6 +289,22 @@ class VoiceModeApiMixin:
             except Exception:
                 pass
 
+    def _vm_off_soon(self, reason: str) -> None:
+        """_vm_off from sf-speech's reader or the text worker: it stops their own processes, so not on their thread."""
+        threading.Thread(target=self._vm_off, args=(reason,), daemon=True, name="voice-mode-off").start()
+
+    def _voice_mode_rpc(self, cmd: str, args: dict) -> dict:
+        """`sfctl voice off` and `sfctl voice status`. Off only: nothing outside this window turns voice mode on."""
+        st = self._vm()
+        if cmd == "voice_mode_off":
+            was = bool(st["on"])
+            if was:
+                _dlog("voice", f"voice mode off asked by sfctl (from {str(args.get('from_sid') or '-')[:12]})")
+                self._vm_off_soon("sfctl")
+            return {"success": True, "was_on": was,
+                    "message": "Voice mode is turning off: the microphone stops." if was else "Voice mode was already off."}
+        return {"success": True, "on": bool(st["on"]), "target": st.get("label", "") if st["on"] else ""}
+
     def _vm_off(self, reason: str, page: bool = True) -> None:
         st = self._vm()
         with st["mu"]:
@@ -331,6 +351,9 @@ class VoiceModeApiMixin:
         a, b = voice_mode.span(st["cut_end"], end, ring.seconds() if ring else 0.0)
         capped = end >= 0 and end - st["cut_end"] > voice_mode.SENTENCE_MAX_S   # the window starts after the last end
         st["cut_end"] = end if end >= 0 else b
+        if voice_mode.is_off(text):                          # 「關閉聲控」: the microphone goes off, nothing is sent
+            self._vm_off_soon("voice")
+            return
         if voice_mode.is_stop(text, self._vm_burst()):        # also 「…刪掉這個檔案 … 停」: none of it is sent
             if time.time() >= st["drop_until"]:
                 self._vm_halt_now("voice")
@@ -338,7 +361,7 @@ class VoiceModeApiMixin:
         if time.time() < st["drop_until"]:                  # part of what was just stopped
             st["dropped"] += 1
             return
-        if not voice_mode.has_words(text):
+        if not voice_mode.has_words(text) or voice_mode.only_fillers(text):   # whisper's text for 「嗯」 is often made up
             return
         q = st.get("q")
         if q is not None:
@@ -372,10 +395,13 @@ class VoiceModeApiMixin:
             if not st["on"] or st["run"] != run or gen != st["gen"]:
                 st["dropped"] += 1                       # stopped while whisper was writing it
                 continue
+            if voice_mode.is_off(words):
+                self._vm_off_soon("voice")
+                return
             if voice_mode.is_stop(words, burst):          # whisper heard the 「停」 Apple missed, with the same timing
                 self._vm_halt_now("voice")                # rule: on its own, or a short last burst after a pause
                 continue
-            if voice_mode.has_words(words):
+            if voice_mode.has_words(words) and not voice_mode.only_fillers(words):
                 self._vm_deliver(words)
 
     def _vm_deliver(self, text: str) -> None:
@@ -390,11 +416,19 @@ class VoiceModeApiMixin:
             self._vm_note(_words(("That tab is waiting on a decision: not sent. Answer it by hand",
                                   "那個分頁正在等你做決定，沒有送出，請自己回答")))
             return
-        first = st["first"]
-        st["first"] = False
-        self._send_text_to_session(s, voice_mode.payload(text, first, _lang()), submit=True)
+        self._vm_intro(s)
+        self._send_text_to_session(s, voice_mode.payload(text, _lang()), submit=True)
         st["sent"] += 1
         self._vm_note(_words(("Sent to ", "已送到 ")) + st["label"] + ": " + " ".join(text.split())[:60])
+
+    def _vm_intro(self, s) -> None:
+        """How voice mode works, once each time it turns on, as a message of its own: when it turns on, or before the
+        first sentence when the tab had a question on screen then."""
+        st = self._vm()
+        if not st["first"]:
+            return
+        st["first"] = False
+        self._send_text_to_session(s, voice_mode.intro(_lang()), submit=True)
 
     def _vm_blocked(self, sid: str) -> bool:
         """The AI in the tab is asking something (its own permission prompt, a choice): the same test voice control uses."""
@@ -418,7 +452,6 @@ class VoiceModeApiMixin:
         if ring is not None:        # sf-speech drops all it heard so far: the next sentence's audio starts after it
             st["cut_end"] = ring.seconds()
         st["halts"] += 1
-        st["first"] = True          # the session has ended: the next sentence says again how to ask for one
         ctl = st.get("ctl")
         if ctl is not None:
             try:
@@ -435,14 +468,18 @@ class VoiceModeApiMixin:
         self._vm_note(_words(("Stopped. Still listening", "已停止，還在聽")))
 
     def _vm_interrupt(self, s) -> None:
-        """One Esc to the operation tab: the AI's turn stops (one only: two would open the AI's own menus)."""
+        """The AI's turn stops and nothing it was given is sent again (voice_mode.halt_keys says why and how)."""
         try:
             name = getattr(s, "_tmux_name", None)
-            if name:
-                subprocess.run(["tmux", "send-keys", "-t", tmux_sessions.pane_target(name), "Escape"],
-                               capture_output=True, timeout=2)
-            else:
-                s.write("\x1b")
+            cli = agent_status.worker_kind(str(getattr(s, "cmd", "") or ""))
+            for i, keys in enumerate(voice_mode.halt_keys(cli)):
+                if i:
+                    time.sleep(0.15)             # Esc right after ↑ would read as one escape sequence
+                if name:
+                    subprocess.run(["tmux", "send-keys", "-t", tmux_sessions.pane_target(name)] + keys,
+                                   capture_output=True, timeout=2)
+                else:
+                    s.write(voice_mode.pty_bytes(keys))
         except Exception:
             _swallow("voice_mode:interrupt")
 

@@ -25,6 +25,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -485,6 +486,22 @@ def _running_tests() -> bool:
         return bool(sf_config._running_tests())
     except Exception:
         return os.environ.get("SHELLFRAME_TESTS") == "1"
+
+
+# whisper writes these on silence or noise, from the subtitled videos it learned from: credits and sign-offs nobody said
+_MADE_UP = re.compile(
+    r"字幕\s*(?:製作|制作|由|提供|組|组|志願|志愿|翻譯|翻译|校對|校对|:|：|by)|請不吝|请不吝|點贊|点赞|明鏡|明镜|點點欄目|点点栏目"
+    r"|(?:謝謝|谢谢|感謝|感谢)(?:大家|各位)?(?:的)?(?:觀看|观看|收看|收聽|收听)"
+    r"|thanks? (?:you )?for watching|please (?:like and )?subscribe|like and subscribe|subtitles? by|amara\.org",
+    re.IGNORECASE)
+_BRACKETED = re.compile(r"\s*[(（\[【［〔《<].*[)）\]】］〕》>]\s*", re.DOTALL)
+
+
+def made_up(text: str) -> bool:
+    """whisper's words that nobody said: a subtitle credit (「(字幕製作:貝爾)」), a video sign-off ("Thank you for
+    watching"), or nothing but a note in brackets (「(音樂)」). The caller uses Apple's words instead."""
+    t = str(text or "")
+    return bool(t.strip()) and (bool(_MADE_UP.search(t)) or _BRACKETED.fullmatch(t) is not None)
 
 
 def text_within(budget: float, wav_path: str = "", pcm: bytes = None, model_dir=None, run_dir=None):

@@ -250,10 +250,17 @@ with patch.object(api_voice, "_dlog", lambda tag, msg: logged.append(msg)), \
     check("stop, the default: whisper writes the text (Apple only showed the live words)", r.get("text") == "幫我打開 Chrome，然後寫信。"
           and not whisper and any(m.startswith("text: whisper in") for m in logged), r)
     recording()
-    with patch.object(stt_server, "text_within", lambda *a, **k: "幫我打開記事本，然後寫信。" + "請不吝點讚、訂閱、轉發、打賞支持明鏡與點點欄目。" * 2):
+    with patch.object(stt_server, "text_within", lambda *a, **k: "幫我打開記事本，然後寫信。" + "然後再寫一封信給大家。" * 3):
         r = json.loads(api.mic_record_stop(""))
-    check("whisper gives far more than Apple heard (a made-up line, repeated): Apple's words", r.get("text") == "幫我打開記事本，然後寫信。"
+    check("whisper gives far more than Apple heard (a repeated line): Apple's words", r.get("text") == "幫我打開記事本，然後寫信。"
           and any("letters for 11" in m for m in logged), r)
+    for made in ("(字幕製作:貝爾)", "幫我打開記事本，然後寫信。請不吝點讚訂閱轉發打賞支持明鏡與點點欄目", "Thank you for watching."):
+        recording()
+        logged.clear()
+        with patch.object(stt_server, "text_within", lambda *a, made=made, **k: made):
+            r = json.loads(api.mic_record_stop(""))
+        check(f"whisper's made-up words ({made[:12]}…): Apple's words, the log says so", r.get("text") == "幫我打開記事本，然後寫信。"
+              and any(m.startswith("text: Apple's words (whisper made up a sentence") for m in logged), (r, logged[-3:]))
     recording()
     with patch.object(stt_server, "text_within", lambda *a, **k: "幫我打開記事本 Notes，然後寫 meeting notes 的信。"):
         r = json.loads(api.mic_record_stop(""))

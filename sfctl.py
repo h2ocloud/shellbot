@@ -937,6 +937,9 @@ def build_parser():
                                              "computer <tool> [--args '{json}'] is call mac <tool>")
     p_comp.add_argument("tool", nargs="?", default="", help="help, status, request, wait, stop or apps")
     p_comp.add_argument("--args", dest="computer_args", default="", help="The tool's arguments as one JSON object")
+    p_voice = sub.add_parser("voice", help="Voice mode (macOS): voice off turns it and the microphone off when the person asks; "
+                                           "voice status says whether it is on. It cannot be turned on from here")
+    p_voice.add_argument("action", choices=["off", "status"])
     p_task = sub.add_parser("task", help="Tasks kept across sessions and bots (state.db): add \"title\"; list; mine; show N; "
                                           "update N; note N \"text\"; done N [\"result\"]; drop N [\"why\"]; stuck; "
                                           "tidy [--days N] [--dry-run] [--force]")
@@ -1295,6 +1298,9 @@ def main():
         _load_sf_notify()
         import computer_upstream
         return computer_upstream.cli(args.tool, args.computer_args)
+    elif args.cmd == "voice":
+        _print_result(_rpc("voice_mode_off" if args.action == "off" else "voice_mode_status",
+                           {"from_sid": os.environ.get("SF_SID", "")}, timeout=10))
     elif args.cmd == "task":
         return _cmd_task(args)
     elif args.cmd == "deliver":

@@ -864,6 +864,9 @@ ShellBot Computer window (`sfctl computer wait --args '{"approval_id": "..."}'`)
 prompt while the switches are on; a plain pi tab does not, so read this section or `sfctl computer help`. Details and where the screen
 goes: [`computer-use-for-ai.md`](computer-use-for-ai.md).
 
+Voice mode: when the person speaks to your tab through voice mode (messages tagged 🎙) and asks to turn it off, run
+**`sfctl voice off`**. It turns voice mode and the microphone off and cannot turn them on; `sfctl voice status` says whether it is on.
+
 ## 5. Which build has what
 
 `sfctl version` first, then:

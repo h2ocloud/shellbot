@@ -285,6 +285,12 @@ def run(browser, base, engine):
     check("a push of off with a reason shows a notice, not a dialog", "停止鍵結束了聲控模式" in page.evaluate("document.getElementById('sfvm-toast').textContent")
           and page.evaluate("!document.querySelector('.sf-dialog')"))
     page.evaluate("document.getElementById('sfvm-toast').remove()")
+    for why, words in (("voice", "你說了關閉聲控"), ("sfctl", "操作分頁的 AI 照你的要求關閉了聲控")):
+        push(page, True, "x")
+        push(page, False, "", why)
+        page.wait_for_selector("#sfvm-toast", timeout=3000)
+        check(f"off by {why}: the notice says who turned it off", words in page.evaluate("document.getElementById('sfvm-toast').textContent"))
+        page.evaluate("document.getElementById('sfvm-toast').remove()")
     push(page, True, "x")
     push(page, False, "", "toggle")
     page.wait_for_timeout(200)

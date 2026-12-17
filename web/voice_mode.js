@@ -78,6 +78,8 @@
       case 'idle': return t('Nothing heard for 15 minutes: voice mode and the microphone are off.', '15 分鐘沒聽到聲音，聲控模式和麥克風已關閉。');
       case 'ended': return t('The microphone stopped: voice mode is off.', '麥克風停止了，聲控模式已關閉。');
       case 'no_target': return t('The operation tab is gone: voice mode and the microphone are off.', '操作分頁不見了，聲控模式和麥克風已關閉。');
+      case 'voice': return t('You said to turn voice mode off: the microphone is off.', '你說了關閉聲控，麥克風已關閉。');
+      case 'sfctl': return t('The AI in the operation tab turned voice mode off, as you asked: the microphone is off.', '操作分頁的 AI 照你的要求關閉了聲控，麥克風已關閉。');
       default: return '';
     }
   }

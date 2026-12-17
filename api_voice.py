@@ -314,6 +314,9 @@ class VoiceApiMixin:
         words = stt_server.text_within(stt_server.TEXT_BUDGET_S, wav_path=wav_path, pcm=pcm)
         ms = (time.time() - t0) * 1000
         words = (words or "").strip()
+        if words and stt_server.made_up(words):         # 「(字幕製作:貝爾)」 on silence or noise: nobody said it
+            _dlog("mic", f"text: Apple's words (whisper made up a sentence, {ms:.0f} ms)")
+            return apple_text
         n_w, n_a = (len(re.sub(r"[\W_]+", "", x)) for x in (words, apple_text))
         if words and (n_w > 2 * n_a + 12 or 2 * n_w + 4 < n_a):
             # far more than Apple heard (letters, punctuation aside): whisper's made-up endings or a repeated line;

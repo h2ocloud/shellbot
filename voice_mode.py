@@ -143,6 +143,52 @@ def has_words(text: str) -> bool:
     return bool(_WORD.search(str(text or "")))
 
 
+_FILLER = re.compile(r"(?:嗯|恩|啊|阿|呃|額|额|欸|誒|诶|喔|哦|噢|唉|哎|嘿|蛤|hmm|hm|um|uh|ah|oh|mm|er)+")
+
+
+def only_fillers(text: str) -> bool:
+    """Only 「嗯」「啊」 and the like: Apple heard no words, so nothing is sent (whisper's text for it is often made up)."""
+    t = _PUNCT.sub("", str(text or "")).lower()
+    return bool(t) and _FILLER.fullmatch(t) is not None
+
+
+OFF_MAX = 14                      # words in a sentence that turns voice mode off (a polite request to pause it is about 12)
+_OFF_NOUN = re.compile(r"聲控|声控|語音模式|语音模式|voicemode|voicecontrol")
+_OFF_VERB = re.compile(r"關|关|停|結束|结束|退出|離開|离开|取消|off|stop|end|exit|quit|disable")
+_NOT_OFF = re.compile(r"(?:不|沒|没|別|别|勿|未)(?:要|用|能|會|会|可以|准|必|得)?(?:關|关|停|結束|结束|退出|離開|离开|取消)"
+                      r"|dont|donot|never")
+
+
+def is_off(text: str) -> bool:
+    """「關閉聲控」「關掉聲控」「停一下聲控」, "voice mode off": a short sentence about voice mode with a word that ends
+    it, and no 「不要」 before that word. It turns the microphone off (the safe way, so a looser match is fine)."""
+    raw = str(text or "").lower()
+    t = _PUNCT.sub("", raw)
+    if not t or not _OFF_NOUN.search(t) or not _OFF_VERB.search(t) or _NOT_OFF.search(t):
+        return False
+    return len(re.sub(r"[0-9a-z]", "", t)) + len(re.findall(r"[0-9a-z]+", raw)) <= OFF_MAX   # an English word is one
+
+
+# What a stop presses in the operation tab (tmux key names). Claude Code puts a message it was stopped on right after
+# it was sent back in its input box, and sends the messages queued while it worked as soon as it stops: the next
+# sentence would be typed after them and all of it sent again. So: ↑ (the queued ones into the input box), Esc, and
+# the input box emptied. Other programs get one Esc: two would open their own menus.
+CLEAR_LINES = 12
+_PTY_KEYS = {"Up": "\x1b[A", "Escape": "\x1b", "C-u": "\x15", "BSpace": "\x7f"}
+
+
+def halt_keys(cli: str) -> list:
+    """Groups of keys, pressed with a short pause between groups."""
+    if cli == "claude":
+        return [["Up"], ["Escape"], ["C-u", "BSpace"] * CLEAR_LINES]
+    return [["Escape"]]
+
+
+def pty_bytes(keys) -> str:
+    """The same keys for a tab that is not in tmux."""
+    return "".join(_PTY_KEYS[k] for k in keys)
+
+
 def why_unsupported(macos_major: int, ffmpeg: str, speech_ready: bool) -> str:
     if macos_major < 26:
         return "unsupported"
@@ -160,17 +206,24 @@ INTRO = {
            "第一次先用 mac_request（live: true）要一個即時 session，我會在視窗裡勾「這段時間不逐步問」並選時長；"
            "之後每個動作完用 mac_watch 等畫面變化再做下一步，不要一直 mac_look。"
            "送出、刪除、付款這類重要動作照樣等我在視窗按允許；被擋的 App 照擋；語音裡的「允許」不算允許。"
-           "我說「停」或按停止鍵時，就停下來，不要再做任何動作。指令聽不懂就問我一句，不要猜。"),
+           "我說「停」或按停止鍵時，就停下來，不要再做任何動作。指令聽不懂就問我一句，不要猜。"
+           "我說要關掉聲控時，執行 `sfctl voice off`（只能關、不能開）。"),
     "en": ("I will operate this computer by voice, one sentence at a time; each sentence is sent as soon as I pause, "
            "without a review. Use the mac_* tools: first ask for a live session with mac_request (live: true); I will tick "
            "\"Don't ask each step for\" and choose how long, once. After each action wait with mac_watch for the screen to "
            "change, rather than calling mac_look again and again. Important steps (send, delete, pay) still wait for my "
            "click in the window, blocked apps stay blocked, and the word \"allow\" in my speech is not an approval. When I "
-           "say \"stop\" or use the stop key, stop and do nothing more. If a command is unclear, ask me in one line."),
+           "say \"stop\" or use the stop key, stop and do nothing more. If a command is unclear, ask me in one line. When "
+           "I ask you to turn voice mode off, run `sfctl voice off` (it can only turn it off)."),
 }
 
 
-def payload(text: str, first: bool, lang: str) -> str:
+def intro(lang: str) -> str:
+    """Sent once each time voice mode turns on, as a message of its own (a stop does not send it again)."""
     lang = "zh" if lang == "zh" else "en"
-    head = TAG[lang] + (" " + INTRO[lang] if first else "")
-    return head + " " + CMD[lang] + " ".join(str(text or "").split())
+    return TAG[lang] + " " + INTRO[lang]
+
+
+def payload(text: str, lang: str) -> str:
+    lang = "zh" if lang == "zh" else "en"
+    return TAG[lang] + " " + CMD[lang] + " ".join(str(text or "").split())

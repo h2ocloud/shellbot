@@ -99,15 +99,27 @@ check("words: Chinese, English, digits; not a lone mark", VM.has_words("打開")
       and not VM.has_words(".") and not VM.has_words("。，"))
 check("unsupported reasons", VM.why_unsupported(15, "/x/ffmpeg", True) == "unsupported" and VM.why_unsupported(26, "", True) == "no_ffmpeg"
       and VM.why_unsupported(26, "/x/ffmpeg", False) == "no_speech" and VM.why_unsupported(27, "/x/ffmpeg", True) == "")
-first, later = VM.payload("打開記事本", True, "zh"), VM.payload("打開記事本", False, "zh")
-check("the first sentence: tag, how to work (live session once, mac_watch, approvals stay clicks), then the words",
+first, later = VM.intro("zh"), VM.payload("打開記事本", "zh")
+check("the instructions: a message of their own (tag, live session once, mac_watch, approvals stay clicks, how to turn off)",
       first.startswith(VM.TAG["zh"]) and "mac_request" in first and "live: true" in first and "不逐步問" in first
-      and "mac_watch" in first and "「允許」不算允許" in first and first.endswith(" 指令：打開記事本"), first)
-check("…later ones: the tag and the words only", later == VM.TAG["zh"] + " 指令：打開記事本")
+      and "mac_watch" in first and "「允許」不算允許" in first and "sfctl voice off" in first and "指令：" not in first, first)
+check("…a sentence: the tag and the words only", later == VM.TAG["zh"] + " 指令：打開記事本")
 check("one line: no newline (where there is no bracketed paste a newline would be an Enter)",
-      "\n" not in first and "\r" not in first and "\n" not in VM.payload("打開\n記事本\r", True, "en"))
-check("English and Japanese interfaces get the English text", VM.payload("x", True, "ja") == VM.payload("x", True, "en")
-      and "mac_watch" in VM.payload("x", True, "en"))
+      "\n" not in first and "\r" not in first and "\n" not in VM.payload("打開\n記事本\r", "en") and "\n" not in VM.intro("en"))
+check("English and Japanese interfaces get the English text", VM.payload("x", "ja") == VM.payload("x", "en")
+      and VM.intro("ja") == VM.intro("en") and "mac_watch" in VM.intro("en") and "sfctl voice off" in VM.intro("en"))
+check("「關閉聲控」 and the like turn voice mode off", all(VM.is_off(t) for t in (
+    "關閉聲控", "關掉聲控。", "停止聲控", "聲控關掉", "結束聲控模式", "請你停一下聲控的功能", "voice mode off", "Please turn off voice mode now")))
+check("…not with 「不要」 before the word, nor a long sentence, nor without 聲控", not any(VM.is_off(t) for t in (
+    "聲控不要關", "別關聲控", "不用停聲控", "聲控模式很好用，我們繼續用它來開 Chrome 然後停在首頁", "停", "幫我關掉 Chrome", "")))
+check("only fillers (「嗯」「啊」, Hmm): no words to send", all(VM.only_fillers(t) for t in ("嗯", "嗯。", "啊啊", "Hmm", "um uh"))
+      and not any(VM.only_fillers(t) for t in ("嗯，不是", "打開", "", "。")))
+check("a stop in a Claude tab: ↑ (queued messages back), Esc, then the input box emptied, in that order",
+      VM.halt_keys("claude")[:2] == [["Up"], ["Escape"]] and set(VM.halt_keys("claude")[2]) == {"C-u", "BSpace"}
+      and len(VM.halt_keys("claude")[2]) >= 2 * 8, VM.halt_keys("claude"))
+check("…other programs: one Esc only (two open their menus)", VM.halt_keys("codex") == [["Escape"]] and VM.halt_keys("") == [["Escape"]])
+check("…the same keys for a tab outside tmux", VM.pty_bytes(["Up"]) == "\x1b[A" and VM.pty_bytes(["Escape"]) == "\x1b"
+      and VM.pty_bytes(["C-u", "BSpace"]) == "\x15\x7f")
 
 print("── the mixin")
 TMP = Path(tempfile.mkdtemp(prefix="sf-vm-"))
@@ -205,11 +217,18 @@ for p in P:
     p.start()
 
 
+intros = []
+
+
 def turn_on(script, active="s1"):
+    """The instructions sent as voice mode turns on go to `intros`; `sent` keeps the sentences."""
     os.environ["FAKE_VM"] = json.dumps(script)
     CTL.write_text("")
     sent.clear(); pages.clear(); asks.clear(); interrupts.clear(); spawned.clear()
-    return json.loads(api.voice_mode_toggle(active))
+    r = json.loads(api.voice_mode_toggle(active))
+    intros[:] = [x for x in sent if "mac_request" in x[1]]
+    sent[:] = [x for x in sent if "mac_request" not in x[1]]
+    return r
 
 
 def off():
@@ -264,7 +283,9 @@ check("push-to-talk is refused while voice mode listens", json.loads(api.mic_rec
 until(lambda: len(sent) >= 2)
 check("two sentences typed into the tab, submitted; the lone mark not sent", [re.split("Command: |指令：", t)[-1] for _, t, _ in sent] == ["打開記事本", "寫一封信"]
       and all(sub for _, _, sub in sent) and all(s is api.sessions["s1"] for s, _, _ in sent), sent)
-check("…the first with the instructions, the second without", "mac_watch" in sent[0][1] and "mac_watch" not in sent[1][1])
+check("…the instructions went once, as voice mode turned on, as a message of their own, submitted; the sentences without",
+      len(intros) == 1 and intros[0][1] == VM.intro(api_voice_mode._lang()) and intros[0][2] is True
+      and "mac_watch" not in sent[0][1] and "mac_watch" not in sent[1][1], (intros, sent))
 check("…the bar says where they went", until(lambda: "note 已送到 Bot s1" in CTL.read_text() or "note Sent to Bot s1" in CTL.read_text()),
       CTL.read_text())
 off()
@@ -289,7 +310,8 @@ check("「…刪掉這個檔案 … 停」: a stop (drop, the helper, one Esc)",
       and ("voice", {"action": "stop"}) in asks, (CTL.read_text(), interrupts, asks))
 check("…none of it is sent; then 「幫我把音樂暫停」 said in one go is sent", until(lambda: len(sent) == 1, 6)
       and sent[0][1].endswith("幫我把音樂暫停") and api._vm()["halts"] == 1, sent)
-check("…as the first sentence after a stop (the session ended) it has the instructions again", "mac_request" in sent[0][1], sent[:1])
+check("…a stop does not send the instructions again (they were sent once, as it turned on)",
+      "mac_request" not in sent[0][1] and len(intros) == 1, (intros, sent[:1]))
 sent.clear()
 api._vm()["drop_until"] = 0
 blocked_screen = [True]
@@ -441,6 +463,58 @@ check("sf-speech ends: off", until(lambda: api._vm()["on"] is False) and pages[-
 with patch.object(VM, "IDLE_OFF_S", 0.3):
     turn_on([])
     check("nothing heard for IDLE_OFF_S: off", until(lambda: api._vm()["on"] is False) and pages[-1].get("why") == "idle")
+
+
+helper.update(seq=0, reason="")
+whisper.update(reply=None, delay=0.0, calls=[])
+turn_on([{"sleep": 0.2}, {"u": "關閉聲控", "end": 0.9, "lb": 0.6, "lp": 99}])
+check("「關閉聲控」 (Apple's words): off at once, nothing typed, the page says why",
+      until(lambda: api._vm()["on"] is False) and pages[-1].get("why") == "voice" and sent == [] and not whisper["calls"], (pages[-1:], sent))
+whisper.update(reply="關閉聲控。", calls=[])
+turn_on([{"sleep": 0.3}, {"u": "關閉生控", "end": 1.2, "lb": 0.8, "lp": 99}])
+check("…whisper's 「關閉聲控」 where Apple heard 「關閉生控」: off as well", until(lambda: api._vm()["on"] is False)
+      and pages[-1].get("why") == "voice" and sent == [], (pages[-1:], sent))
+whisper.update(reply="(字幕製作:貝爾)", calls=[])
+turn_on([{"sleep": 0.2}, {"u": "嗯", "end": 0.8, "lb": 0.3, "lp": 99}, {"sleep": 0.3}, {"u": "打開記事本", "end": 2.2, "lb": 1.0, "lp": 0.9}])
+check("「嗯」 alone (no words): not sent, whisper not asked for it; whisper's made-up 「(字幕製作:貝爾)」 for the next: Apple's words",
+      until(lambda: len(sent) == 1) and sent[0][1].endswith("打開記事本") and len(whisper["calls"]) == 1, (sent, whisper["calls"]))
+api._vm_sentence("嗯，然後")
+time.sleep(0.3)
+check("…a filler with words is a sentence", until(lambda: len(sent) == 2), sent)
+r = json.loads(json.dumps(api._voice_mode_rpc("voice_mode_status", {})))
+check("sfctl voice status: on, and the tab", r == {"success": True, "on": True, "target": "Bot s1"}, r)
+r = api._voice_mode_rpc("voice_mode_off", {"from_sid": "s7"})
+check("sfctl voice off: off, the page says the AI did it", r["success"] and r["was_on"] is True
+      and until(lambda: api._vm()["on"] is False) and pages[-1].get("why") == "sfctl", (r, pages[-1:]))
+r = api._voice_mode_rpc("voice_mode_off", {})
+check("…again: it was already off, nothing else happens", r["success"] and r["was_on"] is False and api._vm()["on"] is False, r)
+check("…and nothing outside the window turns it on: the RPC has no on", "voice_mode_on" not in Path(api_voice_mode.__file__).read_text()
+      and set(re.findall(r'"(voice_mode_\w+)"', (HERE / "api_remote.py").read_text())) == {"voice_mode_off", "voice_mode_status"})
+with patch.object(api, "_vm_blocked", lambda sid: True):
+    turn_on([])
+check("a question on the tab as it turns on: the instructions wait", intros == [] and api._vm()["first"] is True, intros)
+api._vm()["first"] = True
+with patch.object(api, "_vm_blocked", lambda sid: False):
+    api._vm_deliver("打開記事本")
+check("…and go before the first sentence, as a message of their own", len(sent) == 2 and "mac_request" in sent[0][1]
+      and sent[1][1].endswith("打開記事本") and "mac_request" not in sent[1][1], sent)
+off()
+
+print("── the keys a stop presses")
+runs, writes = [], []
+fake_run = lambda cmd, **kw: runs.append(cmd) or types.SimpleNamespace(returncode=0)
+claude_tab = types.SimpleNamespace(_tmux_name="sf_s1", cmd="claude --permission-mode default", write=writes.append)
+with patch.object(api_voice_mode.subprocess, "run", fake_run), patch.object(api_voice_mode.time, "sleep", lambda s: None):
+    api_voice_mode.VoiceModeApiMixin._vm_interrupt(api, claude_tab)
+    claude_keys = [c[c.index("-t") + 2:] for c in runs]
+    runs.clear()
+    api_voice_mode.VoiceModeApiMixin._vm_interrupt(api, types.SimpleNamespace(_tmux_name="sf_s2", cmd="codex", write=writes.append))
+    codex_keys = [c[c.index("-t") + 2:] for c in runs]
+    runs.clear()
+    api_voice_mode.VoiceModeApiMixin._vm_interrupt(api, types.SimpleNamespace(_tmux_name=None, cmd="claude", write=writes.append))
+check("Claude in tmux: ↑, then Esc, then the input box emptied, as three presses", claude_keys == VM.halt_keys("claude"), claude_keys)
+check("…another program: one Esc", codex_keys == [["Escape"]], codex_keys)
+check("…a tab outside tmux: the same keys written", runs == [] and writes == [VM.pty_bytes(k) for k in VM.halt_keys("claude")], writes)
 
 
 class FakeHotkey:

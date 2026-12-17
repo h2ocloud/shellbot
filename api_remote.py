@@ -1343,6 +1343,8 @@ class RemoteApiMixin:
             return self._push_route(cmd, args)
         elif cmd == "push_notify":
             return self._push_notify(args)
+        elif cmd in ("voice_mode_off", "voice_mode_status"):
+            return self._voice_mode_rpc(cmd, args)
         elif cmd == "tg_send":
             return bridge_home.tg_send(self, str(args.get("text") or ""), str(args.get("from_sid") or ""))
         elif cmd == "tg_push":
