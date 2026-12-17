@@ -586,7 +586,8 @@ extension SelfTest {
         let click = rig.broker.handle(line: req("click", ["x": 100, "y": 70, "seq": seq2]), caller: callerIn(paneA))
         try expect(click.status == "waiting_for_person", "clicking it at its place asks too: \(click.status)")
         if let id = click.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
-        for t in ["Close", "Quit Notes", "清空垃圾桶", "Empty Trash", "削除", "強制結束", "Erase…"] {
+        for t in ["Close", "Quit Notes", "清空垃圾桶", "Empty Trash", "削除", "強制結束", "Erase…", "Reset Safari…", "重設",
+                  "重置", "Uninstall", "解除安裝", "Sign Out", "Replace All", "全部取代", "Format Disk", "格式化"] {
             try expect(LiveRules.menuItemClosesOrDeletes(role: "AXMenuItem", title: t), "closes or deletes: \(t)")
         }
         for t in ["New", "新增", "Open…", "Save", "Copy", "Paste", "顯示方式"] {

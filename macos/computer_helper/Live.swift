@@ -195,8 +195,9 @@ enum LiveRules {
     /// Menu items that close, quit, delete, trash, empty or erase. Lowercase substrings; a false positive costs one approval.
     static let closingMenuWords: [String] = [
         "quit", "close", "delete", "trash", "move to bin", "empty", "erase", "remove", "clear", "discard", "revert",
-        "log out", "shut down", "restart", "force",
+        "log out", "shut down", "restart", "force", "reset", "uninstall", "sign out", "replace", "format",
         "結束", "關閉", "刪除", "垃圾桶", "清空", "清除", "抹除", "移除", "丟棄", "回復成", "登出", "關機", "重新開機", "強制",
+        "重置", "重設", "解除安裝", "取代", "格式化",
         "退出", "关闭", "删除", "废纸篓", "清除",
         "終了", "閉じる", "削除", "ゴミ箱", "空にする", "消去",
     ]
