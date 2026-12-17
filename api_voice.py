@@ -191,11 +191,13 @@ class VoiceApiMixin:
         self._mic_sweep(tmp)
         self._mic_partial_text = ""
 
+        # -flush_packets 1: without it ffmpeg holds the raw PCM back (about 8 s of it) before the first write, so
+        # mic_partial read an empty file and the first words came after 8 s (12/17)
         def _spawn(in_args):
             return subprocess.Popen(
                 [ffmpeg, "-hide_banner", "-loglevel", "error", *in_args,
                  "-ac", "1", "-ar", "16000", "-t", str(self._MIC_MAX_SEC),
-                 "-f", "s16le", "-acodec", "pcm_s16le", "-y", out],
+                 "-flush_packets", "1", "-f", "s16le", "-acodec", "pcm_s16le", "-y", out],
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
         if sys.platform == "darwin":
