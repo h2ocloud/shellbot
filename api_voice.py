@@ -290,7 +290,8 @@ class VoiceApiMixin:
             apple_speech.build_in_background(lambda m: _dlog("mic", m))
             return False
         c = stt_server.choices()
-        s = apple_speech.Stream(["--file", out, "--locale", apple_speech.locale_for(c["language"], c["ui"])], exe)
+        s = apple_speech.Stream(["--file", out, "--locale", apple_speech.locale_for(c["language"], c["ui"])]
+                                + apple_speech.context_args(), exe)
         if not s.start():
             return False
         self._mic_apple = s

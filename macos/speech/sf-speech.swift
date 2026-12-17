@@ -4,6 +4,9 @@
 //                                                     microphone's recorder, -flush_packets), until "stop" on stdin
 //   sf-speech --stdin --locale zh-TW [--gap 0.8]      read raw PCM from stdin until it closes; with --gap, a pause of
 //             [--bar <idle words>] [--control-fd N]   that many seconds after speech ends a sentence (voice mode)
+//   --context-file <path> (with either): words to expect, one per line (app names: "Chrome", "Notes"), given to the
+//                                         analyzer as contextual strings (AnalysisContext, macOS 26) so that an English
+//                                         name inside a Chinese sentence is written as the name
 //
 // --gap: speech is a 20 ms frame louder than the room's noise floor by 10 dB (the floor follows quieter frames at
 // once and louder ones slowly) and than --quiet-db (default -50 dBFS); a sentence also ends when it has words and
@@ -53,6 +56,7 @@ struct Options {
     var quietDB = -50.0
     var bar: String? = nil
     var controlFd: Int32 = -1
+    var contextFile = ""
 }
 
 func parse() -> Options? {
@@ -68,6 +72,7 @@ func parse() -> Options? {
         case "--quiet-db": guard !args.isEmpty, let q = Double(args.removeFirst()) else { return nil }; o.quietDB = q
         case "--bar": guard !args.isEmpty else { return nil }; o.bar = args.removeFirst()
         case "--control-fd": guard !args.isEmpty, let f = Int32(args.removeFirst()), f > 2 else { return nil }; o.controlFd = f
+        case "--context-file": guard !args.isEmpty else { return nil }; o.contextFile = args.removeFirst()
         default: return nil
         }
     }
@@ -264,6 +269,21 @@ final class Counter: @unchecked Sendable {
     }
 }
 
+/// The words to expect (--context-file): one per line, at most 200 of at most 64 characters. A missing or unreadable
+/// file is no words: the recognition goes on without them.
+func contextWords(_ path: String) -> [String] {
+    guard !path.isEmpty, let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+    var seen = Set<String>()
+    var words: [String] = []
+    for line in text.split(whereSeparator: \.isNewline) {
+        let w = line.trimmingCharacters(in: .whitespaces)
+        if w.isEmpty || w.count > 64 || !seen.insert(w).inserted { continue }
+        words.append(w)
+        if words.count >= 200 { break }
+    }
+    return words
+}
+
 @available(macOS 26.0, *)
 func run(_ o: Options) async -> Int32 {
     let wanted = Locale(identifier: o.locale).identifier(.bcp47)
@@ -276,6 +296,12 @@ func run(_ o: Options) async -> Int32 {
                                         reportingOptions: [.volatileResults, .fastResults],
                                         attributeOptions: [.audioTimeRange])
     let analyzer = SpeechAnalyzer(modules: [transcriber])
+    let words = contextWords(o.contextFile)
+    if !words.isEmpty {
+        let context = AnalysisContext()
+        context.contextualStrings[.general] = words
+        do { try await analyzer.setContext(context) } catch {}   // only a hint: without it the words are as before
+    }
     guard let fmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]),
           let src = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)
     else {
@@ -461,7 +487,7 @@ func run(_ o: Options) async -> Int32 {
 
 guard let opts = parse() else {
     FileHandle.standardError.write(("usage: sf-speech (--file <pcm> | --stdin) [--locale zh-TW] [--gap 0.8] [--quiet-db -50] "
-                                    + "[--bar <idle words>] [--control-fd N]\n").data(using: .utf8)!)
+                                    + "[--bar <idle words>] [--control-fd N] [--context-file <path>]\n").data(using: .utf8)!)
     exit(64)
 }
 if #available(macOS 26.0, *), let idle = opts.bar {

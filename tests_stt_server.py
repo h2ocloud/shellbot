@@ -265,12 +265,26 @@ with patch.object(stt_server, "BASE_FALLBACKS", ()):
         (md / "ggml-large-v3-turbo-q5_0.bin").write_bytes(b"tttttt")
         check("chosen and installed: the final pass", stt_server.final_model("large-v3-turbo-q5_0", md)[0]
               == "large-v3-turbo-q5_0")
-check("Chinese interface: zh with the traditional prompt", stt_server.language_for("", "zh") == ("zh", stt_server.ZH_PROMPT))
-check("English and Japanese interfaces: their language, no prompt",
-      stt_server.language_for("", "en") == ("en", "") and stt_server.language_for("", "ja") == ("ja", ""))
-check("the setting wins; auto has no prompt", stt_server.language_for("auto", "zh") == ("auto", "")
-      and stt_server.language_for("en", "zh") == ("en", ""))
-check("an unknown setting or interface: auto", stt_server.language_for("xx", "") == ("auto", ""))
+NAMES = ["Chrome", "Safari", "Finder", "Notes"]
+zh = stt_server.language_for("", "zh", NAMES)
+check("Chinese interface: zh, the traditional prompt first, then the app names",
+      zh[0] == "zh" and zh[1] == stt_server.ZH_PROMPT + "常用 App：Chrome、Safari、Finder、Notes。", zh)
+check("English interface: en, the names alone", stt_server.language_for("", "en", NAMES) == ("en", "Apps: Chrome, Safari, Finder, Notes."))
+check("Japanese: its language, no prompt", stt_server.language_for("", "ja", NAMES) == ("ja", ""))
+check("the setting wins; auto has no prompt", stt_server.language_for("auto", "zh", NAMES) == ("auto", "")
+      and stt_server.language_for("en", "zh", NAMES)[0] == "en"
+      and stt_server.language_for("zh", "en", NAMES)[1].startswith(stt_server.ZH_PROMPT))
+check("an unknown setting or interface: auto", stt_server.language_for("xx", "", NAMES) == ("auto", ""))
+check("no names: Chinese keeps exactly the old prompt", stt_server.language_for("", "zh", []) == ("zh", stt_server.ZH_PROMPT)
+      and stt_server.language_for("", "en", []) == ("en", ""))
+many = [f"Application number {i}" for i in range(100)]
+hint = stt_server.app_hint("zh", many)
+check("the hint is bounded: names and characters", hint.count("、") + 1 <= stt_server.HINT_NAMES
+      and len(hint) <= stt_server.HINT_CHARS + 20, (len(hint), hint))
+check("…and the prompt stays far under whisper's 224 tokens (<= 1 token per character, 300 chars max)",
+      len(stt_server.language_for("", "zh", many)[1]) <= 200)
+real_hint = stt_server.language_for("", "zh")[1]
+check("the Mac's own names: common ones first", real_hint.startswith(stt_server.ZH_PROMPT + "常用 App：Chrome、Safari"), real_hint)
 
 print("── the real whisper-server (if installed)")
 real, base = stt_server.server_binary(), stt_server.model_path("base")

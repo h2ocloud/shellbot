@@ -17,9 +17,12 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
+
+import app_names
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "macos" / "speech" / "sf-speech.swift"
@@ -27,6 +30,8 @@ BUILD = HERE / "scripts" / "build_speech_helper.sh"
 BIN_DIR = Path.home() / ".local" / "share" / "shellframe" / "speech"
 LOCALES = {"zh": "zh-TW", "en": "en-US", "ja": "ja-JP"}
 READY_SECONDS = 2.0
+CONTEXT_NAMES = 100        # app names handed to the analyzer as contextual strings (sf-speech reads at most 200)
+CONTEXT_DIR = Path(tempfile.gettempdir()) / "shellframe-speech"   # per user on macOS; 0700, files 0600
 
 _CJK = "　-〿㐀-鿿豈-﫿＀-￯"
 _SPACE_CJK = re.compile(rf"(?<=[{_CJK}])\s+|\s+(?=[{_CJK}])")
@@ -94,6 +99,36 @@ def wanted(live_choice: str) -> bool:
 def locale_for(language: str, ui_lang: str) -> str:
     """Apple's locale for the person's language setting ('' / 'auto' follow the interface; Chinese by default)."""
     return LOCALES.get(language if language in LOCALES else ui_lang, "zh-TW")
+
+
+def context_args(names=None, run_dir=None) -> list:
+    """["--context-file", path] for sf-speech: the app names it should expect ("Chrome", "Notes"), one per line in a
+    file of its own (0600 in a 0700 folder, named after its content so two streams share it); [] when this Mac has no
+    SpeechAnalyzer (macOS before 26), there are no names, or the file cannot be written. Names only, nothing else.
+    In a test nothing is written unless the test names its own `run_dir`."""
+    if macos_major() < 26 or (run_dir is None and _running_tests()):
+        return []
+    words = [w for w in (app_names.names(limit=CONTEXT_NAMES) if names is None else names) if w and "\n" not in w]
+    if not words:
+        return []
+    body = "\n".join(words) + "\n"
+    folder = Path(run_dir or CONTEXT_DIR)
+    path = folder / f"context-{hashlib.sha256(body.encode()).hexdigest()[:12]}.txt"
+    try:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(folder, 0o700)
+        if not path.is_file():
+            tmp = folder / f".context-{os.getpid()}-{threading.get_ident()}.tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(body)
+            os.replace(tmp, path)
+            for old in folder.glob("context-*.txt"):       # one list at a time
+                if old != path:
+                    old.unlink(missing_ok=True)
+    except OSError:
+        return []
+    return ["--context-file", str(path)]
 
 
 _BUILDING = threading.Lock()

@@ -322,6 +322,39 @@ with patch.object(api_voice, "_dlog", lambda tag, msg: None), \
     api._vc_stop({"target": "current"})
 check("the hotkey's text is Apple's, whisper not asked", reviewed == ["幫我打開記事本，然後寫信。"] and not asked, (reviewed, asked))
 
+print("── the app names for Apple (sf-speech --context-file)")
+ctx_dir = TMP / "ctx"
+with patch.object(apple_speech, "macos_major", lambda: 26):
+    a = apple_speech.context_args(["Chrome", "Notes"], run_dir=ctx_dir)
+    check("context_args: --context-file and a path", len(a) == 2 and a[0] == "--context-file" and Path(a[1]).is_file(), a)
+    check("…one name per line, names only", Path(a[1]).read_text(encoding="utf-8") == "Chrome\nNotes\n")
+    check("…the file is 0600 in a 0700 folder", oct(Path(a[1]).stat().st_mode & 0o777) == "0o600"
+          and oct(ctx_dir.stat().st_mode & 0o777) == "0o700", (oct(Path(a[1]).stat().st_mode), oct(ctx_dir.stat().st_mode)))
+    check("…the same names, the same file (two streams share it)", apple_speech.context_args(["Chrome", "Notes"], run_dir=ctx_dir) == a)
+    b = apple_speech.context_args(["Safari"], run_dir=ctx_dir)
+    check("other names: a new file, and only one list stays", b != a and not Path(a[1]).exists() and Path(b[1]).is_file()
+          and len(list(ctx_dir.glob("context-*.txt"))) == 1)
+    check("no names: no arguments", apple_speech.context_args([], run_dir=ctx_dir) == [])
+    check("the Mac's own names by default: Chrome among them", "Chrome" in Path(apple_speech.context_args(run_dir=ctx_dir)[1]).read_text())
+    check("in a test nothing is written unless the test names its folder", apple_speech.context_args() == [])
+    with patch.object(apple_speech, "macos_major", lambda: 15):
+        check("a Mac older than 26: no arguments", apple_speech.context_args(["Chrome"], run_dir=ctx_dir) == [])
+    blocked = TMP / "afile"
+    blocked.write_text("x")
+    check("a folder that cannot be made: no arguments, no error", apple_speech.context_args(["Chrome"], run_dir=blocked / "sub") == [])
+with patch.object(apple_speech, "binary", lambda *a: str(FAKE)), \
+        patch.object(apple_speech, "context_args", lambda *a, **k: ["--context-file", "/x/names.txt"]):
+    stt_server.configure(live="apple")
+    os.environ["FAKE_SF_SPEECH"] = "ok"
+    ARGS.unlink(missing_ok=True)
+    started = api._mic_apple_start(str(TMP / "w.pcm"))
+    until(ARGS.exists, 3)
+    time.sleep(0.2)
+    check("the microphone starts sf-speech with the names", started is True
+          and json.loads(ARGS.read_text())[-2:] == ["--context-file", "/x/names.txt"], ARGS.read_text())
+    api._mic_apple.stop()
+    stt_server.configure()
+
 print("── the real sf-speech")
 ffmpeg = shutil.which("ffmpeg")
 voice_ok = False
@@ -363,6 +396,19 @@ else:
     whole = s.finish()
     check("the whole text right after the end (under 1 s), the words right", whole and "記事本" in whole
           and time.time() - t1 < 1.0, (whole, round(time.time() - t1, 2)))
+    names = TMP / "names.txt"
+    names.write_text("Chrome\nNotes\nGitHub\n", encoding="utf-8")
+    pcm1 = subprocess.run([ffmpeg, "-loglevel", "error", "-i", str(p1), "-ar", "16000", "-ac", "1", "-f", "s16le", "-"],
+                          capture_output=True, check=True).stdout
+    for label, extra in (("with a names file", ["--context-file", str(names)]),
+                         ("a names file that is missing is no names", ["--context-file", str(TMP / "none.txt")])):
+        s = apple_speech.Stream(["--stdin", "--locale", "zh-TW"] + extra, str(exe), stdin=subprocess.PIPE)
+        s.start()
+        s.proc.stdin.write(pcm1)
+        s.proc.stdin.close()
+        s.done.wait(20)
+        check(f"--context-file, {label}: still ready, the words right, done", s.ready and not s.error and "記事本" in s.text(),
+              (s.error, s.text()))
     two = TMP / "two.pcm"
     subprocess.run([ffmpeg, "-loglevel", "error", "-y", "-f", "lavfi", "-t", "1", "-i", "anullsrc=r=16000:cl=mono",
                     "-i", str(p1), "-f", "lavfi", "-t", "1.5", "-i", "anullsrc=r=16000:cl=mono", "-i", str(p2),

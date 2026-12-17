@@ -40,6 +40,8 @@ import uuid
 import wave
 from pathlib import Path
 
+import app_names
+
 MODEL_DIR = Path.home() / ".local" / "share" / "shellframe" / "whisper-models"
 MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
 MODELS = {
@@ -56,6 +58,8 @@ LIVE_CHOICES = ("small-q5_1", "base")          # the default live model: the fir
 FINAL_CHOICES = ("large-v3-turbo-q5_0",)       # optional second pass after the recording stops; off unless chosen
 LANGUAGES = ("", "auto", "zh", "en", "ja")     # "" follows the interface language
 ZH_PROMPT = "以下是繁體中文的句子。"            # without it the small models often answer in simplified characters
+HINT_NAMES = 24            # app names in whisper's prompt: its limit is 224 tokens, and every word of it can leak into the text
+HINT_CHARS = 150           # …and the names together stay this short
 TEXT_BUDGET_S = 2.0        # whisper writes the text sent unless it takes longer: then Apple's words go
 IDLE_SECONDS = 1800        # 30 minutes: about 350 MB for small-q5_1 while it waits (agreed 12/17)
 READY_SECONDS = 30
@@ -112,10 +116,28 @@ def final_model(choice: str = "", model_dir=None):
     return "", ""
 
 
-def language_for(setting: str, ui_lang: str):
-    """(language, prompt) for whisper: the setting, or the interface language when the setting is ''."""
+def app_hint(lang: str, names=None) -> str:
+    """A short plain list of app names for whisper's prompt ("常用 App：Chrome、Safari、…"), so that an English name
+    inside a Chinese sentence is written as the name. Common words first, at most HINT_NAMES names and HINT_CHARS
+    characters; '' for a language that has no hint. Kept plain on purpose: a long or odd prompt leaks into the text."""
+    if lang not in ("zh", "en"):
+        return ""
+    sep = "、" if lang == "zh" else ", "
+    chosen = []
+    for n in (app_names.names(limit=HINT_NAMES) if names is None else names):
+        if len(chosen) >= HINT_NAMES or len(sep.join(chosen + [n])) > HINT_CHARS:
+            break
+        chosen.append(n)
+    if not chosen:
+        return ""
+    return ("常用 App：" if lang == "zh" else "Apps: ") + sep.join(chosen) + ("。" if lang == "zh" else ".")
+
+
+def language_for(setting: str, ui_lang: str, names=None):
+    """(language, prompt) for whisper: the setting, or the interface language when the setting is ''. The prompt of
+    Chinese is ZH_PROMPT, then the app names; English gets the names alone. `names` (tests) replaces the Mac's."""
     lang = setting if setting in LANGUAGES and setting else (ui_lang if ui_lang in ("zh", "en", "ja") else "auto")
-    return lang, (ZH_PROMPT if lang == "zh" else "")
+    return lang, ((ZH_PROMPT if lang == "zh" else "") + app_hint(lang, names))
 
 
 def download(name: str, model_dir=None, progress=None, url_base: str = MODEL_URL, opener=None) -> str:
