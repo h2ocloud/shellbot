@@ -389,16 +389,16 @@ extension Broker {
         if tool == "type" || tool == "key" {
             // Keys go to the front app's window: it must be on the screen this tab last looked at. Cannot see it,
             // cannot type into it (12/17: three displays, the picture showed one, the window was on another).
-            // With no window on screen at all (TextEdit after its last window closed) a key goes to the app's menus,
-            // and the app is named in the look; typed text has nowhere to go, so it waits for a window.
+            // No window is refused too: Finder with no window still has the desktop selection (cmd+delete trashes it),
+            // and cmd+q quits the app. The menu bar can be clicked instead, where it can be seen.
             guard let l = paneLook else {
                 return refuse("not_visible", "Look at the screen first (mac_look): keys go only to a window you have seen.")
             }
             switch live.frontWindowState() {
             case .on(let w) where !l.display.intersects(w):
                 return refuse("not_visible", "The front app's window is not on the screen you looked at. Look again; ask the person if it stays.")
-            case .noWindow where tool == "type":
-                return refuse("not_visible", "The front app has no window on the screen to type into. Open or click one, then look again.")
+            case .noWindow:
+                return refuse("not_visible", "The front app has no window on screen, so no keys go to it. Use its menu bar (click what you see), then look again.")
             case .unknown:
                 return refuse("not_visible", "Cannot tell where the front app's window is, so nothing was done. Look again; ask the person if it stays.")
             default:

@@ -107,6 +107,7 @@ extension SelfTest {
         ("test_live_step_panel_warns_on_close_keys_and_app_change", testLiveStepWarnings),
         ("test_live_capture_follows_the_front_window", testLiveCaptureFollowsFrontWindow),
         ("test_live_keys_refused_when_the_front_window_is_not_in_the_frame", testLiveKeysNeedVisibleWindow),
+        ("test_live_keys_refused_when_the_front_app_has_no_window", testLiveKeysRefusedWithNoWindow),
         ("test_live_send_button_asks", testLiveSendAsks),
         ("test_live_typing_a_line_break_in_chat_asks", testLiveTypingEnterInChatAsks),
         ("test_live_person_active_pauses_steps", testLivePersonActive),
@@ -500,15 +501,29 @@ extension SelfTest {
             let r = rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
             try expect(r.status == "not_visible", "\(tool) while the window cannot be told: \(r.status)")
         }
-        fake.frontWindow = .noWindow
-        let none = rig.broker.handle(line: req("type", ["text": "hello", "seq": seq]), caller: callerIn(paneA))
-        try expect(none.status == "not_visible", "no front window at all, nothing to type into: \(none.status)")
         try expect(fake.performed.isEmpty, "nothing typed while the window was out of sight")
-        let menu = rig.broker.handle(line: req("key", ["keys": "cmd+n", "seq": seq]), caller: callerIn(paneA))
-        try expect(menu.status == "done", "no window at all: a key goes to the app's menus: \(menu.status)")
         fake.frontWindow = .on(CGRect(x: 100, y: 100, width: 600, height: 400))
         let ok = rig.broker.handle(line: req("type", ["text": "hello", "seq": seq]), caller: callerIn(paneA))
         try expect(ok.status == "done", "a window in the frame: \(ok.status)")
+    }
+
+    /// M4: with no window on screen, keys are refused too (Finder keeps the desktop selection: cmd+delete would trash it;
+    /// cmd+q quits). The menu bar is clicked instead.
+    static func testLiveKeysRefusedWithNoWindow() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantLive(callerIn(paneA), live: fake)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        fake.frontWindow = .noWindow
+        let t = rig.broker.handle(line: req("type", ["text": "hello", "seq": seq]), caller: callerIn(paneA))
+        try expect(t.status == "not_visible", "no window: nothing to type into: \(t.status)")
+        for keys in ["cmd+n", "cmd+delete", "cmd+q", "escape"] {
+            let k = rig.broker.handle(line: req("key", ["keys": keys, "seq": seq]), caller: callerIn(paneA))
+            try expect(k.status == "not_visible", "no window: \(keys) is refused: \(k.status)")
+        }
+        let c = rig.broker.handle(line: req("click", ["x": 10, "y": 5, "seq": seq]), caller: callerIn(paneA))
+        try expect(c.status == "done", "a click (the menu bar) still goes: \(c.status)")
+        try expect(fake.performed.count == 1, "only the click ran: \(fake.performed)")
     }
 
     static func testLiveSendAsks() throws {
