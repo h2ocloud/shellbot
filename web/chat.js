@@ -1143,12 +1143,26 @@
       micBtn.innerHTML = SFIcons.html('stop') + ` ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
       if (sec >= 300) micClick();
     };
+    if (state === 'rec') micLive(); else micLiveOn = false;
     if (state === 'rec') { micT0 = Date.now(); show(); micIv = setInterval(show, 500); }
     else micBtn.innerHTML = SFIcons.html(state === 'busy' ? 'hourglass' : 'mic');
     micBtn.title = state === 'rec' ? T('Recording: press again to stop, Esc to cancel', '錄音中：再按一次停止，Esc 取消')
       : T('Voice input: the words go into the box, not sent', '語音輸入：轉出來的字放進輸入框，不會直接送出');
     note(state === 'rec' ? T('Recording… press the mic again to stop, Esc to cancel', '錄音中…再按一次麥克風停止，Esc 取消')
       : state === 'busy' ? T('Turning it into words…', '正在轉成文字…') : '');
+  }
+  // The words so far (local engine only) on the note line while it records; the words land in the box at the end.
+  let micLiveOn = false;
+  async function micLive() {
+    micLiveOn = true;
+    while (micLiveOn && micState === 'rec') {
+      await new Promise(res => setTimeout(res, 1200));
+      if (!micLiveOn || micState !== 'rec') break;
+      let r;
+      try { r = JSON.parse(await api().mic_partial()); } catch (_) { break; }
+      if (!r.ok) { if (r.reason === 'no_local') break; continue; }
+      if (r.text && micLiveOn && micState === 'rec') note(T('Hearing: ', '聽到：') + r.text);
+    }
   }
   function micPut(text) {
     const t = String(text || '').trim();

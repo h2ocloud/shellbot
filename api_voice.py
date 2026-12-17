@@ -9,9 +9,12 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
+import threading
 import time
+import types
 import urllib.request
 
 from sf_config import CONFIG_LOCK
@@ -171,13 +174,16 @@ class VoiceApiMixin:
             return json.dumps({"ok": False, "reason": "no_ffmpeg"})
         import tempfile
         tmp = tempfile.gettempdir()
-        out = os.path.join(tmp, f"sf_mic_{int(time.time())}.wav")
+        # raw 16 kHz mono PCM, so the words so far can be read while it records (mic_partial); a .wav at the end
+        out = os.path.join(tmp, f"sf_mic_{int(time.time())}.pcm")
         self._mic_sweep(tmp)
+        self._mic_partial_text = ""
 
         def _spawn(in_args):
             return subprocess.Popen(
                 [ffmpeg, "-hide_banner", "-loglevel", "error", *in_args,
-                 "-ac", "1", "-ar", "16000", "-t", str(self._MIC_MAX_SEC), "-y", out],
+                 "-ac", "1", "-ar", "16000", "-t", str(self._MIC_MAX_SEC),
+                 "-f", "s16le", "-acodec", "pcm_s16le", "-y", out],
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
         if sys.platform == "darwin":
@@ -220,7 +226,7 @@ class VoiceApiMixin:
         keep = time.time() - 3600
         last = getattr(self, "_mic_last_wav", "") or ""
         try:
-            names = [n for n in os.listdir(tmp) if re.fullmatch(r"sf_mic_\d+(\.sf16k)?\.(wav|txt)", n)]
+            names = [n for n in os.listdir(tmp) if re.fullmatch(r"sf_mic_\d+(\.sf16k|\.part|\.part\.sf16k)?\.(wav|txt|pcm)", n)]
         except OSError:
             return
         for n in names:
@@ -255,6 +261,65 @@ class VoiceApiMixin:
                     pass
         return path
 
+    @staticmethod
+    def _pcm_to_wav(pcm: bytes, dest: str) -> None:
+        """16 kHz mono 16-bit PCM → a .wav file (44-byte header)."""
+        pcm = pcm[:len(pcm) // 2 * 2]
+        head = (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE"
+                + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16)
+                + b"data" + struct.pack("<I", len(pcm)))
+        with open(dest, "wb") as f:
+            f.write(head + pcm)
+
+    _MIC_PARTIAL_WINDOW = 120 * 32000   # the last two minutes, so a long recording does not slow the captions down
+
+    def mic_partial(self) -> str:
+        """The words so far while the microphone records, from the local engine only (never a remote provider).
+        One at a time: a call while one runs gets the last text back at once."""
+        proc = getattr(self, "_mic_proc", None)
+        path = getattr(self, "_mic_path", "") or ""
+        if proc is None or proc.poll() is not None or not path.endswith(".pcm"):
+            return json.dumps({"ok": False, "reason": "not_recording"})
+        lock = self.__dict__.setdefault("_mic_partial_lock", threading.Lock())
+        if not lock.acquire(blocking=False):
+            return json.dumps({"ok": True, "text": getattr(self, "_mic_partial_text", ""), "busy": True})
+        part = path[:-4] + ".part.wav"
+        try:
+            tb = main.TelegramBridge
+            if not (tb._stt_local_binary() and tb._stt_local_model_path()):
+                return json.dumps({"ok": False, "reason": "no_local"})
+            try:
+                with open(path, "rb") as f:
+                    pcm = f.read()
+            except OSError:
+                return json.dumps({"ok": False, "reason": "not_recording"})
+            if len(pcm) < 32000:   # under a second: nothing to show yet
+                return json.dumps({"ok": True, "text": ""})
+            cut = len(pcm) > self._MIC_PARTIAL_WINDOW
+            self._pcm_to_wav(pcm[-self._MIC_PARTIAL_WINDOW:] if cut else pcm, part)
+            shim = types.SimpleNamespace(_stt_local_binary=tb._stt_local_binary,
+                                         _stt_local_model_path=tb._stt_local_model_path)
+            text = (tb._transcribe_local(shim, part) or "").strip()
+            if cut and text:
+                text = "…" + text
+            self._mic_partial_text = text
+            return json.dumps({"ok": True, "text": text})
+        finally:
+            try:
+                os.unlink(part)
+            except OSError:
+                pass
+            lock.release()
+
+    def mic_send_text(self, sid: str = "", text: str = "") -> str:
+        """The words the person looked over (and may have edited) after recording, into tab `sid`."""
+        text = str(text or "").strip()[:8000]
+        if not text:
+            return json.dumps({"ok": False, "reason": "empty"})
+        if not self.sessions.get(sid):
+            return json.dumps({"ok": False, "reason": "no_session"})
+        return self._mic_inject_text(sid, text)
+
     def mic_record_stop(self, sid: str = "", cancel: bool = False) -> str:
         path = self._mic_halt()
         if cancel:
@@ -274,6 +339,17 @@ class VoiceApiMixin:
                 pass
             _dlog("mic", f"stopped: {size} bytes, too short")
             return json.dumps({"ok": False, "reason": "empty_audio"})
+        if path.endswith(".pcm"):
+            wav = path[:-4] + ".wav"
+            try:
+                with open(path, "rb") as f:
+                    self._pcm_to_wav(f.read(), wav)
+            finally:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+            path = wav
         _dlog("mic", f"stopped: {size} bytes, transcribing")
         return self._mic_transcribe_inject(path, sid)
 

@@ -790,6 +790,25 @@
     font-size: 11px; color: #f7768e; min-width: 30px; text-align: right;
     font-variant-numeric: tabular-nums;
   }
+  /* words so far while recording, then a box to look them over before they go into the tab */
+  #mic-live, #mic-review {
+    position: fixed; right: 16px; bottom: 56px; z-index: 41; max-width: min(460px, calc(100vw - 32px));
+    background: #1f2335; border: 1px solid #3b4261; border-radius: 8px; color: #c0caf5;
+    font-size: 13px; line-height: 1.5; padding: 8px 10px; box-shadow: 0 4px 16px rgba(0,0,0,.35);
+  }
+  #mic-live { color: #a9b1d6; white-space: pre-wrap; max-height: 30vh; overflow-y: auto; }
+  #mic-review { width: 460px; display: flex; flex-direction: column; gap: 6px; }
+  #mic-review textarea {
+    width: 100%; min-height: 72px; max-height: 40vh; resize: vertical; box-sizing: border-box;
+    background: #16161e; color: #c0caf5; border: 1px solid #3b4261; border-radius: 6px; padding: 6px 8px;
+    font: inherit;
+  }
+  #mic-review .mic-review-row { display: flex; gap: 8px; align-items: center; }
+  #mic-review .mic-review-hint { flex: 1; font-size: 11px; color: #737aa2; }
+  #mic-review button {
+    border: 1px solid #3b4261; background: #24283b; color: #c0caf5; border-radius: 6px; padding: 4px 12px; cursor: pointer;
+  }
+  #mic-review button.primary { background: #7aa2f7; border-color: #7aa2f7; color: #1a1b26; }
 </style>
 <link rel="stylesheet" href="icons.css"/>
 </head>
@@ -831,6 +850,16 @@
 </div>
 
 <!-- Voice input (STT) floating mic — 錄音→STT→帶 tag 注入當前分頁 -->
+<div id="mic-live" style="display:none"></div>
+<div id="mic-review" style="display:none">
+  <div style="font-size:12px;color:#a9b1d6" data-i18n="micReviewTitle">看一下再送出</div>
+  <textarea id="mic-review-text" spellcheck="false"></textarea>
+  <div class="mic-review-row">
+    <span class="mic-review-hint" data-i18n="micReviewHint">Enter 送出 · Shift+Enter 換行 · Esc 取消</span>
+    <button id="btn-mic-discard" data-i18n="micDiscard">取消</button>
+    <button id="btn-mic-send" class="primary" data-i18n="micSend">送出</button>
+  </div>
+</div>
 <div id="mic-fab" style="display:none">
   <span id="mic-timer" style="display:none">0:00</span>
   <button id="btn-mic-cancel" data-i18n-title="micCancel" title="取消錄音" style="display:none;font-size:12px" data-sfi="close"></button>
@@ -1560,6 +1589,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       voiceApplyGateHelp: 'After transcribing a Telegram voice note, show an "✅ Apply" button to confirm before sending to the tab (safer when STT is imperfect). Off = auto-submit right after transcription.',
       micTitle: 'Voice input (STT)',
       micCancel: 'Cancel recording',
+      micLive: 'Listening…',
+      micReviewTitle: 'Check the words, then send them to the tab',
+      micReviewHint: 'Enter sends · Shift+Enter new line · Esc cancels',
+      micSend: 'Send',
+      micDiscard: 'Cancel',
       micNeedFfmpeg: 'Recording needs ffmpeg, which is not installed. Install it now? (macOS: Homebrew / Windows: winget — may take a few minutes)',
       micFfmpegReady: 'ffmpeg ready — tap the mic again to record.',
       micNeedStt: 'No STT backend is ready (local whisper / remote provider). Install local STT now? Your recording is kept and will be transcribed right after install.',
@@ -1734,6 +1768,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       voiceApplyGateHelp: 'Telegram 語音轉錄後，先跳「✅ Apply」按鈕確認再送進分頁（STT 有誤差時較安全）。關閉＝轉錄完直接自動送出。',
       micTitle: '語音輸入（STT）',
       micCancel: '取消錄音',
+      micLive: '聆聽中…',
+      micReviewTitle: '看一下，沒問題再送到分頁',
+      micReviewHint: 'Enter 送出 · Shift+Enter 換行 · Esc 取消',
+      micSend: '送出',
+      micDiscard: '取消',
       micNeedFfmpeg: '錄音需要 ffmpeg，目前未安裝。要現在安裝嗎？（macOS 走 Homebrew／Windows 走 winget，可能需要幾分鐘）',
       micFfmpegReady: 'ffmpeg 已就緒——再按一次麥克風即可錄音。',
       micNeedStt: 'STT 後端尚未就緒（本地 whisper／遠端服務都不可用）。要現在安裝本地 STT 嗎？剛剛的錄音已保留，裝完會自動轉錄。',
@@ -6788,7 +6827,56 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   const $mic = document.getElementById('btn-mic');
   const $micCancel = document.getElementById('btn-mic-cancel');
   const $micTimer = document.getElementById('mic-timer');
-  let micState = 'idle', micT0 = 0, micIv = null;
+  const $micLive = document.getElementById('mic-live');
+  const $micReview = document.getElementById('mic-review');
+  const $micReviewText = document.getElementById('mic-review-text');
+  let micState = 'idle', micT0 = 0, micIv = null, micLiveOn = false, micReviewSid = '';
+
+  // The words so far, from the local engine only, while it records (one request at a time).
+  async function micLiveLoop() {
+    micLiveOn = true;
+    $micLive.textContent = t('micLive');
+    $micLive.style.display = '';
+    while (micLiveOn && micState === 'rec') {
+      await new Promise(res => setTimeout(res, 1200));
+      if (!micLiveOn || micState !== 'rec') break;
+      let r;
+      try { r = JSON.parse(await pywebview.api.mic_partial()); } catch (_) { break; }
+      if (!r.ok) { if (r.reason === 'no_local') break; continue; }
+      if (r.text && micLiveOn && micState === 'rec') {
+        $micLive.textContent = r.text;
+        $micLive.scrollTop = $micLive.scrollHeight;
+      }
+    }
+  }
+  function micLiveStop() { micLiveOn = false; $micLive.style.display = 'none'; $micLive.textContent = ''; }
+
+  function micReviewOpen(text, sid) {
+    micReviewSid = sid || '';
+    $micReviewText.value = String(text || '').trim();
+    $micReview.style.display = '';
+    $micReviewText.focus();
+    $micReviewText.setSelectionRange($micReviewText.value.length, $micReviewText.value.length);
+  }
+  function micReviewClose() {
+    $micReview.style.display = 'none'; $micReviewText.value = ''; micReviewSid = '';
+    if (activeId && sessions[activeId]) { try { sessions[activeId].term.focus(); } catch (_) {} }
+  }
+  async function micReviewSend() {
+    const text = $micReviewText.value.trim(), sid = micReviewSid;
+    micReviewClose();
+    if (!text || !sid) return;
+    try { await pywebview.api.mic_send_text(sid, text); } catch (_) {}
+    if (sid === activeId && sessions[sid]) { try { sessions[sid].term.focus(); } catch (_) {} }
+  }
+  $micReviewText.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.isComposing || e.keyCode === 229) return;   // a Zhuyin / IME candidate is being picked: Enter is not "send"
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); micReviewSend(); }
+    else if (e.key === 'Escape') { e.preventDefault(); micReviewClose(); }
+  });
+  document.getElementById('btn-mic-send').addEventListener('click', micReviewSend);
+  document.getElementById('btn-mic-discard').addEventListener('click', micReviewClose);
 
   function micFabSync() {
     const s = config.settings || {};
@@ -6803,6 +6891,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     $mic.innerHTML = SFIcons.html(state === 'rec' ? 'stop' : (state === 'busy' ? 'hourglass' : 'mic'));
     $micCancel.style.display = state === 'rec' ? '' : 'none';
     $micTimer.style.display = state === 'rec' ? '' : 'none';
+    if (state === 'rec') micLiveLoop(); else micLiveStop();
     if (state === 'rec') {
       micT0 = Date.now();
       $micTimer.textContent = '0:00';
@@ -6855,12 +6944,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       micSet('idle');
       return;
     }
+    // Stop: the words come back without going anywhere, and the person sends them (or not) from the review box.
+    const sid = activeId || '';
     micSet('busy');
     let r;
-    try { r = JSON.parse(await pywebview.api.mic_record_stop(activeId || '')); }
+    try { r = JSON.parse(await pywebview.api.mic_record_stop('')); }
     catch (e) { micSet('idle'); return; }
-    if (!r.ok) await micGuide(r);
     micSet('idle');
+    if (r.ok && r.text) { micReviewOpen(r.text, sid); return; }
+    if (!r.ok) await micGuide(r, text => micReviewOpen(text, sid));
   });
 
   $micCancel.addEventListener('click', async () => {
