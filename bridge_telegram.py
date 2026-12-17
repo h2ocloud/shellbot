@@ -3870,20 +3870,26 @@ class TelegramBridge(BridgeBase):
             if not ffmpeg:
                 _blog(f"  local STT: ffmpeg not found\n")
                 return ""
-            wav_path = audio_path.rsplit(".", 1)[0] + ".wav"
+            # A file of its own: the desktop microphone records .wav, and writing back onto the input made ffmpeg fail,
+            # so the local engine never ran (12/17).
+            wav_path = audio_path.rsplit(".", 1)[0] + ".sf16k.wav"
             r = subprocess.run(
                 [ffmpeg, "-y", "-i", audio_path, "-ar", "16000", "-ac", "1", wav_path],
                 capture_output=True, timeout=60,
             )
             if r.returncode != 0 or not _Path(wav_path).exists():
                 _blog(f"  ffmpeg convert failed: {r.stderr[:200]}\n")
+                _Path(wav_path).unlink(missing_ok=True)
                 return ""
 
-            r = subprocess.run(
-                [binary, "-m", model, "-f", wav_path, "-l", "auto",
-                 "-nt", "-np", "--output-txt", "false"],
-                capture_output=True, text=True, timeout=180,
-            )
+            # no --output-txt: whisper-cli prints the text, and "--output-txt false" left a .txt next to the audio
+            try:
+                r = subprocess.run(
+                    [binary, "-m", model, "-f", wav_path, "-l", "auto", "-nt", "-np"],
+                    capture_output=True, text=True, timeout=180,
+                )
+            finally:
+                _Path(wav_path).unlink(missing_ok=True)
             lines = []
             for line in r.stdout.splitlines():
                 line = line.strip()
@@ -3896,10 +3902,6 @@ class TelegramBridge(BridgeBase):
                 else:
                     lines.append(line)
             text = " ".join(lines).strip()
-            try:
-                _Path(wav_path).unlink()
-            except Exception:
-                pass
             _blog(f"  local STT transcribed: {len(text)} chars\n")
             return text
         except Exception as e:

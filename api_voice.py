@@ -15,6 +15,7 @@ import time
 import urllib.request
 
 from sf_config import CONFIG_LOCK
+from sf_log import _dlog
 from api_host import main
 import sf_lang
 
@@ -169,7 +170,9 @@ class VoiceApiMixin:
         if not ffmpeg:
             return json.dumps({"ok": False, "reason": "no_ffmpeg"})
         import tempfile
-        out = os.path.join(tempfile.gettempdir(), f"sf_mic_{int(time.time())}.wav")
+        tmp = tempfile.gettempdir()
+        out = os.path.join(tmp, f"sf_mic_{int(time.time())}.wav")
+        self._mic_sweep(tmp)
 
         def _spawn(in_args):
             return subprocess.Popen(
@@ -205,12 +208,29 @@ class VoiceApiMixin:
                 detail = (proc.stderr.read() or b"").decode("utf-8", "replace")[-400:]
             except Exception:
                 pass
-            main._dlog("mic", f"record start failed: {detail!r}")
+            _dlog("mic", f"record start failed: {detail!r}")
             return json.dumps({"ok": False, "reason": "record_failed", "detail": detail})
         self._mic_proc = proc
         self._mic_path = out
-        main._dlog("mic", f"recording → {out}")
+        _dlog("mic", f"recording → {out}")
         return json.dumps({"ok": True})
+
+    def _mic_sweep(self, tmp: str) -> None:
+        """Recordings are kept only for one retry: a new recording drops the previous one and any older than an hour."""
+        keep = time.time() - 3600
+        last = getattr(self, "_mic_last_wav", "") or ""
+        try:
+            names = [n for n in os.listdir(tmp) if re.fullmatch(r"sf_mic_\d+(\.sf16k)?\.(wav|txt)", n)]
+        except OSError:
+            return
+        for n in names:
+            p = os.path.join(tmp, n)
+            try:
+                if p == last or os.path.getmtime(p) < keep:
+                    os.unlink(p)
+            except OSError:
+                pass
+        self._mic_last_wav = ""
 
     def _mic_halt(self) -> str:
         """Stop the ffmpeg that is recording and return the recording's path ('' when none was started)."""
@@ -252,7 +272,9 @@ class VoiceApiMixin:
                 os.unlink(path)
             except OSError:
                 pass
+            _dlog("mic", f"stopped: {size} bytes, too short")
             return json.dumps({"ok": False, "reason": "empty_audio"})
+        _dlog("mic", f"stopped: {size} bytes, transcribing")
         return self._mic_transcribe_inject(path, sid)
 
     def mic_retry_transcribe(self, sid: str = "") -> str:
@@ -275,7 +297,7 @@ class VoiceApiMixin:
                     stt_backend=backend, stt_remote_url=""))
                 text = main.TelegramBridge._transcribe_voice(shim, path)
         except Exception as e:
-            main._dlog("mic", f"transcribe error: {e}")
+            _dlog("mic", f"transcribe error: {e}")
         if not (text or "").strip():
             ready = False
             try:
@@ -285,6 +307,7 @@ class VoiceApiMixin:
             except Exception:
                 pass
             self._mic_last_wav = path
+            _dlog("mic", f"transcribe gave no text ({'stt_failed' if ready else 'no_backend'}); kept for one retry")
             return json.dumps({"ok": False, "reason": "stt_failed" if ready else "no_backend"})
         try:
             if br is not None:
@@ -296,6 +319,7 @@ class VoiceApiMixin:
         except OSError:
             pass
         self._mic_last_wav = ""
+        _dlog("mic", f"transcribed: {len(text)} chars")   # the length only, never the words
         return self._mic_inject_text(sid, text)
 
     def _mic_inject_text(self, sid: str, text: str) -> str:
