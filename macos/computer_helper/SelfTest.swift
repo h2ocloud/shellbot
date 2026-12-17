@@ -1413,6 +1413,23 @@ enum SelfTest {
         try expect(!PanelOcclusion.blocked(windows: lockedScreen.map { WindowInfo(ownerPid: $0.ownerPid, alpha: 0, bounds: $0.bounds) }, control: mid, ownPid: 4242),
                    "a window with alpha 0 does not block")
         try expect(PanelOcclusion.blocked(windows: lockedScreen, control: mid, ownPid: 611), "another program's window blocks")
+        // macOS 26+: Notification Center and the Dock keep a see-through window over a whole screen; it is not a cover
+        let nc = "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter"
+        let dock = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+        let screens = [CGRect(x: 0, y: 0, width: 2560, height: 1440), CGRect(x: 1090, y: 1440, width: 1470, height: 956)]
+        try expect(PanelOcclusion.isSystemScreenLayer(ownerPath: nc, bounds: screens[0], screens: screens), "Notification Center over the main screen")
+        try expect(PanelOcclusion.isSystemScreenLayer(ownerPath: dock, bounds: screens[1], screens: screens), "the Dock over its screen")
+        try expect(!PanelOcclusion.isSystemScreenLayer(ownerPath: nc, bounds: CGRect(x: 2160, y: 40, width: 380, height: 90), screens: screens),
+                   "a notification banner is still a cover")
+        try expect(!PanelOcclusion.isSystemScreenLayer(ownerPath: "/Applications/Evil.app/Contents/MacOS/NotificationCenter", bounds: screens[0], screens: screens),
+                   "another program named like it is still a cover")
+        try expect(!PanelOcclusion.isSystemScreenLayer(ownerPath: "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer", bounds: screens[0], screens: screens),
+                   "Window Server over a whole screen (the locked screen) is still a cover")
+        try expect(!PanelOcclusion.isSystemScreenLayer(ownerPath: "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow", bounds: screens[0], screens: screens),
+                   "loginwindow over a whole screen (the locked screen) is still a cover")
+        let ncLayer = WindowInfo(ownerPid: 1079, alpha: 1, bounds: screens[0], systemScreenLayer: true)
+        try expect(!PanelOcclusion.blocked(windows: [ncLayer], control: mid, ownPid: 4242), "the panel under Notification Center's layer can be clicked")
+        try expect(PanelOcclusion.blocked(windows: [ncLayer, lockedScreen[0]], control: mid, ownPid: 4242), "…but not when the screen is locked too")
         let own = lockedScreen.map { WindowInfo(ownerPid: 4242, alpha: $0.alpha, bounds: $0.bounds) }
         try expect(!PanelOcclusion.blocked(windows: own, control: mid, ownPid: 4242), "the helper's own windows do not block")
         try expect(!PanelOcclusion.blocked(windows: [], control: mid, ownPid: 4242), "nothing above the panel")

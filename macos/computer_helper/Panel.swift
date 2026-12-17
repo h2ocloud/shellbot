@@ -283,15 +283,38 @@ struct WindowInfo: Equatable {
     let ownerPid: Int32
     let alpha: Double
     let bounds: CGRect
+    /// macOS's own see-through layer over a whole screen (PanelOcclusion.isSystemScreenLayer): not a cover.
+    var systemScreenLayer: Bool = false
 }
 
 /// Is a control covered by another program's window? The list holds the windows above the panel.
 enum PanelOcclusion {
+    /// Programs whose window over a whole screen is macOS's own see-through layer, not something drawn over
+    /// the panel: Notification Center keeps one over the main screen, the Dock one over its screen (seen on
+    /// macOS 26 and later, where they made every click on the panel count as covered). Both live under
+    /// /System, which nothing else can write to. Window Server and loginwindow are not here: their windows
+    /// over a whole screen are the locked screen, and must keep blocking.
+    static let systemScreenLayerOwners: Set<String> = [
+        "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter",
+        "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock",
+    ]
+
+    /// Such a layer: owned by one of those programs and exactly one whole screen (to a point), so a
+    /// notification banner or any smaller window of theirs still counts as a cover.
+    static func isSystemScreenLayer(ownerPath: String, bounds: CGRect, screens: [CGRect]) -> Bool {
+        guard systemScreenLayerOwners.contains(ownerPath) else { return false }
+        return screens.contains { s in
+            abs(s.minX - bounds.minX) <= 1 && abs(s.minY - bounds.minY) <= 1
+                && abs(s.width - bounds.width) <= 1 && abs(s.height - bounds.height) <= 1
+        }
+    }
+
     /// A window above the panel blocks the control when another program owns it, it is not fully
-    /// transparent, and it overlaps the control. `control` is in the same (Core Graphics) coordinates.
+    /// transparent, it is not macOS's own layer over a whole screen, and it overlaps the control.
+    /// `control` is in the same (Core Graphics) coordinates.
     static func blocked(windows: [WindowInfo], control: CGRect, ownPid: Int32) -> Bool {
         windows.contains { w in
-            guard w.ownerPid != ownPid, w.alpha > 0 else { return false }
+            guard w.ownerPid != ownPid, w.alpha > 0, !w.systemScreenLayer else { return false }
             let overlap = w.bounds.intersection(control)
             return !overlap.isNull && overlap.width > 0 && overlap.height > 0
         }
@@ -645,11 +668,15 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         let primary = NSScreen.screens.first?.frame.height ?? 0
         let rect = PanelOcclusion.toCoreGraphics(appKitRect: panel.frame, primaryHeight: primary)
         let raw = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(panel.windowNumber)) as? [[String: Any]] ?? []
+        let screens = NSScreen.screens.map { PanelOcclusion.toCoreGraphics(appKitRect: $0.frame, primaryHeight: primary) }
         let windows: [WindowInfo] = raw.compactMap { w in
             guard let pid = w[kCGWindowOwnerPID as String] as? Int,
                   let dict = w[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: dict) else { return nil }
-            return WindowInfo(ownerPid: Int32(pid), alpha: (w[kCGWindowAlpha as String] as? Double) ?? 1, bounds: bounds)
+            var buf = [CChar](repeating: 0, count: 4096)          // the owner's executable, from the kernel, not its name
+            let path = proc_pidpath(Int32(pid), &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
+            return WindowInfo(ownerPid: Int32(pid), alpha: (w[kCGWindowAlpha as String] as? Double) ?? 1, bounds: bounds,
+                              systemScreenLayer: PanelOcclusion.isSystemScreenLayer(ownerPath: path, bounds: bounds, screens: screens))
         }
         return PanelOcclusion.blocked(windows: windows, control: rect, ownPid: getpid())
     }
