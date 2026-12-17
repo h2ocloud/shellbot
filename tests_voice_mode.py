@@ -310,6 +310,19 @@ check("Esc in the window: the same stop", json.loads(api.voice_mode_halt()) == {
 off()
 check("Esc while off: nothing", json.loads(api.voice_mode_halt()) == {"ok": True, "stopped": False})
 
+print("── the audio kept in memory")
+ring = VM.PcmRing(keep_s=2)
+for i in range(100):                                   # 10 s in 0.1 s chunks
+    ring.add(bytes([i % 256, 0]) * 1600)
+check("PcmRing: counts every second that went through", abs(ring.seconds() - 10.0) < 1e-6, ring.seconds())
+check("…keeps about the last keep_s seconds (trimmed in 5 s steps), never all of it", 2 * 32000 <= len(ring.buf) <= 7 * 32000, len(ring.buf))
+check("…a slice is by stream time: 9.0–9.2 s is the chunks sent then", ring.slice(9.0, 9.2) == bytes([90, 0]) * 1600 + bytes([91, 0]) * 1600,
+      ring.slice(9.0, 9.2)[:8])
+check("…what is gone is not there", ring.slice(0, 1) == b"" and ring.slice(5, 4) == b"")
+check("span: from the previous end to this end, 0.3 s around, not past now", VM.span(2.0, 4.0, 4.1) == (1.7, 4.1))
+check("…end not known: the pause that cut it is taken off now", VM.span(5.0, -1, 7.0) == (4.7, 6.5))
+check("…at most SENTENCE_MAX_S long", VM.span(0, 50, 50.8) == (50 - VM.SENTENCE_MAX_S, 50.3))
+
 print("── whisper writes the text")
 off()
 stt_server.configure(live="")
