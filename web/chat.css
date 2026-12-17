@@ -281,6 +281,8 @@ body.sf-chat-style #sb-new-convo:hover { border-color: #7aa2f7; color: #fff; }
 #chat-mic.busy { opacity: .7; cursor: progress; }
 #chat-mic[hidden] { display: none; }
 body.sf-chat-shown #mic-fab { display: none !important; }
+/* the voice hotkey's live and review boxes (index.html) float above the compose box here, clear of the right rail */
+body.sf-chat-shown #mic-live, body.sf-chat-shown #mic-review { right: auto; left: 50%; bottom: 96px; transform: translateX(-50%); }
 #chat-layer.cm-has-mic #chat-compose { padding-right: calc(1.4em + 54px); }
 #chat-note { max-width: 880px; margin: .3em auto 0; min-height: 1.2em; font-size: .76em; color: var(--cm-dim); }
 #chat-note.warn { color: var(--cm-amber); }

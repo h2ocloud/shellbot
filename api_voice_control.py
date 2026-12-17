@@ -1,15 +1,17 @@
 """Api mixin — voice control (experimental, off by default): a global hotkey, Ctrl+Option+V, to talk to a tab.
 
-Press once: the microphone starts (`mic_record_start`, the chat mic's own recorder), a short sound plays and a desktop notice
-says it is listening. Press again: the recording stops, the on-device engine turns it into text (voice_control.transcribe_local,
-the only speech-to-text this feature uses), and the words go into the target tab as typed text, by the chat mic's own path
-(`_mic_inject_text`). The recording is deleted right after the transcription, whatever its outcome.
+Press once: the microphone starts (`mic_record_start`, the chat mic's own recorder), a short sound plays, a desktop notice
+says it is listening and the page shows the words so far (`window.__sfVoiceLive`, fed by `mic_partial`). Press again: the
+recording stops and the on-device engine turns it into text (voice_control.transcribe_local, the only speech-to-text this
+feature uses). The words are NOT typed: ShellBot comes to the front and shows a review box (`window.__sfVoiceReview`) with the
+words and the tab they would go to. Enter there calls `voice_control_send`, which types them by the chat mic's own path
+(`_mic_inject_text`); Esc sends nothing. The recording is deleted right after the transcription, whatever its outcome.
 
-Speech is only ever typed text from the person: never a key press, never an answer to a ShellBot Computer panel, and not
-into a tab that is waiting on a decision (that one is answered by hand).
+Speech is only ever typed text from the person, after they looked at it: never a key press, never an answer to a ShellBot
+Computer panel, and not into a tab that is waiting on a decision (that one is answered by hand).
 
 The hotkey exists only while `settings.voice_control.enabled` is true: `_voice_control_sync()` (app start, and every time the
-settings are saved) registers it or takes it down. js_api: `voice_control_status`. Underscore names are not callable from the page.
+settings are saved) registers it or takes it down. js_api: `voice_control_status`, `voice_control_send`. Underscore names are not callable from the page.
 """
 import json
 import os
@@ -59,6 +61,21 @@ class VoiceControlApiMixin:
         except Exception:
             return False
 
+    def _vc_page(self, js: str) -> bool:
+        """Run `js` in the page (no lock held). -> whether there was a page to run it in."""
+        win = getattr(self, "_window", None)
+        if not win:
+            return False
+        try:
+            win.evaluate_js(js)
+            return True
+        except Exception:
+            _swallow("voice_control:page")
+            return False
+
+    def _vc_live(self, on: bool) -> None:
+        self._vc_page(f"window.__sfVoiceLive && window.__sfVoiceLive({'true' if on else 'false'})")
+
     # ── hotkey life ──────────────────────────────────────────────────────────
     def _voice_control_sync(self) -> bool:
         """Register the hotkey when the setting is on, take it down when it is off. -> whether it is registered. Never raises."""
@@ -101,6 +118,7 @@ class VoiceControlApiMixin:
                 st["phase"] = "idle"
         self._vc_cancel_timer()
         if was:
+            self._vc_live(False)
             voice_control._remove(self._mic_halt())
 
     def _vc_cancel_timer(self) -> None:
@@ -172,6 +190,7 @@ class VoiceControlApiMixin:
             st["timer"] = timer
             timer.start()
             voice_control.play_sound("Tink")
+            self._vc_live(True)
             _say(f"Listening… press {voice_control.HOTKEY_LABEL} again to send",
                  f"聆聽中…再按一次 {voice_control.HOTKEY_LABEL} 送出")
         finally:
@@ -187,6 +206,7 @@ class VoiceControlApiMixin:
             st["phase"] = "working"
         try:
             st["timer"] = None
+            self._vc_live(False)
             voice_control._remove(self._mic_halt())
             voice_control.play_sound("Basso")
             _say("Voice control stopped listening after 2 minutes. Nothing was sent",
@@ -199,6 +219,7 @@ class VoiceControlApiMixin:
         path = ""
         try:
             self._vc_cancel_timer()
+            self._vc_live(False)
             path = self._mic_halt()
             voice_control.play_sound("Pop")
             try:
@@ -223,20 +244,21 @@ class VoiceControlApiMixin:
                     _say("The on-device speech engine failed. Nothing was sent", "這台電腦上的語音辨識失敗了，沒有送出任何東西")
                 voice_control.play_sound("Basso")
                 return
-            self._vc_deliver(cfg, text)
+            self._vc_review(cfg, text)
         finally:
             if path:
                 voice_control._remove(path)
             st["wav"] = ""
             st["phase"] = "idle"
 
-    def _vc_deliver(self, cfg: dict, text: str) -> None:
+    def _vc_review(self, cfg: dict, text: str) -> None:
+        """Nothing is typed yet: the page shows the words and the tab they would go to; the person sends them (or not)."""
         primary = self._bots_primary_tab() if cfg["target"] == "primary" else ("", "", "")
         active = getattr(self, "_active_sid", "") or main.load_config().get("last_active_tab", "") or ""
         sid, why = voice_control.resolve_target(cfg["target"], primary, active,
                                                 [s for s, x in list(self.sessions.items()) if getattr(x, "alive", True)])
+        shown = " ".join(text.split())[:80]
         if not sid:
-            shown = " ".join(text.split())[:80]
             _say({"no_primary": "Voice control has no primary bot to send to (Settings lets you pick the active tab instead). Not sent: ",
                   "primary_asleep": "The primary bot has no tab open, so voice control sent nothing. Not sent: ",
                   "no_active": "No tab is on screen, so voice control sent nothing. Not sent: "}[why] + shown,
@@ -245,26 +267,54 @@ class VoiceControlApiMixin:
                   "no_active": "目前沒有分頁在畫面上，語音控制沒有送出。沒送出："}[why] + shown)
             voice_control.play_sound("Basso")
             return
+        label = self._vc_label(sid)
+        voice_control.bring_to_front(getattr(self, "_window", None))
+        if not self._vc_page("window.__sfVoiceReview && window.__sfVoiceReview(%s, %s, %s)" % (
+                json.dumps(text), json.dumps(sid), json.dumps(label))):
+            _say("Voice control could not show the words, so it sent nothing. Not sent: " + shown,
+                 "語音控制沒辦法顯示這段文字，沒有送出。沒送出：" + shown)
+            voice_control.play_sound("Basso")
+            return
+        _say("Check the words in ShellBot, Enter sends", "到 ShellBot 看一下文字，按 Enter 送出")
+
+    def _vc_label(self, sid: str) -> str:
+        try:
+            return str(self._notice_label(sid) or "")
+        except Exception:
+            return ""
+
+    def voice_control_send(self, sid: str = "", text: str = "") -> str:
+        """The words the person looked over in the review box, typed into tab `sid`. Same rules as the hotkey always had:
+        the switch must still be on, the tab alive, and a tab waiting on a decision is not typed into."""
+        def out(ok: bool, reason: str = "", **more) -> str:
+            return json.dumps({"ok": ok, **({"reason": reason} if reason else {}), **more})
+        if not self._vc_settings()["enabled"]:
+            return out(False, "off")
+        text = str(text or "").strip()[:8000]
+        if not text:
+            return out(False, "empty")
+        s = self.sessions.get(sid)
+        if not s or not getattr(s, "alive", True):
+            _say("That tab is gone, so voice control sent nothing", "那個分頁已經不在了，語音控制沒有送出")
+            voice_control.play_sound("Basso")
+            return out(False, "no_session")
         try:
             snap = self._agent_status_snapshot(sid)
             if snap and sf_notify.classify(snap[0] if isinstance(snap, tuple) else snap) == "BLOCKED":
                 _say("That tab is waiting on a decision, so voice control did not type into it. Answer it by hand",
                      "那個分頁正在等你做決定，語音控制沒有打字進去。請自己回答它")
                 voice_control.play_sound("Basso")
-                return
+                return out(False, "blocked")
         except Exception:
             _swallow("voice_control:snapshot")
         try:
             r = json.loads(self._mic_inject_text(sid, text))
         except Exception:
             r = {}
-        label = ""
-        try:
-            label = str(self._notice_label(sid) or "")
-        except Exception:
-            pass
+        label = self._vc_label(sid)
         if r.get("injected"):
             _say(f"Sent to {label or sid}", f"已送到「{label or sid}」")
-        else:
-            _say("Voice control could not send to that tab", "語音控制送不進那個分頁")
-            voice_control.play_sound("Basso")
+            return out(True, injected=True)
+        _say("Voice control could not send to that tab", "語音控制送不進那個分頁")
+        voice_control.play_sound("Basso")
+        return out(False, "failed")

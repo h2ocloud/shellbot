@@ -1,6 +1,6 @@
 """voice_control — the parts of voice control (experimental, `settings.voice_control.enabled`) that need no Api object.
 
-Press Ctrl+Option+V, speak, press it again: the words go into a tab as typed text. api_voice_control.py runs that; this
+Press Ctrl+Option+V, speak, press it again: the words show in a review box, and Enter types them into a tab. api_voice_control.py runs that; this
 module holds what it decides with:
 
   * `read` / `resolve_target`: the settings, and which tab the text goes to (`target`: "primary" = the first primary bot's tab,
@@ -9,6 +9,7 @@ module holds what it decides with:
     on this Mac), never the plugin, never a remote provider, never a cloud API. The recording is deleted in a `finally`:
     after a success, a failure, an empty result or a crash of the engine, and so is anything the engine wrote beside it.
   * `play_sound`: a short system sound. Recorded, not played, in a test.
+  * `bring_to_front`: show ShellBot's window so the person sees the review box. Recorded, not done, in a test.
 
 Where the audio goes: the ffmpeg recording in this Mac's temp folder -> `whisper-cli` run as a child process on this Mac
 -> deleted. Nothing is uploaded and there is no network call here at all.
@@ -29,6 +30,7 @@ MIN_AUDIO_BYTES = 12000         # about 0.4 s of 16 kHz mono; less is a key pres
 ENGINE_TIMEOUT_S = 120
 SOUND_DIR = "/System/Library/Sounds"
 SOUNDS = []                     # what a test would have heard
+RAISED = []                     # the windows a test would have seen come to the front
 
 _BIN_NAMES = ("whisper-cli", "whisper-cpp")
 _BIN_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")     # an app started from the Dock has a short PATH
@@ -143,4 +145,36 @@ def play_sound(name: str) -> None:
     try:
         subprocess.Popen(["afplay", f], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
+        pass
+
+
+def bring_to_front(window) -> None:
+    """Show ShellBot's window and make it the front app, so the person sees the words and can press Enter. macOS: the
+    app-level part runs on the main thread. Never raises; in a test it is only recorded in RAISED."""
+    if sf_config._running_tests():
+        RAISED.append(window)
+        return
+    for name in ("restore", "show"):
+        try:
+            getattr(window, name)()
+        except Exception:
+            pass
+    if sys.platform != "darwin":
+        return
+    try:
+        import AppKit
+        from PyObjCTools import AppHelper
+
+        def _front():
+            try:
+                app = AppKit.NSApplication.sharedApplication()
+                app.unhide_(None)
+                for w in app.windows() or []:
+                    if w.isMiniaturized():
+                        w.deminiaturize_(None)
+                app.activateIgnoringOtherApps_(True)
+            except Exception:
+                pass
+        AppHelper.callAfter(_front)
+    except Exception:
         pass

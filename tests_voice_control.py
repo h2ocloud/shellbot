@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Voice control (Ctrl+Option+V): the hotkey exists only while the setting is on; speech is turned into text on this Mac only;
-the recording is deleted after every outcome; the words go into the chosen tab as typed text.
+the recording is deleted after every outcome; the words are shown for review and go into the chosen tab as typed text after Enter.
 
 No test registers a real hotkey, records real audio or runs the real engine: the registrar, the recorder and the engine are fakes.
+
+After the second press nothing is typed: the page is asked to show a review box with the words and the tab; the person's Enter
+(js_api voice_control_send) types them, once, with the same checks as before.
 
 Run: SHELLFRAME_TESTS=1 .venv/bin/python tests_voice_control.py
 """
@@ -59,6 +62,23 @@ class FakeHotkey:
         self.unregistered += 1
 
 
+class FakeWindow:
+    """The pywebview window: records what the page was asked to run."""
+
+    def __init__(self):
+        self.js = []
+
+    def evaluate_js(self, js):
+        self.js.append(js)
+
+    def reviews(self):
+        """[(text, sid, label)] the page was asked to open the review box with."""
+        return [tuple(json.loads("[" + j.split("__sfVoiceReview(", 1)[1][:-1] + "]")) for j in self.js if "__sfVoiceReview(" in j]
+
+    def live(self):
+        return [j.endswith("(true)") for j in self.js if "__sfVoiceLive(" in j]
+
+
 class FakeSession:
     def __init__(self, cmd="claude", alive=True):
         self.cmd, self.alive = cmd, alive
@@ -82,6 +102,7 @@ def new_api(target="primary", enabled=True, sessions=None, primary=("bot", "s2",
     api._agent_status_snapshot = lambda sid: None
     api._notice_label = lambda sid: f"label-{sid}"
     api.sent = []
+    api._window = FakeWindow()
     api._send_text_to_session = lambda s, text, submit=False: api.sent.append((s, text, submit)) or True
     settings({"enabled": enabled, "target": target})
     return api
@@ -106,6 +127,7 @@ def fake_recorder(api, size=40000, ok=True, reason="", ext="wav"):
 def reset_notices():
     desktop_notify.SENT.clear()
     VC.SOUNDS.clear()
+    del VC.RAISED[:]
 
 
 def notices():
@@ -324,17 +346,27 @@ api._voice_control_run()
 check("press 1: recording, a start sound, a notice that names the key", api._vc()["phase"] == "recording" and VC.SOUNDS == ["Tink"]
       and any("Listening" in n and "Ctrl+Option+V again to send" in n for n in notices()), str((VC.SOUNDS, notices())))
 check("press 1: the recording is the chat mic's own file", len(made) == 1 and made[0].exists())
+check("press 1: the page is asked to show the words so far", api._window.live() == [True], str(api._window.js))
 check("press 1: the auto-stop timer is running (a forgotten recording is dropped)", api._vc()["timer"] is not None)
 reset_notices()
 api._voice_control_run()
 check("press 2: back to idle, a stop sound", api._vc()["phase"] == "idle" and VC.SOUNDS == ["Pop"], str(VC.SOUNDS))
 check("press 2: the recording is deleted", not made[0].exists() and not Path(str(made[0]) + ".txt").exists())
 check("press 2: the timer is gone", api._vc()["timer"] is None)
-check("the words went into the PRIMARY bot's tab (s2), not the active tab (s1), once",
-      len(api.sent) == 1 and api.sent[0][0] is api.sessions["s2"], str(api.sent))
+check("press 2: the live words are put away", api._window.live() == [True, False], str(api._window.js))
+check("press 2: nothing is typed yet", api.sent == [], str(api.sent))
+check("press 2: ShellBot comes to the front, once", len(VC.RAISED) == 1, str(VC.RAISED))
+check("press 2: the page is asked to review the words for the PRIMARY bot's tab (s2), not the active tab (s1), with its label",
+      api._window.reviews() == [("hello there", "s2", "label-s2")], str(api._window.js))
+check("press 2: the notice says to check the words (not what was said, not 'Sent')",
+      any("Check the words" in n and "Enter sends" in n for n in notices()) and not any("hello" in n or "Sent to" in n for n in notices()), str(notices()))
+check("the settings said remote STT; voice control ran the local engine anyway", len(eng.calls) == 1)
+reset_notices()
+r = json.loads(api.voice_control_send("s2", " hello there "))
+check("Enter in the review box: typed into s2 once, trimmed", r == {"ok": True, "injected": True} and len(api.sent) == 1
+      and api.sent[0][0] is api.sessions["s2"], str((r, api.sent)))
 check("…as the chat mic types them: voice tag, a newline, the words, then Enter",
       api.sent[0][1] == M.MIC_STT_TAG + "\n" + "hello there" and api.sent[0][2] is True, str(api.sent))
-check("the settings said remote STT; voice control ran the local engine anyway", len(eng.calls) == 1)
 check("a notice says where it went (the label, not the words)", notices() == ["Sent to label-s2"], str(notices()))
 
 # the real recorder writes raw PCM (12/17, so the words can show while it records): the engine must get a .wav
@@ -357,19 +389,23 @@ api._voice_control_run()
 api._voice_control_run()
 check("raw PCM from the recorder: the engine reads a .wav with its header", heard == [(".wav", b"RIFF")], str(heard))
 check("…and neither the .pcm nor the .wav is left", not made[0].exists() and not made[0].with_suffix(".wav").exists())
-check("…and the words still go to the tab", len(api.sent) == 1, str(api.sent))
+check("…and the words still reach the review box", api._window.reviews() == [("hello there", "s2", "label-s2")] and api.sent == [], str(api._window.js))
 install_engine(eng)
 
 api = new_api(target="active")
 fake_recorder(api)
 api._voice_control_run()
 api._voice_control_run()
-check("target active: the tab on screen (s1)", len(api.sent) == 1 and api.sent[0][0] is api.sessions["s1"], str(api.sent))
+rv = api._window.reviews()
+check("target active: the review is for the tab on screen (s1)", rv == [("hello there", "s1", "label-s1")] and api.sent == [], str(rv))
+api.voice_control_send("s1", "hello there")
+check("…and Enter types into it", len(api.sent) == 1 and api.sent[0][0] is api.sessions["s1"], str(api.sent))
 
 api = new_api(target="active", sessions={"s1": FakeSession(cmd="/bin/zsh -l")})
 fake_recorder(api)
 api._voice_control_run()
 api._voice_control_run()
+api.voice_control_send("s1", "hello there")
 check("a plain shell gets the words only, no tag, and no Enter", api.sent == [(api.sessions["s1"], "hello there", False)], str(api.sent))
 
 # nothing is sent where the person did not choose
@@ -380,13 +416,14 @@ for label, kw, needle in (("no primary bot", dict(primary=("", "", "")), "no pri
     reset_notices()
     api._voice_control_run()
     api._voice_control_run()
-    check(f"{label}: nothing is sent to any tab, the recording is deleted, the notice says what was not sent",
-          api.sent == [] and not made[0].exists() and any(needle in n and "hello there" in n for n in notices()), str(notices()))
+    check(f"{label}: nothing is sent to any tab, no review opens, the recording is deleted, the notice says what was not sent",
+          api.sent == [] and api._window.reviews() == [] and VC.RAISED == [] and not made[0].exists()
+          and any(needle in n and "hello there" in n for n in notices()), str(notices()))
 api = new_api(target="active", sessions={})
 made = fake_recorder(api)
 api._voice_control_run()
 api._voice_control_run()
-check("active with no tab on screen: nothing sent", api.sent == [] and not made[0].exists())
+check("active with no tab on screen: nothing sent, no review", api.sent == [] and api._window.reviews() == [] and not made[0].exists())
 
 api = new_api()
 api._agent_status_snapshot = lambda sid: ({"state": "decision", "blocked": "Allow this command?"}, 0.5)
@@ -394,14 +431,73 @@ made = fake_recorder(api)
 reset_notices()
 api._voice_control_run()
 api._voice_control_run()
+check("the review opens even for it (the tab may be released by Enter)", api._window.reviews() == [("hello there", "s2", "label-s2")])
+reset_notices()
+r = json.loads(api.voice_control_send("s2", "hello there"))
 check("a tab waiting on a decision is not typed into; the person answers it by hand",
-      api.sent == [] and not made[0].exists() and any("waiting on a decision" in n for n in notices()), str(notices()))
+      r == {"ok": False, "reason": "blocked"} and api.sent == [] and not made[0].exists()
+      and any("waiting on a decision" in n for n in notices()) and VC.SOUNDS[-1] == "Basso", str((r, notices())))
 api = new_api()
 api._agent_status_snapshot = lambda sid: ({"state": "working", "blocked": ""}, 0.5)
 fake_recorder(api)
 api._voice_control_run()
 api._voice_control_run()
+api.voice_control_send("s2", "hello there")
 check("a tab that is just busy gets the words", len(api.sent) == 1)
+
+# what Enter in the review box is allowed to do
+api = new_api()
+for label, setup, args, reason in (
+        ("the switch went off since", lambda: settings({"enabled": False}), ("s2", "hi"), "off"),
+        ("empty text", lambda: None, ("s2", "   "), "empty"),
+        ("no text at all", lambda: None, ("s2", None), "empty"),
+        ("a tab that no longer exists", lambda: None, ("s9", "hi"), "no_session"),
+        ("a tab whose process died", lambda: setattr(api.sessions["s2"], "alive", False), ("s2", "hi"), "no_session")):
+    setup()
+    reset_notices()
+    r = json.loads(api.voice_control_send(*args))
+    settings({"enabled": True})
+    check(f"voice_control_send, {label}: nothing typed ({reason})", r == {"ok": False, "reason": reason} and api.sent == [], str((r, api.sent)))
+settings({"enabled": True})
+api.sessions["s2"].alive = True
+api._agent_status_snapshot = lambda sid: (_ for _ in ()).throw(RuntimeError("snapshot broke"))
+api.voice_control_send("s2", "hi")
+check("a status snapshot that raises does not stop a send (same as before)", len(api.sent) == 1)
+api.sent.clear()
+api._mic_inject_text = lambda sid, text: json.dumps({"ok": True, "injected": False})
+reset_notices()
+r = json.loads(api.voice_control_send("s2", "hi"))
+check("a tab that cannot take the text: a failure notice and an error sound", r["ok"] is False and any("could not send" in n for n in notices())
+      and VC.SOUNDS[-1] == "Basso", str((r, notices())))
+api = new_api()
+api.voice_control_send("s2", "x" * 9000)
+check("very long text is cut at 8000 characters", len(api.sent) == 1 and len(api.sent[0][1]) == len(M.MIC_STT_TAG) + 1 + 8000)
+api = new_api()
+api._window = None
+fake_recorder(api)
+reset_notices()
+api._voice_control_run()
+api._voice_control_run()
+check("no page to show the words in: nothing is typed, the notice shows the words", api.sent == []
+      and any("could not show" in n and "hello there" in n for n in notices()), str(notices()))
+
+# the live words stop on a timeout and on an abort as well
+api = new_api()
+fake_recorder(api)
+api._voice_control_run()
+api._vc_timeout()
+check("timeout: the live words are put away", api._window.live() == [True, False])
+api = new_api()
+fake_recorder(api)
+api._voice_control_run()
+settings({"enabled": False})
+api._voice_control_sync()
+settings({"enabled": True})
+check("switch off while recording: the live words are put away", api._window.live() == [True, False])
+api = new_api()
+fake_recorder(api, ok=False, reason="busy")
+api._voice_control_run()
+check("a recording that did not start never shows live words", api._window.live() == [])
 
 # failures still delete the recording
 for label, e, needle in (("engine fails", Engine(rc=1), "failed"), ("nothing intelligible", Engine(stdout="\n"), "could not make out")):
@@ -505,12 +601,16 @@ for stage in range(1):
     a = new_api(); reset_notices(); a.mic_record_start = lambda: "{}"; a._voice_control_run(); ja_notices += notices()
     install_engine(Engine())
     a = new_api(primary=("", "", "")); fake_recorder(a); reset_notices(); a._voice_control_run(); a._voice_control_run(); ja_notices += notices()
-    a = new_api(); fake_recorder(a); reset_notices(); a._voice_control_run(); a._voice_control_run(); ja_notices += notices()
+    a = new_api(); fake_recorder(a); reset_notices(); a._voice_control_run(); a._voice_control_run(); a.voice_control_send("s2", "x"); ja_notices += notices()
+    a = new_api(); a._agent_status_snapshot = lambda sid: ({"state": "decision", "blocked": "Allow?"}, 0.5)
+    reset_notices(); a.voice_control_send("s2", "x"); ja_notices += notices()
+    a = new_api(); reset_notices(); a.voice_control_send("s9", "x"); ja_notices += notices()
+    a = new_api(); a._window = None; fake_recorder(a); reset_notices(); a._voice_control_run(); a._voice_control_run(); ja_notices += notices()
     a = new_api(primary=("bot", "", "Bot")); fake_recorder(a); reset_notices(); a._voice_control_run(); a._voice_control_run(); ja_notices += notices()
     a = new_api(target="active", sessions={}); fake_recorder(a); reset_notices(); a._voice_control_run(); a._voice_control_run(); ja_notices += notices()
 sf_lang.set_ui_language("en")
 check("every notice is Japanese under the Japanese setting, the pattern ones too (Not sent: {} / Sent to {})",
-      len(ja_notices) >= 8 and all(re.search(r"[\u3040-\u30ff]", n) for n in ja_notices) and not any(re.search(r"Sent to|Not sent|Listening", n) for n in ja_notices),
+      len(ja_notices) >= 11 and all(re.search(r"[\u3040-\u30ff]", n) for n in ja_notices) and not any(re.search(r"Sent to|Not sent|Listening|Check the words", n) for n in ja_notices),
       str(ja_notices))
 
 # ── the chat microphone still works the way it did ────────────────────────────
@@ -541,6 +641,7 @@ for fname in ("voice_control.py", "api_voice_control.py", "voice_hotkey.py"):
     check(f"{fname}: does not use the chat mic's speech-to-text chain (plugin, remote, refine)",
           not re.search(r"_transcribe_(voice|remote|plugin)|_refine_transcript|stt_providers|stt_remote_url|stt_plugin", src))
 check("voice_control.py never builds a URL", not re.search(r"https?://", (HERE / "voice_control.py").read_text(encoding="utf-8").split('"""', 2)[2]))
+check("voice_control.py: a window is brought to the front on the main thread, in a try", "AppHelper.callAfter" in (HERE / "voice_control.py").read_text(encoding="utf-8"))
 check("the recording is deleted in a finally", "finally:" in (HERE / "voice_control.py").read_text(encoding="utf-8").split("def transcribe_local")[1].split("def play_sound")[0])
 
 # the page
