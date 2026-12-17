@@ -241,7 +241,12 @@ final class Broker {
         // Only an approval writes the store; a denial or a closed panel leaves it alone.
         if session != nil, let h = hash { trust?.write(h) }
         if let s = session, s.live { syncStream() }
-        let decision = session != nil ? "approved" : (outcome == .deny ? "denied" : "ignored")
+        // A panel closed after its approval was already settled (it timed out, or ShellBot ended it) is not the
+        // person's answer: resolve() ignored it, so the log must not call it a denial either.
+        let decision: String
+        if session != nil { decision = "approved" }
+        else if a.state != .pending { decision = "closed_after_" + "\(a.state)" }
+        else { decision = outcome == .deny ? "denied" : "ignored" }
         log?.record(caller: caller, tool: "panel", tier: nil, decision: decision,
                     session: session?.id, approval: approvalId, apps: a.apps, tmux: hash)
     }

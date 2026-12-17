@@ -227,6 +227,7 @@ enum SelfTest {
         ("test_mode_cannot_be_set_by_caller", testModeCannotBeSet),
         ("test_rate_limit_one_pending_approval_globally", testOnePending),
         ("test_rate_limit_300_seconds_after_deny", testCooldown),
+        ("test_expired_approval_is_not_a_deny", testExpiredIsNotDeny),
         ("test_rate_limit_ten_requests_per_hour", testTenPerHour),
         ("test_pane_identity_mismatch_refused", testPaneMismatch),
         ("test_not_in_tab_refused", testNotInTab),
@@ -560,6 +561,27 @@ enum SelfTest {
         rig.clock.t += 2
         let r2 = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneA))
         try expect(r2.status == "waiting_for_person", "after 301 s: \(r2.status)")
+    }
+
+    /// 12/17 on the real machine: an approval nobody answered timed out, its panel closed, and the log said "denied".
+    /// It never counted as one (no cooldown, no lockout step); now the log says so too.
+    static func testExpiredIsNotDeny() throws {
+        let dir = testDir("expired")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let rig = Rig(log: AuditLog(dir: dir, now: { Date(timeIntervalSince1970: 1_800_000_000) }))
+        let r = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneA))
+        guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no approval: \(r.status)") }
+        rig.clock.t += rig.policy.limits.approvalTimeout + 1
+        rig.broker.tick()
+        rig.services.results[id]?(.deny)      // the panel closing reports as a "no"
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
+        let text = files.first.flatMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) } ?? ""
+        let panelLines = text.split(separator: "\n").filter { $0.contains("\"tool\":\"panel\"") }
+        try expect(panelLines.contains { $0.contains("\"decision\":\"expired\"") }, "the timeout is logged: \(panelLines)")
+        try expect(!panelLines.contains { $0.contains("\"decision\":\"denied\"") }, "no denial logged: \(panelLines)")
+        try expect(panelLines.contains { $0.contains("closed_after_expired") }, "the closed panel says why: \(panelLines)")
+        let again = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneA))
+        try expect(again.status == "waiting_for_person", "no cooldown after a timeout: \(again.status)")
     }
 
     static func testTenPerHour() throws {
