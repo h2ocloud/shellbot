@@ -210,6 +210,7 @@ class VoiceControlApiMixin:
                 voice_control._remove(path)
                 _say("Voice control heard nothing. Nothing was sent", "語音控制沒有聽到聲音，沒有送出任何東西")
                 return
+            path = st["wav"] = self._mic_wav(path)                 # the recorder writes raw PCM; the engine reads a .wav
             text, why = voice_control.transcribe_local(path)       # deletes the recording, whatever happens
             path = st["wav"] = ""
             if not text:

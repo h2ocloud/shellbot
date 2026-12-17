@@ -271,6 +271,23 @@ class VoiceApiMixin:
         with open(dest, "wb") as f:
             f.write(head + pcm)
 
+    def _mic_wav(self, path: str) -> str:
+        """A stopped recording as a .wav the engines read: the recorder writes raw PCM (so mic_partial can read it while
+        it runs); this adds the header and removes the .pcm. Any other path comes back as it is."""
+        if not path.endswith(".pcm"):
+            return path
+        wav = path[:-4] + ".wav"
+        try:
+            with open(path, "rb") as f:
+                self._pcm_to_wav(f.read(), wav)
+        except OSError:
+            return path
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return wav
+
     _MIC_PARTIAL_WINDOW = 120 * 32000   # the last two minutes, so a long recording does not slow the captions down
 
     def mic_partial(self) -> str:
@@ -339,17 +356,7 @@ class VoiceApiMixin:
                 pass
             _dlog("mic", f"stopped: {size} bytes, too short")
             return json.dumps({"ok": False, "reason": "empty_audio"})
-        if path.endswith(".pcm"):
-            wav = path[:-4] + ".wav"
-            try:
-                with open(path, "rb") as f:
-                    self._pcm_to_wav(f.read(), wav)
-            finally:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
-            path = wav
+        path = self._mic_wav(path)
         _dlog("mic", f"stopped: {size} bytes, transcribing")
         return self._mic_transcribe_inject(path, sid)
 

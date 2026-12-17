@@ -87,14 +87,14 @@ def new_api(target="primary", enabled=True, sessions=None, primary=("bot", "s2",
     return api
 
 
-def fake_recorder(api, size=40000, ok=True, reason=""):
-    """mic_record_start that makes a file instead of starting ffmpeg."""
+def fake_recorder(api, size=40000, ok=True, reason="", ext="wav"):
+    """mic_record_start that makes a file instead of starting ffmpeg (ext "pcm": what the real recorder writes)."""
     made = []
 
     def start():
         if not ok:
             return json.dumps({"ok": False, "reason": reason})
-        p = TMP / f"rec{len(made)}.wav"
+        p = TMP / f"rec{len(made)}.{ext}"
         p.write_bytes(b"\0" * size)
         api._mic_path, api._mic_proc = str(p), None
         made.append(p)
@@ -336,6 +336,29 @@ check("…as the chat mic types them: voice tag, a newline, the words, then Ente
       api.sent[0][1] == M.MIC_STT_TAG + "\n" + "hello there" and api.sent[0][2] is True, str(api.sent))
 check("the settings said remote STT; voice control ran the local engine anyway", len(eng.calls) == 1)
 check("a notice says where it went (the label, not the words)", notices() == ["Sent to label-s2"], str(notices()))
+
+# the real recorder writes raw PCM (12/17, so the words can show while it records): the engine must get a .wav
+heard = []
+eng_pcm = Engine()
+_run0 = eng_pcm.run
+
+
+def run_pcm(cmd, **kw):
+    f = Path(cmd[cmd.index("-f") + 1])
+    heard.append((f.suffix, f.read_bytes()[:4] if f.exists() else b""))
+    return _run0(cmd, **kw)
+
+
+eng_pcm.run = run_pcm
+install_engine(eng_pcm)
+api = new_api()
+made = fake_recorder(api, ext="pcm")
+api._voice_control_run()
+api._voice_control_run()
+check("raw PCM from the recorder: the engine reads a .wav with its header", heard == [(".wav", b"RIFF")], str(heard))
+check("…and neither the .pcm nor the .wav is left", not made[0].exists() and not made[0].with_suffix(".wav").exists())
+check("…and the words still go to the tab", len(api.sent) == 1, str(api.sent))
+install_engine(eng)
 
 api = new_api(target="active")
 fake_recorder(api)
