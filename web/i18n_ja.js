@@ -11,6 +11,8 @@ window.SF_JA = {
   "Download failed: {why}": "ダウンロードに失敗しました：{why}",
   "whisper-server found: live words are fast": "whisper-server が見つかりました：リアルタイム文字は高速です",
   "whisper-server not found: using whisper-cli, slower": "whisper-server が見つかりません：whisper-cli を使うため、少し遅くなります",
+  "Apple on-device (fastest, built into this Mac)": "Apple オンデバイス認識（最速・この Mac に内蔵）",
+  "Apple's on-device recognition: no permission, the sound stays on this Mac. Choose base or small-q5_1 to go back to whisper": "Apple のオンデバイス認識：許可は不要で、音声はこの Mac から出ません。whisper に戻すには base か small-q5_1 を選びます",
   "You marked it not urgent": "急ぎではないにしました",
   "Disconnected": "切断",
   "This tab lost its tmux session. The tab and its conversation are kept: reconnect to resume it.": "このタブの tmux セッションが失われました。タブと会話は残っています。再接続すると再開します。",

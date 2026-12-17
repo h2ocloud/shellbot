@@ -157,6 +157,9 @@ print("── apple_speech: words")
 check("Apple's spaces around Chinese go", apple_speech.tidy("幫我打開記事本 ，然後 寫信 。") == "幫我打開記事本，然後寫信。")
 check("…spaces between English words stay", apple_speech.tidy("打開 Google Chrome 瀏覽器") == "打開Google Chrome瀏覽器")
 check("language: the interface's by default", apple_speech.locale_for("", "ja") == "ja-JP" and apple_speech.locale_for("auto", "en") == "en-US")
+check("live words model: '' and 'apple' mean Apple, a whisper model means whisper",
+      apple_speech.wanted("") and apple_speech.wanted("apple") and not apple_speech.wanted("small-q5_1")
+      and not apple_speech.wanted("base"))
 check("…the person's choice first; Chinese otherwise", apple_speech.locale_for("zh", "en") == "zh-TW"
       and apple_speech.locale_for("", "fr") == "zh-TW")
 
@@ -250,6 +253,16 @@ with patch.object(api_voice, "_dlog", lambda tag, msg: logged.append(msg)), \
     r = json.loads(api.mic_record_stop(""))
     check("…and the text too", r.get("via") == "whisper" and len(whisper) == 3, r)
 
+    stt_server.configure(live="small-q5_1")
+    check("the person chose a whisper model: Apple is not started", api._mic_apple_start(str(TMP / "w.pcm")) is False
+          and api._mic_apple is None)
+    stt_server.configure(live="apple")
+    with patch.object(apple_speech, "binary", lambda *a: str(FAKE)):
+        os.environ["FAKE_SF_SPEECH"] = "ok"
+        check("…'apple' (or nothing chosen) starts it", api._mic_apple_start(str(TMP / "w.pcm")) is True)
+        api._mic_apple.stop()
+    stt_server.configure()
+
     recording()
     proc = api._mic_apple.proc
     r = json.loads(api.mic_record_stop("", cancel=True))
@@ -282,6 +295,9 @@ if ffmpeg and apple_speech.macos_major() >= 26 and apple_speech.dev_tools():
     try:
         subprocess.run(["say", "-v", "Meijia", "-o", str(p1), "幫我打開記事本，然後寫一封信給大家"], check=True, timeout=30)
         subprocess.run(["say", "-v", "Meijia", "-o", str(p2), "明天早上十點在三樓會議室開會"], check=True, timeout=30)
+        p3 = TMP / "p3.aiff"
+        subprocess.run(["say", "-v", "Meijia", "-o", str(p3), "請準備第三季的報告。會後一起吃午餐。如果有人不能來，請在今天下班前告訴我。"],
+                       check=True, timeout=30)
         voice_ok = p1.stat().st_size > 20000 and p2.stat().st_size > 20000
     except Exception:
         voice_ok = False
@@ -331,6 +347,16 @@ else:
     s.done.wait(10)
     check("--gap: the first sentence comes out on its own, after its pause", one_at == 1 and "記事本" in said[0], said)
     check("…then the second", len(said) == 2 and "會議室" in said[1], said)
+    pcm3 = subprocess.run([ffmpeg, "-loglevel", "error", "-i", str(p3), "-ar", "16000", "-ac", "1", "-f", "s16le", "-"],
+                          capture_output=True, check=True).stdout
+    s = apple_speech.Stream(["--stdin", "--locale", "zh-TW"], str(exe), stdin=subprocess.PIPE)
+    s.start()
+    s.proc.stdin.write(pcm3)
+    s.proc.stdin.close()
+    s.done.wait(20)
+    whole = s.text()
+    check("several sentences: the closing mark comes once, not twice (Apple gave 。。, 12/17)", whole and not whole.endswith("。。")
+          and "下班前告訴我" in whole, whole)
     r = subprocess.run([str(exe), "--stdin", "--locale", "xx-XX"], input=b"", capture_output=True, timeout=20)
     check("a language without a model: an error at once, nothing downloaded",
           json.loads(r.stdout.decode().splitlines()[0]).get("error") == "no_model", r.stdout[:200])

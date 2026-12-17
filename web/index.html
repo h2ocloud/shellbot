@@ -6831,6 +6831,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     st.models.forEach(m => { by[m.name] = m; });
     const sel = document.getElementById('stt-live-model');
     sel.innerHTML = '';
+    if (st.apple && st.apple.offered) {   // Apple's on-device recognition (macOS 26+): the default when it is offered
+      const o = document.createElement('option');
+      o.value = 'apple';
+      o.textContent = t('sttModelApple');
+      sel.appendChild(o);
+    }
     ['base', 'small-q5_1'].forEach(name => {
       const m = by[name];
       if (!m) return;
@@ -6849,7 +6855,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     sw.classList.toggle('on', finOn);
     sw.setAttribute('aria-checked', String(finOn));
     document.getElementById('stt-language').value = sttm.language;
-    document.getElementById('stt-engine-hint').textContent = t(st.server ? 'sttEngineFast' : 'sttEngineSlow');
+    sttHint();
     const dl = st.download || {};
     const busy = dl.state === 'downloading';
     [['small-q5_1', 'btn-stt-dl-live', 'stt-dl-live-status'], [finalName, 'btn-stt-dl-final', 'stt-dl-final-status']].forEach(([name, btnId, statusId]) => {
@@ -6868,6 +6874,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       }
       status.textContent = text;
     });
+  }
+
+  function sttHint() {
+    const st = sttm.state || {};
+    document.getElementById('stt-engine-hint').textContent =
+      t(document.getElementById('stt-live-model').value === 'apple' ? 'sttEngineApple' : (st.server ? 'sttEngineFast' : 'sttEngineSlow'));
   }
 
   function sttModelsPoll() {
@@ -6903,6 +6915,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
   document.getElementById('stt-live-model').addEventListener('change', function() {
     sttm.live = this.value;
+    sttHint();
     sttModelsSave();
   });
   document.getElementById('stt-language').addEventListener('change', function() {

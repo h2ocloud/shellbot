@@ -83,8 +83,9 @@ class VoiceApiMixin:
         Nothing happens without whisper-server and a model; never raises, never blocks."""
         try:
             self._stt_configure()
-            apple = bool(apple_speech.binary())
-            if not apple:
+            wanted = apple_speech.wanted(stt_server.choices()["live"])
+            apple = wanted and bool(apple_speech.binary())
+            if wanted and not apple:
                 apple_speech.build_in_background(lambda m: _dlog("stt", m))
             stt_server.warm_for_recording(live=not apple)
         except Exception as e:
@@ -279,6 +280,8 @@ class VoiceApiMixin:
         the language's model installed): sf-speech reads the PCM as the recorder writes it. No permission, nothing
         downloaded. Otherwise whisper gives them, as before, and sf-speech is built in the background for next time."""
         self._mic_apple = None
+        if not apple_speech.wanted(stt_server.choices()["live"]):   # the person chose a whisper model
+            return False
         exe = apple_speech.binary()
         if not exe:
             apple_speech.build_in_background(lambda m: _dlog("mic", m))
@@ -306,7 +309,8 @@ class VoiceApiMixin:
         st = getattr(self, "_mic_live_stats", None) or {}
         stream = getattr(self, "_mic_apple", None)
         if stream is not None and stream.updates:   # how the live words went: counts and times only, never the words
-            _dlog("mic", f"live words: {stream.updates} updates via apple, first words after {stream.first_words:.1f} s")
+            first = stream.started + stream.first_words - st.get("t0", stream.started)   # from the recording's start
+            _dlog("mic", f"live words: {stream.updates} updates via apple, first words {first:.1f} s after the recording started")
         elif st.get("n"):
             first = f"first words after {st['first']:.1f} s" if st.get("first") else "no words"
             _dlog("mic", f"live words: {st['n']} updates via {st['engine']}, avg {st['ms'] / st['n']:.0f} ms, "

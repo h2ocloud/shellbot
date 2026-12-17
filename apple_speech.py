@@ -85,6 +85,12 @@ def dev_tools() -> bool:
     return r.returncode == 0 and bool(path) and os.path.isdir(path)
 
 
+def wanted(live_choice: str) -> bool:
+    """The live words model the person chose (bridge.stt_live_model): '' (the best there is) and 'apple' mean Apple when
+    it can run; a whisper model ('base', 'small-q5_1') means whisper, for the live words and the text."""
+    return (live_choice or "") in ("", "apple")
+
+
 def locale_for(language: str, ui_lang: str) -> str:
     """Apple's locale for the person's language setting ('' / 'auto' follow the interface; Chinese by default)."""
     return LOCALES.get(language if language in LOCALES else ui_lang, "zh-TW")

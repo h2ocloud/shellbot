@@ -95,7 +95,7 @@ check("ok, and bridge.stt_live_model / stt_final_model / stt_language written",
       out == {"ok": True} and (b.get("stt_live_model"), b.get("stt_final_model"), b.get("stt_language")) == ("base", "large-v3-turbo-q5_0", "ja"), (out, b))
 check("the other bridge keys are kept", b.get("keep") == "me", b)
 check("_stt_configure was called once", api.configured == 1)
-for live in ("", "small-q5_1", "base"):
+for live in ("", "apple", "small-q5_1", "base"):
     for final in ("", "large-v3-turbo-q5_0"):
         for lang in stt_server.LANGUAGES:
             ok = json.loads(api.stt_models_save(live, final, lang))["ok"]
@@ -130,6 +130,20 @@ with patch.object(stt_server, "model_path", side_effect=lambda n, d=None: "/x/" 
     check("download state is part of it", st["download"]["state"] == "idle")
 with patch.object(stt_server, "server_binary", return_value=""):
     check("no whisper-server: server false", json.loads(api.stt_models())["server"] is False)
+import apple_speech  # noqa: E402
+with patch.object(apple_speech, "macos_major", lambda: 26), patch.object(apple_speech, "dev_tools", lambda: True), \
+        patch.object(stt_server, "live_name", lambda *a: "base"):
+    api.stt_models_save("", "", "")
+    st = json.loads(api.stt_models())
+    check("macOS 26 with the developer tools: Apple offered, and in use when nothing is chosen",
+          st["apple"] == {"offered": True, "ready": False} and st["live"]["active"] == "apple", st["apple"])
+    api.stt_models_save("base", "", "")
+    check("…a whisper model chosen: whisper in use", json.loads(api.stt_models())["live"]["active"] == "base")
+    with patch.object(apple_speech, "dev_tools", lambda: False):
+        api.stt_models_save("", "", "")
+        check("…no developer tools and no build: not offered", json.loads(api.stt_models())["apple"]["offered"] is False)
+with patch.object(apple_speech, "macos_major", lambda: 15):
+    check("macOS 15: not offered", json.loads(api.stt_models())["apple"]["offered"] is False)
 
 print("── download")
 reset()
@@ -209,7 +223,7 @@ M = {"base": 147951465, "small-q5_1": 190085487, "large-v3-turbo-q5_0": 57404119
 PATCH = """
 if (window.top === window) {
   const M = %s;
-  window.__stt = {installed: {base: true}, choice: {live: '', final: '', language: ''}, server: %s, dl: {name: '', done: 0, total: 0, state: 'idle', error: ''}, fail: false, polls: 0};
+  window.__stt = {installed: {base: true}, choice: {live: '', final: '', language: ''}, server: %s, apple: %s, dl: {name: '', done: 0, total: 0, state: 'idle', error: ''}, fail: false, polls: 0};
   const base = window.pywebview.api;
   const R = v => Promise.resolve(JSON.stringify(v));
   const rec = (prop, args) => { window.__calls.push(prop); window.__args.push([prop, args]); };
@@ -218,7 +232,8 @@ if (window.top === window) {
     const s = window.__stt;
     if (prop === 'stt_models') return (...a) => { rec(prop, a); return R({
       models: Object.keys(M).map(n => ({name: n, file: 'ggml-' + n + '.bin', size: M[n], installed: !!s.installed[n]})),
-      live: {choice: s.choice.live, active: s.installed['small-q5_1'] ? 'small-q5_1' : 'base'}, final: {choice: s.choice.final, active: ''},
+      live: {choice: s.choice.live, active: s.apple.offered && ['', 'apple'].includes(s.choice.live) ? 'apple' : (s.installed['small-q5_1'] ? 'small-q5_1' : 'base')},
+      apple: s.apple, final: {choice: s.choice.final, active: ''},
       language: s.choice.language, server: s.server, download: s.dl}); };
     if (prop === 'stt_model_download') return (...a) => { rec(prop, a);
       if (s.dl.state === 'downloading') return R({ok: false, reason: 'busy'});
@@ -239,7 +254,7 @@ if (window.top === window) {
 """
 
 
-def new_page(browser, errors, lang="zh-TW", server=True):
+def new_page(browser, errors, lang="zh-TW", server=True, apple=False):
     cfg = copy.deepcopy(H.CFG)
     cfg["settings"].update({"language": lang, "ui_style": "cli"})
     H.CFG = cfg
@@ -247,7 +262,8 @@ def new_page(browser, errors, lang="zh-TW", server=True):
     page.on("pageerror", lambda e: errors.append(f"pageerror {e}"))
     page.on("console", lambda m: errors.append(f"console {m.text}") if m.type == "error" else None)
     page.add_init_script(H.stub())
-    page.add_init_script(PATCH % (json.dumps(M), "true" if server else "false"))
+    page.add_init_script(PATCH % (json.dumps(M), "true" if server else "false",
+                                  json.dumps({"offered": apple, "ready": apple})))
     return page
 
 
@@ -342,6 +358,28 @@ def run(browser, base, engine):
     page.wait_for_function("document.getElementById('stt-dl-live-status').textContent.includes('下載失敗')", timeout=8000)
     check("failure text names the reason, the button is back to retry", "sha256 mismatch" in page.inner_text("#stt-dl-live-status")
           and not page.evaluate("document.getElementById('btn-stt-dl-live').hidden"), page.inner_text("#stt-dl-live-status"))
+    page.close()
+
+    print(f"{tag} Apple's on-device recognition offered (macOS 26+)")
+    page = new_page(browser, errors, apple=True)
+    open_stt(page, base)
+    a = page.evaluate("""() => ({opts: Array.from(document.getElementById('stt-live-model').options).map(x => [x.value, x.textContent]),
+        sel: document.getElementById('stt-live-model').value, hint: document.getElementById('stt-engine-hint').textContent})""")
+    check("Apple is the first live words choice, and the default", a["opts"][0] == ["apple", "Apple 裝置端辨識（最快，這台內建）"]
+          and a["sel"] == "apple", a)
+    check("…its hint says how to go back to whisper", a["hint"] == "Apple 裝置端辨識：不用授權，聲音不離開這台電腦。選 base 或 small-q5_1 就改回 whisper", a["hint"])
+    page.select_option("#stt-live-model", "base")
+    page.wait_for_timeout(200)
+    check("choosing base goes back to whisper: saved, the whisper hint shows", saves(page)[-1][0] == "base"
+          and page.inner_text("#stt-engine-hint") == "找到 whisper-server：即時字很快", (saves(page), page.inner_text("#stt-engine-hint")))
+    page.select_option("#stt-live-model", "apple")
+    page.wait_for_timeout(200)
+    check("…and Apple again: saved as 'apple'", saves(page)[-1][0] == "apple", saves(page))
+    page.close()
+    page = new_page(browser, errors)
+    open_stt(page, base)
+    check("not offered (older macOS, Windows): no Apple choice", "apple" not in page.evaluate(
+        "Array.from(document.getElementById('stt-live-model').options).map(x => x.value)"))
     page.close()
 
     print(f"{tag} no whisper-server; English and Japanese")

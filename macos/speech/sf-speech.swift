@@ -139,11 +139,17 @@ func run(_ o: Options) async -> Int32 {
     emit(["ready": true])
 
     let reader = Task {
+        var lastFinal = ("", -1.0, -1.0)
         do {
             for try await r in transcriber.results {
                 let text = String(r.text.characters)
                 if r.isFinal {
-                    emit(["f": text])
+                    // At the end Apple can give the closing mark twice, as two empty-length pieces at the same place
+                    // ("。" "。", measured 12/17): a piece that repeats the previous one exactly is dropped.
+                    let piece = (text, r.range.start.seconds, r.range.end.seconds)
+                    if piece == lastFinal { continue }
+                    lastFinal = piece
+                    emit(["f": text, "s": piece.1, "e": piece.2])
                     if let s = state.addFinal(text, end: r.range.end.seconds) { sentence(s, end: r.range.end.seconds) }
                 } else {
                     state.setVolatile(text)

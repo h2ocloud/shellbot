@@ -15,6 +15,7 @@ import json
 import threading
 from pathlib import Path
 
+import apple_speech
 import stt_server
 from api_host import main
 
@@ -60,9 +61,14 @@ class SttModelsApiMixin:
         final_choice = bridge.get(KEYS["final"]) or ""
         models = [{"name": name, "file": m["file"], "size": m["size"], "installed": bool(stt_server.model_path(name))}
                   for name, m in stt_server.MODELS.items()]
+        # Apple's on-device recognition (macOS 26+): offered when it is built or can be (the developer tools are there)
+        ready = bool(apple_speech.binary())
+        offered = apple_speech.macos_major() >= 26 and (ready or apple_speech.dev_tools())
+        apple_live = offered and live_choice in ("", "apple")
         return json.dumps({
             "models": models,
-            "live": {"choice": live_choice, "active": stt_server.live_name()},
+            "live": {"choice": live_choice, "active": "apple" if apple_live else stt_server.live_name()},
+            "apple": {"offered": bool(offered), "ready": ready},
             "final": {"choice": final_choice, "active": stt_server.final_model(final_choice)[0]},
             "language": bridge.get(KEYS["language"]) or "",
             "server": bool(stt_server.server_binary()),
@@ -86,7 +92,7 @@ class SttModelsApiMixin:
 
     def stt_models_save(self, live: str = "", final: str = "", language: str = "") -> str:
         live, final, language = live or "", final or "", language or ""
-        for what, value, allowed in (("live", live, ("",) + stt_server.LIVE_CHOICES),
+        for what, value, allowed in (("live", live, ("", "apple") + stt_server.LIVE_CHOICES),
                                      ("final", final, ("",) + stt_server.FINAL_CHOICES),
                                      ("language", language, stt_server.LANGUAGES)):
             if not isinstance(value, str) or value not in allowed:
