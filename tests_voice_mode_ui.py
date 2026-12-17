@@ -2,7 +2,7 @@
 """Settings and the tab-bar button for "Voice mode (experimental)" (web/voice_mode.js), in the real page with a stand-in Python side.
 
 Checked:
-  - the switch row is in the speech-to-text card of Settings -> Telegram Bridge, directly after the voice control rows, off by default,
+  - the switch row is in Settings -> Advanced, directly after "Operate this computer" (disabled until both of its switches are on), off by default,
     on a Mac only, carrying the guide's data-guide="voice-mode"; off: no second row
   - not supported (unsupported / no_ffmpeg / no_speech): the row is there, the switch disabled, the hint says why; no second row, no button
   - the switch saves settings.voice_mode.enabled with every other setting kept; on: the operation tab select lists "the tab on screen"
@@ -81,7 +81,7 @@ SENTENCES = {
 def new_page(browser, errors, lang="zh-TW", settings=None, platform="MacIntel", state=READY, toggle=TOGGLE_OK, ui_style="cli"):
     cfg = copy.deepcopy(H.CFG)
     cfg["settings"] = {k: v for k, v in cfg["settings"].items() if k not in ("voice_mode", "voice_control")}
-    cfg["settings"].update({"language": lang, "ui_style": ui_style})
+    cfg["settings"].update({"language": lang, "ui_style": ui_style, "experimental_computer_use": True, "computer_use": {"enabled": True}})
     cfg["settings"].update(settings or {})
     H.CFG = cfg
     ctx = browser.new_context(viewport={"width": 1280, "height": 900})
@@ -130,28 +130,49 @@ def run(browser, base, engine):
     errors = []
     tag = f"[{engine}]"
 
-    print(f"{tag} off by default: the row after the voice control rows")
+    print(f"{tag} off by default: in Advanced, the row after Operate this computer")
     page = new_page(browser, errors)
     start(page, base)
-    open_tab(page, "bridge")
+    open_tab(page, "advanced")
     row = page.evaluate("""() => { const b = document.getElementById('setting-voice-mode'); if (!b) return null; const r = b.closest('.sx-row');
-        const vcMore = document.getElementById('sfvc-more');
+        const cu = document.getElementById('sfcu-panel');
         return {on: b.classList.contains('on'), aria: b.getAttribute('aria-checked'), guide: b.dataset.guide, label: r.querySelector('.sx-label').textContent,
                 hint: r.querySelector('.sx-hint').textContent, dis: b.disabled, vis: r.getBoundingClientRect().height > 0,
-                inCard: document.getElementById('stt-backend').closest('.sx-card').contains(b),
-                afterVc: !!vcMore && vcMore.nextElementSibling === r}; }""")
-    check("the row is in the speech card, right after the voice control rows, off, 「聲控模式（實驗性）」, data-guide=voice-mode",
-          row and row["inCard"] and row["afterVc"] and row["vis"] and not row["on"] and row["aria"] == "false" and not row["dis"]
+                inCard: document.querySelector('#settings-panel-advanced .sx-card').contains(b),
+                afterVc: !!cu && cu.nextElementSibling === r,
+                inBridge: !!document.querySelector('#settings-panel-bridge') && document.querySelector('#settings-panel-bridge').contains(b)}; }""")
+    check("the row is in Advanced, right after Operate this computer (not in Telegram Bridge), off, 「聲控模式（實驗性）」, data-guide=voice-mode",
+          row and row["inCard"] and row["afterVc"] and not row["inBridge"] and row["vis"] and not row["on"] and row["aria"] == "false" and not row["dis"]
           and row["label"] == "聲控模式（實驗性）" and row["guide"] == "voice-mode", row)
     check("the hint says what it does and that it is off by default", row and "麥克風持續聆聽" in row["hint"] and "預設關閉" in row["hint"], row)
     check("no second row, no button while off", page.evaluate("document.getElementById('sfvm-more').style.display === 'none'") and btn(page)["shown"] is False)
+    page.close()
+
+    print(f"{tag} Operate this computer off: the row is disabled and says why; no button")
+    for over in ({"experimental_computer_use": False}, {"computer_use": {"enabled": False}}):
+        page = new_page(browser, errors, settings=dict(over, voice_mode={"enabled": True}))
+        start(page, base)
+        open_tab(page, "advanced")
+        row = page.evaluate("""() => { const b = document.getElementById('setting-voice-mode'); return {on: b.classList.contains('on'), dis: b.disabled,
+            hint: b.closest('.sx-row').querySelector('.sx-hint').textContent, more: document.getElementById('sfvm-more').style.display}; }""")
+        check(f"{list(over)[0]} off: switch disabled and off, the hint says to turn on 操作電腦 first, no second row",
+              row["dis"] and not row["on"] and "請先打開上面的「操作電腦」" in row["hint"] and row["more"] == "none", row)
+        check(f"{list(over)[0]} off: no tab-bar button although voice mode is on", btn(page)["shown"] is False)
+        page.close()
+    page = new_page(browser, errors, settings={"experimental_computer_use": False, "voice_mode": {"enabled": True}})
+    start(page, base)
+    open_tab(page, "advanced")
+    page.click("#setting-experimental-computer-use")
+    page.wait_for_function("!document.getElementById('setting-voice-mode').disabled", timeout=5000)
+    check("turning Operate this computer on: the voice mode row comes alive, the button shows",
+          page.evaluate("document.getElementById('setting-voice-mode').classList.contains('on')") and btn(page)["shown"] is True)
     page.close()
 
     print(f"{tag} not a Mac: no row")
     for plat in ("Win32", "Linux x86_64"):
         page = new_page(browser, errors, platform=plat)
         start(page, base)
-        open_tab(page, "bridge")
+        open_tab(page, "advanced")
         check(f"{plat}: no row", page.evaluate("!document.getElementById('sfvm-flag')"))
         page.close()
 
@@ -159,7 +180,7 @@ def run(browser, base, engine):
     for why, needle in (("unsupported", "macOS 26"), ("no_ffmpeg", "缺少 ffmpeg"), ("no_speech", "語音辨識輔助程式")):
         page = new_page(browser, errors, settings={"voice_mode": {"enabled": True}}, state=dict(READY, supported=False, why=why))
         start(page, base)
-        open_tab(page, "bridge")
+        open_tab(page, "advanced")
         page.wait_for_function("document.getElementById('setting-voice-mode').disabled", timeout=5000)
         row = page.evaluate("""() => { const b = document.getElementById('setting-voice-mode'); return {on: b.classList.contains('on'), aria: b.getAttribute('aria-checked'),
             hint: b.closest('.sx-row').querySelector('.sx-hint').textContent, more: document.getElementById('sfvm-more').style.display}; }""")
@@ -174,7 +195,7 @@ def run(browser, base, engine):
     print(f"{tag} the switch saves settings.voice_mode.enabled, the rest kept")
     page = new_page(browser, errors, settings={"voice_mode": {"enabled": False, "keep": "me"}})
     start(page, base)
-    open_tab(page, "bridge")
+    open_tab(page, "advanced")
     before = page.evaluate("JSON.parse(JSON.stringify(window.__cfg.settings))")
     page.click("#setting-voice-mode")
     page.wait_for_function("window.__calls.filter(c => c === 'voice_mode_state').length >= 1", timeout=5000)
@@ -211,7 +232,7 @@ def run(browser, base, engine):
     print(f"{tag} a saved tab that is gone stays visible")
     page = new_page(browser, errors, settings={"voice_mode": {"enabled": True, "target": "s999"}})
     start(page, base)
-    open_tab(page, "bridge")
+    open_tab(page, "advanced")
     page.wait_for_function("document.getElementById('sfvm-target')", timeout=5000)
     check("the select shows the closed tab, not the tab on screen",
           page.evaluate("document.getElementById('sfvm-target').value") == "s999" and "已經關閉的分頁" in page.evaluate("document.getElementById('sfvm-target').selectedOptions[0].textContent"))
@@ -345,7 +366,7 @@ def run(browser, base, engine):
             ("ja", ["音声モード（試験的）", "操作するタブ", "オンにしたときに表示中のタブ", "ホットキー：Ctrl+Option+M", "確認ボックスなし", "「Don't ask each step for」"], "音声モード（Ctrl+Option+M）")):
         page = new_page(browser, errors, lang=lang, settings={"voice_mode": {"enabled": True}})
         start(page, base)
-        open_tab(page, "bridge")
+        open_tab(page, "advanced")
         page.wait_for_function("document.getElementById('sfvm-more').innerText.length > 20", timeout=5000)
         txt = page.evaluate("document.getElementById('sfvm-flag').innerText + ' ' + document.getElementById('sfvm-more').innerText")
         check(f"{lang}: {needles[0]}…", all(n in txt for n in needles), txt)

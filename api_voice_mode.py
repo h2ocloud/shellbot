@@ -68,10 +68,12 @@ class VoiceModeApiMixin:
             "ring": None, "q": None, "whisper": 0})
 
     def _vm_settings(self) -> dict:
+        """voice_mode.read, plus "computer": both "Operate this computer" switches are on."""
         try:
-            return voice_mode.read(main.load_config().get("settings") or {})
+            s = main.load_config().get("settings") or {}
         except Exception:
-            return voice_mode.read({})
+            s = {}
+        return dict(voice_mode.read(s), computer=voice_mode.computer_on(s))
 
     def _vm_why(self) -> str:
         return voice_mode.why_unsupported(apple_speech.macos_major(), self._mic_ffmpeg(), bool(apple_speech.binary()))
@@ -100,7 +102,7 @@ class VoiceModeApiMixin:
     def voice_mode_state(self) -> str:
         cfg, why = self._vm_settings(), self._vm_why()
         st = self._vm()
-        return json.dumps({"supported": not why, "why": why, "enabled": cfg["enabled"], "on": st["on"],
+        return json.dumps({"supported": not why, "why": why, "enabled": cfg["enabled"], "computer": cfg["computer"], "on": st["on"],
                            "target": cfg["target"], "sid": st["sid"] if st["on"] else "", "hotkey": voice_mode.HOTKEY_LABEL})
 
     def voice_mode_toggle(self, active_sid: str = "") -> str:
@@ -118,10 +120,11 @@ class VoiceModeApiMixin:
 
     # ── hotkey life ─────────────────────────────────────────────────────────
     def _voice_mode_sync(self) -> bool:
-        """The hotkey exists while the setting is on (macOS); turning the setting off also turns voice mode off."""
+        """The hotkey exists while the setting is on and "Operate this computer" too (macOS); turning either off also
+        turns voice mode off."""
         try:
             st, cfg = self._vm(), self._vm_settings()
-            want = cfg["enabled"] and voice_control.supported()
+            want = cfg["enabled"] and cfg["computer"] and voice_control.supported()
             if want and not st["registered"]:
                 ok, msg = self._VM_HOTKEY.register(self._voice_mode_press)
                 st["registered"] = bool(ok)
@@ -129,7 +132,7 @@ class VoiceModeApiMixin:
             elif not want and st["registered"]:
                 self._VM_HOTKEY.unregister()
                 st["registered"] = False
-            if not cfg["enabled"] and st["on"]:
+            if not (cfg["enabled"] and cfg["computer"]) and st["on"]:
                 self._vm_off("setting")
             return st["registered"]
         except Exception:
@@ -166,6 +169,8 @@ class VoiceModeApiMixin:
         st, cfg = self._vm(), self._vm_settings()
         if not cfg["enabled"]:
             return no("disabled")
+        if not cfg["computer"]:
+            return no("no_computer")                       # nothing on this Mac for the AI to operate with
         why = self._vm_why()
         if why:
             return no(why)

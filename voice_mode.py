@@ -88,6 +88,13 @@ def read(settings) -> dict:
     return {"enabled": block.get("enabled") is True, "target": target if ok else "active"}
 
 
+def computer_on(settings) -> bool:
+    """Voice mode has the AI operate this Mac: both "Operate this computer" switches (Settings → Advanced) must be on."""
+    s = settings if isinstance(settings, dict) else {}
+    b = s.get("computer_use")
+    return s.get("experimental_computer_use") is True and isinstance(b, dict) and b.get("enabled") is True
+
+
 def resolve_target(target: str, active_sid: str, live_sids) -> tuple:
     """-> (sid, reason). reason "" when sid is usable, else "no_target" (the chosen tab is gone, or none is on screen)."""
     live = set(live_sids or ())

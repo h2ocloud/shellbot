@@ -173,7 +173,7 @@ def voice(action, timeout):
     return {"ok": True, "result": {"action": "state", "sessions": 1, "end_seq": helper["seq"], "end_reason": helper["reason"]}}
 
 
-settings = {"voice_mode": {"enabled": True, "target": "active"}}
+settings = {"voice_mode": {"enabled": True, "target": "active"}, "experimental_computer_use": True, "computer_use": {"enabled": True}}
 api._VM_POPEN = staticmethod(popen)
 api._VM_VOICE = staticmethod(voice)
 api._VM_TICK_S = 0.05
@@ -219,6 +219,14 @@ def off():
 settings["voice_mode"]["enabled"] = False
 check("the setting off: refused", json.loads(api.voice_mode_toggle("s1"))["reason"] == "disabled")
 settings["voice_mode"]["enabled"] = True
+for key, off_value in (("experimental_computer_use", False), ("computer_use", {"enabled": False})):
+    keep = settings[key]
+    settings[key] = off_value
+    r = json.loads(api.voice_mode_toggle("s1"))
+    check(f"Operate this computer off ({key}): refused (no_computer), nothing started", r["reason"] == "no_computer" and not api._vm()["on"], r)
+    check(f"…the state says so ({key})", json.loads(api.voice_mode_state())["computer"] is False)
+    settings[key] = keep
+check("both switches on: the state says computer true", json.loads(api.voice_mode_state())["computer"] is True)
 with patch.object(apple_speech, "macos_major", lambda: 15):
     check("macOS 15: refused (unsupported)", json.loads(api.voice_mode_toggle("s1"))["reason"] == "unsupported")
 with patch.object(api, "_mic_ffmpeg", lambda: ""):
@@ -237,7 +245,7 @@ with patch.object(MAIN.bridge_telegram, "_detect_ai", lambda cmd: "" if cmd == "
 check("nothing was started by the refusals", not spawned and api._vm()["on"] is False)
 
 state = json.loads(api.voice_mode_state())
-check("state: supported, enabled, off, the hotkey", state == {"supported": True, "why": "", "enabled": True, "on": False,
+check("state: supported, enabled, off, the hotkey", state == {"supported": True, "why": "", "enabled": True, "computer": True, "on": False,
                                                                 "target": "active", "sid": "", "hotkey": "Ctrl+Option+M"}, state)
 
 r = turn_on([{"v": "打開"}, {"sleep": 0.1}, {"u": "打開記事本"}, {"sleep": 0.1}, {"u": "."}, {"sleep": 0.1}, {"u": "寫一封信"}])
@@ -418,6 +426,12 @@ with patch.object(voice_control, "supported", lambda: True):
     check("the setting off: hotkey gone, voice mode off", api._voice_mode_sync() is False and api._VM_HOTKEY.registered == 0
           and api._vm()["on"] is False and pages[-1].get("why") == "setting")
     settings["voice_mode"]["enabled"] = True
+    api._voice_mode_sync()
+    turn_on([])
+    settings["computer_use"] = {"enabled": False}
+    check("Operate this computer switched off: hotkey gone, voice mode off", api._voice_mode_sync() is False
+          and api._VM_HOTKEY.registered == 0 and api._vm()["on"] is False and pages[-1].get("why") == "setting")
+    settings["computer_use"] = {"enabled": True}
     api._voice_mode_sync()
     turn_on([])
     n = len(pages)

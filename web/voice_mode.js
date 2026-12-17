@@ -2,9 +2,10 @@
  * Python side: voice_mode_state / voice_mode_toggle / voice_mode_halt (api_voice_mode.py). The words in the floating bar are drawn by a
  * native helper, not by this page; each sentence goes, without a review box, to one chosen "operation tab" where an AI operates the computer.
  *
- * Here: (1) Settings -> Telegram Bridge -> the speech-to-text card, directly after the voice control rows: a switch
- * (settings.voice_mode.enabled) and, while it is on, the operation tab (settings.voice_mode.target, "active" | a tab's sid) with the
- * hints; (2) a toggle button at the right end of the tab bar, or of the conversation style's header (#term-head) where the tab bar is
+ * Here: (1) Settings -> Advanced, directly after "Operate this computer" (computer_use.js: #sfcu-flag, #sfcu-panel), since
+ * voice mode is that feature driven by voice: a switch (settings.voice_mode.enabled; disabled, with the reason, until both
+ * "Operate this computer" switches are on) and, while it is on, the operation tab (settings.voice_mode.target, "active" | a
+ * tab's sid) with the hints; (2) a toggle button at the right end of the tab bar, or of the conversation style's header (#term-head) where the tab bar is
  * hidden (so it is there in the terminal and the chat view alike, unlike #mic-fab, which the chat view hides), shown only while the
  * feature is switched on and supported; (3) Esc while voice mode is on and nothing is asking for Esc calls voice_mode_halt; when the
  * operation tab is the one on screen the key goes no further, as Python sends that tab exactly one Esc (two would open the AI's own
@@ -28,6 +29,11 @@
     return b && typeof b === 'object' ? b : {};
   };
   const enabled = () => block().enabled === true;
+  // both "Operate this computer" switches (Settings -> Advanced): voice mode has the AI operate this Mac
+  const computerOn = () => {
+    const H = host(), c = H && H.cfg && H.cfg(), s = c && c.settings, b = s && s.computer_use;
+    return !!(s && s.experimental_computer_use === true && b && typeof b === 'object' && b.enabled === true);
+  };
   const target = () => (typeof block().target === 'string' && block().target ? block().target : 'active');
   const supported = () => !!status && status.supported === true;
 
@@ -53,7 +59,8 @@
       case 'unsupported': return t('Voice mode needs macOS 26 or later.', '聲控模式需要 macOS 26 以上。');
       case 'no_ffmpeg': return t('ffmpeg is missing (the microphone button in a terminal offers to install it)', '缺少 ffmpeg（終端機裡的麥克風按鈕可以幫你安裝）');
       case 'no_speech': return t('The on-device speech helper is not available on this Mac.', '這台 Mac 上沒有可用的語音辨識輔助程式。');
-      case 'disabled': return t('Voice mode is switched off. Turn it on in Settings → Telegram Bridge first.', '聲控模式還沒開啟。請先到「設定 → Telegram Bridge」開啟。');
+      case 'disabled': return t('Voice mode is switched off. Turn it on in Settings → Advanced first.', '聲控模式還沒開啟。請先到「設定 → 進階」開啟。');
+      case 'no_computer': return t('Turn on "Operate this computer" above first: voice mode has the AI operate this Mac.', '請先打開上面的「操作電腦」：聲控模式是用說的讓 AI 操作這台 Mac。');
       case 'no_target': return t('There is no tab to operate: the chosen tab is gone, or no tab is on screen.', '沒有可以操作的分頁：選的分頁已經不在，或畫面上沒有分頁。');
       case 'not_ai': return t('That tab does not run an AI, so there is nothing to operate the computer with. Pick a tab that runs one.', '那個分頁沒有在跑 AI，沒辦法拿來操作電腦。請改選有 AI 的分頁。');
       case 'busy': return t('The microphone is recording for the microphone button. Finish that first.', '麥克風正在替麥克風按鈕錄音，請先結束那一段。');
@@ -128,7 +135,7 @@
     const b = button();
     if (!b) return;
     place(b);
-    b.style.display = enabled() && supported() ? '' : 'none';
+    b.style.display = enabled() && supported() && computerOn() ? '' : 'none';
     b.classList.toggle('vm-on', on);
     b.setAttribute('aria-pressed', String(on));
     const title = on ? t('Voice mode is listening — click to turn off', '聲控模式聆聽中，點一下關閉') + (onLabel ? ' · ' + onLabel : '')
@@ -198,8 +205,7 @@
 
   // ---- Settings rows -----------------------------------------------------------------------------------------
   function rows() {
-    const sel = doc.getElementById('stt-backend');
-    const card = sel && sel.closest('.sx-card');
+    const card = doc.querySelector('#settings-panel-advanced .sx-card');
     if (!card) return null;
     let flag = doc.getElementById('sfvm-flag');
     if (!flag) {
@@ -222,8 +228,8 @@
         if (e.target && e.target.id === 'sfvm-target') await save({ target: e.target.value || 'active' });
       });
     }
-    // directly after the voice control rows (which may be drawn a moment later than these: keep the order whichever came first)
-    const anchor = doc.getElementById('sfvc-more') || doc.getElementById('sfvc-flag');
+    // directly after "Operate this computer" (computer_use.js may draw its rows a moment later: keep the order whichever came first)
+    const anchor = doc.getElementById('sfcu-panel') || doc.getElementById('sfcu-flag');
     if (anchor) { if (flag.previousElementSibling !== anchor) anchor.after(flag); }
     else if (!flag.parentNode) {
       const actions = card.querySelector('.sx-actions');
@@ -251,9 +257,9 @@
       return;
     }
     if (!r) { syncButton(); return; }
-    const isOn = enabled(), unsupported = !!status && status.supported === false;
+    const isOn = enabled(), noComputer = !computerOn(), unsupported = (!!status && status.supported === false) || noComputer;
     r.flag.querySelector('.sx-label').textContent = t('Voice mode (experimental)', '聲控模式（實驗性）');
-    r.flag.querySelector('.sx-hint').textContent = unsupported
+    r.flag.querySelector('.sx-hint').textContent = noComputer ? reasonText('no_computer') : unsupported
       ? (reasonText(status.why) || reasonText('unsupported'))
       : t('Control this Mac hands-free: the microphone listens, and each sentence goes to one tab where an AI operates the computer. Speech is recognised on this Mac. Off by default. macOS only.',
           '用說的控制這台 Mac：麥克風持續聆聽，每說完一句就送到一個分頁，由裡面的 AI 操作電腦。語音在這台 Mac 上辨識。預設關閉，只有 macOS 有。');
@@ -289,13 +295,18 @@
 
   function boot(tries) {
     const H = host();
-    if (!H || !H.cfg() || !doc.getElementById('stt-backend') || !doc.getElementById('tab-bar')) { if (tries < 240) setTimeout(() => boot(tries + 1), 250); return; }
+    if (!H || !H.cfg() || !doc.getElementById('settings-panel-advanced') || !doc.getElementById('tab-bar')) { if (tries < 240) setTimeout(() => boot(tries + 1), 250); return; }
     render();
     if (wired) return;
     wired = true;
     const gear = doc.getElementById('btn-settings');
     if (gear) gear.addEventListener('click', () => setTimeout(() => { render(); if (enabled()) load(); }, 0));
     doc.addEventListener('sf-lang', render);
+    // "Operate this computer" switched on or off: the voice mode row follows (its save is awaited there, then drawn again)
+    doc.addEventListener('click', e => {
+      const id = e.target && e.target.closest && (e.target.closest('button') || {}).id;
+      if (id === 'setting-experimental-computer-use' || id === 'setting-computer-use-enabled') setTimeout(render, 400);
+    });
     root.addEventListener('focus', () => { if (enabled()) load(); });
     root.addEventListener('keydown', onEsc, true);
     if (root.MutationObserver) new MutationObserver(syncButton).observe(doc.body, { attributes: true, attributeFilter: ['class'] });
