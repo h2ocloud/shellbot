@@ -352,6 +352,10 @@ if HAVE_UNIX:
     os.chmod(SHOTS, 0o755)
     run_cli("look", "", H)
     check("a folder that was opened up is closed again", stat.S_IMODE(os.stat(SHOTS).st_mode) == 0o700)
+    one = cu._look_text({**FRAME["result"], "screen": {"index": 1, "of": 1}}, FRAME["result"]["frame"], "ok")
+    three = cu._look_text({**FRAME["result"], "screen": {"index": 3, "of": 3}}, FRAME["result"]["frame"], "ok")
+    check("with several displays the look says which one it shows; with one it says nothing",
+          "Screen 3 of 3: the one with the front app's window." in three and "Screen 1 of 1" not in one, three[:300])
     code, out = run_cli("look", '{"max_edge": 800}', H)
     check("arguments go through (the second look wrote a second file)", len(listing()) == 3 and H.requests[-1]["args"] == {"max_edge": 800}, listing())
 

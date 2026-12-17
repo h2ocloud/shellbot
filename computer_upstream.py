@@ -69,7 +69,7 @@ Live view (the person turned it on; experimental)
 10. The loop is: mac_look, then one action with the seq of that look, then mac_look (or mac_watch) again. Never act on an
    old frame: a frame is good for 15 seconds and only while it is the newest you looked at (stale_frame: look again).
    mac_watch waits until the screen changes, up to 20 seconds; unchanged means it did not.
-11. mac_look gives the screen as a picture and a list of elements, one per line: #id role "title" (x,y,w,h).
+11. mac_look gives the screen with the front app's window as a picture and its elements: #id role "title" (x,y,w,h).
    Prefer mac_press and mac_set_text with an element id: no pointer, no coordinates. Use mac_click, mac_drag and
    mac_scroll only when there is no element; their x and y are pixels of the frame with that seq, nothing else.
    mac_type and mac_key go to the front app's focused field: click it first, look to check (mac_open front: false = behind).
@@ -138,6 +138,7 @@ SENTENCES = {
     "screen_changed": "The screen changed before the action ran, so nothing was done. Look again, check what is there now, and decide again.",
     "person_active": "The person is using the mouse or keyboard right now, so nothing was done. Wait a few seconds and try again; do not retry in a loop.",
     "blocked_app": "That app is on the block list (System Settings, password and keychain apps, the login and security agents, remote desktop and VPN clients, ShellBot itself). Stop, tell the person, and do not try another way.",
+    "not_visible": "Nothing was typed: you have not looked yet, or the front app's window is not on the screen you looked at (or it has no window to type into). Look again: the picture follows the front window. If it stays, tell the person.",
     "app_unknown": "The helper could not tell which app this step would act on, so nothing was done. Look again; if it stays, tell the person.",
     "no_frame": "The screen could not be captured (it is not ready yet, or Screen Recording is not allowed for ShellBot Computer). Wait a moment and try once more; if it stays, tell the person.",
     "no_accessibility": "ShellBot Computer does not have the Accessibility permission, so it cannot press or type. Tell the person (ShellBot → Settings → Advanced → Operate this computer).",
@@ -606,6 +607,9 @@ def _look_text(res: dict, frame: dict, status: str) -> str:
              + (" (nothing changed since the last frame you saw)." if status == "unchanged"
                 else " (the screen changed since your last look)." if frame.get("changed") is True else ".")
              + f" x and y of mac_click, mac_drag and mac_scroll are pixels of this frame: pass seq {_num(seq)}."]
+    scr = res.get("screen") if isinstance(res.get("screen"), dict) else {}
+    if isinstance(scr.get("of"), int) and scr.get("of") > 1:
+        lines.append(f"Screen {_num(scr.get('index'))} of {_num(scr.get('of'))}: the one with the front app's window.")
     app = res.get("front_app") if isinstance(res.get("front_app"), dict) else {}
     if app:
         lines.append(f"Front app: {_clip(app.get('name'), 80)} ({_clip(app.get('bundle_id'), 80)})"

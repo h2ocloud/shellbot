@@ -162,7 +162,7 @@ Live view (the person turned it on; experimental)
 10. The loop is: mac_look, then one action with the seq of that look, then mac_look (or mac_watch) again. Never act on an
    old frame: a frame is good for 15 seconds and only while it is the newest you looked at (stale_frame: look again).
    mac_watch waits until the screen changes, up to 20 seconds; unchanged means it did not.
-11. mac_look gives the screen as a picture and a list of elements, one per line: #id role "title" (x,y,w,h).
+11. mac_look gives the screen with the front app's window as a picture and its elements: #id role "title" (x,y,w,h).
    Prefer mac_press and mac_set_text with an element id: no pointer, no coordinates. Use mac_click, mac_drag and
    mac_scroll only when there is no element; their x and y are pixels of the frame with that seq, nothing else.
    mac_type and mac_key go to the front app's focused field: click it first, look to check (mac_open front: false = behind).
@@ -186,6 +186,10 @@ Live view (the person turned it on; experimental)
   A short block list (System Settings, Keychain Access, password apps, the login and security agents, remote desktop and VPN
   clients, ShellBot itself, the helper itself) is refused outright (`blocked_app`), and so is a step whose target app the helper
   cannot tell (`app_unknown`).
+- The picture is of the display that holds the front app's front window (the one under the pointer when it has none), and
+  `mac_look` says which display of how many when there are several. `mac_type` and `mac_key` are refused (`not_visible`) before
+  any look, and when the front app's window is not on the display last looked at; text is also refused when the app has no
+  window at all, while a key then goes to its menus.
 - Any input from the person's own mouse or keyboard in the last second pauses the AI (`person_active`).
 
 ### Programs without image support (pi and other local models)

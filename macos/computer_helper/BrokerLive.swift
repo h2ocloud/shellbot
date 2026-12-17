@@ -261,6 +261,8 @@ extension Broker {
         if let app = live.frontApp() {
             result["front_app"] = ["name": app.name, "bundle_id": app.bundleID, "pid": Int(app.pid)] as [String: Any]
         }
+        let screens = live.displays()
+        if let i = screens.firstIndex(of: f.display) { result["screen"] = ["index": i + 1, "of": screens.count] }
         result["elements"] = items.enumerated().map { (i, e) -> [String: Any] in
             let r = LiveRules.toFrame(e.frame, frameW: j.width, frameH: j.height, display: f.display)
             return ["id": i + 1, "role": e.role, "title": e.title, "value": e.value,
@@ -383,6 +385,22 @@ extension Broker {
         }
         if LiveRules.isBlocked(bundleID: bundle) {
             return refuse("blocked_app", "Live steps never touch this app (system settings, passwords, remote desktop, VPN or ShellBot itself). Ask the person.")
+        }
+        if tool == "type" || tool == "key" {
+            // Keys go to the front app's window: it must be on the screen this tab last looked at. Cannot see it,
+            // cannot type into it (12/17: three displays, the picture showed one, the window was on another).
+            // With no window on screen at all (TextEdit after its last window closed) a key goes to the app's menus,
+            // and the app is named in the look; typed text has nowhere to go, so it waits for a window.
+            guard let l = paneLook else {
+                return refuse("not_visible", "Look at the screen first (mac_look): keys go only to a window you have seen.")
+            }
+            let w = live.frontWindowBounds()
+            if let w = w, !l.display.intersects(w) {
+                return refuse("not_visible", "The front app's window is not on the screen you looked at. Look again; ask the person if it stays.")
+            }
+            if w == nil && tool == "type" {
+                return refuse("not_visible", "The front app has no window on the screen to type into. Open or click one, then look again.")
+            }
         }
         if LiveRules.personActive(secondsSinceInput: live.secondsSinceInput(), secondsSinceOwnPost: live.secondsSinceOwnPost()) {
             return refuse("person_active", "The person is using the mouse or keyboard. Wait a few seconds, then look again.")

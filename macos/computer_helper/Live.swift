@@ -25,6 +25,14 @@ struct LiveFrame {
     let thumb: [UInt8]
 }
 
+/// One on-screen window as the window server lists it (front to back), for picking what the AI sees.
+struct LiveWindow: Equatable {
+    let pid: Int32
+    let layer: Int
+    let alpha: Double
+    let bounds: CGRect
+}
+
 struct HitInfo: Equatable {
     let role: String
     let title: String
@@ -91,6 +99,23 @@ enum LiveRules {
     ]
 
     /// Blocked, and also when the app cannot be told: a step whose target app is unknown is refused (fail closed).
+    /// The front window of `pid`: the first normal (layer 0), visible, not tiny window in front-to-back order.
+    static func frontWindow(of pid: Int32, in windows: [LiveWindow]) -> CGRect? {
+        windows.first { $0.pid == pid && $0.layer == 0 && $0.alpha > 0.01 && $0.bounds.width >= 40 && $0.bounds.height >= 40 }?.bounds
+    }
+
+    /// The display that holds most of `rect`; nil when it is on none.
+    static func displayIndex(for rect: CGRect, displays: [CGRect]) -> Int? {
+        var best: (Int, CGFloat)? = nil
+        for (i, d) in displays.enumerated() {
+            let r = d.intersection(rect)
+            guard !r.isNull, r.width > 0, r.height > 0 else { continue }
+            let area = r.width * r.height
+            if best == nil || area > best!.1 { best = (i, area) }
+        }
+        return best?.0
+    }
+
     /// A key that closes or deletes (cmd+w, cmd+q, cmd+delete and the like): the step panel says so in red.
     static func closesOrDeletes(_ keys: String?) -> Bool {
         guard let keys = keys, !keys.isEmpty else { return false }
@@ -256,6 +281,10 @@ protocol LiveBackend: AnyObject {
     func waitForChange(than: [UInt8]?, timeout: TimeInterval) -> LiveFrame?
     func jpeg(_ frame: LiveFrame, maxEdge: Int) -> (data: Data, width: Int, height: Int)?
     func frontApp() -> RunningApp?
+    /// The front app's front window, in global points; nil when it has none on screen.
+    func frontWindowBounds() -> CGRect?
+    /// Every active display's bounds, in global points.
+    func displays() -> [CGRect]
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement])
     func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)]
     func hitTest(_ p: CGPoint) -> HitInfo?
@@ -323,6 +352,38 @@ final class RealLiveBackend: LiveBackend {
         }
     }
 
+    private static func activeDisplays() -> [CGDirectDisplayID] {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return [] }
+        return Array(ids.prefix(Int(count)))
+    }
+
+    func displays() -> [CGRect] { RealLiveBackend.activeDisplays().map { CGDisplayBounds($0) } }
+
+    func frontWindowBounds() -> CGRect? {
+        guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() else { return nil }
+        let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let windows: [LiveWindow] = raw.compactMap { w in
+            guard let pid = w[kCGWindowOwnerPID as String] as? Int,
+                  let dict = w[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict) else { return nil }
+            return LiveWindow(pid: Int32(pid), layer: (w[kCGWindowLayer as String] as? Int) ?? 0,
+                              alpha: (w[kCGWindowAlpha as String] as? Double) ?? 1, bounds: bounds)
+        }
+        return LiveRules.frontWindow(of: front.processIdentifier, in: windows)
+    }
+
+    /// The display the AI sees: the one holding the front app's front window, so it sees what it acts on;
+    /// the one under the pointer when the front app has no window on screen.
+    private func displayForCapture() -> CGDirectDisplayID {
+        let ids = RealLiveBackend.activeDisplays()
+        if let w = frontWindowBounds(), let i = LiveRules.displayIndex(for: w, displays: ids.map { CGDisplayBounds($0) }) {
+            return ids[i]
+        }
+        return RealLiveBackend.displayUnderPointer()
+    }
+
     private static func displayUnderPointer() -> CGDirectDisplayID {
         let p = CGEvent(source: nil)?.location ?? .zero
         var id = CGDirectDisplayID(0)
@@ -352,7 +413,7 @@ final class RealLiveBackend: LiveBackend {
     }
 
     private func capture(with c: SCShareableContent) {
-        let did = RealLiveBackend.displayUnderPointer()
+        let did = displayForCapture()
         guard let d = c.displays.first(where: { $0.displayID == did }) ?? c.displays.first else {
             done(nil, display: .zero); return
         }
