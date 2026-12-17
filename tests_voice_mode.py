@@ -261,6 +261,7 @@ check("「…刪掉這個檔案 … 停」: a stop (drop, the helper, one Esc)",
       and ("voice", {"action": "stop"}) in asks, (CTL.read_text(), interrupts, asks))
 check("…none of it is sent; then 「幫我把音樂暫停」 said in one go is sent", until(lambda: len(sent) == 1, 6)
       and sent[0][1].endswith("幫我把音樂暫停") and api._vm()["halts"] == 1, sent)
+check("…as the first sentence after a stop (the session ended) it has the instructions again", "mac_request" in sent[0][1], sent[:1])
 sent.clear()
 api._vm()["drop_until"] = 0
 api._vm_sentence("暫停一下音樂")

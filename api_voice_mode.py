@@ -312,6 +312,7 @@ class VoiceModeApiMixin:
         st = self._vm()
         st["drop_until"] = time.time() + voice_mode.DROP_AFTER_STOP_S
         st["halts"] += 1
+        st["first"] = True          # the session has ended: the next sentence says again how to ask for one
         ctl = st.get("ctl")
         if ctl is not None:
             try:
