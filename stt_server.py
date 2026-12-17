@@ -54,7 +54,7 @@ LIVE_CHOICES = ("small-q5_1", "base")          # the default live model: the fir
 FINAL_CHOICES = ("large-v3-turbo-q5_0",)       # optional second pass after the recording stops; off unless chosen
 LANGUAGES = ("", "auto", "zh", "en", "ja")     # "" follows the interface language
 ZH_PROMPT = "以下是繁體中文的句子。"            # without it the small models often answer in simplified characters
-IDLE_SECONDS = 300
+IDLE_SECONDS = 1800        # 30 minutes: about 350 MB for small-q5_1 while it waits (agreed 12/17)
 READY_SECONDS = 30
 FAIL_BACKOFF = 60
 RUN_DIR = Path(tempfile.gettempdir()) / "shellframe-stt"   # pidfiles: per user on macOS
@@ -277,13 +277,16 @@ class Engine:
                     break
                 self.pidfile.write_text(json.dumps({"pid": self.proc.pid, "token": self.token,
                                                     "model": Path(self.model).name}), encoding="utf-8")
+                t0 = time.time()
                 if self._wait_ready():
                     self.last_used = time.time()
+                    _note(f"engine ready: {Path(self.model).name} in {(self.last_used - t0) * 1000:.0f} ms")
                     threading.Thread(target=self._idle_watch, args=(self.proc,), daemon=True,
                                      name="stt-idle").start()
                     return True
                 self._stop_locked(keep_public=True)   # the port was taken in between, or the model would not load
             self.failed_at = time.time()
+            _note(f"engine failed to start: {Path(self.model).name}")
             shutil.rmtree(public, ignore_errors=True)
             self.public = ""
             return False
@@ -386,12 +389,38 @@ def stop_all() -> None:
         e.stop()
 
 
-_CHOICES = {"live": "", "final": "", "language": "", "ui": ""}
+_CHOICES = {"live": "", "final": "", "language": "", "ui": "", "backend": "auto"}
+_LOG = [None]
 
 
-def configure(live: str = "", final: str = "", language: str = "", ui_lang: str = "") -> None:
-    """The person's choices (config bridge.stt_live_model / stt_final_model / stt_language) and the interface language."""
-    _CHOICES.update(live=live or "", final=final or "", language=language or "", ui=ui_lang or "")
+def _note(msg: str) -> None:
+    """A line for ShellBot's log (times and model names only, never words)."""
+    fn = _LOG[0]
+    if fn:
+        try:
+            fn(msg)
+        except Exception:
+            pass
+
+
+def set_log(fn) -> None:
+    _LOG[0] = fn
+
+
+def configure(live: str = "", final: str = "", language: str = "", ui_lang: str = "", backend: str = "auto") -> None:
+    """The person's choices (config bridge.stt_live_model / stt_final_model / stt_language / stt_backend) and the
+    interface language."""
+    _CHOICES.update(live=live or "", final=final or "", language=language or "", ui=ui_lang or "",
+                    backend=backend or "auto")
+
+
+def choices() -> dict:
+    return dict(_CHOICES)
+
+
+def final_chosen(model_dir=None) -> bool:
+    """The person turned on the second pass with a more accurate whisper model, and it is installed."""
+    return bool(final_model(_CHOICES["final"], model_dir)[1])
 
 
 def live_name(model_dir=None) -> str:
@@ -413,10 +442,11 @@ def resident(wav_path: str, final: bool = False, model_dir=None, run_dir=None):
     return engine(path, run_dir or RUN_DIR).transcribe(wav_path, lang, prompt)
 
 
-def warm_for_recording(model_dir=None, run_dir=None) -> None:
-    """A recording starts: start the live engine (and the final one, when chosen) while the person talks."""
+def warm_for_recording(model_dir=None, run_dir=None, live: bool = True) -> None:
+    """A recording starts, or ShellBot did: start the live engine (unless `live` is False: Apple's on-device
+    recognition gives the live words) and the final one, when chosen, while the person talks."""
     if not server_binary():
         return
-    for path in (live_model(_CHOICES["live"], model_dir)[1], final_model(_CHOICES["final"], model_dir)[1]):
+    for path in (live_model(_CHOICES["live"], model_dir)[1] if live else "", final_model(_CHOICES["final"], model_dir)[1]):
         if path:
             warm(path, run_dir or RUN_DIR)

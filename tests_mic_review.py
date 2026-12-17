@@ -4,7 +4,7 @@
 Asked for on 12/17: "while recording, show the text as it is worked out, so I can decide whether to send it".
 Python side (stand-ins for ffmpeg and whisper, no audio):
   - it records raw PCM; stopping turns it into a .wav and removes the .pcm
-  - mic_partial: only while recording; under a second gives no text yet; the local engine only (a remote provider is
+  - mic_partial: only while recording; under half a second gives no text yet; the local engine only (a remote provider is
     never asked); one at a time (a second call gets the last text at once); a long recording uses its last two minutes
   - mic_send_text: nothing for empty text or an unknown tab; otherwise into the tab like the microphone did before
 Page side (web/index.html in Chromium, terminal view, demo data):
@@ -71,8 +71,8 @@ tb = types.SimpleNamespace(_stt_local_binary=lambda: "/fake/whisper-cli", _stt_l
 print("  (no resident engine: whisper-cli)")
 with patch.object(main, "TelegramBridge", tb), patch.object(stt_server, "resident", lambda *a, **k: None):
     api._mic_proc, api._mic_path = running, str(pcm)
-    pcm.write_bytes(b"\1\0" * 8000)                       # half a second
-    check("under a second: no words yet", json.loads(api.mic_partial()) == {"ok": True, "text": ""})
+    pcm.write_bytes(b"\1\0" * 6400)                       # 0.4 s
+    check("under half a second: no words yet", json.loads(api.mic_partial()) == {"ok": True, "text": "", "next": 100})
     pcm.write_bytes(b"\1\0" * 48000)                      # three seconds
     r = json.loads(api.mic_partial())
     check("the words so far, from the local engine", r == {"ok": True, "text": "今天下午", "model": "base"}, r)
@@ -132,7 +132,8 @@ with patch.object(main, "load_config", lambda: {"bridge": {"stt_live_model": "ba
         patch.object(api_voice.sf_lang, "_UI_LANG", "zh"):
     api._stt_configure()
 check("the person's choices and the interface language reach the engine",
-      stt_server._CHOICES == {"live": "base", "final": "large-v3-turbo-q5_0", "language": "auto", "ui": "zh"}, stt_server._CHOICES)
+      stt_server._CHOICES == {"live": "base", "final": "large-v3-turbo-q5_0", "language": "auto", "ui": "zh", "backend": "auto"},
+      stt_server._CHOICES)
 stt_server.configure()
 
 api._mic_proc = None

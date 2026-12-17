@@ -5723,6 +5723,7 @@ def main():
     api._even_sync()
     api._grok_sync()
     api._voice_control_sync()
+    api._stt_warm_start()
     api._computer_shots_start()
     # Telegram must not depend on the window rendering: a dialog or a stalled
     threading.Thread(target=api._autostart_bridge, daemon=True,

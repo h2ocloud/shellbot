@@ -1155,7 +1155,7 @@
   let micLiveOn = false;
   async function micLive() {
     micLiveOn = true;
-    let wait = 900;   // the first words need about a second of sound; then ask again soon after each answer
+    let wait = 500;   // the first words come after half a second of sound; then ask again right after each answer
     while (micLiveOn && micState === 'rec') {
       await new Promise(res => setTimeout(res, wait));
       wait = 250;
@@ -1163,6 +1163,7 @@
       let r;
       try { r = JSON.parse(await api().mic_partial()); } catch (_) { break; }
       if (!r.ok) { if (r.reason === 'no_local') break; continue; }
+      wait = r.next || 60;   // Apple's words are already there: every 150 ms; whisper: as soon as it answered
       if (r.text && micLiveOn && micState === 'rec') note(T('Hearing: ', '聽到：') + r.text);
     }
   }

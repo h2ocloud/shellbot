@@ -229,7 +229,8 @@ class VoiceControlApiMixin:
         try:
             self._vc_cancel_timer()
             self._vc_live(False)
-            path = self._mic_halt()
+            path = self._mic_halt(apple=True)
+            apple_text, self._mic_apple_text = getattr(self, "_mic_apple_text", ""), ""
             voice_control.play_sound("Pop")
             try:
                 size = os.path.getsize(path) if path else 0
@@ -241,7 +242,8 @@ class VoiceControlApiMixin:
                 _say("Voice control heard nothing. Nothing was sent", "語音控制沒有聽到聲音，沒有送出任何東西")
                 return
             path = st["wav"] = self._mic_wav(path)                 # the recorder writes raw PCM; the engine reads a .wav
-            text = stt_server.resident(path, final=True)           # the resident engine, when it runs here
+            # Apple's whole text when it gave the live words (the same words the person watched), else whisper
+            text = apple_text or stt_server.resident(path, final=True)
             if text is not None:
                 voice_control._remove(path)
                 why = "" if text else "empty"

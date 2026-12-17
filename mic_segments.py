@@ -14,7 +14,7 @@ RATE = 32000                 # bytes per second: 16 kHz, 16-bit, mono
 SEG_MAX = 25 * RATE
 SEG_MIN = 18 * RATE
 FRAME = RATE // 5            # 200 ms
-MIN_AUDIO = RATE             # under a second: nothing to show yet
+MIN_AUDIO = RATE // 2        # under half a second: nothing to show yet (the first words come sooner, 12/17)
 
 
 def _cjk(ch: str) -> bool:

@@ -20,6 +20,7 @@ import urllib.request
 from sf_config import CONFIG_LOCK
 from sf_log import _dlog
 from api_host import main
+import apple_speech
 import mic_segments
 import sf_lang
 import stt_server
@@ -70,9 +71,24 @@ class VoiceApiMixin:
         try:
             b = main.load_config().get("bridge", {}) or {}
             stt_server.configure(b.get("stt_live_model", ""), b.get("stt_final_model", ""), b.get("stt_language", ""),
-                                 sf_lang._UI_LANG)
+                                 sf_lang._UI_LANG, b.get("stt_backend", "auto"))
+            stt_server.set_log(lambda m: _dlog("stt", m))
         except Exception as e:
             _dlog("mic", f"stt configure failed: {e}")
+
+    def _stt_warm_start(self) -> None:
+        """ShellBot started: the first words of the first recording should not wait for a model to load. When Apple's
+        recognition gives the live words (sf-speech built, macOS 26+) only a chosen second-pass model is warmed;
+        otherwise the whisper live model too (it stops after 30 idle minutes). sf-speech is built when missing.
+        Nothing happens without whisper-server and a model; never raises, never blocks."""
+        try:
+            self._stt_configure()
+            apple = bool(apple_speech.binary())
+            if not apple:
+                apple_speech.build_in_background(lambda m: _dlog("stt", m))
+            stt_server.warm_for_recording(live=not apple)
+        except Exception as e:
+            _dlog("stt", f"warm at start failed: {e}")
 
     def stt_get_providers(self) -> str:
         """Return the configured provider chain (for the settings UI)."""
@@ -233,10 +249,12 @@ class VoiceApiMixin:
         self._mic_proc = proc
         self._mic_path = out
         self._mic_seg = mic_segments.Segmenter()
-        self._mic_live_stats = {"n": 0, "ms": 0.0, "max": 0.0, "engine": ""}
+        self._mic_live_stats = {"n": 0, "ms": 0.0, "max": 0.0, "engine": "", "t0": time.time(), "first": 0.0,
+                                "empty": 0}
         self._stt_configure()
-        stt_server.warm_for_recording()       # the model loads while the person starts talking
-        _dlog("mic", f"recording → {out}")
+        apple = self._mic_apple_start(out)
+        stt_server.warm_for_recording(live=not apple)   # whisper loads while the person starts talking
+        _dlog("mic", f"recording → {out}" + (" (live words: Apple, on this Mac)" if apple else ""))
         return json.dumps({"ok": True})
 
     def _mic_sweep(self, tmp: str) -> None:
@@ -256,15 +274,43 @@ class VoiceApiMixin:
                 pass
         self._mic_last_wav = ""
 
-    def _mic_halt(self) -> str:
-        """Stop the ffmpeg that is recording and return the recording's path ('' when none was started)."""
+    def _mic_apple_start(self, out: str) -> bool:
+        """Apple's on-device recognition gives this recording's live words when it can (macOS 26+, sf-speech built,
+        the language's model installed): sf-speech reads the PCM as the recorder writes it. No permission, nothing
+        downloaded. Otherwise whisper gives them, as before, and sf-speech is built in the background for next time."""
+        self._mic_apple = None
+        exe = apple_speech.binary()
+        if not exe:
+            apple_speech.build_in_background(lambda m: _dlog("mic", m))
+            return False
+        c = stt_server.choices()
+        s = apple_speech.Stream(["--file", out, "--locale", apple_speech.locale_for(c["language"], c["ui"])], exe)
+        if not s.start():
+            return False
+        self._mic_apple = s
+        return True
+
+    def _mic_apple_final_wanted(self) -> bool:
+        """Apple's text is the final text unless the person chose otherwise: the second pass with a more accurate
+        whisper model, or a speech backend other than auto/local (a plugin or a remote provider)."""
+        c = stt_server.choices()
+        return c.get("backend", "auto") in ("auto", "local") and not stt_server.final_chosen()
+
+    def _mic_halt(self, apple: bool = False) -> str:
+        """Stop the ffmpeg that is recording and return the recording's path ('' when none was started). Apple's
+        live words stop with it; with `apple`, its whole text for the recording is kept in _mic_apple_text first
+        ('' when there is none)."""
         proc = getattr(self, "_mic_proc", None)
         path = getattr(self, "_mic_path", "") or ""
         self._mic_proc = None
         st = getattr(self, "_mic_live_stats", None) or {}
-        if st.get("n"):   # how the live words went: counts and times only, never the words
+        stream = getattr(self, "_mic_apple", None)
+        if stream is not None and stream.updates:   # how the live words went: counts and times only, never the words
+            _dlog("mic", f"live words: {stream.updates} updates via apple, first words after {stream.first_words:.1f} s")
+        elif st.get("n"):
+            first = f"first words after {st['first']:.1f} s" if st.get("first") else "no words"
             _dlog("mic", f"live words: {st['n']} updates via {st['engine']}, avg {st['ms'] / st['n']:.0f} ms, "
-                         f"max {st['max']:.0f} ms")
+                         f"max {st['max']:.0f} ms, {first}, {st.get('empty', 0)} empty")
         self._mic_live_stats = None
         if proc is not None and proc.poll() is None:
             try:
@@ -282,6 +328,15 @@ class VoiceApiMixin:
                     proc.kill()
                 except Exception:
                     pass
+        self._mic_apple, self._mic_apple_text = None, ""
+        if stream is not None:
+            if apple and self._mic_apple_final_wanted():
+                t0 = time.time()
+                self._mic_apple_text = stream.finish() or ""
+                _dlog("mic", f"apple final: {len(self._mic_apple_text)} chars in {(time.time() - t0) * 1000:.0f} ms"
+                      if self._mic_apple_text else f"apple final: none ({stream.error or 'empty'}), whisper instead")
+            else:
+                stream.stop()
         return path
 
     @staticmethod
@@ -319,6 +374,9 @@ class VoiceApiMixin:
         path = getattr(self, "_mic_path", "") or ""
         if proc is None or proc.poll() is not None or not path.endswith(".pcm"):
             return json.dumps({"ok": False, "reason": "not_recording"})
+        apple = getattr(self, "_mic_apple", None)
+        if apple is not None and apple.healthy():   # Apple's words are already here: no engine to ask
+            return json.dumps({"ok": True, "text": apple.text(), "model": "apple", "next": 150})
         lock = self.__dict__.setdefault("_mic_partial_lock", threading.Lock())
         if not lock.acquire(blocking=False):
             return json.dumps({"ok": True, "text": getattr(self, "_mic_partial_text", ""), "busy": True})
@@ -329,8 +387,8 @@ class VoiceApiMixin:
                     pcm = f.read()
             except OSError:
                 return json.dumps({"ok": False, "reason": "not_recording"})
-            if len(pcm) < mic_segments.MIN_AUDIO:   # under a second: nothing to show yet
-                return json.dumps({"ok": True, "text": ""})
+            if len(pcm) < mic_segments.MIN_AUDIO:   # under half a second: nothing to show yet
+                return json.dumps({"ok": True, "text": "", "next": 100})
             seg = getattr(self, "_mic_seg", None)
             if seg is None:
                 seg = self._mic_seg = mic_segments.Segmenter()
@@ -362,6 +420,10 @@ class VoiceApiMixin:
                 st["ms"] += ms
                 st["max"] = max(st["max"], ms)
                 st["engine"] = f"{engine}/{model}"
+                if not text.strip():
+                    st["empty"] = st.get("empty", 0) + 1
+                elif not st.get("first"):
+                    st["first"] = time.time() - st.get("t0", t0)
             self._mic_partial_text = text
             return json.dumps({"ok": True, "text": text, "model": model})
         finally:
@@ -381,7 +443,7 @@ class VoiceApiMixin:
         return self._mic_inject_text(sid, text)
 
     def mic_record_stop(self, sid: str = "", cancel: bool = False) -> str:
-        path = self._mic_halt()
+        path = self._mic_halt(apple=not cancel)
         if cancel:
             try:
                 os.unlink(path)
@@ -400,6 +462,11 @@ class VoiceApiMixin:
             _dlog("mic", f"stopped: {size} bytes, too short")
             return json.dumps({"ok": False, "reason": "empty_audio"})
         path = self._mic_wav(path)
+        text = getattr(self, "_mic_apple_text", "")
+        self._mic_apple_text = ""
+        if text:   # Apple's whole text, the same words the person watched: no second pass
+            _dlog("mic", f"stopped: {size} bytes, Apple's text")
+            return self._mic_finish_text(path, text, sid)
         _dlog("mic", f"stopped: {size} bytes, transcribing")
         return self._mic_transcribe_inject(path, sid)
 
@@ -435,6 +502,11 @@ class VoiceApiMixin:
             self._mic_last_wav = path
             _dlog("mic", f"transcribe gave no text ({'stt_failed' if ready else 'no_backend'}); kept for one retry")
             return json.dumps({"ok": False, "reason": "stt_failed" if ready else "no_backend"})
+        return self._mic_finish_text(path, text, sid)
+
+    def _mic_finish_text(self, path: str, text: str, sid: str) -> str:
+        """The recording's words are known: tidy them (the bridge's glossary), drop the recording, hand them on."""
+        br = self.bridge
         try:
             if br is not None:
                 text = br._refine_transcript(text) or text

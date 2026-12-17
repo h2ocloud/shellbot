@@ -57,7 +57,7 @@ def engine(chunk):
 
 
 s = M.Segmenter()
-check("under a second: nothing yet, the engine is not asked", s.step(audio((0.5, 8000)), engine) == "" and not calls)
+check("under half a second: nothing yet, the engine is not asked", s.step(audio((0.4, 8000)), engine) == "" and not calls)
 pcm = audio((10, 8000))
 check("10 s: one call on all of it", s.step(pcm, engine) == "段一" and calls == [len(pcm)], calls)
 calls.clear()
