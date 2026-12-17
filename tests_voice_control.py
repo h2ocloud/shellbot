@@ -432,6 +432,32 @@ check("resident engine heard nothing: says so, nothing to review or send",
 RESIDENT.update(text=None, calls=[])
 install_engine(eng)
 
+# Apple's live words ran: whisper writes the text within 2 s; Apple's words when whisper gives none, or with all Apple
+TW = {"reply": None, "calls": []}
+real_tw = stt_server.text_within
+stt_server.text_within = lambda budget, wav_path="", pcm=None, **k: (TW["calls"].append((budget, Path(wav_path).suffix)), TW["reply"])[1]
+for live, reply, want, asked in (("", "打開 Chrome。", "打開 Chrome。", True), ("", None, "打開 Prome", True),
+                                 ("apple", "不該用到", "打開 Prome", False)):
+    stt_server.configure(live=live)
+    TW.update(reply=reply, calls=[])
+    RESIDENT.update(text="不該用到", calls=[])
+    api = new_api()
+    fake_recorder(api, ext="pcm")
+
+    def apple_halt(apple=False, _h=api._mic_halt, _api=api):
+        path = _h(apple=apple)
+        _api._mic_apple_text = "打開 Prome"
+        return path
+    api._mic_halt = apple_halt
+    api._voice_control_run()
+    api._voice_control_run()
+    check(f"voice control, Apple's live words, live={live!r}, whisper {'answers' if reply else 'gives none'}: {want}",
+          api._window.reviews() == [(want, "s2", "label-s2")] and TW["calls"] == ([(2.0, ".wav")] if asked else [])
+          and RESIDENT["calls"] == [], str((api._window.reviews(), TW["calls"], RESIDENT["calls"])))
+stt_server.text_within = real_tw
+stt_server.configure()
+RESIDENT.update(text=None, calls=[])
+
 api = new_api(target="active")
 fake_recorder(api)
 api._voice_control_run()

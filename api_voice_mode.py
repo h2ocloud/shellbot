@@ -322,8 +322,10 @@ class VoiceModeApiMixin:
             return
         st["heard_at"] = time.time()
         stream, ring = st.get("stream"), st.get("ring")
-        end = getattr(stream, "last_end", -1.0)
+        end, burst = getattr(stream, "last_end", -1.0), self._vm_burst()
         a, b = voice_mode.span(st["cut_end"], end, ring.seconds() if ring else 0.0)
+        if end >= 0 and end - st["cut_end"] > voice_mode.SENTENCE_MAX_S:
+            a = b = 0.0                                  # longer than the audio kept for one: Apple's words, whole
         st["cut_end"] = end if end >= 0 else b
         if voice_mode.is_stop(text, self._vm_burst()):        # also 「…刪掉這個檔案 … 停」: none of it is sent
             if time.time() >= st["drop_until"]:
@@ -336,7 +338,7 @@ class VoiceModeApiMixin:
             return
         q = st.get("q")
         if q is not None:
-            q.put((st["gen"], text, a, b))
+            q.put((st["gen"], text, a, b, burst))
 
     def _vm_worker(self, run: int, q) -> None:
         """One sentence at a time, in order: whisper's text (or Apple's), then typed in. A stop in the meantime (gen
@@ -349,7 +351,7 @@ class VoiceModeApiMixin:
                 continue
             if item is None:
                 return
-            gen, text, a, b = item
+            gen, text, a, b, burst = item
             if gen != st["gen"]:
                 st["dropped"] += 1
                 continue
@@ -361,8 +363,8 @@ class VoiceModeApiMixin:
             if not st["on"] or st["run"] != run or gen != st["gen"]:
                 st["dropped"] += 1                       # stopped while whisper was writing it
                 continue
-            if voice_mode.stop_at_end(words) and not voice_mode.stop_at_end(text):
-                self._vm_halt_now("voice")               # whisper heard a 「停」 at the end that Apple did not
+            if voice_mode.is_stop(words, burst):          # whisper heard the 「停」 Apple missed, with the same timing
+                self._vm_halt_now("voice")                # rule: on its own, or a short last burst after a pause
                 continue
             if voice_mode.has_words(words):
                 self._vm_deliver(words)

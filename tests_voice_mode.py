@@ -341,15 +341,21 @@ check("…and that sentence is dropped when whisper finishes", sent == [] and ap
 off()
 whisper.update(reply="幫我刪掉這個檔案，停。", delay=0.0, calls=[])
 interrupts.clear()
-turn_on([{"sleep": 0.3}, {"u": "幫我刪掉這個檔案", "end": 1.2, "lb": 1.0, "lp": 99}])
-check("whisper hears a 「停」 at the end that Apple missed: a stop, nothing sent", until(lambda: interrupts == [api.sessions["s1"]])
-      and sent == [], (sent, interrupts))
+turn_on([{"sleep": 0.3}, {"u": "幫我刪掉這個檔案", "end": 1.6, "lb": 0.4, "lp": 0.5}])
+check("whisper hears the 「停」 Apple missed, a short last burst after a pause: a stop, nothing sent",
+      until(lambda: interrupts == [api.sessions["s1"]]) and sent == [], (sent, interrupts))
 off()
-whisper.update(reply="把音樂停。", calls=[])
-interrupts.clear()
-turn_on([{"sleep": 0.3}, {"u": "把音樂停", "end": 1.2, "lb": 1.1, "lp": 99}])
-check("…both end in 停 and Apple's timing said it was one sentence: sent, no stop", until(lambda: len(sent) == 1)
-      and sent[0][1].endswith("把音樂停。") and interrupts == [], (sent, interrupts))
+for apple_words, whisper_words in (("把音樂聽", "把音樂停。"), ("Click stock", "Click stop.")):
+    whisper.update(reply=whisper_words, calls=[])
+    interrupts.clear()
+    turn_on([{"sleep": 0.3}, {"u": apple_words, "end": 1.2, "lb": 1.1, "lp": 99}])
+    check(f"whisper fixes a last word into a stop word inside one burst ({whisper_words}): sent, no stop",
+          until(lambda: len(sent) == 1) and sent[0][1].endswith(whisper_words) and interrupts == [], (sent, interrupts))
+    off()
+whisper.update(reply="不該用到", calls=[])
+turn_on([{"sleep": 0.3}, {"u": "很長的一句話", "end": 40.0, "lb": 1.0, "lp": 99}])
+check("a sentence longer than the audio kept for one: Apple's words, whole; whisper not asked",
+      until(lambda: len(sent) == 1) and sent[0][1].endswith("很長的一句話") and not whisper["calls"], (sent, whisper["calls"]))
 whisper.update(reply=None, delay=0.0, calls=[])
 off()
 

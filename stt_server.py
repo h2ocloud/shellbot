@@ -458,7 +458,11 @@ def wav_bytes(pcm: bytes, rate: int = 16000) -> bytes:
 
 
 def _running_tests() -> bool:
-    return os.environ.get("SHELLFRAME_TESTS") == "1"
+    try:
+        import sf_config
+        return bool(sf_config._running_tests())
+    except Exception:
+        return os.environ.get("SHELLFRAME_TESTS") == "1"
 
 
 def text_within(budget: float, wav_path: str = "", pcm: bytes = None, model_dir=None, run_dir=None):

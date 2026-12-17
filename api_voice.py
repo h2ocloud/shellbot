@@ -314,9 +314,9 @@ class VoiceApiMixin:
         ms = (time.time() - t0) * 1000
         words = (words or "").strip()
         n_w, n_a = (len(re.sub(r"[\W_]+", "", x)) for x in (words, apple_text))
-        if words and n_w > 2 * n_a + 12:
-            # far more than Apple heard (letters, punctuation aside): whisper's made-up endings or a repeated line.
-            # Loose on purpose: whisper often gets words Apple dropped, which is why it writes the text
+        if words and (n_w > 2 * n_a + 12 or 2 * n_w + 4 < n_a):
+            # far more than Apple heard (letters, punctuation aside): whisper's made-up endings or a repeated line;
+            # far fewer: part of the sentence is missing. Loose on purpose: whisper often gets words Apple dropped
             _dlog("mic", f"text: Apple's words (whisper gave {n_w} letters for {n_a}, {ms:.0f} ms)")
             return apple_text
         if words:

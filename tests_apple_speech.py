@@ -258,6 +258,11 @@ with patch.object(api_voice, "_dlog", lambda tag, msg: logged.append(msg)), \
     with patch.object(stt_server, "text_within", lambda *a, **k: "幫我打開記事本 Notes，然後寫 meeting notes 的信。"):
         r = json.loads(api.mic_record_stop(""))
     check("…but some more than Apple (words Apple dropped): whisper's", r.get("text") == "幫我打開記事本 Notes，然後寫 meeting notes 的信。", r)
+    recording()
+    with patch.object(stt_server, "text_within", lambda *a, **k: "寫信。"):
+        r = json.loads(api.mic_record_stop(""))
+    check("whisper gives far fewer than Apple heard (part missing): Apple's words", r.get("text") == "幫我打開記事本，然後寫信。"
+          and any("letters for 11" in m for m in logged[-3:]), r)
     stt_server.configure(live="apple")
     tw.clear()
     recording()

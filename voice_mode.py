@@ -109,13 +109,6 @@ def is_stop(text: str, burst=None) -> bool:
     return any(t.endswith(w) for w in STOP_WORDS) and not _NOT_STOP_TAIL.search(t)
 
 
-def stop_at_end(text: str) -> bool:
-    """The words end with a stop word that is not a negation or part of another word: no timing needed. Used on
-    whisper's text, when it heard a 「停」 at the end that Apple's words do not have: then it is a stop."""
-    t = _PUNCT.sub("", str(text or "")).lower()
-    return t in STOP_WORDS or (any(t.endswith(w) for w in STOP_WORDS) and not _NOT_STOP_TAIL.search(t))
-
-
 def has_words(text: str) -> bool:
     return bool(_WORD.search(str(text or "")))
 
