@@ -25,6 +25,13 @@ struct LiveFrame {
     let thumb: [UInt8]
 }
 
+/// Where the front app's front window is: on screen at a rect, no window at all, or not known (fail closed).
+enum FrontWindow: Equatable {
+    case on(CGRect)
+    case noWindow
+    case unknown
+}
+
 /// One on-screen window as the window server lists it (front to back), for picking what the AI sees.
 struct LiveWindow: Equatable {
     let pid: Int32
@@ -102,6 +109,18 @@ enum LiveRules {
     /// The front window of `pid`: the first normal (layer 0), visible, not tiny window in front-to-back order.
     static func frontWindow(of pid: Int32, in windows: [LiveWindow]) -> CGRect? {
         windows.first { $0.pid == pid && $0.layer == 0 && $0.alpha > 0.01 && $0.bounds.width >= 40 && $0.bounds.height >= 40 }?.bounds
+    }
+
+    /// No front app, or an empty window list, is "unknown": nothing may act on it.
+    static func frontWindowState(of pid: Int32?, in windows: [LiveWindow]) -> FrontWindow {
+        guard let pid = pid, !windows.isEmpty else { return .unknown }
+        return frontWindow(of: pid, in: windows).map { .on($0) } ?? .noWindow
+    }
+
+    /// Key events carry text as is only with a plain keyboard layout. An input method (Zhuyin, Pinyin, Kana ...)
+    /// reads the key code instead and turns it into its own letters, so text is then put into the field directly.
+    static func keysTypeAsIs(inputSourceType: String?) -> Bool {
+        inputSourceType == (kTISTypeKeyboardLayout as String)
     }
 
     /// The display that holds most of `rect`; nil when it is on none.
@@ -281,8 +300,8 @@ protocol LiveBackend: AnyObject {
     func waitForChange(than: [UInt8]?, timeout: TimeInterval) -> LiveFrame?
     func jpeg(_ frame: LiveFrame, maxEdge: Int) -> (data: Data, width: Int, height: Int)?
     func frontApp() -> RunningApp?
-    /// The front app's front window, in global points; nil when it has none on screen.
-    func frontWindowBounds() -> CGRect?
+    /// The front app's front window, in global points.
+    func frontWindowState() -> FrontWindow
     /// Every active display's bounds, in global points.
     func displays() -> [CGRect]
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement])
@@ -361,8 +380,8 @@ final class RealLiveBackend: LiveBackend {
 
     func displays() -> [CGRect] { RealLiveBackend.activeDisplays().map { CGDisplayBounds($0) } }
 
-    func frontWindowBounds() -> CGRect? {
-        guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() else { return nil }
+    func frontWindowState() -> FrontWindow {
+        guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() else { return .unknown }
         let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         let windows: [LiveWindow] = raw.compactMap { w in
             guard let pid = w[kCGWindowOwnerPID as String] as? Int,
@@ -371,14 +390,38 @@ final class RealLiveBackend: LiveBackend {
             return LiveWindow(pid: Int32(pid), layer: (w[kCGWindowLayer as String] as? Int) ?? 0,
                               alpha: (w[kCGWindowAlpha as String] as? Double) ?? 1, bounds: bounds)
         }
-        return LiveRules.frontWindow(of: front.processIdentifier, in: windows)
+        return LiveRules.frontWindowState(of: front.processIdentifier, in: windows)
+    }
+
+    static func inputSourceType() -> String? {
+        guard let src = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(src, kTISPropertyInputSourceType) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+    }
+
+    /// Puts text at the caret of the front app's focused field (its selected text), without key events.
+    static func insertIntoFocused(_ text: String) -> String? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &ref) == .success,
+              let r = ref, CFGetTypeID(r) == AXUIElementGetTypeID() else { return "input_method" }
+        let el = r as! AXUIElement  // swiftlint:disable:this force_cast
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(el, &pid) == .success, pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+            return "input_method"
+        }
+        var settable = DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(el, kAXSelectedTextAttribute as CFString, &settable) == .success, settable.boolValue,
+              AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute as CFString, text as CFString) == .success else {
+            return "input_method"
+        }
+        return nil
     }
 
     /// The display the AI sees: the one holding the front app's front window, so it sees what it acts on;
     /// the one under the pointer when the front app has no window on screen.
     private func displayForCapture() -> CGDirectDisplayID {
         let ids = RealLiveBackend.activeDisplays()
-        if let w = frontWindowBounds(), let i = LiveRules.displayIndex(for: w, displays: ids.map { CGDisplayBounds($0) }) {
+        if case .on(let w) = frontWindowState(), let i = LiveRules.displayIndex(for: w, displays: ids.map { CGDisplayBounds($0) }) {
             return ids[i]
         }
         return RealLiveBackend.displayUnderPointer()
@@ -700,6 +743,10 @@ final class RealLiveBackend: LiveBackend {
                             wheelCount: 2, wheel1: Int32(-max(-50, min(50, dy))), wheel2: Int32(-max(-50, min(50, dx))), wheel3: 0)
             post(e)
         case .type(let text):
+            // 12/17: with Zhuyin on, every chunk became Zhuyin letters and nothing reached the document.
+            if !LiveRules.keysTypeAsIs(inputSourceType: RealLiveBackend.inputSourceType()) {
+                return RealLiveBackend.insertIntoFocused(text)
+            }
             let src = CGEventSource(stateID: .combinedSessionState)
             let units = Array(text.utf16)
             var i = 0

@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 
@@ -40,8 +41,8 @@ final class FakeLive: LiveBackend {
     }
     func jpeg(_ frame: LiveFrame, maxEdge: Int) -> (data: Data, width: Int, height: Int)? { (Data([1, 2, 3]), 1280, 800) }
     func frontApp() -> RunningApp? { front }
-    var frontWindow: CGRect? = CGRect(x: 100, y: 100, width: 600, height: 400)
-    func frontWindowBounds() -> CGRect? { frontWindow }
+    var frontWindow: FrontWindow = .on(CGRect(x: 100, y: 100, width: 600, height: 400))
+    func frontWindowState() -> FrontWindow { frontWindow }
     func displays() -> [CGRect] { [CGRect(x: 0, y: 0, width: 1600, height: 1000), CGRect(x: 1600, y: 0, width: 1080, height: 1920)] }
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement]) { ("Untitled", elems) }
     func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)] { [("hello", CGRect(x: 160, y: 100, width: 160, height: 20))] }
@@ -450,13 +451,23 @@ extension SelfTest {
     static func testLiveCaptureFollowsFrontWindow() throws {
         let screens = [CGRect(x: 0, y: 0, width: 2560, height: 1440), CGRect(x: 1090, y: 1440, width: 1470, height: 956),
                        CGRect(x: 2560, y: -226, width: 1080, height: 1920)]
-        let ws = [LiveWindow(pid: 7, layer: 25, alpha: 1, bounds: CGRect(x: 0, y: 0, width: 2560, height: 30)),   // a menu bar
+        // The real list on the company Mac: the app owns 30-pt layer-0 strips on top of each display.
+        let ws = [LiveWindow(pid: 9, layer: 0, alpha: 1, bounds: CGRect(x: 0, y: 0, width: 2560, height: 30)),
+                  LiveWindow(pid: 9, layer: 0, alpha: 1, bounds: CGRect(x: 1090, y: 1440, width: 1470, height: 33)),
+                  LiveWindow(pid: 7, layer: 25, alpha: 1, bounds: CGRect(x: 0, y: 0, width: 2560, height: 30)),   // a menu bar
                   LiveWindow(pid: 9, layer: 0, alpha: 0, bounds: CGRect(x: 10, y: 10, width: 500, height: 500)),    // invisible
                   LiveWindow(pid: 9, layer: 0, alpha: 1, bounds: CGRect(x: 2700, y: 100, width: 600, height: 500)), // TextEdit
                   LiveWindow(pid: 9, layer: 0, alpha: 1, bounds: CGRect(x: 100, y: 100, width: 600, height: 500))]  // behind it
         let w = LiveRules.frontWindow(of: 9, in: ws)
         try expect(w == CGRect(x: 2700, y: 100, width: 600, height: 500), "the front visible normal window: \(String(describing: w))")
         try expect(LiveRules.frontWindow(of: 8, in: ws) == nil, "no window for another app")
+        try expect(LiveRules.frontWindowState(of: 9, in: ws) == .on(w!), "on screen")
+        try expect(LiveRules.frontWindowState(of: 8, in: ws) == .noWindow, "an app with no window")
+        try expect(LiveRules.frontWindowState(of: nil, in: ws) == .unknown && LiveRules.frontWindowState(of: 9, in: []) == .unknown,
+                   "no front app or no list: unknown")
+        try expect(LiveRules.keysTypeAsIs(inputSourceType: kTISTypeKeyboardLayout as String), "a keyboard layout takes key events")
+        try expect(!LiveRules.keysTypeAsIs(inputSourceType: kTISTypeKeyboardInputMode as String) && !LiveRules.keysTypeAsIs(inputSourceType: nil),
+                   "an input method (Zhuyin) or an unknown source: text goes in directly")
         try expect(LiveRules.displayIndex(for: w!, displays: screens) == 2, "TextEdit's display is the third one")
         let straddles = CGRect(x: 2400, y: 100, width: 600, height: 400)   // 160 pt on the first, 440 on the third
         try expect(LiveRules.displayIndex(for: straddles, displays: screens) == 2, "most of the window wins")
@@ -477,19 +488,25 @@ extension SelfTest {
         let early = rig.broker.handle(line: req("type", ["text": "ls"]), caller: callerIn(paneA))
         try expect(early.status == "not_visible", "no look yet: \(early.status)")
         guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
-        fake.frontWindow = CGRect(x: 1700, y: 100, width: 600, height: 400)   // on the other display
+        fake.frontWindow = .on(CGRect(x: 1700, y: 100, width: 600, height: 400))   // on the other display
         for (tool, args) in [("type", ["text": "hello"] as [String: Any]), ("key", ["keys": "cmd+n"])] {
             var a = args; a["seq"] = seq
             let r = rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
             try expect(r.status == "not_visible", "\(tool) into a window on another display: \(r.status)")
         }
-        fake.frontWindow = nil
+        fake.frontWindow = .unknown
+        for (tool, args) in [("type", ["text": "hello"] as [String: Any]), ("key", ["keys": "cmd+n"])] {
+            var a = args; a["seq"] = seq
+            let r = rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
+            try expect(r.status == "not_visible", "\(tool) while the window cannot be told: \(r.status)")
+        }
+        fake.frontWindow = .noWindow
         let none = rig.broker.handle(line: req("type", ["text": "hello", "seq": seq]), caller: callerIn(paneA))
         try expect(none.status == "not_visible", "no front window at all, nothing to type into: \(none.status)")
         try expect(fake.performed.isEmpty, "nothing typed while the window was out of sight")
         let menu = rig.broker.handle(line: req("key", ["keys": "cmd+n", "seq": seq]), caller: callerIn(paneA))
         try expect(menu.status == "done", "no window at all: a key goes to the app's menus: \(menu.status)")
-        fake.frontWindow = CGRect(x: 100, y: 100, width: 600, height: 400)
+        fake.frontWindow = .on(CGRect(x: 100, y: 100, width: 600, height: 400))
         let ok = rig.broker.handle(line: req("type", ["text": "hello", "seq": seq]), caller: callerIn(paneA))
         try expect(ok.status == "done", "a window in the frame: \(ok.status)")
     }

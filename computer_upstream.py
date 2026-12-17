@@ -139,6 +139,7 @@ SENTENCES = {
     "person_active": "The person is using the mouse or keyboard right now, so nothing was done. Wait a few seconds and try again; do not retry in a loop.",
     "blocked_app": "That app is on the block list (System Settings, password and keychain apps, the login and security agents, remote desktop and VPN clients, ShellBot itself). Stop, tell the person, and do not try another way.",
     "not_visible": "Nothing was typed: you have not looked yet, or the front app's window is not on the screen you looked at (or it has no window to type into). Look again: the picture follows the front window. If it stays, tell the person.",
+    "input_method": "The keyboard is set to an input method (Zhuyin, Pinyin, Kana ...) and this field does not take text put in directly, so nothing was typed. Tell the person: switch the input source to ABC, or type it.",
     "app_unknown": "The helper could not tell which app this step would act on, so nothing was done. Look again; if it stays, tell the person.",
     "no_frame": "The screen could not be captured (it is not ready yet, or Screen Recording is not allowed for ShellBot Computer). Wait a moment and try once more; if it stays, tell the person.",
     "no_accessibility": "ShellBot Computer does not have the Accessibility permission, so it cannot press or type. Tell the person (ShellBot → Settings → Advanced → Operate this computer).",

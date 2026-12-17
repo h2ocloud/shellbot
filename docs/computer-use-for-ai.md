@@ -189,7 +189,9 @@ Live view (the person turned it on; experimental)
 - The picture is of the display that holds the front app's front window (the one under the pointer when it has none), and
   `mac_look` says which display of how many when there are several. `mac_type` and `mac_key` are refused (`not_visible`) before
   any look, and when the front app's window is not on the display last looked at; text is also refused when the app has no
-  window at all, while a key then goes to its menus.
+  window at all, while a key then goes to its menus, and both are refused when the helper cannot tell where that window is.
+- With an input method on (Zhuyin, Pinyin, Kana ...) key events would turn into its letters, so `mac_type` puts the text
+  into the focused field directly; a field that does not take that gives `input_method`.
 - Any input from the person's own mouse or keyboard in the last second pauses the AI (`person_active`).
 
 ### Programs without image support (pi and other local models)

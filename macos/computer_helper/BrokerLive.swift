@@ -394,12 +394,15 @@ extension Broker {
             guard let l = paneLook else {
                 return refuse("not_visible", "Look at the screen first (mac_look): keys go only to a window you have seen.")
             }
-            let w = live.frontWindowBounds()
-            if let w = w, !l.display.intersects(w) {
+            switch live.frontWindowState() {
+            case .on(let w) where !l.display.intersects(w):
                 return refuse("not_visible", "The front app's window is not on the screen you looked at. Look again; ask the person if it stays.")
-            }
-            if w == nil && tool == "type" {
+            case .noWindow where tool == "type":
                 return refuse("not_visible", "The front app has no window on the screen to type into. Open or click one, then look again.")
+            case .unknown:
+                return refuse("not_visible", "Cannot tell where the front app's window is, so nothing was done. Look again; ask the person if it stays.")
+            default:
+                break
             }
         }
         if LiveRules.personActive(secondsSinceInput: live.secondsSinceInput(), secondsSinceOwnPost: live.secondsSinceOwnPost()) {
