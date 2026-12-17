@@ -1999,6 +1999,7 @@ enum SelfTest {
         let text = files.isEmpty ? "" : ((try? String(contentsOfFile: dir + "/" + files[0], encoding: .utf8)) ?? "")
         try expect(text.contains("\"voice:stop\"") && text.contains("voice_stop:sessions=1"), "the audit log has voice:stop")
         try expect(text.contains("refused:not_from_a_tab"), "the refused tab calls are logged")
+        try expect(!text.contains("\"voice:state\""), "the once-a-second state reads are not audit lines")
     }
 
     // MARK: the helper ends with ShellBot

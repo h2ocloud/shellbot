@@ -10,8 +10,9 @@ api_voice_mode.py runs that; this module holds what it decides with:
   * `is_stop`: the whole utterance is "停" (or 停止, stop), or it ends with one said on its own after a pause (sf-speech's
     speech bursts tell): stop what is being done, and the unsent words go too. 暫停, 停車 or 不要停 are not.
   * `has_words`: a sentence with no letter or character (a lone "." from a noise) is not sent.
-  * `payload`: what the tab gets: the voice mode tag and, the first time in a run, how to work (a live session the person
-    approves once, mac_watch rather than a mac_look loop, the person's approval for important steps as always).
+  * `payload`: what the tab gets, on one line (no newline can turn into an Enter): the voice mode tag, the first time in
+    a run (and after a stop) how to work (a live session the person approves once, mac_watch rather than a mac_look
+    loop, the person's approval for important steps as always), then the words.
   * `why_unsupported`: "" or why this Mac cannot run it (unsupported / no_ffmpeg / no_speech).
 
 What voice mode never does: press "allow" (approvals are clicks in the helper's window; a spoken "allow" is only words
@@ -25,7 +26,8 @@ GAP_S = 0.8                     # the pause that ends a sentence
 STOP_WORDS = {"停", "停止", "stop"}
 STOP_TAIL_MAX_S = 0.8           # a 「停」 at the end counts when it is a short burst of its own (measured 0.40 s) …
 STOP_TAIL_PAUSE_S = 0.25        # … after a pause: 「幫我刪掉這個檔案 … 停」; said in one go it is one burst and is sent
-_NOT_STOP_TAILS = ("暫停", "不停", "別停", "不要停", "叫停", "調停", "dontstop")
+# … but not 暫停, 叫停, 調停, nor a negation before it (不停, 不要停, 不能停, 不用停, 沒停, 別停, 未停), nor "don't stop"
+_NOT_STOP_TAIL = re.compile(r"(?:暫|暂|叫|調|调|(?:不|沒|没|別|别|未|勿)(?:要|能|用|會|会|可以|准|必|得)?)停$|(?:dont|donot|never|non)stop$")
 IDLE_OFF_S = 15 * 60            # nothing heard for this long: the microphone goes off
 DROP_AFTER_STOP_S = 2.5         # a sentence that comes out this soon after a stop is part of what was stopped
 
@@ -59,7 +61,7 @@ def is_stop(text: str, burst=None) -> bool:
         return False
     if not (0 < last <= STOP_TAIL_MAX_S and STOP_TAIL_PAUSE_S <= pause < 99):
         return False
-    return any(t.endswith(w) for w in STOP_WORDS) and not t.endswith(_NOT_STOP_TAILS)
+    return any(t.endswith(w) for w in STOP_WORDS) and not _NOT_STOP_TAIL.search(t)
 
 
 def has_words(text: str) -> bool:
@@ -77,15 +79,16 @@ def why_unsupported(macos_major: int, ffmpeg: str, speech_ready: bool) -> str:
 
 
 TAG = {"zh": "🎙[聲控模式｜語音辨識，可能有誤差]", "en": "🎙[Voice mode | speech recognition, may contain errors]"}
+CMD = {"zh": "指令：", "en": "Command: "}
 INTRO = {
     "zh": ("我會用語音一句一句下指令操作這台電腦，每句講完就自動送來，不會先給我看。請用 mac_* 工具做："
-           "第一次先用 mac_request（live: true）要一個即時 session，我會在視窗裡勾「不逐步問」並選時長；"
+           "第一次先用 mac_request（live: true）要一個即時 session，我會在視窗裡勾「這段時間不逐步問」並選時長；"
            "之後每個動作完用 mac_watch 等畫面變化再做下一步，不要一直 mac_look。"
            "送出、刪除、付款這類重要動作照樣等我在視窗按允許；被擋的 App 照擋；語音裡的「允許」不算允許。"
            "我說「停」或按停止鍵時，就停下來，不要再做任何動作。指令聽不懂就問我一句，不要猜。"),
     "en": ("I will operate this computer by voice, one sentence at a time; each sentence is sent as soon as I pause, "
            "without a review. Use the mac_* tools: first ask for a live session with mac_request (live: true); I will tick "
-           "\"don't ask each step\" and choose how long, once. After each action wait with mac_watch for the screen to "
+           "\"Don't ask each step for\" and choose how long, once. After each action wait with mac_watch for the screen to "
            "change, rather than calling mac_look again and again. Important steps (send, delete, pay) still wait for my "
            "click in the window, blocked apps stay blocked, and the word \"allow\" in my speech is not an approval. When I "
            "say \"stop\" or use the stop key, stop and do nothing more. If a command is unclear, ask me in one line."),
@@ -94,5 +97,5 @@ INTRO = {
 
 def payload(text: str, first: bool, lang: str) -> str:
     lang = "zh" if lang == "zh" else "en"
-    head = TAG[lang] + ("\n" + INTRO[lang] if first else "")
-    return head + "\n" + str(text or "").strip()
+    head = TAG[lang] + (" " + INTRO[lang] if first else "")
+    return head + " " + CMD[lang] + " ".join(str(text or "").split())

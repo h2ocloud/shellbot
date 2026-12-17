@@ -128,6 +128,8 @@ final class Broker {
         // a step that ran without a panel only because the person chose "don't ask each step"
         if reply.ok, reply.result?["auto"] as? Bool == true { decision = "auto:" + decision }
         if reply.ok, tool == "voice", let action = reply.result?["action"] as? String { decision = "voice:" + action }   // a fixed word
+        // voice mode reads the state once a second while it listens: a read decides nothing, so it is not an audit line
+        if reply.ok, tool == "voice", reply.result?["action"] as? String == "state" { return reply }
         log?.record(caller: caller, tool: logTool, tier: tier?.description, decision: decision,
                     session: session, approval: approval, apps: apps, tmux: reply.tmux)
         return reply

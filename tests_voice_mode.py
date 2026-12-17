@@ -28,6 +28,7 @@
 Run: .venv/bin/python tests_voice_mode.py
 """
 import ast
+import re
 import json
 import os
 import subprocess
@@ -89,7 +90,9 @@ check("「停」 at the end, a short burst after a pause (measured 0.40 s after 
 check("…not while the burst goes on, not after a short pause or a long burst, not in one go (one burst)",
       not VM.is_stop("幫我刪掉這個檔案停", (-1, 0.5)) and not VM.is_stop("幫我刪掉停", (0.4, 0.2))
       and not VM.is_stop("幫我刪掉停", (1.2, 0.4)) and not VM.is_stop("不要停", (0.72, 99)) and not VM.is_stop("幫我刪掉這個檔案停", None))
-check("…not 暫停, 不停, 別停, 不要停 even after a pause", not any(VM.is_stop(t, (0.5, 0.4)) for t in ("幫我把音樂暫停", "一直不停", "別停", "叫他不要停", "don't stop")))
+check("…not 暫停, 叫停 or a negation before it, even after a pause", not any(VM.is_stop(t, (0.5, 0.4)) for t in (
+    "幫我把音樂暫停", "一直不停", "別停", "叫他不要停", "不能停", "不用停", "還沒停", "不會停", "不可以停", "don't stop", "do not stop", "nonstop")))
+check("…but 「好，停」 and 「OK stop」 after a pause are", VM.is_stop("好，停", (0.4, 0.3)) and VM.is_stop("OK stop", (0.4, 0.3)))
 check("words: Chinese, English, digits; not a lone mark", VM.has_words("打開") and VM.has_words("open") and VM.has_words("10")
       and not VM.has_words(".") and not VM.has_words("。，"))
 check("unsupported reasons", VM.why_unsupported(15, "/x/ffmpeg", True) == "unsupported" and VM.why_unsupported(26, "", True) == "no_ffmpeg"
@@ -97,8 +100,10 @@ check("unsupported reasons", VM.why_unsupported(15, "/x/ffmpeg", True) == "unsup
 first, later = VM.payload("打開記事本", True, "zh"), VM.payload("打開記事本", False, "zh")
 check("the first sentence: tag, how to work (live session once, mac_watch, approvals stay clicks), then the words",
       first.startswith(VM.TAG["zh"]) and "mac_request" in first and "live: true" in first and "不逐步問" in first
-      and "mac_watch" in first and "「允許」不算允許" in first and first.endswith("\n打開記事本"), first)
-check("…later ones: the tag and the words only", later == VM.TAG["zh"] + "\n打開記事本")
+      and "mac_watch" in first and "「允許」不算允許" in first and first.endswith(" 指令：打開記事本"), first)
+check("…later ones: the tag and the words only", later == VM.TAG["zh"] + " 指令：打開記事本")
+check("one line: no newline (where there is no bracketed paste a newline would be an Enter)",
+      "\n" not in first and "\r" not in first and "\n" not in VM.payload("打開\n記事本\r", True, "en"))
 check("English and Japanese interfaces get the English text", VM.payload("x", True, "ja") == VM.payload("x", True, "en")
       and "mac_watch" in VM.payload("x", True, "en"))
 
@@ -234,7 +239,7 @@ check("sf-speech: stdin, a 0.8 s pause, the bar, the control pipe, the language"
 check("the page hears it is on, and which tab", {"on": True, "label": "Bot s1", "sid": "s1"} in pages, pages)
 check("push-to-talk is refused while voice mode listens", json.loads(api.mic_record_start())["reason"] == "busy")
 until(lambda: len(sent) >= 2)
-check("two sentences typed into the tab, submitted; the lone mark not sent", [t.split("\n")[-1] for _, t, _ in sent] == ["打開記事本", "寫一封信"]
+check("two sentences typed into the tab, submitted; the lone mark not sent", [re.split("Command: |指令：", t)[-1] for _, t, _ in sent] == ["打開記事本", "寫一封信"]
       and all(sub for _, _, sub in sent) and all(s is api.sessions["s1"] for s, _, _ in sent), sent)
 check("…the first with the instructions, the second without", "mac_watch" in sent[0][1] and "mac_watch" not in sent[1][1])
 check("…the bar says where they went", until(lambda: "note 已送到 Bot s1" in CTL.read_text() or "note Sent to Bot s1" in CTL.read_text()),
@@ -264,6 +269,18 @@ check("…none of it is sent; then 「幫我把音樂暫停」 said in one go is
 check("…as the first sentence after a stop (the session ended) it has the instructions again", "mac_request" in sent[0][1], sent[:1])
 sent.clear()
 api._vm()["drop_until"] = 0
+blocked_screen = [True]
+with patch.object(api, "_agent_status_snapshot", lambda sid: "Allow mac_click? 1. Yes 2. No" if blocked_screen[0] else "idle"), \
+        patch.object(api_voice_mode.sf_notify, "classify", lambda snap: "BLOCKED" if "Allow" in snap else "IDLE"):
+    voice_control.SOUNDS.clear()
+    api._vm_sentence("好")
+    check("the tab shows its own question: the sentence is not typed (it would answer it)", sent == [] and api._vm()["blocked"] == 1, sent)
+    check("…a sound and a line on the bar say so", "Basso" in voice_control.SOUNDS
+          and until(lambda: "waiting on a decision" in CTL.read_text() or "正在等你做決定" in CTL.read_text()), CTL.read_text()[-200:])
+    blocked_screen[0] = False
+    api._vm_sentence("打開記事本")
+    check("…once it is answered, sentences go again", len(sent) == 1 and sent[0][1].endswith("打開記事本"), sent)
+sent.clear()
 api._vm_sentence("暫停一下音樂")
 check("暫停一下 is sent like any sentence", sent and sent[-1][1].endswith("暫停一下音樂"), sent)
 asks.clear(); interrupts.clear()

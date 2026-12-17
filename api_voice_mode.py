@@ -14,7 +14,9 @@ Off (the microphone too): the switch or the hotkey again, the settings switch, t
 a session that ran out (the helper's `voice` state), IDLE_OFF_S with nothing heard, sf-speech or ffmpeg ending, and
 ShellBot quitting.
 
-Sounds from the speakers are heard as well and sent; the settings say so. The page words every reason (web/voice_mode.js);
+A sentence is not typed while the tab shows its own question (a permission prompt, a choice): words and an Enter would
+answer it, so the bar says so and the person answers by hand. Sounds from the speakers are heard as well and sent; the
+settings say so. The page words every reason (web/voice_mode.js);
 here only the bar's words, which sf-speech draws. A spoken "allow" is only words to the AI:
 approvals are clicks in the helper's window. The log has counts and reasons, never the words.
 """
@@ -27,6 +29,7 @@ import time
 import apple_speech
 import computer_panel
 import sf_lang
+import sf_notify
 import stt_server
 import tmux_sessions
 import voice_control
@@ -56,7 +59,7 @@ class VoiceModeApiMixin:
         return self.__dict__.setdefault("_vm_state", {
             "on": False, "mu": threading.Lock(), "registered": False, "ffmpeg": None, "stream": None, "ctl": None,
             "sid": "", "label": "", "first": True, "sent": 0, "dropped": 0, "drop_until": 0.0, "heard_at": 0.0,
-            "end_seq": None, "run": 0, "halts": 0, "starting": False})
+            "end_seq": None, "run": 0, "halts": 0, "starting": False, "blocked": 0})
 
     def _vm_settings(self) -> dict:
         try:
@@ -187,7 +190,7 @@ class VoiceModeApiMixin:
             st["starting"] = False
             if not ok:
                 return no("ended")
-            st.update(on=True, sid=sid, label=label, first=True, sent=0, dropped=0, drop_until=0.0,
+            st.update(on=True, sid=sid, label=label, first=True, sent=0, dropped=0, drop_until=0.0, blocked=0,
                       heard_at=time.time(), end_seq=seq, run=st["run"] + 1, halts=0)
             run = st["run"]
         threading.Thread(target=self._vm_watch, args=(run,), daemon=True, name="voice-mode-watch").start()
@@ -255,7 +258,7 @@ class VoiceModeApiMixin:
                 return
             rec, stream, ctl = st["ffmpeg"], st["stream"], st["ctl"]
             st.update(on=False, ffmpeg=None, stream=None, ctl=None)
-            sent, dropped, halts = st["sent"], st["dropped"], st["halts"]
+            sent, dropped, halts, blocked = st["sent"], st["dropped"], st["halts"], st["blocked"]
         if page:   # first: the button turns grey at once, the processes take a moment to end
             self._vm_page({"on": False, "why": reason})
         if reason != "quit":
@@ -268,7 +271,7 @@ class VoiceModeApiMixin:
                 ctl.close()
         except Exception:
             pass
-        _dlog("voice", f"voice mode off ({reason}): {sent} sent, {dropped} dropped, {halts} stops")
+        _dlog("voice", f"voice mode off ({reason}): {sent} sent, {dropped} dropped, {halts} stops, {blocked} not typed (a question on screen)")
 
     # ── what was said ───────────────────────────────────────────────────────
     def _vm_volatile(self, text: str) -> None:
@@ -297,11 +300,26 @@ class VoiceModeApiMixin:
         if not s or not getattr(s, "alive", True):
             self._vm_off("no_target")
             return
+        if self._vm_blocked(st["sid"]):          # its own question on screen: words and Enter would answer it
+            st["blocked"] += 1
+            voice_control.play_sound("Basso")
+            self._vm_note(_words(("That tab is waiting on a decision: not sent. Answer it by hand",
+                                  "那個分頁正在等你做決定，沒有送出，請自己回答")))
+            return
         first = st["first"]
         st["first"] = False
         self._send_text_to_session(s, voice_mode.payload(text, first, _lang()), submit=True)
         st["sent"] += 1
         self._vm_note(_words(("Sent to ", "已送到 ")) + st["label"])
+
+    def _vm_blocked(self, sid: str) -> bool:
+        """The AI in the tab is asking something (its own permission prompt, a choice): the same test voice control uses."""
+        try:
+            snap = self._agent_status_snapshot(sid)
+            return bool(snap) and sf_notify.classify(snap[0] if isinstance(snap, tuple) else snap) == "BLOCKED"
+        except Exception:
+            _swallow("voice_mode:snapshot")
+            return False
 
     def _vm_burst(self):
         stream = self._vm().get("stream")
