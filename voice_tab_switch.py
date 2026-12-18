@@ -168,7 +168,8 @@ def decide(text: str, tabs, apps=()):
     if p is None:
         return None
     kind, name, explicit = p
-    if not name or _PLACE.fullmatch(name):
+    # one character is no name (「開新分頁」, 「打開新的分頁」: the browser's new tab); a position or a direction is the AI's
+    if len(name) < 2 or _PLACE.fullmatch(name):
         return None
     scored = sorted(((similarity(name, label), sid, label) for sid, label in tabs if label), key=lambda x: -x[0])
     if not scored:
@@ -178,13 +179,16 @@ def decide(text: str, tabs, apps=()):
     app = max((similarity(name, a) for a in apps if a), default=0.0)
     if app >= APP_PASS and app >= top:
         return None                                   # 「切到 Chrome」: an app, which the AI opens
-    if top >= HIGH and top - second >= MARGIN:
+    # 打開 / 看一下 / 點 without 「分頁」 is mostly about apps and pages: only a tab's whole name (or one that sounds the
+    # same) switches, a part of it does not (「打開排程」, 「看一下電腦」 stay the AI's); 切到 and the like may use a part
+    whole = kind == "strong" or explicit or top >= 1.0
+    if whole and top >= HIGH and top - second >= MARGIN:
         return {"kind": "switch", "sid": scored[0][1], "label": scored[0][2], "score": round(top, 2)}
     floor = ASK_EXPLICIT if explicit else ASK_STRONG if kind == "strong" else None
-    # 「點阿迪斯公的分頁」: a tab asked for by a Chinese name like none of ours is asked about, not guessed; the answer
-    # 「不是」 hands the sentence to the AI (a browser's or an app's own tab). A Latin name like none of ours
-    # (「YouTube 那個分頁」) is the AI's at once.
-    if explicit and re.search(r"[\u4e00-\u9fff]", name):
+    # 「切到阿迪斯公的分頁」: a strong verb, a Chinese name like none of ours and 「分頁」 is asked about, not guessed; the
+    # answer 「不是」 hands the sentence to the AI. A Latin name like none of ours (「YouTube 那個分頁」) is the AI's at once,
+    # and so is 打開 / 點 … 分頁 below ASK_EXPLICIT (「打開設定分頁」: the app's or the browser's own tab).
+    if explicit and kind == "strong" and re.search(r"[\u4e00-\u9fff]", name):
         floor = 0.0
     if floor is None or top < floor:
         return None

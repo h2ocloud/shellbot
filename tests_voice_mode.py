@@ -726,7 +726,7 @@ off()
 
 print("── unsure: one question, the next sentence answers it")
 switched_calls.clear(); win.js.clear()
-turn_on([{"sleep": 0.3}, {"u": "幫我點阿迪斯公的分頁", "end": 1.2, "lb": 1.0, "lp": 99}, {"sleep": 0.4},
+turn_on([{"sleep": 0.3}, {"u": "幫我切到阿迪斯公的分頁", "end": 1.2, "lb": 1.0, "lp": 99}, {"sleep": 0.4},
          {"u": "第二個", "end": 2.0, "lb": 1.8, "lp": 99}])
 until(lambda: any("switchTab" in j for j in win.js))
 time.sleep(0.2)
@@ -737,12 +737,12 @@ check("a name like none of the tabs: a question on the bar, nothing typed, nothi
 picked = [j for j in win.js if "switchTab" in j]
 check("「第二個」 picks the second choice", len(picked) == 1 and switched_calls and switched_calls[-1]["sid"] in ("s1", "s2", "s3"), (picked, switched_calls))
 off()
-turn_on([{"sleep": 0.3}, {"u": "幫我點阿迪斯公的分頁", "end": 1.2, "lb": 1.0, "lp": 99}, {"sleep": 0.4},
+turn_on([{"sleep": 0.3}, {"u": "幫我切到阿迪斯公的分頁", "end": 1.2, "lb": 1.0, "lp": 99}, {"sleep": 0.4},
          {"u": "不是", "end": 2.0, "lb": 1.8, "lp": 99}])
 until(lambda: len(sent) >= 1)
 time.sleep(0.2)
 check("「不是」: the first sentence goes to the AI as it would have (an app's or a browser's own tab), 「不是」 itself does not",
-      [x[1] for x in sent] == [VM.payload("幫我點阿迪斯公的分頁", api_voice_mode._lang())], sent)
+      [x[1] for x in sent] == [VM.payload("幫我切到阿迪斯公的分頁", api_voice_mode._lang())], sent)
 off()
 turn_on([{"sleep": 0.3}, {"u": "切到第二個分頁", "end": 1.2, "lb": 1.0, "lp": 99}, {"sleep": 0.3},
          {"u": "你幫我切到Crom嗎", "end": 2.2, "lb": 2.0, "lp": 99}])

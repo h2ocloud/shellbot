@@ -23,7 +23,7 @@ def check(name, cond, detail=""):
 
 
 TABS = [("s1", "X9總編輯"), ("s2", "研究"), ("s3", "專案系統"), ("s4", "專案助理"), ("s5", "日程管家"),
-        ("s6", "QA檢查員"), ("s7", "lint bot"), ("s8", "地端主機"), ("s9", "dev box")]
+        ("s6", "QA檢查員"), ("s7", "lint bot"), ("s8", "地端主機"), ("s9", "dev box"), ("s10", "電腦維護")]
 APPS = ["Google Chrome", "Safari", "Finder", "Notes", "備忘錄", "System Settings", "Terminal"]
 HAS_PINYIN = V.sounds("總") == ("zong",)
 
@@ -51,7 +51,11 @@ if HAS_PINYIN:
     k, d = kind("切到第端主機")
     check("「第」 for 「地」 (di for de: one letter off) still switches", k == "switch" and d["sid"] == "s8", d)
 k, d = kind("切到日程")
-check("a whole part of a tab's name: switch", k == "switch" and d["sid"] == "s5" and d["score"] == V.PART, d)
+check("切到 and a whole part of a tab's name: switch", k == "switch" and d["sid"] == "s5" and d["score"] == V.PART, d)
+k, d = kind("打開日程管家")
+check("打開 and the whole name: switch", k == "switch" and d["sid"] == "s5" and d["score"] == 1.0, d)
+k, d = kind("打開日程分頁")
+check("打開 … 分頁 and a part of the name: switch (「分頁」 says it is a tab)", k == "switch" and d["sid"] == "s5", d)
 k, d = kind("切到QA分頁")
 check("a Latin part of the name with 「分頁」", k == "switch" and d["sid"] == "s6", d)
 k, d = kind("切到lint")
@@ -62,9 +66,11 @@ k, d = kind("麻煩你幫我換到研究的分頁吧")
 check("fillers before and particles after", k == "switch" and d["sid"] == "s2", d)
 
 print("== ask: unsure, never guess")
-k, d = kind("然後你幫我點阿迪斯公的分頁。")
-check("a name like no tab, with 「分頁」: asks which, with two choices (a real question, not a yes on one guess)",
+k, d = kind("你切到阿迪斯公的分頁")
+check("切到, a Chinese name like no tab, and 「分頁」: asks which, with two choices (a real question, not a yes on one guess)",
       k == "ask" and len(d["choices"]) >= 2, d)
+k, d = kind("然後你幫我點阿迪斯公的分頁。")
+check("點 … 分頁 with a name like no tab: asked or the AI's, never a switch", k in ("ask", None), d)
 k, d = kind("切到專案分頁")
 check("two tabs share the part said: asks between them",
       k == "ask" and [c[0] for c in d["choices"]][:2] == ["s3", "s4"], d)
@@ -73,8 +79,8 @@ check("the question names them, and how to say neither",
 check("…and in English", V.ask_line(d["choices"], False) == "Which tab? “專案系統” or “專案助理” (say “no” if neither)",
       V.ask_line(d["choices"], False))
 k, d = kind("幫我點一般分頁")
-check("an app's own tab said in Chinese (「一般」 in a settings window) is asked about too: 「不是」 then hands it to the AI",
-      k == "ask", d)
+check("點 an app's own tab (「一般」 in a settings window): asked or the AI's, never a switch (「不是」 hands it to the AI)",
+      k in ("ask", None), d)
 
 print("== not ours: the AI gets it as before")
 for text, why in [("請切換到我的句面，。", "a name like no tab, without 「分頁」"),
@@ -90,6 +96,12 @@ for text, why in [("請切換到我的句面，。", "a name like no tab, withou
                   ("點一下送出按鈕", "a click"),
                   ("打開記事本", "an app nobody listed"),
                   ("打開日程表", "打開 something near a tab's name, without 「分頁」"),
+                  ("開新分頁", "the browser's new tab: one character is no name"),
+                  ("打開新的分頁", "the same, said longer"),
+                  ("幫我開一個新分頁", "the same"),
+                  ("打開設定分頁", "打開 … 分頁, a name like no tab: the app's own tab"),
+                  ("看一下電腦", "看一下 and a part of a tab's name: not enough"),
+                  ("打開日程", "打開 and a part of a tab's name: not enough"),
                   ("幫我把研究報告存起來", "a tab's name inside an ordinary sentence"),
                   ("看一下 Finder", "Finder"),
                   ("", "nothing")]:
