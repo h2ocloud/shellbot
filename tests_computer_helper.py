@@ -139,8 +139,9 @@ try:
     check("every action attaches the screen after it through the look path: one builder (screenResult) serves look, watch and the actions, "
           "and it is the only place a look is registered; both the inline step and the approved step call attachScreenAfter",
           bl_src.count("liveState.setLook(") == 1 and bl_src.count("screenResult(") == 3 and bl_src.count("attachScreenAfter(&") == 2
-          and "live.settledFrame(after:" in bl_src and "AfterSpec(args)" in bl_src and "step.after = AfterSpec(args)" in bl_src
-          and 'args["after"] as? Bool) != false' in bl_src and 'args["elements"] as? Bool) == true' in bl_src)
+          and "live.settledFrame(after:" in bl_src and bl_src.count("AfterSpec(args, listedBefore: !(paneLook?.elements.isEmpty ?? true))") == 2
+          and "step.after = AfterSpec(args, listedBefore:" in bl_src
+          and 'args["after"] as? Bool) != false' in bl_src and 'elements = (args["elements"] as? Bool) ?? listedBefore' in bl_src)
     check("the settle rule is a pure function with the three times, and the capture counts only frames that began after the action",
           "static func verdict(actionAt:" in after_src and "quiet: TimeInterval = 0.25" in after_src and "maxWait: TimeInterval = 1.0" in after_src
           and "noChange: TimeInterval = 0.6" in after_src and "f.captureStart >= actionAt" in live_src)

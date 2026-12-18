@@ -1516,18 +1516,19 @@ extension SelfTest {
         try expect(LiveRules.arrivalProblem(expected: ok, now: HitInfo(role: "AXButton", title: "OK", pid: 5, bundleID: nil)) == "screen_changed", "no app")
         try expect(LiveRules.arrivalProblem(expected: ok, now: nil) == "screen_changed", "nothing readable there now: the step does not go on")
         try expect(LiveRules.arrivalProblem(expected: nil, now: ok) == nil, "nothing was expected: nothing to compare")
-        // through the broker: a click and a press (the target read at the element's centre), both asked and not asked
+        // through the broker: a click and a press (the target read at the element's centre), both asked and not asked; "after": false
+        // keeps the look with the elements as the newest (an action's own after-screen carries no elements unless asked)
         let rig = Rig()
         let fake = FakeLive()
         fake.elems = [LiveElement(role: "AXButton", title: "OK", value: "", frame: CGRect(x: 800, y: 500, width: 100, height: 40), pid: 321, ref: NSObject())]
         let a = callerIn(paneA)
         rig.grantLive(a, live: fake)
         guard let seq = rig.lookSeq(a) else { throw TestFailure(message: "no seq") }
-        let click = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq]), caller: a)
+        let click = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq, "after": false]), caller: a)
         try expect(click.status == "done" && fake.performed == ["click"], "unchanged: the click runs: \(click.status)")
         try expect(fake.contexts.last?.point == CGPoint(x: 125, y: 125) && fake.contexts.last?.expected == fake.hit, "the context carries (frame 1280 wide, display 1600)  the point and the checked hit")
         fake.hitOnArrival = HitInfo(role: "AXButton", title: "Delete", pid: 321, bundleID: "com.apple.TextEdit")
-        let moved = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq]), caller: a)
+        let moved = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq, "after": false]), caller: a)
         try expect(moved.status == "screen_changed" && fake.performed == ["click"], "changed under the pointer: nothing more done: \(moved.status) \(fake.performed)")
         let press = rig.broker.handle(line: req("press", ["element": 1, "seq": seq]), caller: a)
         try expect(press.status == "screen_changed" && fake.performed == ["click"], "a press checks its centre too: \(press.status)")
@@ -1680,15 +1681,18 @@ extension SelfTest {
         let f = r.result?["frame"] as? [String: Any]
         try expect(f?["seq"] as? Int == 2 && f?["jpeg_b64"] as? String == Data([1, 2, 3]).base64EncodedString()
                    && f?["width"] as? Int == 1280 && f?["changed"] as? Bool == true, "the screen after, like a look: \(String(describing: f))")
-        try expect(r.result?["elements"] == nil, "no element list unless asked (default off)")
+        try expect((r.result?["elements"] as? [[String: Any]])?.first?["id"] as? Int == 1,
+                   "the last look listed elements, so the screen after lists them too (a press can follow on the new seq)")
         try expect(r.result?["front_app"] is [String: Any] && r.result?["after_unavailable"] == nil, "front app, nothing missing")
         try expect(fake.settleCalls == 1, "waited for the screen once")
+        let pressed = rig.broker.handle(line: req("press", ["element": 1, "seq": 2]), caller: a)
+        try expect(pressed.status == "done", "a press on the after-screen's seq, no look between: \(pressed.status)")
         // it is the pane's look: the next step may use its seq, and the old seq is stale now
-        let next = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": 2]), caller: a)
-        try expect(next.status == "done", "the new seq works: \(next.status)")
+        let next = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": 2, "elements": false]), caller: a)
+        try expect(next.status == "done" && next.result?["elements"] == nil, "the new seq works; elements: false lists none: \(next.status)")
         let old = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq]), caller: a)
         try expect(old.status == "stale_frame", "the look before it is stale: \(old.status)")
-        // a press by element id needs elements: asked for on the action, or a look
+        // a press by element id needs elements: a screen after that listed none has none to press
         let noEls = rig.broker.handle(line: req("press", ["element": 1, "seq": 2]), caller: a)
         try expect(noEls.status == "bad_args", "no element list was kept: \(noEls.status)")
         let withEls = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": 2, "elements": true, "max_edge": 900]), caller: a)

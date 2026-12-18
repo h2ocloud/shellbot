@@ -67,8 +67,8 @@ Live view (the person turned it on; experimental)
 9. For a live session call mac_request with "live": true (name no app if you need none). The person has to tick the
    "Live" box in the ShellBot Computer window; if they do not, you get a normal session and the live tools say not_live.
 10. The loop is: mac_look, then one action with the seq of that look. Every action's result carries the screen after it (a
-   picture and a new seq): act on that seq next, no mac_look between; "elements": true adds the element list, "after": false
-   drops the picture. A frame is good for 15 seconds and only while it is the newest you looked at (stale_frame: look again).
+   picture and a new seq): act on that seq next, no mac_look between; it lists elements when your last look did ("elements"
+   sets it), "after": false drops it. A frame is good for 15 seconds and only while it is the newest you looked at (stale_frame: look again).
    Do not call mac_watch after an action, only to wait for something slower (a page loading); unchanged means it did not.
 11. mac_look gives the front app's screen as a picture and its elements (menu bar first): #id role "title" (x,y,w,h).
    Prefer mac_press and mac_set_text with an element id: no pointer, no coordinates. Use mac_click, mac_drag and
@@ -231,7 +231,7 @@ _ELEMENT = {"type": "integer", "minimum": 1, "description": "An element id (the 
 # Every action's result carries the screen after it; these three change how.
 _AFTER = {"after": {"type": "boolean", "description": "false: no picture of the screen after the action (default true)."},
           "max_edge": {"type": "integer", "minimum": 512, "maximum": 1600, "description": "Longest side of that picture in pixels (default 1280)."},
-          "elements": {"type": "boolean", "description": "Also list the interface elements after the action, for mac_press (default false)."}}
+          "elements": {"type": "boolean", "description": "List the interface elements after the action, for mac_press (default: as your last look)."}}
 _RESULT = "The result includes the screen after the action (picture, new seq): no mac_look or mac_watch needed. "
 
 # The live tools, offered only while `settings.computer_use.live` is on. Every one needs a live session of this tab.

@@ -80,7 +80,7 @@ is on, these are offered too. They need a live session of the tab (see "Live vie
 | `mac_open` | L2 | Bring an app forward by bundle id |
 
 Every action's result carries the screen as it is after the action, like a look (`frame` with `seq`, size and the picture; the front app; the
-elements only with `"elements": true`; `"max_edge"` as in a look; `"after": false` leaves it all out). The helper waits until the screen has
+the elements when the pane's last look had them or with `"elements": true` (`false` leaves them out); `"max_edge"` as in a look; `"after": false` leaves it all out). The helper waits until the screen has
 settled first: the first new picture after the action, then no change for 0.25 s, at most 1.0 s after the action (nothing changing within
 about 0.6 s: the latest picture). That picture is the tab's new look, so its `seq` is the one for the next step, with the same rules as a look
 (good for 15 seconds, only while it is the newest the tab looked at). The helper's own windows and the voice-mode listening bar never appear in it.
@@ -183,8 +183,8 @@ Live view (the person turned it on; experimental)
 9. For a live session call mac_request with "live": true (name no app if you need none). The person has to tick the
    "Live" box in the ShellBot Computer window; if they do not, you get a normal session and the live tools say not_live.
 10. The loop is: mac_look, then one action with the seq of that look. Every action's result carries the screen after it (a
-   picture and a new seq): act on that seq next, no mac_look between; "elements": true adds the element list, "after": false
-   drops the picture. A frame is good for 15 seconds and only while it is the newest you looked at (stale_frame: look again).
+   picture and a new seq): act on that seq next, no mac_look between; it lists elements when your last look did ("elements"
+   sets it), "after": false drops it. A frame is good for 15 seconds and only while it is the newest you looked at (stale_frame: look again).
    Do not call mac_watch after an action, only to wait for something slower (a page loading); unchanged means it did not.
 11. mac_look gives the front app's screen as a picture and its elements (menu bar first): #id role "title" (x,y,w,h).
    Prefer mac_press and mac_set_text with an element id: no pointer, no coordinates. Use mac_click, mac_drag and

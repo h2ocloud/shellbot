@@ -30,11 +30,13 @@ struct AfterSpec {
 
     init() {}
 
-    init(_ args: [String: Any]) {
+    /// `listedBefore`: the pane's last look listed elements. The screen after an action lists them too unless the request says
+    /// otherwise, so an element step can follow on the new seq without another look.
+    init(_ args: [String: Any], listedBefore: Bool = false) {
         enabled = (args["after"] as? Bool) != false
         let edge = (args["max_edge"] as? NSNumber)?.doubleValue ?? 1280
         maxEdge = Int(min(1600, max(512, edge)))
-        elements = (args["elements"] as? Bool) == true
+        elements = (args["elements"] as? Bool) ?? listedBefore
     }
 }
 
@@ -573,7 +575,7 @@ extension Broker {
                 result["front"] = front.lowercased() == app.lowercased()
                 result["front_app"] = front
             }
-            attachScreenAfter(&result, pane: pane, sessionId: session.id, live: live, spec: AfterSpec(args), before: before,
+            attachScreenAfter(&result, pane: pane, sessionId: session.id, live: live, spec: AfterSpec(args, listedBefore: !(paneLook?.elements.isEmpty ?? true)), before: before,
                               actionAt: Date().timeIntervalSince1970)
             return (Reply(id: id, ok: true, status: "done", result: result, error: nil), tier, session.id, nil, [])
         }
@@ -581,7 +583,7 @@ extension Broker {
         // L3: the person decides on the helper's own facts and picture.
         let stepId = LiveState.stepPrefix + String(UUID().uuidString.prefix(12)).lowercased()
         let step = PendingStep(id: stepId, pane: pane, sessionId: session.id, op: op, point: target, hit: hit, arrival: arrival, createdAt: now())
-        step.after = AfterSpec(args)
+        step.after = AfterSpec(args, listedBefore: !(paneLook?.elements.isEmpty ?? true))
         liveState.add(step)
         var sessionName = ""
         if case .ok(let name, _, _) = tabs.verify(caller, fresh: false) { sessionName = name }
