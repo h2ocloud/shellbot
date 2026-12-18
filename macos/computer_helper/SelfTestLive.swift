@@ -23,6 +23,11 @@ final class FakeLive: LiveBackend {
     var banner = false
     var fx: [String] = []
     var requested = 0
+    /// What the screen-after wait gets: `afterFrame` when set (nil: no picture could be had), else the current frame.
+    var settleCalls = 0
+    var afterUnavailable = false
+    var afterFrame: LiveFrame?
+    var waitingTexts: [String?] = []
 
     init() { frame = FakeLive.makeFrame(seq: 1, shade: 10) }
 
@@ -40,6 +45,11 @@ final class FakeLive: LiveBackend {
         if let f = frame, LiveRules.changed(than, f.thumb) { return f }
         return nil
     }
+    func settledFrame(after actionAt: TimeInterval, before: [UInt8]?) -> LiveFrame? {
+        settleCalls += 1
+        return afterUnavailable ? nil : (afterFrame ?? frame)
+    }
+    func setWaiting(_ text: String?) { waitingTexts.append(text) }
     func jpeg(_ frame: LiveFrame, maxEdge: Int) -> (data: Data, width: Int, height: Int)? { (Data([1, 2, 3]), 1280, 800) }
     func frontApp() -> RunningApp? { front }
     var frontWindow: FrontWindow = .on(CGRect(x: 100, y: 100, width: 600, height: 400))
@@ -176,6 +186,13 @@ extension SelfTest {
         ("test_step_outline_lands_on_the_target_frame_only_when_it_is_on_a_display", testStepGlowCentre),
         ("test_free_run_hint_shows_from_the_third_panel_of_a_session", testFreeRunHint),
         ("test_banner_stop_ends_everything_like_the_stop_key_with_a_cooldown", testBannerStop),
+        ("test_settle_decides_from_frame_times_the_screen_has_stopped_moving", testSettleVerdict),
+        ("test_live_actions_carry_the_screen_after_them_and_it_becomes_the_look", testLiveActionsCarryScreen),
+        ("test_live_approved_step_carries_the_screen_too", testLiveApprovedStepCarriesScreen),
+        ("test_watch_baseline_is_the_end_of_the_last_action_when_newer_than_the_last_look", testWatchBaseline),
+        ("test_sf_speech_bar_is_told_by_its_exact_path_never_a_look_alike", testSpeechBarPath),
+        ("test_waiting_phrase_is_fixed_and_its_minutes_are_the_helpers_own", testWaitingPhrase),
+        ("test_voice_waiting_shows_until_a_step_or_the_end_and_a_tab_cannot_ask", testVoiceWaiting),
     ]
 
     static func testLiveNeedsAskAndTick() throws {
@@ -626,9 +643,9 @@ extension SelfTest {
                       LiveElement(role: "AXMenuItem", title: "結束文字編輯", value: "", frame: CGRect(x: 80, y: 60, width: 200, height: 22), pid: 321, ref: NSObject())]
         rig.grantLive(callerIn(paneA), live: fake)
         guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
-        let bar = rig.broker.handle(line: req("press", ["element": 1, "seq": seq]), caller: callerIn(paneA))
+        let bar = rig.broker.handle(line: req("press", ["element": 1, "seq": seq, "after": false]), caller: callerIn(paneA))
         try expect(bar.status == "done", "the menu title: \(bar.status)")
-        let new = rig.broker.handle(line: req("press", ["element": 2, "seq": seq]), caller: callerIn(paneA))
+        let new = rig.broker.handle(line: req("press", ["element": 2, "seq": seq, "after": false]), caller: callerIn(paneA))
         try expect(new.status == "done", "New: \(new.status)")
         let quit = rig.broker.handle(line: req("press", ["element": 3, "seq": seq]), caller: callerIn(paneA))
         try expect(quit.status == "waiting_for_person", "Quit TextEdit asks: \(quit.status)")
@@ -1607,5 +1624,260 @@ extension SelfTest {
                                     caller: callerIn(paneA))
         try expect(ask.status == "waiting_for_person", "an fx inside args is not read, the person is still asked: \(ask.status)")
         try expect(fake.fx.count == 3, "and it did not reach the backend: \(fake.fx)")
+    }
+}
+
+
+// MARK: screen after an action, watch baseline, listening bar, waiting phrase
+
+extension SelfTest {
+    static func testSettleVerdict() throws {
+        typealias S = Settle.Sample
+        func v(_ now: TimeInterval, _ s: [S]) -> Settle.Verdict { Settle.verdict(actionAt: 100, now: 100 + now, samples: s) }
+        try expect(v(0.3, []) == .wait && v(0.99, []) == .wait, "no frame yet: wait")
+        try expect(v(1.01, []) == .giveUp, "no frame by 1.0 s: give up")
+        // the screen moved at 0.30, then stayed: settled 0.25 s after the last change, with a later frame that did not move
+        let moved = [S(at: 100.3, moved: true)]
+        try expect(v(0.5, moved) == .wait, "moved once, no later frame: wait")
+        let still = moved + [S(at: 100.42, moved: false)]
+        try expect(v(0.5, still) == .wait, "later frame but the last change is only 0.2 s old: wait")
+        try expect(v(0.56, still) == .use(1), "0.26 s after the last change, a later frame did not move: use the newest")
+        // it keeps moving: wait, up to the cap
+        let busy = [S(at: 100.2, moved: true), S(at: 100.4, moved: true), S(at: 100.6, moved: true), S(at: 100.8, moved: true)]
+        try expect(v(0.9, busy) == .wait, "still moving at 0.9 s: wait")
+        try expect(v(1.01, busy) == .use(3), "1.0 s after the action: the newest, settled or not")
+        // nothing changes at all: the latest frame after about 0.6 s
+        let flat = [S(at: 100.1, moved: false), S(at: 100.3, moved: false), S(at: 100.5, moved: false)]
+        try expect(v(0.59, flat) == .wait && v(0.61, flat) == .use(2), "no change: the latest frame at 0.6 s")
+        // a change after quiet frames still restarts the wait for its own quiet
+        let late = flat + [S(at: 100.55, moved: true)]
+        try expect(v(0.7, late) == .wait && v(0.81, late + [S(at: 100.7, moved: false)]) == .use(4), "a late change is waited out")
+        // what counts as moved: one cell by more than 12 grey levels
+        let a = [UInt8](repeating: 100, count: 576)
+        var b = a
+        try expect(!Settle.moved(a, b), "identical: not moved")
+        b[10] = 112
+        try expect(!Settle.moved(a, b), "12 levels: not moved")
+        b[10] = 113
+        try expect(Settle.moved(a, b), "13 levels in one cell: moved")
+        try expect(Settle.moved(nil, a) && Settle.moved(a, [1, 2]), "no thumbnail or another size: moved")
+        // the constants the AI-facing text and the plan rely on
+        try expect(Settle.quiet == 0.25 && Settle.maxWait == 1.0 && Settle.noChange == 0.6, "the three times")
+    }
+
+    static func testLiveActionsCarryScreen() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        fake.elems = [LiveElement(role: "AXButton", title: "OK", value: "", frame: CGRect(x: 800, y: 500, width: 100, height: 40),
+                                  pid: 321, ref: NSObject())]
+        let a = callerIn(paneA)
+        rig.grantLive(a, live: fake)
+        guard let seq = rig.lookSeq(a) else { throw TestFailure(message: "no seq") }
+        // the screen after the click is another frame, seq 2
+        fake.afterFrame = FakeLive.makeFrame(seq: 2, shade: 200)
+        let r = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq]), caller: a)
+        try expect(r.ok && r.status == "done" && r.result?["done"] as? Bool == true && r.result?["step"] as? String == "click", "done: \(r.status)")
+        let f = r.result?["frame"] as? [String: Any]
+        try expect(f?["seq"] as? Int == 2 && f?["jpeg_b64"] as? String == Data([1, 2, 3]).base64EncodedString()
+                   && f?["width"] as? Int == 1280 && f?["changed"] as? Bool == true, "the screen after, like a look: \(String(describing: f))")
+        try expect(r.result?["elements"] == nil, "no element list unless asked (default off)")
+        try expect(r.result?["front_app"] is [String: Any] && r.result?["after_unavailable"] == nil, "front app, nothing missing")
+        try expect(fake.settleCalls == 1, "waited for the screen once")
+        // it is the pane's look: the next step may use its seq, and the old seq is stale now
+        let next = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": 2]), caller: a)
+        try expect(next.status == "done", "the new seq works: \(next.status)")
+        let old = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq]), caller: a)
+        try expect(old.status == "stale_frame", "the look before it is stale: \(old.status)")
+        // a press by element id needs elements: asked for on the action, or a look
+        let noEls = rig.broker.handle(line: req("press", ["element": 1, "seq": 2]), caller: a)
+        try expect(noEls.status == "bad_args", "no element list was kept: \(noEls.status)")
+        let withEls = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": 2, "elements": true, "max_edge": 900]), caller: a)
+        try expect((withEls.result?["elements"] as? [[String: Any]])?.first?["id"] as? Int == 1, "elements: true lists them")
+        let press = rig.broker.handle(line: req("press", ["element": 1, "seq": 2]), caller: a)
+        try expect(press.status == "done" && press.result?["step"] as? String == "press", "press uses them: \(press.status)")
+        // every action kind carries it; "after": false opts out
+        for (tool, args) in [("type", ["text": "hi"] as [String: Any]), ("key", ["keys": "a"]), ("open", ["app": "com.apple.TextEdit"]),
+                             ("scroll", ["x": 10, "y": 10, "seq": 2, "dy": 3] as [String: Any]),
+                             ("drag", ["x": 10, "y": 10, "x2": 20, "y2": 20, "seq": 2] as [String: Any])] {
+            guard let seqNow = rig.lookSeq(a) else { throw TestFailure(message: "no seq") }
+            var q = args
+            if q["seq"] != nil { q["seq"] = seqNow }
+            let calls = fake.settleCalls
+            let done = rig.broker.handle(line: req(tool, q), caller: a)
+            try expect(done.status == "done" && (done.result?["frame"] as? [String: Any])?["seq"] != nil, "\(tool) carries the screen: \(done.status) \(done.error ?? "")")
+            try expect(fake.settleCalls == calls + 1, "\(tool) waited")
+            q["after"] = false
+            if q["seq"] != nil, let s2 = rig.lookSeq(a) { q["seq"] = s2 }
+            let calls2 = fake.settleCalls
+            let quiet = rig.broker.handle(line: req(tool, q), caller: a)
+            try expect(quiet.status == "done" && quiet.result?["frame"] == nil && fake.settleCalls == calls2, "\(tool) after:false: no picture, no wait")
+        }
+        // no picture could be had: the action still says done, and says so
+        fake.afterUnavailable = true
+        guard let s3 = rig.lookSeq(a) else { throw TestFailure(message: "no seq") }
+        let none = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": s3]), caller: a)
+        try expect(none.status == "done" && none.result?["frame"] == nil && none.result?["after_unavailable"] as? Bool == true, "no frame: \(String(describing: none.result))")
+        // the audit decision is the same fixed words as before (done), the picture is nowhere in it
+        try expect(none.status == "done", "status stays done")
+    }
+
+    static func testLiveApprovedStepCarriesScreen() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        let pi = callerIn(paneB, ai: .pi)
+        rig.grantLive(pi, live: fake)
+        guard let seq = rig.lookSeq(pi) else { throw TestFailure(message: "no seq") }
+        fake.afterFrame = FakeLive.makeFrame(seq: 7, shade: 90)
+        let r = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq, "elements": true]), caller: pi)
+        guard r.status == "waiting_for_person", let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step: \(r.status)") }
+        rig.services.results[id]?(.allow(foreground: false))
+        let w = rig.settle(pi, id)
+        let action = w.result?["action"] as? [String: Any]
+        try expect(w.status == "approved" && action?["done"] as? Bool == true, "approved: \(w.status)")
+        try expect((action?["frame"] as? [String: Any])?["seq"] as? Int == 7 && action?["elements"] is [[String: Any]], "the approved step carries the screen after it: \(String(describing: action?.keys))")
+        let next = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": 7]), caller: pi)
+        try expect(next.status == "waiting_for_person", "its seq is the pane's look (pi asks again, not stale_frame): \(next.status)")
+        // after: false on an approved step
+        guard let id2 = next.result?["approval_id"] as? String else { throw TestFailure(message: "no step 2") }
+        rig.services.results[id2]?(.allow(foreground: false))
+        let w2 = rig.settle(pi, id2)
+        try expect((w2.result?["action"] as? [String: Any])?["frame"] != nil, "second step also")
+        guard let s3 = rig.lookSeq(pi) else { throw TestFailure(message: "no seq 3") }
+        let calls = fake.settleCalls
+        let third = rig.broker.handle(line: req("key", ["keys": "a", "after": false]), caller: pi)
+        guard let id3 = third.result?["approval_id"] as? String else { throw TestFailure(message: "no step 3 \(third.status) \(s3)") }
+        rig.services.results[id3]?(.allow(foreground: false))
+        let w3 = rig.settle(pi, id3)
+        try expect((w3.result?["action"] as? [String: Any])?["frame"] == nil && fake.settleCalls == calls, "after: false is kept for the approved step")
+    }
+
+    static func testWatchBaseline() throws {
+        let a: [UInt8] = [1], b: [UInt8] = [2], c: [UInt8] = [3]
+        try expect(LiveRules.watchBaseline(lookSeq: 5, lookThumb: a, actionSeq: 9, actionThumb: b, latest: c) == b, "action newer than the look: the action's end")
+        try expect(LiveRules.watchBaseline(lookSeq: 9, lookThumb: a, actionSeq: 5, actionThumb: b, latest: c) == a, "look newer: the look")
+        try expect(LiveRules.watchBaseline(lookSeq: 5, lookThumb: a, actionSeq: 5, actionThumb: b, latest: c) == a, "same frame: the look")
+        try expect(LiveRules.watchBaseline(lookSeq: nil, lookThumb: nil, actionSeq: 3, actionThumb: b, latest: c) == b, "no look at all: the action's end")
+        try expect(LiveRules.watchBaseline(lookSeq: nil, lookThumb: nil, actionSeq: nil, actionThumb: nil, latest: c) == c, "nothing: the latest frame")
+        try expect(LiveRules.watchBaseline(lookSeq: 5, lookThumb: a, actionSeq: nil, actionThumb: nil, latest: c) == a, "no action: the look")
+        // through the broker: nothing happened since the session began
+        let rig = Rig()
+        let fake = FakeLive()
+        let t = callerIn(paneA)
+        rig.grantLive(t, live: fake)
+        let first = rig.broker.handle(line: req("watch", ["timeout": 1]), caller: t)
+        try expect(first.status == "unchanged", "nothing happened: unchanged")
+        // look at frame 1; the screen moves (frame 2); a click without a picture; the AI calls watch
+        let rig2 = Rig()
+        let fake2 = FakeLive()
+        rig2.grantLive(t, live: fake2)
+        guard let seq = rig2.lookSeq(t) else { throw TestFailure(message: "no seq") }
+        fake2.frame = FakeLive.makeFrame(seq: 2, shade: 100)
+        let click = rig2.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq, "after": false]), caller: t)
+        try expect(click.status == "done", "click: \(click.status)")
+        fake2.frame = FakeLive.makeFrame(seq: 3, shade: 100)
+        let same = rig2.broker.handle(line: req("watch", ["timeout": 1]), caller: t)
+        try expect(same.status == "unchanged", "what the action ended on is the baseline, not the older look: \(same.status)")
+        fake2.frame = FakeLive.makeFrame(seq: 4, shade: 230)
+        let moved = rig2.broker.handle(line: req("watch", ["timeout": 1]), caller: t)
+        try expect(moved.status == "ok" && (moved.result?["frame"] as? [String: Any])?["seq"] as? Int == 4, "a change after it is seen: \(moved.status)")
+        let again = rig2.broker.handle(line: req("watch", ["timeout": 1]), caller: t)
+        try expect(again.status == "unchanged", "then that look is the baseline: \(again.status)")
+    }
+
+    static func testSpeechBarPath() throws {
+        let home = "/Users/someone"
+        let dir = home + "/.local/share/shellframe/speech/"
+        let tag = "3d6cb0982f39"
+        try expect(SpeechBar.prefix(home: home) == dir + "sf-speech-", "the prefix")
+        try expect(SpeechBar.matches(path: dir + "sf-speech-" + tag, home: home), "the real build path")
+        for bad in [
+            dir + "sf-speech-" + tag + "/x",                      // deeper
+            dir + "sf-speech-" + tag + "x",                       // longer tag
+            dir + "sf-speech-3d6cb0982f3",                        // shorter tag
+            dir + "sf-speech-3D6CB0982F39",                       // not the lowercase hex the build writes
+            dir + "sf-speech-",                                   // no tag
+            dir + "sf-speech-" + "../../" + tag,                  // dot-dot
+            dir + "x-sf-speech-" + tag,                           // another name
+            dir + "sf-speech" + tag,                              // no dash
+            home + "/.local/share/shellframe/speech2/sf-speech-" + tag,
+            home + "/.local/share/shellframe/speech/sub/sf-speech-" + tag,
+            home + "x/.local/share/shellframe/speech/sf-speech-" + tag,   // another user's home look-alike
+            "/Users/other/.local/share/shellframe/speech/sf-speech-" + tag,
+            "/tmp/.local/share/shellframe/speech/sf-speech-" + tag,
+            "sf-speech-" + tag, "", "/usr/bin/sf-speech",
+        ] {
+            try expect(!SpeechBar.matches(path: bad, home: home), "must not match: \(bad)")
+        }
+        try expect(!SpeechBar.matches(path: dir + "sf-speech-" + tag, home: ""), "no home known: nothing matches")
+        try expect(!SpeechBar.matches(path: dir + "sf-speech-" + tag, home: "relative"), "a relative home never matches")
+        // this process is not the bar, and the process table scan runs
+        try expect(!SpeechBar.isBar(pid: getpid()), "the helper is not the bar")
+        _ = SpeechBar.running()
+    }
+
+    static func testWaitingPhrase() throws {
+        try expect(WaitingNote.minutes(secondsLeft: 0) == 1 && WaitingNote.minutes(secondsLeft: -5) == 1, "at least one minute")
+        try expect(WaitingNote.minutes(secondsLeft: 1) == 1 && WaitingNote.minutes(secondsLeft: 60) == 1, "up to 60 s: 1")
+        try expect(WaitingNote.minutes(secondsLeft: 61) == 2 && WaitingNote.minutes(secondsLeft: 600) == 10 && WaitingNote.minutes(secondsLeft: 601) == 11, "rounded up")
+        try expect(WaitingNote.phrase(zh: true, secondsLeft: 540) == "AI 停下來了，等你下一句 · 操作還剩 9 分鐘", "zh")
+        try expect(WaitingNote.phrase(zh: false, secondsLeft: 539) == "The AI has stopped and is waiting for you · 9 min left", "en")
+        try expect(WaitingNote.phrase(zh: false, secondsLeft: 0) == "The AI has stopped and is waiting for you · 1 min left", "en, at least 1")
+    }
+
+    static func testVoiceWaiting() throws {
+        let dir = testDir("waiting")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let rig = Rig(log: AuditLog(dir: dir))
+        let fake = FakeLive()
+        let shellbot = callerIn(nil)
+        let a = callerIn(paneA)
+        // a tab cannot ask, and nothing shows
+        let denied = rig.broker.handle(line: req("voice", ["action": "waiting", "on": true]), caller: a)
+        try expect(!denied.ok && denied.status == "not_from_a_tab" && fake.waitingTexts.isEmpty, "a tab is refused: \(denied.status)")
+        // no live session: accepted, nothing shown
+        rig.broker.live = fake
+        let none = rig.broker.handle(line: req("voice", ["action": "waiting", "on": true]), caller: shellbot)
+        try expect(none.ok && none.result?["shown"] as? Bool == false && fake.waitingTexts.isEmpty, "no live session: nothing shown: \(String(describing: none.result))")
+        guard let session = rig.grantLive(a, live: fake) else { throw TestFailure(message: "no session") }
+        let left = max(1, Int(((session.expiresAt - rig.clock.now()) / 60).rounded(.up)))
+        let on = rig.broker.handle(line: req("voice", ["action": "waiting", "on": true, "minutes": 999, "text": "x"]), caller: shellbot)
+        try expect(on.ok && on.result?["action"] as? String == "waiting" && on.result?["shown"] as? Bool == true, "on: \(String(describing: on.result))")
+        let zh = StepNote.isChinese(Locale.preferredLanguages)
+        let expected = WaitingNote.phrase(zh: zh, secondsLeft: session.expiresAt - rig.clock.now())
+        try expect((fake.waitingTexts.last ?? nil) == expected && expected.contains("\(left)"), "the phrase has the helper's own minutes, not the request's: \(String(describing: fake.waitingTexts.last))")
+        let bad = rig.broker.handle(line: req("voice", ["action": "waiting"]), caller: shellbot)
+        try expect(bad.status == "bad_args", "on is required: \(bad.status)")
+        // the minutes follow the session's clock
+        let shown = fake.waitingTexts.count
+        rig.broker.tick()
+        try expect(fake.waitingTexts.count == shown, "unchanged minutes: nothing redrawn")
+        rig.clock.t += 300
+        rig.broker.tick()
+        try expect(fake.waitingTexts.count == shown + 1 && (fake.waitingTexts.last ?? nil) != expected, "five minutes later the number moved")
+        // a step takes over for good
+        guard let seq = rig.lookSeq(a) else { throw TestFailure(message: "no seq") }
+        let step = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq]), caller: a)
+        try expect(step.status == "done" && fake.waitingTexts.last == .some(nil), "the step clears the phrase: \(step.status)")
+        let n = fake.waitingTexts.count
+        rig.clock.t += 120
+        rig.broker.tick()
+        try expect(fake.waitingTexts.count == n, "and it does not come back by itself")
+        // on again, then off
+        _ = rig.broker.handle(line: req("voice", ["action": "waiting", "on": true]), caller: shellbot)
+        try expect((fake.waitingTexts.last ?? nil) != nil, "on again")
+        let off = rig.broker.handle(line: req("voice", ["action": "waiting", "on": false]), caller: shellbot)
+        try expect(off.ok && off.result?["shown"] as? Bool == false && fake.waitingTexts.last == .some(nil), "off clears it")
+        // the session ends: cleared, and a later session does not inherit it
+        _ = rig.broker.handle(line: req("voice", ["action": "waiting", "on": true]), caller: shellbot)
+        rig.broker.endAll(reason: "stop_key", personDenied: false)
+        try expect(fake.waitingTexts.last == .some(nil), "the end clears it")
+        guard rig.grantLive(a, live: fake) != nil else { throw TestFailure(message: "no second session") }
+        let m = fake.waitingTexts.count
+        rig.broker.tick()
+        try expect(fake.waitingTexts.count == m, "a new session starts without it")
+        // the audit line is a fixed word
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
+        let text = files.isEmpty ? "" : ((try? String(contentsOfFile: dir + "/" + files[0], encoding: .utf8)) ?? "")
+        try expect(text.contains("\"voice:waiting\"") && !text.contains("min left"), "logged as voice:waiting only")
     }
 }

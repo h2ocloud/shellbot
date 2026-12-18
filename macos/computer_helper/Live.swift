@@ -23,6 +23,9 @@ struct LiveFrame {
     let image: CGImage
     let display: CGRect
     let thumb: [UInt8]
+    /// When the capture of this picture began (wall clock; 0 when not known). A capture that began before an action ended
+    /// shows the screen from before it.
+    var captureStart: TimeInterval = 0
 }
 
 /// Where the front app's front window is: on screen at a rect, no window at all, or not known (fail closed).
@@ -474,6 +477,9 @@ protocol LiveBackend: AnyObject {
     func latest() -> LiveFrame?
     /// Blocks up to `timeout` for a frame whose thumbnail differs from `than`; nil when none came.
     func waitForChange(than: [UInt8]?, timeout: TimeInterval) -> LiveFrame?
+    /// After an action that ended at `actionAt` (wall clock): the picture of the screen once it has settled (Settle), at most
+    /// `Settle.maxWait` later. `before` is the thumbnail of the screen the action started from. nil when no picture could be had.
+    func settledFrame(after actionAt: TimeInterval, before: [UInt8]?) -> LiveFrame?
     func jpeg(_ frame: LiveFrame, maxEdge: Int) -> (data: Data, width: Int, height: Int)?
     func frontApp() -> RunningApp?
     /// The front app's front window, in global points.
@@ -495,6 +501,8 @@ protocol LiveBackend: AnyObject {
     func ownPanelFrames() -> [CGRect]
     func crop(_ frame: LiveFrame, around: CGRect?) -> Data?
     func setBanner(_ on: Bool)
+    /// The banner says `text` persistently (the AI is waiting for the person), or its normal text again for nil.
+    func setWaiting(_ text: String?)
     /// The two visual effects' switches, as the last request carried them (Fx.swift). Purely visual.
     func setFx(cursor: Bool, screen: Bool)
     func requestPermissions()
@@ -554,6 +562,34 @@ final class RealLiveBackend: LiveBackend {
         while true {
             if let f = frame, LiveRules.changed(than, f.thumb) { return f }
             if !lock.wait(until: deadline) { return nil }
+        }
+    }
+
+    func settledFrame(after actionAt: TimeInterval, before: [UInt8]?) -> LiveFrame? {
+        var samples: [Settle.Sample] = []
+        var frames: [LiveFrame] = []
+        var lastSeq = -1
+        var prev = before
+        while true {
+            if let f = latest(), f.seq != lastSeq {
+                lastSeq = f.seq
+                if f.captureStart >= actionAt {
+                    samples.append(Settle.Sample(at: f.at, moved: Settle.moved(prev, f.thumb)))
+                    frames.append(f)
+                    prev = f.thumb
+                }
+            }
+            switch Settle.verdict(actionAt: actionAt, now: Date().timeIntervalSince1970, samples: samples) {
+            case .use(let i): return frames[i]
+            case .giveUp: return nil
+            case .wait: break
+            }
+            guard streaming else { return nil }     // the session ended meanwhile
+            // The timer's 0.5 s is too slow to see a screen settle: ask for pictures ourselves while we wait.
+            queue.async { [weak self] in self?.captureOnce() }
+            lock.lock()
+            _ = lock.wait(until: Date().addingTimeInterval(0.08))
+            lock.unlock()
         }
     }
 
@@ -631,26 +667,39 @@ final class RealLiveBackend: LiveBackend {
         lock.unlock()
         let now = Date().timeIntervalSince1970
         let use: (SCShareableContent) -> Void = { [weak self] c in self?.capture(with: c) }
-        if let (c, at) = cached, now - at < 5 {
+        // The cached list is up to 5 s old: a listening bar that came up since is not in it yet, so a bar that is running
+        // but not listed makes the list be read again (at most once a second: a bar without a window is never listed).
+        if let (c, at) = cached, now - at < 5, !needsFreshContent(c, now: now) {
             use(c)
             return
         }
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { [weak self] c, _ in
             guard let self = self else { return }
-            guard let c = c else { self.done(nil, display: .zero); return }
+            guard let c = c else { self.done(nil, display: .zero, started: now); return }
             self.lock.lock(); self.content = (c, Date().timeIntervalSince1970); self.lock.unlock()
             use(c)
         }
     }
 
+    private var lastSpeechScan: TimeInterval = 0
+
+    private func needsFreshContent(_ c: SCShareableContent, now: TimeInterval) -> Bool {
+        guard now - lastSpeechScan >= 1 else { return false }
+        lastSpeechScan = now
+        let listed = Set(c.applications.map { $0.processID })
+        return SpeechBar.running().contains { !listed.contains($0) }
+    }
+
     private func capture(with c: SCShareableContent) {
+        let started = Date().timeIntervalSince1970
         let did = displayForCapture()
         guard let d = c.displays.first(where: { $0.displayID == did }) ?? c.displays.first else {
-            done(nil, display: .zero); return
+            done(nil, display: .zero, started: started); return
         }
-        // The helper's own windows (the banner, the panels) are left out of what the AI sees.
-        let mine = c.applications.filter { $0.processID == getpid() }
-        let filter = SCContentFilter(display: d, excludingApplications: mine, exceptingWindows: [])
+        // The helper's own windows (the banner, the panels) and the voice-mode listening bar (sf-speech, found by its path)
+        // are left out of what the AI sees, and of what counts as a change on the screen.
+        let leftOut = c.applications.filter { $0.processID == getpid() || SpeechBar.isBar(pid: $0.processID) }
+        let filter = SCContentFilter(display: d, excludingApplications: leftOut, exceptingWindows: [])
         let cfg = SCStreamConfiguration()
         let bounds = CGDisplayBounds(d.displayID)
         // Points, not pixels: the AI never gets more than 1600 px on a side anyway.
@@ -658,17 +707,17 @@ final class RealLiveBackend: LiveBackend {
         cfg.height = max(1, Int(bounds.height))
         cfg.showsCursor = true
         SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) { [weak self] img, _ in
-            self?.done(img, display: bounds)
+            self?.done(img, display: bounds, started: started)
         }
     }
 
-    private func done(_ img: CGImage?, display: CGRect) {
+    private func done(_ img: CGImage?, display: CGRect, started: TimeInterval) {
         lock.lock()
         capturing = false
         if let img = img, timer != nil {
             seq += 1
             frame = LiveFrame(seq: seq, at: Date().timeIntervalSince1970, image: img, display: display,
-                              thumb: RealLiveBackend.thumbnail(img))
+                              thumb: RealLiveBackend.thumbnail(img), captureStart: started)
             lock.broadcast()
         }
         lock.unlock()
@@ -1202,6 +1251,10 @@ final class RealLiveBackend: LiveBackend {
         }
     }
 
+    func setWaiting(_ text: String?) {
+        DispatchQueue.main.async { [banner = self.banner] in banner.waiting(text) }
+    }
+
     /// Only ever called for the person's own "Grant permissions" button (Broker's `permissions` tool, rate-limited).
     func requestPermissions() {
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -1230,6 +1283,8 @@ final class LiveBanner: NSObject {
     private var items: [Item] = []
     private var generation = 0
     private var normal = ""
+    /// The persistent "the AI is waiting" phrase while it is on (voice mode); a step's phrase takes over from it for good.
+    private var waitingText: String?
 
     /// The Stop button panels, the only part of the banner that takes clicks.
     var stopPanels: [NSPanel] { items.map { $0.stop } }
@@ -1248,6 +1303,7 @@ final class LiveBanner: NSObject {
         hide()
         let zh = StepNote.isChinese(Locale.preferredLanguages)
         normal = StepNote.normalText(zh: zh)
+        waitingText = nil
         for screen in NSScreen.screens {
             let t = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: LiveBanner.height),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -1279,6 +1335,7 @@ final class LiveBanner: NSObject {
 
     func hide() {
         generation += 1
+        waitingText = nil
         items.forEach { $0.text.orderOut(nil); $0.stop.orderOut(nil) }
         items = []
     }
@@ -1288,10 +1345,24 @@ final class LiveBanner: NSObject {
         guard !items.isEmpty else { return }
         generation += 1
         let mine = generation
+        waitingText = nil
         items.forEach { layout($0, text: text) }
         DispatchQueue.main.asyncAfter(deadline: .now() + StepNote.seconds) { [weak self] in
             guard let self = self, self.generation == mine else { return }
             self.items.forEach { self.layout($0, text: self.normal) }
+        }
+    }
+
+    /// Says `text` until a step's phrase or `waiting(nil)` replaces it; nil: the normal text again (when it was waiting).
+    func waiting(_ text: String?) {
+        guard !items.isEmpty else { return }
+        if let t = text {
+            generation += 1                      // a step phrase's pending return to the normal text must not undo this
+            waitingText = t
+            items.forEach { layout($0, text: t) }
+        } else if waitingText != nil {
+            waitingText = nil
+            items.forEach { layout($0, text: normal) }
         }
     }
 

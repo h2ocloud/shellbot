@@ -455,9 +455,42 @@ final class Broker {
             return (Reply(id: id, ok: true, status: "ok",
                           result: ["action": "state", "sessions": policy.sessionCount, "end_reason": end.0, "end_seq": end.1],
                           error: nil), .L0, nil, nil, [])
+        case "waiting":
+            // The AI has stopped and the person's next sentence is awaited: the red banner says so until a step, "on": false, or
+            // the end of the session. The phrase is fixed and its minutes are the helper's own (never from the request).
+            guard let on = args["on"] as? Bool else {
+                return (Reply.fail(id, "bad_args", "\"on\" must be true or false."), .L0, nil, nil, [])
+            }
+            var result: [String: Any] = ["action": "waiting", "on": on, "shown": setWaiting(on)]
+            // the phrase as shown and the seconds it counts down from: ShellBot repeats them on the voice bar's second row
+            if result["shown"] as? Bool == true, let left = policy.liveSecondsLeft() {
+                result["text"] = WaitingNote.phrase(zh: StepNote.isChinese(Locale.preferredLanguages), secondsLeft: left)
+                result["seconds_left"] = Int(left.rounded(.down))
+            }
+            return (Reply(id: id, ok: true, status: "ok", result: result, error: nil), .L0, nil, nil, [])
         default:
-            return (Reply.fail(id, "bad_args", "\"action\" is \"stop\" or \"state\"."), .L0, nil, nil, [])
+            return (Reply.fail(id, "bad_args", "\"action\" is \"stop\", \"state\" or \"waiting\"."), .L0, nil, nil, [])
         }
+    }
+
+    /// The banner's "the AI is waiting" phrase on or off. On only counts while a live session exists (a session that comes later
+    /// does not inherit it). Returns whether the phrase is up.
+    @discardableResult
+    func setWaiting(_ on: Bool) -> Bool {
+        guard let live = live else { return false }
+        guard on, let left = policy.liveSecondsLeft() else {
+            if liveState.setWaiting(false, text: nil).change { live.setWaiting(nil) }
+            return false
+        }
+        let text = WaitingNote.phrase(zh: StepNote.isChinese(Locale.preferredLanguages), secondsLeft: left)
+        let r = liveState.setWaiting(true, text: text)
+        if r.change { live.setWaiting(text) }
+        return true
+    }
+
+    /// The minutes in the phrase follow the session's own clock.
+    private func refreshWaiting() {
+        if liveState.waiting { setWaiting(true) }
     }
 
     // MARK: lifecycle events
@@ -509,6 +542,7 @@ final class Broker {
             services.dismissPanel(panelId: step)
             log?.record(caller: nil, tool: "panel", tier: nil, decision: "expired", session: nil, approval: step, apps: [])
         }
+        refreshWaiting()
         syncStream()
     }
 }
