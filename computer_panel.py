@@ -62,17 +62,19 @@ def ask_status(socket_path, timeout: float = STATE_TIMEOUT_S):
     return ask(socket_path, "status", {}, timeout)
 
 
-VOICE_ACTIONS = ("stop", "state")
+VOICE_ACTIONS = ("stop", "state", "waiting")
 
 
-def voice(action: str, timeout: float = STATE_TIMEOUT_S):
+def voice(action: str, timeout: float = STATE_TIMEOUT_S, on: bool = None):
     """Voice mode's one way to the helper (its `voice` tool, which takes calls from ShellBot itself and not from a tab):
-    "stop" ends every session, like the stop key; "state" reads how many there are and why the last one ended. Nothing
+    "stop" ends every session, like the stop key; "state" reads how many there are and why the last one ended;
+    "waiting" with `on` puts the red banner's fixed "the AI has stopped, say the next sentence" phrase up or down. Nothing
     else: it cannot start or lengthen a session. Same answers as ask_status; None for any other action."""
-    if action not in VOICE_ACTIONS:
+    if action not in VOICE_ACTIONS or (action == "waiting") != isinstance(on, bool):
         return None
     import computer_upstream
-    return ask(computer_upstream.default_socket(), "voice", {"action": action}, timeout)
+    args = {"action": action, "on": on} if action == "waiting" else {"action": action}
+    return ask(computer_upstream.default_socket(), "voice", args, timeout)
 
 
 def _fx_flags() -> dict:

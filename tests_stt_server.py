@@ -265,6 +265,14 @@ with patch.object(stt_server, "BASE_FALLBACKS", ()):
         (md / "ggml-large-v3-turbo-q5_0.bin").write_bytes(b"tttttt")
         check("chosen and installed: the final pass", stt_server.final_model("large-v3-turbo-q5_0", md)[0]
               == "large-v3-turbo-q5_0")
+    with patch.dict(stt_server.MODELS, {"base": {**stt_server.MODELS["base"], "size": 4},
+                                        "small-q5_1": {**stt_server.MODELS["small-q5_1"], "size": 5},
+                                        "medium-q5_0": {**stt_server.MODELS["medium-q5_0"], "size": 7}}):
+        (md / "ggml-medium-q5_0.bin").write_bytes(b"mmmmmmm")
+        check("medium-q5_0 installed: it is the default (the person downloaded it in Settings)",
+              stt_server.live_model("", md)[0] == "medium-q5_0")
+        check("…small-q5_1 when the person chose it", stt_server.live_model("small-q5_1", md)[0] == "small-q5_1")
+        (md / "ggml-medium-q5_0.bin").unlink()
 NAMES = ["Chrome", "Safari", "Finder", "Notes"]
 zh = stt_server.language_for("", "zh", NAMES)
 check("Chinese interface: zh, the traditional prompt first, then the app names",
@@ -387,16 +395,36 @@ try:
 finally:
     stt_server.engine, stt_server.server_binary = real_engine, real_bin
 
+print("── a short audio window for medium (whisper.cpp audio_ctx)")
+med = str(tmp / "elsewhere" / "ggml-medium-q5_0.bin")
+secs = lambda x: stt_server.wav_bytes(b"\0\0" * int(16000 * x))
+check("medium, a 2 s sentence: 512 (10.24 s, twice the sentence plus 2 s fits)", stt_server.audio_ctx(med, secs(2.0)) == 512)
+check("…4.2 s: 768; 6.5 s: 768; 7 s: 1024", [stt_server.audio_ctx(med, secs(x)) for x in (4.2, 6.5, 7.0)] == [768, 768, 1024])
+check("…9.3 s and longer: 0 (the full 30 s)", stt_server.audio_ctx(med, secs(9.3)) == 0 and stt_server.audio_ctx(med, secs(40)) == 0)
+check("other models: 0 (small, base, turbo: not measured with it)",
+      all(stt_server.audio_ctx(str(tmp / stt_server.MODELS[n]["file"]), secs(2.0)) == 0 for n in ("small-q5_1", "base", "large-v3-turbo-q5_0")))
+check("bytes that are not a .wav, or none: 0", stt_server.audio_ctx(med, b"RIFF" + b"\0" * 40) == 0 and stt_server.audio_ctx(med, b"") == 0
+      and stt_server.audio_ctx("", secs(2.0)) == 0)
+src_stt = (Path(__file__).resolve().parent / "stt_server.py").read_text(encoding="utf-8")
+check("transcribe sends audio_ctx only when there is one", 'ctx = audio_ctx(self.model, data)' in src_stt
+      and 'fields["audio_ctx"] = str(ctx)' in src_stt.split("def transcribe(")[1].split("def _idle_watch(")[0])
+check("the live choices: medium first, then small, then base; only medium has the short window",
+      stt_server.LIVE_CHOICES == ("medium-q5_0", "small-q5_1", "base")
+      and [n for n, m in stt_server.MODELS.items() if m.get("short_ctx")] == ["medium-q5_0"])
+
 print("── made-up words")
 for t in ("(字幕製作:某某)", "字幕:某某", "(字幕:Zoom)", "字幕由 Amara.org 社群提供", "請不吝點贊訂閱轉發打賞支持明鏡與點點欄目",
           "Thank you for watching!", "thanks for watching", "Please subscribe", "謝謝大家的觀看", "谢谢观看", "(音樂)", "【掌聲】", "[Music]",
           "(在)下方,請看下方的影片。", "請看下面的影片", "下方的视频",
           "(在)下方,請看下方的影片。(在)下方,請看下方的影片。(在)下方,請看下方的影片。",
-          "我們下次見。我們下次見。我們下次見。", "Bye bye, bye bye, bye bye"):
+          "我們下次見。我們下次見。我們下次見。", "Bye bye, bye bye, bye bye",
+          "請在下方留言中按個讚：。", "請在下面留言給我解釋一下。", "記得訂閱我的頻道", "歡迎留言分享", "多謝您的觀看", "感謝各位的觀賞",
+          "記得按讚和開啟小鈴鐺", "點個讚再走"):
     check(f"made up: {t}", stt_server.made_up(t))
 for t in ("幫我打開字幕", "打開 YouTube 訂閱這個頻道", "幫我打開 Chrome，然後搜尋 weather", "把(這個)檔案存起來", "謝謝", "", "  ",
           "字幕檔放到 Downloads", "好的，好的，好的", "往下捲，往下捲", "停停停", "幫我開 Chrome。幫我開 Chrome。",
-          "切到研究那個分頁", "打開影片資料夾"):
+          "切到研究那個分頁", "打開影片資料夾", "幫我分享這個連結給設計", "把下面那個檔案刪掉", "點一下確定", "按一下送出",
+          "留言給設計說我晚點回", "打開通知中心"):
     check(f"said: {t!r}", not stt_server.made_up(t))
 
 print("── the prompt stays under whisper.cpp's limit (it drops the beginning past 224 tokens)")

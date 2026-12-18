@@ -213,6 +213,11 @@ try:
           and sent_voice == [("voice", {"action": "stop"}), ("voice", {"action": "state"})], sent_voice)
     check("voice(): anything else is refused without asking (no start, no extend)",
           all(cp.voice(a) is None for a in ("start", "extend", "grant", "", "STOP")) and len(sent_voice) == 2, sent_voice)
+    del sent_voice[:]
+    check("voice waiting: only with on true or false, sent as exactly that; the other actions take no on",
+          cp.voice("waiting", 0.2, on=True) == {"ok": True} and cp.voice("waiting", 0.2, on=False) == {"ok": True}
+          and cp.voice("waiting") is None and cp.voice("waiting", on="yes") is None and cp.voice("stop", on=True) is None
+          and sent_voice == [("voice", {"action": "waiting", "on": True}), ("voice", {"action": "waiting", "on": False})], sent_voice)
 finally:
     cp.ask = real_ask
 main_src = (HERE / "main.py").read_text(encoding="utf-8")
