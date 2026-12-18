@@ -372,13 +372,13 @@ extension Broker {
             bundle = hit?.bundleID
             action = .element
             if tool == "press" {
-                op = .press(ref)
+                op = .press(ref, e.frame)
                 desc = "press \(e.role) \"\(e.title)\""
             } else {
                 guard let text = args["text"] as? String, text.count <= LiveRules.maxText else {
                     return refuse("bad_args", "\"text\" must be at most \(LiveRules.maxText) characters.")
                 }
-                op = .setText(ref, text)
+                op = .setText(ref, text, e.frame)
                 typed = text
                 desc = "set the text of \(e.role) \"\(e.title)\""
             }

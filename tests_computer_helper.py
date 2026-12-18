@@ -134,14 +134,17 @@ try:
           perform_src.index("announce(op)") < perform_src.index("switch op") and "fx.pulse()" in announce_src
           and "banner.note(phrase)" in announce_src and "DispatchQueue.main.async" in announce_src
           and "DispatchQueue.global(qos: .utility).async" in announce_src and "usleep" not in announce_src and ".sync" not in announce_src)
-    check("the banner phrase is StepNote's fixed text plus an app name the helper looked up (front app or NSWorkspace); no AI text goes in it",
-          "StepNote.phrase(op.noteKind, app: named" in announce_src and "NSWorkspace.shared.frontmostApplication?.localizedName" in announce_src
-          and "appName(bundleID: id)" in announce_src
+    check("the banner phrase is StepNote's fixed text plus an app name the helper looked up (the app under a click, drag or scroll; an element's own app; the front app for keys; NSWorkspace for an open); no AI text goes in it",
+          "StepNote.phrase(op.noteKind, app: stepAppName(op)" in announce_src and "NSWorkspace.shared.frontmostApplication?.localizedName" in announce_src
+          and "appName(bundleID: id)" in announce_src and "return hitTest(p).flatMap" in announce_src and "AXUIElementGetPid(ref" in announce_src
           and not re.search(r"\.type\(let|\.setText\(let \w+, let|\.key\(let|\.title|\.value", announce_src))
     check("the target glow comes from the element's or the focused element's frame (press, set_text, type, key) and the opened app's window (open); the pointer steps keep their own single glow",
-          "case .press(let ref), .setText(let ref, _)" in announce_src and "focusedElement()" in announce_src
+          "case .press(_, let frame), .setText(_, _, let frame):" in announce_src and "glow(frame)" in announce_src and "focusedElement()" in announce_src
           and "glowFrontWindow(of: bundleID)" in perform_src and "fx.glow(at: c)" in live_code and live_code.count("fx.pointer(") == 1
           and "FxRules.glowCentre(" in live_code)
+    check("the glow for a pressed or filled element uses the frame from the last look: announce never sends the element a message or changes its timeout (the step's own press or set-value call keeps the default)",
+          "AXUIElementSetMessagingTimeout" not in announce_src and "RealLiveBackend.frame(el)" not in announce_src
+          and "op = .press(ref, e.frame)" in sources["BrokerLive.swift"] and "op = .setText(ref, text, e.frame)" in sources["BrokerLive.swift"])
     check("the banner's text panel is click-through (ignoresMouseEvents = true) and not a FloatingPanel; only its Stop panel is a FloatingPanel that takes clicks; both are non-activating on every space; ownPanelFrames() adds the Stop panels only (an AI pointer step there is refused)",
           banner_src.count("ignoresMouseEvents = true") == 1 and banner_src.count("FloatingPanel(") == 1 and banner_src.count("NSPanel(") == 1
           and re.search(r"t\.ignoresMouseEvents = true", banner_src) and "ignoresMouseEvents = false" not in banner_src

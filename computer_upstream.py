@@ -132,7 +132,7 @@ SENTENCES = {
     "line_too_long": "The request was too long for the helper. Send a shorter one.",
     "needs_approval": "This action needs the person's approval in the ShellBot window. Wait for it; you cannot skip it.",
     "no_peer": "The helper could not tell who is calling. Tell the person; do not try to work around it.",
-    "no_session": "This tab has no session. Ask for one with mac_request first.",
+    "no_session": "This tab has no session: none was asked for, or it ended (the person may have stopped it with the stop key, the red bar's Stop or by turning voice mode off). If you were just stopped, ask the person before calling mac_request again; otherwise ask for one with mac_request first.",
     "not_live": "This session is not a live one. Ask for one with mac_request and \"live\": true; the person has to tick the Live box in the ShellBot Computer window.",
     "stale_frame": "That frame is out of date (older than 15 seconds, or not the newest one you looked at). Call mac_look again and use the new seq.",
     "screen_changed": "The screen changed before the action ran, so nothing was done. Look again, check what is there now, and decide again.",

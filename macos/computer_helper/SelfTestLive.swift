@@ -1191,7 +1191,7 @@ extension SelfTest {
         let ref = NSObject()
         let ops: [(LiveOp, StepNote.Kind)] = [
             (.click(CGPoint(x: 1, y: 1), .left, 1), .click), (.drag(.zero, CGPoint(x: 5, y: 5)), .drag), (.scroll(.zero, 3, 0), .scroll),
-            (.type(secret), .type), (.key(.maskCommand, 0x24), .key), (.press(ref), .press), (.setText(ref, secret), .type),
+            (.type(secret), .type), (.key(.maskCommand, 0x24), .key), (.press(ref, .zero), .press), (.setText(ref, secret, .zero), .type),
             (.open("com.evil.\(secret)"), .open)]
         for (op, kind) in ops {
             try expect(op.noteKind == kind, "\(op.kindName) maps to \(kind)")

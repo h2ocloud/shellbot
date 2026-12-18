@@ -81,8 +81,8 @@ enum LiveOp {
     case scroll(CGPoint, Int, Int)            // point, dy lines (+ is down), dx lines
     case type(String)
     case key(CGEventFlags, CGKeyCode)
-    case press(AnyObject)
-    case setText(AnyObject, String)
+    case press(AnyObject, CGRect)              // the element, and where the last look saw it (only for the glow)
+    case setText(AnyObject, String, CGRect)
     case open(String)
 
     /// A short, plain description for the approval panel and the log. Never holds the typed text: the panel shows that
@@ -1008,10 +1008,10 @@ final class RealLiveBackend: LiveBackend {
                 post(e)
                 usleep(20_000)
             }
-        case .press(let ref):
+        case .press(let ref, _):
             let el = ref as! AXUIElement  // swiftlint:disable:this force_cast
             guard AXUIElementPerformAction(el, kAXPressAction as CFString) == .success else { return "element_failed" }
-        case .setText(let ref, let text):
+        case .setText(let ref, let text, _):
             let el = ref as! AXUIElement  // swiftlint:disable:this force_cast
             guard AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, text as CFString) == .success else {
                 return "element_failed"
@@ -1041,23 +1041,40 @@ final class RealLiveBackend: LiveBackend {
     /// background queue, so the step never waits for any of it.
     private func announce(_ op: LiveOp) {
         fx.pulse()
-        let named: String?
-        if case .open(let id) = op { named = RealLiveBackend.appName(bundleID: id) } else { named = NSWorkspace.shared.frontmostApplication?.localizedName }
-        let phrase = StepNote.phrase(op.noteKind, app: named, zh: StepNote.isChinese(Locale.preferredLanguages))
-        DispatchQueue.main.async { [banner = self.banner] in banner.note(phrase) }
+        let zh = StepNote.isChinese(Locale.preferredLanguages)
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            let phrase = StepNote.phrase(op.noteKind, app: stepAppName(op), zh: zh)
+            DispatchQueue.main.async { [banner = self.banner] in banner.note(phrase) }
+        }
         switch op {
         case .click, .drag, .scroll, .open:
             break     // the pointer posts show their own glow; an open glows once the app is up
-        case .press(let ref), .setText(let ref, _):
-            DispatchQueue.global(qos: .utility).async { [self] in
-                let el = ref as! AXUIElement  // swiftlint:disable:this force_cast
-                AXUIElementSetMessagingTimeout(el, 0.4)
-                glow(RealLiveBackend.frame(el))
-            }
+        case .press(_, let frame), .setText(_, _, let frame):
+            // Where the last look saw the element: nothing asks the app now, so the step's own call to it is left alone
+            // (its timeout, its answer), and an element the step makes vanish still shows where it was.
+            glow(frame)
         case .type, .key:
             DispatchQueue.global(qos: .utility).async { [self] in
                 glow(RealLiveBackend.focusedElement().flatMap { RealLiveBackend.frame($0) })
             }
+        }
+    }
+
+    /// The app a step acts in, as macOS names it: for a click, drag or scroll the app under the point (it need not be the front
+    /// one), for a pressed or filled element its own app (a local lookup, no message to the app), for typing and keys the
+    /// front app, for an open the app being opened. Called off the main thread.
+    private func stepAppName(_ op: LiveOp) -> String? {
+        func name(_ pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName }
+        switch op {
+        case .open(let id):
+            return RealLiveBackend.appName(bundleID: id)
+        case .click(let p, _, _), .drag(let p, _), .scroll(let p, _, _):
+            return hitTest(p).flatMap { name($0.pid) }
+        case .press(let ref, _), .setText(let ref, _, _):
+            var pid: pid_t = 0
+            return AXUIElementGetPid(ref as! AXUIElement, &pid) == .success ? name(pid) : nil  // swiftlint:disable:this force_cast
+        case .type, .key:
+            return NSWorkspace.shared.frontmostApplication?.localizedName
         }
     }
 
