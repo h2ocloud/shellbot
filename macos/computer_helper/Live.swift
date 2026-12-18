@@ -205,6 +205,15 @@ enum LiveRules {
         return blockedPrefixes.contains { id == $0 || id.hasPrefix($0 + ".") || id.hasPrefix($0) }
     }
 
+    /// ShellBot's own bundle id (and the ids under it, as `isBlocked` reads them). Only used to pick which refusal text the AI gets
+    /// after the person switched ShellBot's tab by voice; it never decides whether a step is refused.
+    static let shellBotPrefix = "com.h2ocloud.shellframe"
+
+    static func isShellBot(bundleID: String?) -> Bool {
+        guard let id = bundleID?.lowercased() else { return false }
+        return id == shellBotPrefix || id.hasPrefix(shellBotPrefix)
+    }
+
     /// Known apps by kind. Anything else is general. A wrong "general" costs a missing extra question, so the lists
     /// lean wide.
     static let communication = ["com.apple.mail", "com.apple.mobilesms", "com.apple.facetime", "com.tinyspeck.slackmacgap",

@@ -64,8 +64,45 @@ final class Broker {
     private let endLock = NSLock()
     private var lastEnd = ("", 0)
 
+    /// Every end (all of them, a session that ran out, one tab's stop) also drops the "view switched by voice" note, so a later session
+    /// never starts with it.
     func noteEnd(_ reason: String) {
-        endLock.lock(); lastEnd = (reason, lastEnd.1 + 1); endLock.unlock()
+        endLock.lock(); lastEnd = (reason, lastEnd.1 + 1); switchedTab = nil; endLock.unlock()
+    }
+
+    /// The tab ShellBot switched to by voice ("view switched by voice", the `voice` tool's `switched`), kept under the same lock.
+    /// While it is set, a refused step on ShellBot's own app says so (`blockedAppMessage`); every end of sessions clears it.
+    private var switchedTab: String?
+
+    func voiceSwitchedTab() -> String? {
+        endLock.lock(); defer { endLock.unlock() }
+        return switchedTab
+    }
+
+    private func setVoiceSwitched(_ tab: String?) {
+        endLock.lock(); switchedTab = tab; endLock.unlock()
+    }
+
+    /// A tab's name as the refusal shows it: control characters gone, whitespace collapsed, 40 characters at most.
+    static func cleanTabName(_ raw: String) -> String {
+        let kept = String(String.UnicodeScalarView(raw.unicodeScalars.filter {
+            $0.properties.generalCategory != .format && ($0.properties.generalCategory != .control || " \t\n\r".unicodeScalars.contains($0))
+        }))
+        let words = kept.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return String(words.prefix(40)).trimmingCharacters(in: .whitespaces)
+    }
+
+    static let switchedSidPattern = "^[A-Za-z0-9_-]{1,40}$"
+
+    /// The checked arguments of `voice` / `switched` with "on": nil when any is wrong. The sid is matched to a pattern and the score
+    /// is a number, so the audit line may carry both; the tab's name is only ever shown to the AI, never written down.
+    static func switchedArgs(_ args: [String: Any]) -> (sid: String, tab: String, score: Double)? {
+        guard let sid = args["sid"] as? String, sid.range(of: switchedSidPattern, options: .regularExpression) != nil,
+              let tabRaw = args["tab"] as? String,
+              let n = args["score"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+              n.doubleValue >= 0, n.doubleValue <= 1 else { return nil }
+        let tab = cleanTabName(tabRaw)
+        return tab.isEmpty ? nil : (sid, tab, n.doubleValue)
     }
 
     init(policy: PolicyEngine, services: Services, log: AuditLog?, tabs: TabVerifier, trust: TmuxTrustStore? = nil,
@@ -136,6 +173,14 @@ final class Broker {
         // asked because the target under the pointer could not be read (screen edge): a fixed word
         if reply.ok, reply.result?["unread"] as? Bool == true { decision += ":unread" }
         if reply.ok, tool == "voice", let action = reply.result?["action"] as? String { decision = "voice:" + action }   // a fixed word
+        // "switched" adds the session id (matched to a pattern) and the score (a number): never the tab's name, which is free text
+        if reply.ok, tool == "voice", reply.result?["action"] as? String == "switched" {
+            if reply.result?["on"] as? Bool == true, let v = Broker.switchedArgs(args) {
+                decision = "voice:switched:\(v.sid):" + String(format: "%.2f", v.score)
+            } else {
+                decision = "voice:switched_off"
+            }
+        }
         // voice mode reads the state once a second while it listens: a read decides nothing, so it is not an audit line
         if reply.ok, tool == "voice", reply.result?["action"] as? String == "state" { return reply }
         log?.record(caller: caller, tool: logTool, tier: tier?.description, decision: decision,
@@ -444,6 +489,8 @@ final class Broker {
 
     /// The `voice` tool. "stop": every session ends (as with the stop key, but no cooldown: the person stopped by voice,
     /// they did not say no). "state": the number of sessions and why they last ended, nothing else (no apps, no screen).
+    /// "waiting": the banner's fixed phrase. "switched": the person switched ShellBot's own tab by voice, which only changes the words
+    /// of a refusal on ShellBot's app (see `blockedAppMessage`); it starts, extends and allows nothing.
     private func voiceTool(_ id: Any?, _ args: [String: Any]) -> Out {
         switch args["action"] as? String {
         case "stop":
@@ -468,8 +515,27 @@ final class Broker {
                 result["seconds_left"] = Int(left.rounded(.down))
             }
             return (Reply(id: id, ok: true, status: "ok", result: result, error: nil), .L0, nil, nil, [])
+        case "switched":
+            // ShellBot itself switched the screen to another of its tabs because the person said so; speech still goes to the AI's
+            // tab. The note only changes the words of a refusal on ShellBot's own app (`blockedAppMessage`): the step is refused as
+            // before. The tab's name and the score are checked here, and only the sid and the score ever reach the audit log.
+            // no "on" means on; "on": false clears it
+            var on = true
+            if let given = args["on"] {
+                guard let b = given as? Bool else { return (Reply.fail(id, "bad_args", "\"on\" must be true or false."), .L0, nil, nil, []) }
+                on = b
+            }
+            if on {
+                guard let v = Broker.switchedArgs(args) else {
+                    return (Reply.fail(id, "bad_args", "\"sid\" is letters, digits, _ or - (40 at most), \"tab\" a name and \"score\" a number from 0 to 1."), .L0, nil, nil, [])
+                }
+                setVoiceSwitched(v.tab)
+            } else {
+                setVoiceSwitched(nil)
+            }
+            return (Reply(id: id, ok: true, status: "ok", result: ["action": "switched", "on": on], error: nil), .L0, nil, nil, [])
         default:
-            return (Reply.fail(id, "bad_args", "\"action\" is \"stop\", \"state\" or \"waiting\"."), .L0, nil, nil, [])
+            return (Reply.fail(id, "bad_args", "\"action\" is \"stop\", \"state\", \"waiting\" or \"switched\"."), .L0, nil, nil, [])
         }
     }
 
