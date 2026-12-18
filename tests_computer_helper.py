@@ -121,6 +121,25 @@ try:
           and "windowOwner" not in sources["Live.swift"]
           and "PanelOcclusion.isSystemScreenLayer(" in sources["Live.swift"].split("static func owner(at p:")[1].split("static func underneath(")[0]
           and "|| unread" in sources["BrokerLive.swift"])
+    # The screen after an action, the listening bar, the waiting banner (LiveAfter.swift).
+    bl_src = re.sub(r"//.*", "", sources["BrokerLive.swift"])
+    after_src = re.sub(r"//.*", "", sources["LiveAfter.swift"])
+    check("every action attaches the screen after it through the look path: one builder (screenResult) serves look, watch and the actions, "
+          "and it is the only place a look is registered; both the inline step and the approved step call attachScreenAfter",
+          bl_src.count("liveState.setLook(") == 1 and bl_src.count("screenResult(") == 3 and bl_src.count("attachScreenAfter(&") == 2
+          and "live.settledFrame(after:" in bl_src and "AfterSpec(args)" in bl_src and "step.after = AfterSpec(args)" in bl_src
+          and 'args["after"] as? Bool) != false' in bl_src and 'args["elements"] as? Bool) == true' in bl_src)
+    check("the settle rule is a pure function with the three times, and the capture counts only frames that began after the action",
+          "static func verdict(actionAt:" in after_src and "quiet: TimeInterval = 0.25" in after_src and "maxWait: TimeInterval = 1.0" in after_src
+          and "noChange: TimeInterval = 0.6" in after_src and "f.captureStart >= actionAt" in live_src)
+    check("the listening bar (sf-speech) is told by its executable path from the kernel and the account database, never by a name, and is left out of the capture",
+          "proc_pidpath(" in after_src and "getpwuid(getuid())" in after_src and "localizedName" not in after_src and "applicationName" not in after_src
+          and "environment" not in after_src and "SpeechBar.isBar(pid: $0.processID)" in live_src)
+    check("the waiting banner: only ShellBot itself (not a tab) can set it, with a fixed phrase and minutes from the session's own expiry",
+          re.search(r'case "voice": out = caller\.kind == \.notInTab \? voiceTool\(id, args\)', sources["Broker.swift"]) is not None
+          and 'case "waiting":' in sources["Broker.swift"].split("func voiceTool(")[1].split("// MARK: lifecycle")[0]
+          and "WaitingNote.phrase(zh:" in sources["Broker.swift"] and "policy.liveSecondsLeft()" in sources["Broker.swift"]
+          and 'args["minutes"]' not in sources["Broker.swift"] and 'args["text"]' not in sources["Broker.swift"].split("func voiceTool(")[1].split("// MARK: lifecycle")[0])
     check("the effects' flags arrive as `fx` next to args, read in one place in Broker.swift, and no tool reads them",
           sources["Broker.swift"].count('obj["fx"]') == 1 and "FxRules.flags(" in sources["Broker.swift"]
           and not re.search(r'args\["fx"\]|\.setFx\(', re.sub(r"//.*", "", sources["BrokerLive.swift"] + sources["Policy.swift"])))
@@ -231,7 +250,14 @@ try:
                      "test_step_banner_phrases_are_fixed_and_never_carry_the_ais_text",
                      "test_step_glow_lands_on_the_centre_of_the_target_frame",
                      "test_free_run_hint_shows_from_the_third_panel_of_a_session",
-                     "test_banner_stop_ends_everything_like_the_stop_key_with_a_cooldown"):
+                     "test_banner_stop_ends_everything_like_the_stop_key_with_a_cooldown",
+                     "test_settle_decides_from_frame_times_the_screen_has_stopped_moving",
+                     "test_live_actions_carry_the_screen_after_them_and_it_becomes_the_look",
+                     "test_live_approved_step_carries_the_screen_too",
+                     "test_watch_baseline_is_the_end_of_the_last_action_when_newer_than_the_last_look",
+                     "test_sf_speech_bar_is_told_by_its_exact_path_never_a_look_alike",
+                     "test_waiting_phrase_is_fixed_and_its_minutes_are_the_helpers_own",
+                     "test_voice_waiting_shows_until_a_step_or_the_end_and_a_tab_cannot_ask"):
             check(f"SELFTEST: ok {name}", f"ok {name}" in lines)
         check("SELFTEST never opens the socket", not (st_base / "helper.sock").exists())
         print("  " + (results[-1] if results else "(no Results line)"))

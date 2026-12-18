@@ -22,6 +22,22 @@ struct PaneLook {
     let elements: [LiveElement]
 }
 
+/// Whether and how an action's reply carries the screen as it is after the action (the same picture a look gives).
+struct AfterSpec {
+    var enabled = true
+    var maxEdge = 1280
+    var elements = false
+
+    init() {}
+
+    init(_ args: [String: Any]) {
+        enabled = (args["after"] as? Bool) != false
+        let edge = (args["max_edge"] as? NSNumber)?.doubleValue ?? 1280
+        maxEdge = Int(min(1600, max(512, edge)))
+        elements = (args["elements"] as? Bool) == true
+    }
+}
+
 final class PendingStep {
     enum State { case pending, running, done, denied, expired, failed }
     let id: String
@@ -34,6 +50,8 @@ final class PendingStep {
     var state: State = .pending
     var result: [String: Any] = [:]
     var error: String?
+    /// What the action's reply carries of the screen after it (the request's `after`, `max_edge`, `elements`).
+    var after = AfterSpec()
 
     init(id: String, pane: PaneIdentity, sessionId: String, op: LiveOp, point: CGPoint?, hit: HitInfo?, createdAt: TimeInterval) {
         self.id = id
@@ -63,12 +81,50 @@ final class LiveState {
         cond.lock(); looks[pane] = look; cond.unlock()
     }
 
+    /// The frame at the end of a pane's last action (its sequence number and thumbnail): what `watch` compares against when it
+    /// is newer than the pane's last look.
+    private var actions: [PaneIdentity: (seq: Int, thumb: [UInt8])] = [:]
+    /// The banner says "the AI is waiting" (voice mode asked for it), and the text it was last given.
+    private var waitingOn = false
+    private var waitingShown: String?
+
+    func action(_ pane: PaneIdentity) -> (seq: Int, thumb: [UInt8])? {
+        cond.lock(); defer { cond.unlock() }
+        return actions[pane]
+    }
+
+    func setAction(_ pane: PaneIdentity, _ frame: LiveFrame?) {
+        cond.lock()
+        if let f = frame { actions[pane] = (f.seq, f.thumb) }
+        cond.unlock()
+    }
+
+    var waiting: Bool {
+        cond.lock(); defer { cond.unlock() }
+        return waitingOn
+    }
+
+    /// Turns the waiting state on or off; returns the text to show now (nil: nothing to change on the banner).
+    func setWaiting(_ on: Bool, text: String?) -> (change: Bool, text: String?) {
+        cond.lock(); defer { cond.unlock() }
+        if !on {
+            let was = waitingOn
+            waitingOn = false
+            waitingShown = nil
+            return (was, nil)
+        }
+        waitingOn = true
+        if waitingShown == text { return (false, text) }
+        waitingShown = text
+        return (true, text)
+    }
+
     func forget(pane: PaneIdentity) {
-        cond.lock(); looks.removeValue(forKey: pane); cond.unlock()
+        cond.lock(); looks.removeValue(forKey: pane); actions.removeValue(forKey: pane); cond.unlock()
     }
 
     func forgetAll() {
-        cond.lock(); looks.removeAll(); panelCounts.removeAll(); cond.unlock()
+        cond.lock(); looks.removeAll(); actions.removeAll(); panelCounts.removeAll(); cond.unlock()
     }
 
     private var lastTargets: [String: String] = [:]
@@ -177,6 +233,8 @@ extension Broker {
             live.stopStream()
             live.setBanner(false)
         }
+        // No live session: no "the AI is waiting" phrase either, and a session that comes later does not inherit it.
+        if !want, liveState.setWaiting(false, text: nil).change { live.setWaiting(nil) }
     }
 
     // MARK: the live tools
@@ -243,46 +301,86 @@ extension Broker {
         var status = "ok"
         if tool == "watch" {
             let timeout = min(20, max(1, number(args["timeout"]) ?? 8))
-            if let changed = live.waitForChange(than: prev?.thumb ?? frame?.thumb, timeout: timeout) {
+            // Against the frame at the end of the last action when that is newer than the last look, else the last look,
+            // else the latest frame: a change that came before this call must not be waited for again.
+            let did = liveState.action(pane)
+            let base = LiveRules.watchBaseline(lookSeq: prev?.seq, lookThumb: prev?.thumb, actionSeq: did?.seq,
+                                               actionThumb: did?.thumb, latest: frame?.thumb)
+            if let changed = live.waitForChange(than: base, timeout: timeout) {
                 frame = changed
             } else {
                 status = "unchanged"
                 frame = live.latest() ?? frame
             }
         }
-        guard let f = frame, let j = live.jpeg(f, maxEdge: maxEdge) else {
+        guard let f = frame,
+              let result = screenResult(f, pane: pane, live: live, maxEdge: maxEdge, elements: (args["elements"] as? Bool) != false,
+                                        elementsKey: true, ocr: (args["ocr"] as? Bool) == true, changedFrom: prev?.thumb) else {
             return (Reply.fail(id, "no_frame", "The screen picture is not ready yet; try again in a second."), .L1, session.id, nil, [])
         }
+        return (Reply(id: id, ok: true, status: status, result: result, error: nil), .L1, session.id, nil, [])
+    }
+
+    /// The picture of `f` with its facts (front app, screen, elements, OCR), and the pane's new look: the seq in it is what the
+    /// next step's coordinates and element ids refer to. Shared by look / watch and by the screen an action carries after it.
+    /// `changedFrom` is the thumbnail the frame's `changed` flag compares against (nil: changed).
+    private func screenResult(_ f: LiveFrame, pane: PaneIdentity, live: LiveBackend, maxEdge: Int, elements wanted: Bool,
+                              elementsKey: Bool, ocr: Bool, changedFrom: [UInt8]?) -> [String: Any]? {
+        guard let j = live.jpeg(f, maxEdge: maxEdge) else { return nil }
         var items: [LiveElement] = []
         var title = ""
-        if (args["elements"] as? Bool) != false {
-            (title, items) = live.elements(within: f.display, limit: 150)
-        }
-        let changed = prev.map { LiveRules.changed($0.thumb, f.thumb) } ?? true
+        if wanted { (title, items) = live.elements(within: f.display, limit: 150) }
+        let changed = changedFrom.map { LiveRules.changed($0, f.thumb) } ?? true
         liveState.setLook(pane, PaneLook(seq: f.seq, at: now(), thumb: f.thumb, frameW: j.width, frameH: j.height,
                                          display: f.display, elements: items))
         var result: [String: Any] = [
             "frame": ["seq": f.seq, "at": f.at, "width": j.width, "height": j.height,
                       "jpeg_b64": j.data.base64EncodedString(), "changed": changed] as [String: Any],
-            "window_title": title,
         ]
+        if wanted || elementsKey { result["window_title"] = title }
         if let app = live.frontApp() {
             result["front_app"] = ["name": app.name, "bundle_id": app.bundleID, "pid": Int(app.pid)] as [String: Any]
         }
         let screens = live.displays()
         if let i = screens.firstIndex(of: f.display) { result["screen"] = ["index": i + 1, "of": screens.count] }
-        result["elements"] = items.enumerated().map { (i, e) -> [String: Any] in
-            let r = LiveRules.toFrame(e.frame, frameW: j.width, frameH: j.height, display: f.display)
-            return ["id": i + 1, "role": e.role, "title": e.title, "value": e.value,
-                    "x": Int(r.minX), "y": Int(r.minY), "w": Int(r.width), "h": Int(r.height)]
+        if wanted || elementsKey {
+            result["elements"] = items.enumerated().map { (i, e) -> [String: Any] in
+                let r = LiveRules.toFrame(e.frame, frameW: j.width, frameH: j.height, display: f.display)
+                return ["id": i + 1, "role": e.role, "title": e.title, "value": e.value,
+                        "x": Int(r.minX), "y": Int(r.minY), "w": Int(r.width), "h": Int(r.height)]
+            }
         }
-        if (args["ocr"] as? Bool) == true {
+        if ocr {
             result["ocr"] = live.ocr(f).map { o -> [String: Any] in
                 let r = LiveRules.toFrame(o.rect, frameW: j.width, frameH: j.height, display: f.display)
                 return ["text": o.text, "x": Int(r.minX), "y": Int(r.minY), "w": Int(r.width), "h": Int(r.height)]
             }
         }
-        return (Reply(id: id, ok: true, status: status, result: result, error: nil), .L1, session.id, nil, [])
+        return result
+    }
+
+    /// An action has just been performed: remember the frame it ended on (for `watch`) and, unless the request opted out, wait
+    /// for the screen to settle and add its picture to `result` like a look would (same `frame`, front app, screen; the
+    /// elements only when asked). The picture becomes the pane's look, so the next pointer step can use its seq. Nothing is added
+    /// when the session ended meanwhile or no picture could be had (`after_unavailable`).
+    func attachScreenAfter(_ result: inout [String: Any], pane: PaneIdentity, sessionId: String, live: LiveBackend,
+                           spec: AfterSpec, before: LiveFrame?, actionAt: TimeInterval) {
+        liveState.setAction(pane, live.latest())
+        guard spec.enabled else { return }
+        guard policy.session(for: pane)?.id == sessionId, live.screenRecording,
+              let f = live.settledFrame(after: actionAt, before: before?.thumb),
+              policy.session(for: pane)?.id == sessionId,
+              let screen = screenResult(f, pane: pane, live: live, maxEdge: spec.maxEdge, elements: spec.elements,
+                                        elementsKey: false, ocr: false, changedFrom: before?.thumb) else {
+            result["after_unavailable"] = true
+            return
+        }
+        for (k, v) in screen where result[k] == nil { result[k] = v }   // open's own front_app (a bundle id) stays
+    }
+
+    /// A step is about to run: the banner's "the AI is waiting" phrase gives way (the step's own phrase takes over).
+    private func stepStarting(_ live: LiveBackend) {
+        if liveState.setWaiting(false, text: nil).change { live.setWaiting(nil) }
     }
 
     /// Builds the step, checks its target and tier, and runs it or asks the person.
@@ -443,6 +541,8 @@ extension Broker {
         if tier < .L3 {
             var via: String? = nil
             if case .type = op { via = live.typesWithKeys() ? "keys" : "insert" }
+            stepStarting(live)
+            let before = live.latest()
             if let err = live.perform(op) { return refuse(err, "The step could not be done.") }
             var result: [String: Any] = ["done": true, "step": op.kindName]
             if session.freeRun && askedWithoutFree { result["auto"] = true }
@@ -460,12 +560,15 @@ extension Broker {
                 result["front"] = front.lowercased() == app.lowercased()
                 result["front_app"] = front
             }
+            attachScreenAfter(&result, pane: pane, sessionId: session.id, live: live, spec: AfterSpec(args), before: before,
+                              actionAt: Date().timeIntervalSince1970)
             return (Reply(id: id, ok: true, status: "done", result: result, error: nil), tier, session.id, nil, [])
         }
 
         // L3: the person decides on the helper's own facts and picture.
         let stepId = LiveState.stepPrefix + String(UUID().uuidString.prefix(12)).lowercased()
         let step = PendingStep(id: stepId, pane: pane, sessionId: session.id, op: op, point: target, hit: hit, createdAt: now())
+        step.after = AfterSpec(args)
         liveState.add(step)
         var sessionName = ""
         if case .ok(let name, _, _) = tabs.verify(caller, fresh: false) { sessionName = name }
@@ -539,6 +642,7 @@ extension Broker {
             guard let self = self else { return }
             var error: String?
             var via: String?
+            var screen: [String: Any] = [:]
             if let live = self.live {
                 let session = self.policy.session(for: step.pane)
                 if session?.id != step.sessionId {
@@ -548,11 +652,21 @@ extension Broker {
                     error = "screen_changed"
                 } else {
                     if case .type = step.op { via = live.typesWithKeys() ? "keys" : "insert" }
+                    self.stepStarting(live)
+                    let before = live.latest()
                     error = live.perform(step.op)
+                    if error == nil {
+                        self.attachScreenAfter(&screen, pane: step.pane, sessionId: step.sessionId, live: live, spec: step.after,
+                                               before: before, actionAt: Date().timeIntervalSince1970)
+                    }
                 }
             } else {
                 error = "not_available"
             }
+            // logged before the AI's `wait` can see the result, so the audit line never trails what it reports
+            self.log?.record(caller: caller, tool: "panel", tier: "L3",
+                             decision: error.map { "approved:failed:" + $0 } ?? ("approved:done" + (via.map { ":via=" + $0 } ?? "")),
+                             session: step.sessionId, approval: stepId, apps: [])
             self.liveState.update(stepId) { s in
                 if let e = error {
                     s.state = .failed
@@ -561,11 +675,9 @@ extension Broker {
                     s.state = .done
                     s.result = ["done": true, "step": s.op.kindName]
                     if let v = via { s.result["via"] = v }
+                    for (k, v) in screen where s.result[k] == nil { s.result[k] = v }
                 }
             }
-            self.log?.record(caller: caller, tool: "panel", tier: "L3",
-                             decision: error.map { "approved:failed:" + $0 } ?? ("approved:done" + (via.map { ":via=" + $0 } ?? "")),
-                             session: step.sessionId, approval: stepId, apps: [])
         }
     }
 

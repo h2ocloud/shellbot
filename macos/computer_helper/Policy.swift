@@ -405,6 +405,14 @@ final class PolicyEngine {
         return sessions.values.contains { $0.live }
     }
 
+    /// Seconds left of the live session that lasts longest, from the session's own expiry; nil when no live session exists.
+    func liveSecondsLeft() -> TimeInterval? {
+        cond.lock(); defer { cond.unlock() }
+        let t = now()
+        expireLocked(t)
+        return sessions.values.filter { $0.live }.map { $0.expiresAt - t }.max()
+    }
+
     func session(for pane: PaneIdentity?) -> Session? {
         guard let pane = pane else { return nil }
         cond.lock(); defer { cond.unlock() }
