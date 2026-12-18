@@ -36,7 +36,9 @@ STOP_TAIL_PAUSE_S = 0.25        # … after a pause: 「幫我刪掉這個檔案
 _NOT_STOP_TAIL = re.compile(r"(?:暫|暂|叫|調|调|(?:不|沒|没|別|别|未|勿)(?:要|能|用|會|会|可以|准|必|得)?)停$|(?:dont|donot|never|non)stop$")
 IDLE_OFF_S = 15 * 60            # nothing heard for this long: the microphone goes off
 DROP_AFTER_STOP_S = 2.5         # a sentence that comes out this soon after a stop is part of what was stopped
-WAITING_STATES = ("done", "decision")   # the target tab's AI is not working: it finished or it asks something
+# the target tab's AI is not working: finished (a Claude Code tab's Stop hook: "done"; a pi or codex tab settles as
+# "idle"), asking something ("decision"), or its turn failed ("stuck"). "" (no verdict yet) and "working" are not waiting
+WAITING_STATES = ("done", "idle", "decision", "stuck")
 WAIT_TICKS = 2                 # seconds of that before the banner says the AI waits for the next sentence
 RING_S = 60                     # the microphone kept in memory for whisper (about 1.9 MB), never written to disk
 SENTENCE_MAX_S = 30             # one sentence's audio at most

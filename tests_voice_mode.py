@@ -582,6 +582,16 @@ tab_state[0] = "decision"
 api._vm_waiting_tick(wst); api._vm_waiting_tick(wst)
 check("a question of its own (decision) also counts as waiting", waiting_asks() == [True, False, True] and len(notes) == n + 1,
       (waiting_asks(), notes[n:]))
+for st_name in ("idle", "stuck"):        # a pi or codex tab settles as idle; a failed turn is stuck: both stopped
+    tab_state[0] = "working"
+    api._vm_waiting_tick(wst)
+    tab_state[0] = st_name
+    api._vm_waiting_tick(wst); api._vm_waiting_tick(wst)
+    check(f"{st_name} counts as stopped too", waiting_asks()[-1] is True and wst["waiting"]["shown"] is True, (st_name, waiting_asks()))
+tab_state[0] = ""
+api._vm_waiting_tick(wst)
+check("no verdict yet (''): not counted as stopped, and nothing taken down either", wst["idle_ticks"] == 0 and wst["waiting"] is not None)
+n = len(notes)
 helper["live"] = False
 tab_state[0] = "working"
 api._vm_waiting_tick(wst)
@@ -589,10 +599,10 @@ tab_state[0] = "done"
 for _ in range(4):
     api._vm_waiting_tick(wst)
 check("no computer session open: the helper shows nothing, so the bar says nothing and the helper is asked once, not each second",
-      waiting_asks() == [True, False, True, False, True] and len(notes) == n + 1, (waiting_asks(), notes[n:]))
+      waiting_asks()[-2:] == [False, True] and waiting_asks().count(True) == 5 and len(notes) == n, (waiting_asks(), notes[n:]))
 tab_state[0] = "working"
 api._vm_waiting_tick(wst)
-check("…and nothing to take down after it", waiting_asks() == [True, False, True, False, True], waiting_asks())
+check("…and nothing to take down after it", waiting_asks()[-1] is True and waiting_asks().count(False) == 4, waiting_asks())
 api._VM_VOICE = staticmethod(lambda action, timeout, on=None: (_ for _ in ()).throw(OSError("gone")))
 tab_state[0] = "done"
 api._vm_waiting_tick(wst); api._vm_waiting_tick(wst)
