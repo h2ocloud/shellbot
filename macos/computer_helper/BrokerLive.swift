@@ -294,6 +294,17 @@ extension Broker {
         return act(tool, id, caller, pane, session, live, args)
     }
 
+    /// The text of a "blocked_app" refusal. Every refusal of ShellBot's own bundle comes through here: while the person has switched
+    /// the screen to one of ShellBot's tabs by voice, the AI is told that and to wait, instead of the general text that makes it
+    /// retry or ask. The step is refused either way; only the words differ, and only for ShellBot.
+    func blockedAppMessage(_ bundle: String?) -> String {
+        if LiveRules.isShellBot(bundleID: bundle), let tab = voiceSwitchedTab() {
+            return "The person switched the screen to ShellBot's tab \"\(tab)\" by voice, so nothing was done. "
+                + "Stop and wait for their next sentence; do not retry or look again until they speak."
+        }
+        return "Live steps never touch this app (system settings, passwords, remote desktop, VPN or ShellBot itself). Ask the person."
+    }
+
     private func number(_ v: Any?) -> Double? {
         if let d = v as? Double { return d }
         if let i = v as? Int { return Double(i) }
@@ -508,7 +519,7 @@ extension Broker {
             return refuse("app_unknown", "Cannot tell which app this step would act on, so it is refused. Look again, or ask the person.")
         }
         if LiveRules.isBlocked(bundleID: bundle) {
-            return refuse("blocked_app", "Live steps never touch this app (system settings, passwords, remote desktop, VPN or ShellBot itself). Ask the person.")
+            return refuse("blocked_app", blockedAppMessage(bundle))
         }
         if tool == "type" || tool == "key" {
             // Keys go to the front app's window: it must be on the screen this tab last looked at. Cannot see it,

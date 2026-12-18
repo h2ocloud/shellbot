@@ -193,6 +193,7 @@ extension SelfTest {
         ("test_sf_speech_bar_is_told_by_its_exact_path_never_a_look_alike", testSpeechBarPath),
         ("test_waiting_phrase_is_fixed_and_its_minutes_are_the_helpers_own", testWaitingPhrase),
         ("test_voice_waiting_shows_until_a_step_or_the_end_and_a_tab_cannot_ask", testVoiceWaiting),
+        ("test_voice_switched_changes_only_the_words_of_a_shellbot_refusal_and_never_reaches_the_log", testVoiceSwitched),
     ]
 
     static func testLiveNeedsAskAndTick() throws {
@@ -1883,5 +1884,90 @@ extension SelfTest {
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
         let text = files.isEmpty ? "" : ((try? String(contentsOfFile: dir + "/" + files[0], encoding: .utf8)) ?? "")
         try expect(text.contains("\"voice:waiting\"") && !text.contains("min left"), "logged as voice:waiting only")
+    }
+
+    /// "The person switched ShellBot's tab by voice": a step on ShellBot's own app is refused as always, with words that tell the AI to
+    /// wait; other blocked apps keep theirs; the tab's name is never in the audit file.
+    static func testVoiceSwitched() throws {
+        let dir = testDir("switched")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let rig = Rig(log: AuditLog(dir: dir))
+        let fake = FakeLive()
+        let shellbot = callerIn(nil)
+        let a = callerIn(paneA)
+        let own = "com.h2ocloud.shellframe"
+        let good: [String: Any] = ["action": "switched", "sid": "s408", "tab": "Research", "score": 0.92]
+        func voice(_ args: [String: Any], _ who: CallerInfo = shellbot) -> Reply { rig.broker.handle(line: req("voice", args), caller: who) }
+        // a tab cannot set it
+        let denied = voice(good, a)
+        try expect(!denied.ok && denied.status == "not_from_a_tab" && rig.broker.voiceSwitchedTab() == nil, "a tab is refused: \(denied.status)")
+        // wrong arguments change nothing
+        var bads: [[String: Any]] = []
+        for (k, v) in [("sid", "s 408"), ("sid", ""), ("sid", String(repeating: "s", count: 41)), ("sid", "s408\n"), ("sid", 408),
+                       ("score", 1.5), ("score", -0.1), ("score", "0.9"), ("score", true), ("tab", ""), ("tab", " \n\t "),
+                       ("tab", "\u{1}\u{7f}"), ("tab", 5)] as [(String, Any)] {
+            var b = good; b[k] = v; bads.append(b)
+        }
+        for k in ["sid", "score", "tab"] { var b = good; b.removeValue(forKey: k); bads.append(b) }
+        var badOn = good; badOn["on"] = "yes"; bads.append(badOn)
+        for b in bads {
+            let r = voice(b)
+            try expect(!r.ok && r.status == "bad_args" && rig.broker.voiceSwitchedTab() == nil, "bad_args for \(b): \(r.status)")
+        }
+        // the name is cleaned: controls gone, whitespace collapsed, 40 characters at most
+        try expect(Broker.cleanTabName(" Re\u{1}search \n\t  notes ") == "Research notes", "cleaned: \(Broker.cleanTabName(" Re\u{1}search \n\t  notes "))")
+        try expect(Broker.cleanTabName(String(repeating: "ab ", count: 30)).count <= 40 && !Broker.cleanTabName(String(repeating: "ab ", count: 30)).hasSuffix(" "), "cut to 40")
+        guard rig.grantLive(a, live: fake) != nil, let seq = rig.lookSeq(a) else { throw TestFailure(message: "no session") }
+        func ownFront() { fake.front = RunningApp(name: "ShellBot", bundleID: own, pid: 5, active: true) }
+        func clickOn(_ bundle: String) -> Reply {
+            fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 5, bundleID: bundle)
+            return rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq]), caller: a)
+        }
+        let old = "Live steps never touch this app (system settings, passwords, remote desktop, VPN or ShellBot itself). Ask the person."
+        // not set: ShellBot keeps the general words
+        let before = clickOn(own)
+        try expect(before.status == "blocked_app" && before.error == old, "no note: the old message: \(String(describing: before.error))")
+        // set: a note with a messy name
+        var messy = good; messy["tab"] = "Re\u{1}search \n  notes"
+        let on = voice(messy)
+        try expect(on.ok && on.result?["action"] as? String == "switched" && on.result?["on"] as? Bool == true, "on: \(String(describing: on.result))")
+        let want = "The person switched the screen to ShellBot's tab \"Research notes\" by voice, so nothing was done. "
+            + "Stop and wait for their next sentence; do not retry or look again until they speak."
+        let c = clickOn(own)
+        try expect(!c.ok && c.status == "blocked_app" && c.error == want, "click on ShellBot: \(String(describing: c.error))")
+        let sub = clickOn(own + ".computer")
+        try expect(sub.status == "blocked_app" && sub.error == want, "an id under ShellBot's: \(String(describing: sub.error))")
+        let o = rig.broker.handle(line: req("open", ["app": own]), caller: a)
+        try expect(o.status == "blocked_app" && o.error == want, "open ShellBot: \(String(describing: o.error))")
+        // keys and typing go to the front app
+        ownFront()
+        let t = rig.broker.handle(line: req("type", ["text": "hello"]), caller: a)
+        try expect(t.status == "blocked_app" && t.error == want, "type into ShellBot: \(String(describing: t.error))")
+        let k = rig.broker.handle(line: req("key", ["keys": "cmd+t"]), caller: a)
+        try expect(k.status == "blocked_app" && k.error == want, "key into ShellBot: \(String(describing: k.error))")
+        try expect(fake.performed.isEmpty, "nothing was done: \(fake.performed)")
+        // another blocked app keeps its own words while the note is set
+        for id in ["com.apple.systempreferences", "com.1password.1password"] {
+            let r = clickOn(id)
+            try expect(r.status == "blocked_app" && r.error == old, "\(id) keeps the old message: \(String(describing: r.error))")
+        }
+        // off: ShellBot is back to the general words
+        let off = voice(["action": "switched", "on": false])
+        try expect(off.ok && off.result?["action"] as? String == "switched" && off.result?["on"] as? Bool == false && rig.broker.voiceSwitchedTab() == nil, "off")
+        let after = clickOn(own)
+        try expect(after.status == "blocked_app" && after.error == old, "after off: \(String(describing: after.error))")
+        // the end of every session clears it, and a later session does not inherit it
+        _ = voice(good)
+        try expect(rig.broker.voiceSwitchedTab() == "Research", "set again")
+        rig.broker.endAll(reason: "stop_key", personDenied: false)
+        try expect(rig.broker.voiceSwitchedTab() == nil, "endAll clears it")
+        _ = voice(good)
+        _ = voice(["action": "stop"])
+        try expect(rig.broker.voiceSwitchedTab() == nil, "voice stop clears it")
+        // the audit file has the session id and the score, never the name
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
+        let text = files.isEmpty ? "" : ((try? String(contentsOfFile: dir + "/" + files[0], encoding: .utf8)) ?? "")
+        try expect(text.contains("\"voice:switched:s408:0.92\"") && text.contains("\"voice:switched_off\""), "audit decisions")
+        try expect(!text.contains("Research") && !text.contains("notes"), "the tab's name is never written down")
     }
 }
