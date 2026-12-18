@@ -52,6 +52,25 @@ struct HitInfo: Equatable {
     var unread: Bool = false
 }
 
+/// What a step carries besides its op, from the request side (Broker): where it lands, the hit that was checked (or that the
+/// person approved) there, and the app it acts in. The backend glides the pointer to `point`, hit-tests it again on arrival and
+/// acts only if it is the same, and names the app in the banner from `appPid` / `appBundleID`: it looks nothing up under the pointer.
+struct StepContext: Equatable {
+    /// Where a pointer step lands (a click, a drag's start, a scroll), or an element's centre (press, set_text); nil for the rest.
+    var point: CGPoint? = nil
+    /// What is at `point` as the request side read it: role, title and app are compared again once the pointer has arrived.
+    var expected: HitInfo? = nil
+    var appPid: Int32? = nil
+    var appBundleID: String? = nil
+
+    /// The app's name for the banner: from the pid the request side read, else from its bundle id; nil when neither names one.
+    func appName(pidName: (Int32) -> String?, bundleName: (String) -> String?) -> String? {
+        if let pid = appPid, let n = pidName(pid) { return n }
+        if let id = appBundleID, !id.isEmpty { return bundleName(id) }
+        return nil
+    }
+}
+
 /// One on-screen window as the window list gives it, front to back: pure data for the rules below.
 struct ListedWindow: Equatable {
     let pid: Int32
@@ -81,7 +100,7 @@ enum LiveOp {
     case scroll(CGPoint, Int, Int)            // point, dy lines (+ is down), dx lines
     case type(String)
     case key(CGEventFlags, CGKeyCode)
-    case press(AnyObject, CGRect)              // the element, and where the last look saw it (only for the glow)
+    case press(AnyObject, CGRect)              // the element, and where the last look saw it
     case setText(AnyObject, String, CGRect)
     case open(String)
 
@@ -364,6 +383,21 @@ enum LiveRules {
         secondsSinceInput < quiet && secondsSinceOwnPost > secondsSinceInput + 0.25
     }
 
+    /// After the pointer has arrived: nil when the step may go on, "screen_changed" when what is at the target is no longer what
+    /// was checked (role, title or app differ, or nothing can be read there now). Nothing expected: nothing to compare.
+    static func arrivalProblem(expected: HitInfo?, now: HitInfo?) -> String? {
+        guard let before = expected else { return nil }
+        guard let n = now, n.role == before.role, n.title == before.title, n.bundleID == before.bundleID else { return "screen_changed" }
+        return nil
+    }
+
+    /// The person moved the mouse or typed after the glide began: some input is newer than the glide's start. A warp is not an
+    /// input event, so the glide itself never counts, and neither does an input older than the glide (the helper's own last click).
+    static let glideGrace: TimeInterval = 0.02
+    static func personMovedDuringGlide(secondsSinceInput: TimeInterval, glideElapsed: TimeInterval) -> Bool {
+        glideElapsed > glideGrace && secondsSinceInput < glideElapsed - glideGrace
+    }
+
     /// A point inside one of the helper's own panels: an action there is refused before any event is posted.
     static func hitsPanel(_ p: CGPoint, panels: [CGRect]) -> Bool {
         panels.contains { $0.insetBy(dx: -8, dy: -8).contains(p) }
@@ -454,7 +488,8 @@ protocol LiveBackend: AnyObject {
     /// The front app's focused element (nil when there is none, or it belongs to another app).
     func focused() -> HitInfo?
     func bundleID(pid: Int32) -> String?
-    func perform(_ op: LiveOp) -> String?
+    /// Performs the step: a pointer or element step first glides the pointer to `context.point` and checks the target once more.
+    func perform(_ op: LiveOp, context: StepContext) -> String?
     func secondsSinceInput() -> TimeInterval
     func secondsSinceOwnPost() -> TimeInterval
     func ownPanelFrames() -> [CGRect]
@@ -477,7 +512,7 @@ final class RealLiveBackend: LiveBackend {
     private var lastOwnPost: TimeInterval = 0
     /// The red banner on every screen: says an AI is acting, what each step is for a moment, and has the Stop button.
     private let banner = LiveBanner()
-    /// The cursor glow and the screen frame: the person sees whose pointer it is (Fx.swift).
+    /// The AI's cursor, the field outline and the screen frame: the person sees whose pointer it is (Fx.swift).
     private let fx = FxOverlay()
     private let queue = DispatchQueue(label: "shellbot.computer.live")
 
@@ -839,7 +874,7 @@ final class RealLiveBackend: LiveBackend {
 
     func hitTest(_ p: CGPoint) -> HitInfo? {
         guard AXIsProcessTrusted() else { return nil }
-        fx.hideCursorNow()      // a glow still fading from the last step must not be what the lookup finds
+        fx.hideOutlineNow()     // a field outline still fading from the last step must not be what the lookup finds
         let sys = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(sys, 0.4)
         var el: AXUIElement?
@@ -945,12 +980,12 @@ final class RealLiveBackend: LiveBackend {
         post(e)
     }
 
-    func perform(_ op: LiveOp) -> String? {
+    func perform(_ op: LiveOp, context: StepContext) -> String? {
         guard AXIsProcessTrusted() else { return "no_accessibility" }
-        announce(op)      // visible effects only: nothing here waits, and nothing here decides
+        announce(op, context: context)      // visible effects only: nothing here waits, and nothing here decides
+        if let target = RealLiveBackend.glideTarget(op, context), let problem = approach(target, context: context) { return problem }
         switch op {
         case .click(let p, let button, let count):
-            showRing(at: p)
             let (down, up, b): (CGEventType, CGEventType, CGMouseButton) = button == .right
                 ? (.rightMouseDown, .rightMouseUp, .right) : (.leftMouseDown, .leftMouseUp, .left)
             mouse(.mouseMoved, p, b)
@@ -962,7 +997,6 @@ final class RealLiveBackend: LiveBackend {
                 usleep(60_000)
             }
         case .drag(let a, let z):
-            showRing(at: a)
             mouse(.mouseMoved, a, .left)
             usleep(40_000)
             mouse(.leftMouseDown, a, .left)
@@ -1010,6 +1044,7 @@ final class RealLiveBackend: LiveBackend {
             }
         case .press(let ref, _):
             let el = ref as! AXUIElement  // swiftlint:disable:this force_cast
+            if let c = context.point { fx.pointer(c, down: true) }
             guard AXUIElementPerformAction(el, kAXPressAction as CFString) == .success else { return "element_failed" }
         case .setText(let ref, let text, _):
             let el = ref as! AXUIElement  // swiftlint:disable:this force_cast
@@ -1029,52 +1064,92 @@ final class RealLiveBackend: LiveBackend {
             }
             _ = sem.wait(timeout: .now() + 5)
             if failed { return "app_not_found" }
-            glowFrontWindow(of: bundleID)
         }
         return nil
     }
 
-    // MARK: what a step shows
+    // MARK: the glide
 
-    /// Every performed step shows itself: the screen frame pulses, the banner says what it is for a moment, and where the target's
-    /// place is known the glow lands there. Called on the stepping thread; each part hands over to the main thread or a
-    /// background queue, so the step never waits for any of it.
-    private func announce(_ op: LiveOp) {
-        fx.pulse()
-        let zh = StepNote.isChinese(Locale.preferredLanguages)
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
-            let phrase = StepNote.phrase(op.noteKind, app: stepAppName(op), zh: zh)
-            DispatchQueue.main.async { [banner = self.banner] in banner.note(phrase) }
-        }
+    /// Where a step's pointer goes first: a click's point, a drag's start, a scroll's point, an element's centre. nil for the rest.
+    static func glideTarget(_ op: LiveOp, _ context: StepContext) -> CGPoint? {
         switch op {
-        case .click, .drag, .scroll, .open:
-            break     // the pointer posts show their own glow; an open glows once the app is up
-        case .press(_, let frame), .setText(_, _, let frame):
-            // Where the last look saw the element: nothing asks the app now, so the step's own call to it is left alone
-            // (its timeout, its answer), and an element the step makes vanish still shows where it was.
-            glow(frame)
-        case .type, .key:
-            DispatchQueue.global(qos: .utility).async { [self] in
-                glow(RealLiveBackend.focusedElement().flatMap { RealLiveBackend.frame($0) })
-            }
+        case .click(let p, _, _), .scroll(let p, _, _): return p
+        case .drag(let a, _): return a
+        case .press, .setText: return context.point
+        case .type, .key, .open: return nil
         }
     }
 
-    /// The app a step acts in, as macOS names it: for a click, drag or scroll the app under the point (it need not be the front
-    /// one), for a pressed or filled element its own app (a local lookup, no message to the app), for typing and keys the
-    /// front app, for an open the app being opened. Called off the main thread.
-    private func stepAppName(_ op: LiveOp) -> String? {
-        func name(_ pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName }
+    /// Moves the real pointer from where it is to `target` in about 60 Hz steps, then checks that the same thing is still there.
+    /// Only with the cursor effect on. A warp makes no mouse-moved event, so nothing under the path is hovered; the pointer is
+    /// handed back to the person's mouse after every warp. With reduced motion it jumps, the overlay still shown.
+    /// Returns an error code (nothing is done then): "person_active" when the person's own mouse or keyboard was used during
+    /// the glide, "screen_changed" when the target is no longer what was checked.
+    private func approach(_ target: CGPoint, context: StepContext) -> String? {
+        guard fx.cursorEnabled, RealLiveBackend.screenFrames().contains(where: { $0.contains(target) }) else { return nil }
+        let from = CGEvent(source: nil)?.location ?? target
+        let duration = fx.reducedMotion() ? 0 : FxRules.glideDuration(distance: hypot(target.x - from.x, target.y - from.y))
+        let steps = FxRules.glideSteps(duration: duration)
+        let started = ProcessInfo.processInfo.systemUptime
+        func personMoved() -> Bool {
+            LiveRules.personMovedDuringGlide(secondsSinceInput: secondsSinceInput(),
+                                             glideElapsed: ProcessInfo.processInfo.systemUptime - started)
+        }
+        func warp(_ p: CGPoint) {
+            CGWarpMouseCursorPosition(p)
+            CGAssociateMouseAndMouseCursorPosition(1)     // at once: the person's own mouse is never held by the warp
+            fx.follow(p)
+        }
+        guard steps > 0 else {
+            warp(target)       // already there, or reduced motion: no travel, the overlay is shown
+            return nil
+        }
+        for i in 1...steps {
+            if personMoved() { return "person_active" }
+            warp(FxRules.glidePoint(from: from, to: target, t: Double(i) / Double(steps)))
+            let wait = started + duration * Double(i) / Double(steps) - ProcessInfo.processInfo.systemUptime
+            if wait > 0 { usleep(UInt32(wait * 1_000_000)) }
+        }
+        if personMoved() { return "person_active" }
+        // the glide took time: what is at the target now must be what was checked
+        return LiveRules.arrivalProblem(expected: context.expected, now: context.expected == nil ? nil : hitTest(target))
+    }
+
+    // MARK: what a step shows
+
+    /// Every performed step shows itself: the screen frame pulses, the banner says what it is for a moment, and typing or a key
+    /// outlines the field it goes to. (A pointer or element step shows itself as the AI's cursor, in `approach` and `mouse`.)
+    /// Called on the stepping thread; each part hands over to the main thread or a background queue, so the step never waits
+    /// for any of it.
+    private func announce(_ op: LiveOp, context: StepContext) {
+        fx.pulse()
+        let zh = StepNote.isChinese(Locale.preferredLanguages)
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            let phrase = StepNote.phrase(op.noteKind, app: stepAppName(op, context: context), zh: zh)
+            DispatchQueue.main.async { [banner = self.banner] in banner.note(phrase) }
+        }
+        switch op {
+        case .type, .key:
+            DispatchQueue.global(qos: .utility).async { [self] in
+                outline(RealLiveBackend.focusedElement().flatMap { RealLiveBackend.frame($0) })
+            }
+        default:
+            break
+        }
+    }
+
+    /// The app a step acts in, as macOS names it: for a click, drag, scroll, press or set_text the app the request side read at
+    /// the target (its pid or bundle id, from the step's context: no lookup under the pointer here), for typing and keys the
+    /// front app, for an open the app being opened.
+    private func stepAppName(_ op: LiveOp, context: StepContext) -> String? {
         switch op {
         case .open(let id):
             return RealLiveBackend.appName(bundleID: id)
-        case .click(let p, _, _), .drag(let p, _), .scroll(let p, _, _):
-            return hitTest(p).flatMap { name($0.pid) }
-        case .press(let ref, _), .setText(let ref, _, _):
-            var pid: pid_t = 0
-            return AXUIElementGetPid(ref as! AXUIElement, &pid) == .success ? name(pid) : nil  // swiftlint:disable:this force_cast
         case .type, .key:
             return NSWorkspace.shared.frontmostApplication?.localizedName
+        default:
+            return context.appName(pidName: { NSRunningApplication(processIdentifier: $0)?.localizedName },
+                                   bundleName: { RealLiveBackend.appName(bundleID: $0) })
         }
     }
 
@@ -1086,57 +1161,9 @@ final class RealLiveBackend: LiveBackend {
         return shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown
     }
 
-    private func glow(_ frame: CGRect?) {
-        guard let f = frame, let c = FxRules.glowCentre(of: f, screens: RealLiveBackend.screenFrames()) else { return }
-        fx.glow(at: c)
-    }
-
-    /// After an open: the glow lands in the middle of that app's front window when it can be read within about a second.
-    /// Best effort, in the background; nothing happens when it cannot be read.
-    private func glowFrontWindow(of bundleID: String) {
-        DispatchQueue.global(qos: .utility).async { [self] in
-            let deadline = Date().addingTimeInterval(1)
-            repeat {
-                if let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
-                    let ax = AXUIElementCreateApplication(app.processIdentifier)
-                    AXUIElementSetMessagingTimeout(ax, 0.3)
-                    for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
-                        if let w = RealLiveBackend.attr(ax, name), CFGetTypeID(w) == AXUIElementGetTypeID(),
-                           let f = RealLiveBackend.frame(w as! AXUIElement),  // swiftlint:disable:this force_cast
-                           FxRules.glowCentre(of: f, screens: RealLiveBackend.screenFrames()) != nil {
-                            glow(f)
-                            return
-                        }
-                    }
-                }
-                usleep(100_000)
-            } while Date() < deadline
-        }
-    }
-
-    /// A red ring where the step lands, for about half a second: the person sees what the AI is doing. It lets clicks
-    /// through and is left out of the AI's picture (the helper's own windows are excluded from capture).
-    private func showRing(at p: CGPoint) {
-        DispatchQueue.main.async {
-            let primary = NSScreen.screens.first?.frame.height ?? 0
-            let size: CGFloat = 36
-            let rect = NSRect(x: p.x - size / 2, y: primary - p.y - size / 2, width: size, height: size)
-            let ring = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            ring.isOpaque = false
-            ring.backgroundColor = .clear
-            ring.level = .statusBar
-            ring.ignoresMouseEvents = true
-            ring.hasShadow = false
-            let view = NSView(frame: NSRect(x: 0, y: 0, width: size, height: size))
-            view.wantsLayer = true
-            view.layer?.cornerRadius = size / 2
-            view.layer?.borderWidth = 3
-            view.layer?.borderColor = NSColor.systemRed.cgColor
-            ring.contentView = view
-            ring.orderFrontRegardless()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { ring.orderOut(nil) }
-        }
-        usleep(120_000)
+    private func outline(_ frame: CGRect?) {
+        guard let f = frame, FxRules.glowCentre(of: f, screens: RealLiveBackend.screenFrames()) != nil else { return }
+        fx.outline(around: f)
     }
 
     func secondsSinceInput() -> TimeInterval {

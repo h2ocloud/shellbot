@@ -108,10 +108,22 @@ try:
     check("Fx.swift: never activates anything, and reads nothing of sessions, tiers or approvals (it cannot start, extend or approve)",
           not re.search(r"\bactivate\(|makeKey|makeMain|becomesKeyOnlyIfNeeded|Policy|Session|Tier|approv|Broker|PendingStep", fx_src))
     check("Fx.swift: reduce motion is honoured", "accessibilityDisplayShouldReduceMotion" in fx_src and "FxRules.animates(" in fx_src)
-    check("Fx.swift: the frame and the glow sit below the approval panel's window level, the glow is taken down before every hit test, the cursor effect is called from the helper's own pointer posts only",
-          ".floating.rawValue - 1" in fx_src and fx_src.count("level: FxRules.belowApprovalPanel") == 2 and ".statusBar" not in fx_src
-          and "fx.hideCursorNow()" in sources["Live.swift"].split("func hitTest(")[-1].split("func focused(")[0]
-          and sources["Live.swift"].count("fx.pointer(") == 1 and "fx.pointer(p, down:" in sources["Live.swift"].split("private func mouse(")[1].split("func perform(")[0])
+    check("Fx.swift: the frame, the cursor overlay and the field outline sit below the approval panel's window level (no status-bar level); "
+          "only the field outline is taken down before a hit test (the cursor overlay never covers the arrow's tip, so it needs no take-down and never flickers); "
+          "the cursor effect is drawn from the helper's own pointer posts and glide steps only",
+          ".floating.rawValue - 1" in fx_src and fx_src.count("level: FxRules.belowApprovalPanel") == 3 and ".statusBar" not in fx_src
+          and "fx.hideOutlineNow()" in sources["Live.swift"].split("func hitTest(")[-1].split("func focused(")[0]
+          and "hideCursorNow" not in fx_src + sources["Live.swift"]
+          and "fx.pointer(p, down:" in sources["Live.swift"].split("private func mouse(")[1].split("func perform(")[0]
+          and sources["Live.swift"].count("fx.pointer(") == 2 and sources["Live.swift"].count("fx.follow(") == 1)
+    check("the cursor overlay's window starts down and right of the arrow's tip (FxRules.overlayFrame), is never constrained back onto the screen, "
+          "and moves without animation (it must never lag behind the pointer)",
+          "static func overlayFrame(hotspot p: CGPoint" in fx_src and "p.x + overlayOffset" in fx_src and "constrainFrameRect" in fx_src
+          and "FxRules.overlayFrame(hotspot: p" in fx_src and "animator().setFrame" not in fx_src)
+    check("the overlay draws the real arrow (NSCursor.arrow.image) as a soft blue silhouette plus a fixed \"AI\" tag, and the press feedback is a layer transform, not a window resize",
+          "NSCursor.arrow" in fx_src and "CIGaussianBlur" in fx_src and 'text.string = "AI"' in fx_src
+          and 'keyPath: "transform.scale"' in fx_src.split("private func pressFeedback()")[1].split("private func scheduleFade")[0]
+          and "glowHalo" not in fx_src and "glowWindow" not in fx_src)
     hit_src = sources["Live.swift"].split("func hitTest(")[-1].split("func focused(")[0]
     check("hit test on the helper's own window (the screen-edge frame) or macOS's see-through screen layer: the app underneath "
           "(those layers skipped, LiveRules.owner) is asked for the element at that point, and nothing read there asks (unread)",
@@ -126,23 +138,44 @@ try:
           and not re.search(r'args\["fx"\]|\.setFx\(', re.sub(r"//.*", "", sources["BrokerLive.swift"] + sources["Policy.swift"])))
     # Every step is visible, and the red banner has a Stop the AI cannot reach.
     live_code = re.sub(r"//.*", "", sources["Live.swift"])
-    perform_src = live_code.split("func perform(_ op: LiveOp)")[-1].split("private func announce(")[0]
+    check("RealLiveBackend.perform takes the step context", "func perform(_ op: LiveOp, context: StepContext)" in live_code)
+    perform_src = live_code.split("func perform(_ op: LiveOp, context: StepContext)")[-1].split("private func announce(")[0]
+    glide_src = live_code.split("private func approach(")[1].split("private func announce(")[0]
     announce_src = live_code.split("private func announce(")[1].split("static func appName(")[0]
     banner_src = live_code.split("final class LiveBanner")[1]
     own_src = live_code.split("func ownPanelFrames()")[-1].split("func setFx(")[0]
-    check("every performed step is announced first (pulse, banner phrase, glow), on the main thread or a background queue, never waiting",
-          perform_src.index("announce(op)") < perform_src.index("switch op") and "fx.pulse()" in announce_src
+    check("every performed step is announced first (pulse, banner phrase, field outline), on the main thread or a background queue, never waiting",
+          perform_src.index("announce(op, context: context)") < perform_src.index("approach(target") < perform_src.index("switch op") and "fx.pulse()" in announce_src
           and "banner.note(phrase)" in announce_src and "DispatchQueue.main.async" in announce_src
           and "DispatchQueue.global(qos: .utility).async" in announce_src and "usleep" not in announce_src and ".sync" not in announce_src)
-    check("the banner phrase is StepNote's fixed text plus an app name the helper looked up (the app under a click, drag or scroll; an element's own app; the front app for keys; NSWorkspace for an open); no AI text goes in it",
-          "StepNote.phrase(op.noteKind, app: stepAppName(op)" in announce_src and "NSWorkspace.shared.frontmostApplication?.localizedName" in announce_src
-          and "appName(bundleID: id)" in announce_src and "return hitTest(p).flatMap" in announce_src and "AXUIElementGetPid(ref" in announce_src
+    check("the banner phrase is StepNote's fixed text plus an app name from the step's context (the pid or bundle id the request side read; the front app for keys; NSWorkspace for an open); "
+          "announce and stepAppName do no hit test, never hide any effect, and no AI text goes in it",
+          "StepNote.phrase(op.noteKind, app: stepAppName(op, context: context)" in announce_src and "NSWorkspace.shared.frontmostApplication?.localizedName" in announce_src
+          and "appName(bundleID: id)" in announce_src and "context.appName(pidName:" in announce_src
+          and "hitTest" not in announce_src and "hideOutlineNow" not in announce_src and "fx.hide" not in announce_src
           and not re.search(r"\.type\(let|\.setText\(let \w+, let|\.key\(let|\.title|\.value", announce_src))
-    check("the target glow comes from the element's or the focused element's frame (press, set_text, type, key) and the opened app's window (open); the pointer steps keep their own single glow",
-          "case .press(_, let frame), .setText(_, _, let frame):" in announce_src and "glow(frame)" in announce_src and "focusedElement()" in announce_src
-          and "glowFrontWindow(of: bundleID)" in perform_src and "fx.glow(at: c)" in live_code and live_code.count("fx.pointer(") == 1
-          and "FxRules.glowCentre(" in live_code)
-    check("the glow for a pressed or filled element uses the frame from the last look: announce never sends the element a message or changes its timeout (the step's own press or set-value call keeps the default)",
+    check("typing and keys outline the focused field's frame (the old round glow is gone); a press or set_text and the pointer steps show the AI's cursor through the glide and the pointer posts",
+          "case .type, .key:" in announce_src and "focusedElement()" in announce_src and "fx.outline(around: f)" in live_code
+          and "FxRules.glowCentre(" in live_code and "glowFrontWindow" not in live_code and "showRing" not in live_code and "fx.glow(" not in live_code)
+    check("the glide moves the real pointer with CGWarpMouseCursorPosition in 60 Hz steps from FxRules, hands the mouse back after every warp (CGAssociateMouseAndMouseCursorPosition(1)), "
+          "never posts a mouse event along the path (a warp makes no mouse-moved event: nothing is hovered), and only runs with the cursor effect on",
+          "CGWarpMouseCursorPosition(p)" in glide_src and "CGAssociateMouseAndMouseCursorPosition(1)" in glide_src
+          and glide_src.index("CGWarpMouseCursorPosition(p)") < glide_src.index("CGAssociateMouseAndMouseCursorPosition(1)")
+          and "FxRules.glideDuration(" in glide_src and "FxRules.glideSteps(" in glide_src and "FxRules.glidePoint(" in glide_src
+          and "guard fx.cursorEnabled" in glide_src and "fx.reducedMotion()" in glide_src
+          and not re.search(r"mouseMoved|\.post\(|mouse\(|CGEvent\(mouse|post\(", glide_src)
+          and live_code.count("CGWarpMouseCursorPosition") == 1 and live_code.count("CGAssociateMouseAndMouseCursorPosition") == 1)
+    check("the glide stops with person_active when the person's own input is newer than the glide's start, and hit-tests the target again on arrival "
+          "(LiveRules.arrivalProblem: screen_changed when role, title or app differ) before anything is posted",
+          'return "person_active"' in glide_src and "LiveRules.personMovedDuringGlide(" in glide_src
+          and "LiveRules.arrivalProblem(expected: context.expected" in glide_src and "hitTest(target)" in glide_src
+          and "static func arrivalProblem(" in live_code and 'return "screen_changed"' in live_code)
+    check("the request side hands every step its context: the checked hit (a click, drag or scroll's; for press and set_text what the point read), both for an immediate and for a queued step",
+          "live.perform(op, context: context)" in re.sub(r"//.*", "", sources["BrokerLive.swift"])
+          and "live.perform(step.op, context: step.context)" in re.sub(r"//.*", "", sources["BrokerLive.swift"])
+          and "StepContext(point: target, expected: arrival" in sources["BrokerLive.swift"]
+          and "arrival = target.flatMap { live.hitTest($0) }" in sources["BrokerLive.swift"])
+    check("the cursor target of a pressed or filled element comes from the frame from the last look: announce never sends the element a message or changes its timeout (the step's own press or set-value call keeps the default)",
           "AXUIElementSetMessagingTimeout" not in announce_src and "RealLiveBackend.frame(el)" not in announce_src
           and "op = .press(ref, e.frame)" in sources["BrokerLive.swift"] and "op = .setText(ref, text, e.frame)" in sources["BrokerLive.swift"])
     check("the banner's text panel is click-through (ignoresMouseEvents = true) and not a FloatingPanel; only its Stop panel is a FloatingPanel that takes clicks; both are non-activating on every space; ownPanelFrames() adds the Stop panels only (an AI pointer step there is refused)",
@@ -227,9 +260,13 @@ try:
                      "test_fx_flags_absent_or_odd_is_on_only_false_is_off",
                      "test_fx_screen_frame_shows_only_for_a_live_session_with_its_switch_on",
                      "test_fx_cursor_glow_fades_1_5_seconds_after_the_last_action", "test_fx_reduce_motion_means_no_animation",
-                     "test_fx_geometry_is_a_thin_ring_and_a_centred_glow", "test_fx_switches_reach_the_backend_and_change_nothing_else",
+                     "test_fx_geometry_is_a_thin_ring_and_the_overlay_never_covers_the_tip", "test_fx_switches_reach_the_backend_and_change_nothing_else",
+                     "test_glide_duration_easing_steps_and_endpoints", "test_overlay_window_never_contains_the_arrow_tip",
+                     "test_field_outline_frame_comes_from_the_focused_fields_frame",
+                     "test_arrival_recheck_acts_on_the_same_hit_and_refuses_a_changed_one",
+                     "test_person_moving_during_the_glide_stops_the_step", "test_banner_app_name_comes_from_the_steps_context",
                      "test_step_banner_phrases_are_fixed_and_never_carry_the_ais_text",
-                     "test_step_glow_lands_on_the_centre_of_the_target_frame",
+                     "test_step_outline_lands_on_the_target_frame_only_when_it_is_on_a_display",
                      "test_free_run_hint_shows_from_the_third_panel_of_a_session",
                      "test_banner_stop_ends_everything_like_the_stop_key_with_a_cooldown"):
             check(f"SELFTEST: ok {name}", f"ok {name}" in lines)

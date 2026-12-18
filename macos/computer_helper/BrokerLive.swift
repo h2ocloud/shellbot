@@ -30,20 +30,27 @@ final class PendingStep {
     let op: LiveOp
     let point: CGPoint?
     let hit: HitInfo?
+    /// What a lookup at `point` read when the step was asked: what the pointer's arrival is compared with (the same as `hit` for a
+    /// pointer step; for press and set_text `hit` comes from the listed element, this from the point).
+    let arrival: HitInfo?
     let createdAt: TimeInterval
     var state: State = .pending
     var result: [String: Any] = [:]
     var error: String?
 
-    init(id: String, pane: PaneIdentity, sessionId: String, op: LiveOp, point: CGPoint?, hit: HitInfo?, createdAt: TimeInterval) {
+    init(id: String, pane: PaneIdentity, sessionId: String, op: LiveOp, point: CGPoint?, hit: HitInfo?, arrival: HitInfo? = nil,
+         createdAt: TimeInterval) {
         self.id = id
         self.pane = pane
         self.sessionId = sessionId
         self.op = op
         self.point = point
         self.hit = hit
+        self.arrival = arrival
         self.createdAt = createdAt
     }
+
+    var context: StepContext { StepContext(point: point, expected: arrival, appPid: hit?.pid, appBundleID: hit?.bundleID) }
 }
 
 final class LiveState {
@@ -308,6 +315,7 @@ extension Broker {
         var op: LiveOp
         var target: CGPoint?
         var hit: HitInfo?
+        var arrival: HitInfo?
         var action: Action
         var keys: String?
         var desc: String
@@ -339,6 +347,7 @@ extension Broker {
                 return refuse("would_hit_panel", "That point is on a ShellBot Computer window. Only the person clicks those.")
             }
             hit = live.hitTest(p)
+            arrival = hit
             bundle = hit?.bundleID
             desc += " (\(Int(number(args["x"]) ?? 0)), \(Int(number(args["y"]) ?? 0)))"
             if let h = hit, !h.title.isEmpty || !h.role.isEmpty { desc += " \(h.role) \"\(h.title)\"" }
@@ -370,6 +379,9 @@ extension Broker {
             target = CGPoint(x: e.frame.midX, y: e.frame.midY)
             hit = HitInfo(role: e.role, title: e.title, pid: e.pid, bundleID: live.bundleID(pid: e.pid), subrole: e.subrole)
             bundle = hit?.bundleID
+            // what is at the element's centre, read now: the pointer's arrival there is compared with it (the element's own
+            // record above is what the tiers read)
+            arrival = target.flatMap { live.hitTest($0) }
             action = .element
             if tool == "press" {
                 op = .press(ref, e.frame)
@@ -443,7 +455,8 @@ extension Broker {
         if tier < .L3 {
             var via: String? = nil
             if case .type = op { via = live.typesWithKeys() ? "keys" : "insert" }
-            if let err = live.perform(op) { return refuse(err, "The step could not be done.") }
+            let context = StepContext(point: target, expected: arrival, appPid: hit?.pid, appBundleID: bundle)
+            if let err = live.perform(op, context: context) { return refuse(err, "The step could not be done.") }
             var result: [String: Any] = ["done": true, "step": op.kindName]
             if session.freeRun && askedWithoutFree { result["auto"] = true }
             // how the text went in (key events, or put in directly past an input method): in the reply and the audit log
@@ -465,7 +478,7 @@ extension Broker {
 
         // L3: the person decides on the helper's own facts and picture.
         let stepId = LiveState.stepPrefix + String(UUID().uuidString.prefix(12)).lowercased()
-        let step = PendingStep(id: stepId, pane: pane, sessionId: session.id, op: op, point: target, hit: hit, createdAt: now())
+        let step = PendingStep(id: stepId, pane: pane, sessionId: session.id, op: op, point: target, hit: hit, arrival: arrival, createdAt: now())
         liveState.add(step)
         var sessionName = ""
         if case .ok(let name, _, _) = tabs.verify(caller, fresh: false) { sessionName = name }
@@ -548,7 +561,7 @@ extension Broker {
                     error = "screen_changed"
                 } else {
                     if case .type = step.op { via = live.typesWithKeys() ? "keys" : "insert" }
-                    error = live.perform(step.op)
+                    error = live.perform(step.op, context: step.context)
                 }
             } else {
                 error = "not_available"

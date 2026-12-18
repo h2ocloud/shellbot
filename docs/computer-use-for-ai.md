@@ -158,14 +158,19 @@ While a live session exists the helper keeps the newest frame of the screen unde
 written to disk) and shows a thin banner at the top of the screen with the stop key.
 
 So the person can tell whose pointer it is, the helper also draws two purely visual effects, each with its own switch in Settings
-(`settings.computer_use.fx_cursor` and `fx_screen`, both on unless saved as false): a soft glowing halo that follows the pointer
-through the AI's moves and clicks (a small ripple on each press, gone about 1.5 seconds after the last action), and, while a live
-session exists, a thin translucent frame along the edges of each screen. Both are borderless windows that ignore the mouse, never take
+(`settings.computer_use.fx_cursor` and `fx_screen`, both on unless saved as false): the AI's cursor
+(before each click, drag, scroll, press or set_text the helper glides the real pointer to the target in 0.2 to 0.35 seconds, without
+mouse-moved events, so nothing under the path is hovered; a soft blue silhouette of the real arrow with a small "AI" tag is drawn
+behind it, a press and a ripple show on each click, and it fades about 1.5 seconds after the last action; typing and keys outline the
+focused field for under a second), and, while a live session exists, a thin translucent frame along the edges of each screen. If the
+person uses the mouse or keyboard during a glide the step is not done (`person_active`), and if what is under the pointer on arrival is
+no longer what was checked it is not done either (`screen_changed`); with reduce motion the pointer jumps instead of gliding. Both are borderless windows that ignore the mouse, never take
 focus and are left out of the AI's screen pictures; they decide, start, extend and approve nothing, they sit below the approval
 panel, and with "reduce motion" on they do not pulse. ShellBot's side sends the person's two switches with every request, outside the tool arguments, so a tool call cannot change them. Like
 the settings switch they are a convenience, not a boundary (a program on the same account can write to the socket or edit config.json),
-and all they change is what is drawn. Before the helper looks at what is under the pointer it takes the glow down, so its own window is
-never what that lookup finds.
+and all they change is what is drawn (the glide moves the real pointer, so it is part of the cursor effect and off with it). The cursor
+overlay's window starts a little down and right of the arrow's tip, so it never covers the point the helper looks at; the field outline
+is taken down before such a lookup.
 
 ```text
 Live view (the person turned it on; experimental)

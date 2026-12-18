@@ -53,7 +53,22 @@ final class FakeLive: LiveBackend {
     var focusedHit: HitInfo? = nil
     func focused() -> HitInfo? { focusedHit }
     func bundleID(pid: Int32) -> String? { "com.apple.TextEdit" }
-    func perform(_ op: LiveOp) -> String? { lock.lock(); _performed.append(op.kindName); lock.unlock(); return nil }
+    /// What the real backend finds at the target once the pointer has arrived (nil: the same as `hit`), and whether the person's
+    /// mouse moved during the glide. Both go through the same `LiveRules` the real backend uses.
+    var hitOnArrival: HitInfo?
+    var personMovesInGlide = false
+    private var _contexts: [StepContext] = []
+    var contexts: [StepContext] { lock.lock(); defer { lock.unlock() }; return _contexts }
+    func perform(_ op: LiveOp, context: StepContext) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        _contexts.append(context)
+        if RealLiveBackend.glideTarget(op, context) != nil {
+            if personMovesInGlide, LiveRules.personMovedDuringGlide(secondsSinceInput: 0.05, glideElapsed: 0.2) { return "person_active" }
+            if let problem = LiveRules.arrivalProblem(expected: context.expected, now: hitOnArrival ?? hit) { return problem }
+        }
+        _performed.append(op.kindName)
+        return nil
+    }
     func secondsSinceInput() -> TimeInterval { input }
     func secondsSinceOwnPost() -> TimeInterval { ownPost }
     func ownPanelFrames() -> [CGRect] { panels }
@@ -149,10 +164,16 @@ extension SelfTest {
         ("test_fx_screen_frame_shows_only_for_a_live_session_with_its_switch_on", testFxScreenDecision),
         ("test_fx_cursor_glow_fades_1_5_seconds_after_the_last_action", testFxCursorFade),
         ("test_fx_reduce_motion_means_no_animation", testFxReduceMotion),
-        ("test_fx_geometry_is_a_thin_ring_and_a_centred_glow", testFxGeometry),
+        ("test_fx_geometry_is_a_thin_ring_and_the_overlay_never_covers_the_tip", testFxGeometry),
+        ("test_glide_duration_easing_steps_and_endpoints", testGlideMath),
+        ("test_overlay_window_never_contains_the_arrow_tip", testOverlayFrame),
+        ("test_field_outline_frame_comes_from_the_focused_fields_frame", testOutlineFrame),
+        ("test_arrival_recheck_acts_on_the_same_hit_and_refuses_a_changed_one", testArrivalRecheck),
+        ("test_person_moving_during_the_glide_stops_the_step", testPersonMovesInGlide),
+        ("test_banner_app_name_comes_from_the_steps_context", testBannerNameFromContext),
         ("test_fx_switches_reach_the_backend_and_change_nothing_else", testFxRequestFlags),
         ("test_step_banner_phrases_are_fixed_and_never_carry_the_ais_text", testStepNotePhrases),
-        ("test_step_glow_lands_on_the_centre_of_the_target_frame", testStepGlowCentre),
+        ("test_step_outline_lands_on_the_target_frame_only_when_it_is_on_a_display", testStepGlowCentre),
         ("test_free_run_hint_shows_from_the_third_panel_of_a_session", testFreeRunHint),
         ("test_banner_stop_ends_everything_like_the_stop_key_with_a_cooldown", testBannerStop),
     ]
@@ -1215,9 +1236,6 @@ extension SelfTest {
         let left = CGRect(x: -1600, y: 0, width: 1600, height: 1000)
         let c = FxRules.glowCentre(of: CGRect(x: 100, y: 200, width: 300, height: 100), screens: [main])
         try expect(c == CGPoint(x: 250, y: 250), "the element's centre, in the pointer's own space: \(String(describing: c))")
-        // the glow window is then centred there, with the one flip to AppKit's bottom-left origin
-        let g = FxRules.glowFrame(at: c ?? .zero, primaryHeight: 1000)
-        try expect(g.midX == 250 && g.midY == 750, "AppKit frame: \(g)")
         let l = FxRules.glowCentre(of: CGRect(x: -500, y: 100, width: 200, height: 50), screens: [main, left])
         try expect(l == CGPoint(x: -400, y: 125), "a display on the left: \(String(describing: l))")
         try expect(FxRules.glowCentre(of: CGRect(x: 100, y: 5000, width: 50, height: 50), screens: [main]) == nil, "scrolled off every display: no glow")
@@ -1395,10 +1413,173 @@ extension SelfTest {
         for b in FxRules.bands(in: CGRect(x: 0, y: 0, width: 40, height: 30), topInset: 500) {
             try expect(CGRect(x: 0, y: 0, width: 40, height: 30).contains(b), "tiny screen: \(b)")
         }
-        // the glow is centred on the pointer, with the Core Graphics y turned over
-        let g = FxRules.glowFrame(at: CGPoint(x: 400, y: 100), primaryHeight: 1000)
-        try expect(g.midX == 400 && g.midY == 900, "centred on the pointer: \(g)")
-        try expect(g.width == FxRules.glowWindow && g.height == FxRules.glowWindow, "fixed size")
+        // the overlay is at the pointer, with the Core Graphics y turned over (the details: testOverlayFrame)
+        let g = FxRules.overlayFrame(hotspot: CGPoint(x: 400, y: 100), primaryHeight: 1000)
+        try expect(g.minX == 402 && g.maxY == 898 && g.size == FxRules.overlaySize, "down and right of the tip: \(g)")
+    }
+
+    static func testGlideMath() throws {
+        try expect(FxRules.glideDuration(distance: 0) == 0 && FxRules.glideDuration(distance: 3) == 0, "already there: no glide")
+        try expect(FxRules.glideDuration(distance: .nan) == 0 && FxRules.glideDuration(distance: .infinity) == 0, "not a distance: no glide")
+        let short = FxRules.glideDuration(distance: 4), mid = FxRules.glideDuration(distance: 600), far = FxRules.glideDuration(distance: 1200)
+        try expect(short >= 0.2 && short < 0.21, "a short glide takes about 200 ms: \(short)")
+        try expect(abs(far - 0.35) < 1e-9, "a long one about 350 ms: \(far)")
+        try expect(short < mid && mid < far, "the further, the longer: \(short) \(mid) \(far)")
+        try expect(FxRules.glideDuration(distance: 100_000) == far, "never longer than the longest")
+        try expect(FxRules.glideSteps(duration: 0) == 0 && FxRules.glideSteps(duration: -1) == 0 && FxRules.glideSteps(duration: .nan) == 0, "no time, no steps")
+        try expect(FxRules.glideSteps(duration: 0.001) == 1, "any time at all is one step")
+        try expect(FxRules.glideSteps(duration: 0.2) == 12 && FxRules.glideSteps(duration: 0.35) == 21, "60 Hz: \(FxRules.glideSteps(duration: 0.2)) \(FxRules.glideSteps(duration: 0.35))")
+        try expect(FxRules.eased(0) == 0 && FxRules.eased(1) == 1 && FxRules.eased(-3) == 0 && FxRules.eased(9) == 1, "0 to 1, clamped")
+        var last = -1.0
+        for i in 0...100 {
+            let e = FxRules.eased(Double(i) / 100)
+            try expect(e >= last, "never goes backwards at \(i)")
+            last = e
+        }
+        try expect(FxRules.eased(0.5) > 0.5 && FxRules.eased(0.1) > 0.25, "ease-out: most of the way early (\(FxRules.eased(0.5)))")
+        let a = CGPoint(x: 100, y: 900), b = CGPoint(x: -400, y: 20)
+        try expect(FxRules.glidePoint(from: a, to: b, t: 0) == a, "starts exactly where the pointer was")
+        try expect(FxRules.glidePoint(from: a, to: b, t: 1) == b && FxRules.glidePoint(from: a, to: b, t: 7) == b, "ends exactly on the target")
+        try expect(FxRules.glidePoint(from: a, to: b, t: .nan) == b, "a bad time lands on the target, never somewhere else")
+        let m = FxRules.glidePoint(from: a, to: b, t: 0.5)
+        try expect(m.x < a.x && m.x > b.x && m.y < a.y && m.y > b.y, "in between: \(m)")
+        // every point of the path lies on the segment
+        for i in 0...20 {
+            let p = FxRules.glidePoint(from: a, to: b, t: Double(i) / 20)
+            let cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+            try expect(abs(cross) < 1e-6, "on the straight path at \(i)")
+        }
+    }
+
+    static func testOverlayFrame() throws {
+        // the window never contains the tip, wherever it is (also on a display left of or above the main one, and with fractions)
+        for p in [CGPoint(x: 400, y: 100), CGPoint(x: 0, y: 0), CGPoint(x: -1600, y: 300), CGPoint(x: 1599.9, y: 999.9),
+                  CGPoint(x: 120.5, y: -400.25), CGPoint(x: 3000, y: 2200)] {
+            let primary: CGFloat = 1000
+            let f = FxRules.overlayFrame(hotspot: p, primaryHeight: primary)
+            let tip = CGPoint(x: p.x, y: primary - p.y)          // the same point in AppKit's space
+            try expect(!f.contains(tip), "frame \(f) must not contain the tip \(tip)")
+            // nor anything within a point of it on the up-left side
+            for d in [CGPoint(x: -1, y: 0), CGPoint(x: 0, y: 1), CGPoint(x: -1, y: 1), CGPoint(x: 1, y: 1)] {
+                try expect(!f.contains(CGPoint(x: tip.x + d.x, y: tip.y + d.y)), "nor next to it \(d)")
+            }
+            try expect(f.size == FxRules.overlaySize, "fixed size")
+            // the window's top-left corner is 2 pt down and right of the tip
+            try expect(f.minX - tip.x == FxRules.overlayOffset && tip.y - f.maxY == FxRules.overlayOffset, "offset from the tip: \(f)")
+            // the tip's place inside the window's own view is where the layers are drawn from
+            let h = FxRules.hotspotInOverlay
+            try expect(f.minX + h.x == tip.x && f.minY + h.y == tip.y, "view coordinates agree with the frame")
+        }
+        try expect(FxRules.overlayOffset >= 2, "at least 2 pt")
+        // the tag is inside the window, below and right of the tip
+        let tag = FxRules.tagRect
+        try expect(CGRect(origin: .zero, size: FxRules.overlaySize).contains(tag), "the tag is inside the window: \(tag)")
+        try expect(tag.minX > FxRules.hotspotInOverlay.x && tag.maxY < FxRules.hotspotInOverlay.y, "below and right of the tip")
+        try expect(FxRules.arrowScale == 1.4 && FxRules.pressScale == 0.9, "1.4x behind the real arrow, 90% on a press")
+    }
+
+    static func testOutlineFrame() throws {
+        let main = CGRect(x: 0, y: 0, width: 1600, height: 1000)
+        let r = FxRules.outlineFrame(of: CGRect(x: 100, y: 200, width: 300, height: 40), screens: [main], primaryHeight: 1000)
+        try expect(r == NSRect(x: 97, y: 757, width: 306, height: 46), "the field's frame, a little bigger, y turned over: \(String(describing: r))")
+        try expect(FxRules.outlineFrame(of: CGRect(x: 100, y: 5000, width: 50, height: 50), screens: [main], primaryHeight: 1000) == nil, "off every display: none")
+        try expect(FxRules.outlineFrame(of: CGRect(x: 10, y: 10, width: 0, height: 20), screens: [main], primaryHeight: 1000) == nil, "empty: none")
+        try expect(FxRules.outlineFrame(of: CGRect(x: CGFloat.nan, y: 10, width: 20, height: 20), screens: [main], primaryHeight: 1000) == nil, "not a number: none")
+        try expect(FxRules.outlineSeconds == 0.8, "gone in about 0.8 s")
+    }
+
+    static func testArrivalRecheck() throws {
+        let ok = HitInfo(role: "AXButton", title: "OK", pid: 321, bundleID: "com.apple.TextEdit")
+        try expect(LiveRules.arrivalProblem(expected: ok, now: ok) == nil, "the same hit: act")
+        try expect(LiveRules.arrivalProblem(expected: ok, now: HitInfo(role: "AXButton", title: "OK", pid: 999, bundleID: "com.apple.TextEdit", subrole: "x", unread: true)) == nil,
+                   "only role, title and app are compared")
+        try expect(LiveRules.arrivalProblem(expected: ok, now: HitInfo(role: "AXLink", title: "OK", pid: 321, bundleID: "com.apple.TextEdit")) == "screen_changed", "another role")
+        try expect(LiveRules.arrivalProblem(expected: ok, now: HitInfo(role: "AXButton", title: "Delete", pid: 321, bundleID: "com.apple.TextEdit")) == "screen_changed", "another title")
+        try expect(LiveRules.arrivalProblem(expected: ok, now: HitInfo(role: "AXButton", title: "OK", pid: 5, bundleID: "com.google.Chrome")) == "screen_changed", "another app")
+        try expect(LiveRules.arrivalProblem(expected: ok, now: HitInfo(role: "AXButton", title: "OK", pid: 5, bundleID: nil)) == "screen_changed", "no app")
+        try expect(LiveRules.arrivalProblem(expected: ok, now: nil) == "screen_changed", "nothing readable there now: the step does not go on")
+        try expect(LiveRules.arrivalProblem(expected: nil, now: ok) == nil, "nothing was expected: nothing to compare")
+        // through the broker: a click and a press (the target read at the element's centre), both asked and not asked
+        let rig = Rig()
+        let fake = FakeLive()
+        fake.elems = [LiveElement(role: "AXButton", title: "OK", value: "", frame: CGRect(x: 800, y: 500, width: 100, height: 40), pid: 321, ref: NSObject())]
+        let a = callerIn(paneA)
+        rig.grantLive(a, live: fake)
+        guard let seq = rig.lookSeq(a) else { throw TestFailure(message: "no seq") }
+        let click = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq]), caller: a)
+        try expect(click.status == "done" && fake.performed == ["click"], "unchanged: the click runs: \(click.status)")
+        try expect(fake.contexts.last?.point == CGPoint(x: 125, y: 125) && fake.contexts.last?.expected == fake.hit, "the context carries (frame 1280 wide, display 1600)  the point and the checked hit")
+        fake.hitOnArrival = HitInfo(role: "AXButton", title: "Delete", pid: 321, bundleID: "com.apple.TextEdit")
+        let moved = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq]), caller: a)
+        try expect(moved.status == "screen_changed" && fake.performed == ["click"], "changed under the pointer: nothing more done: \(moved.status) \(fake.performed)")
+        let press = rig.broker.handle(line: req("press", ["element": 1, "seq": seq]), caller: a)
+        try expect(press.status == "screen_changed" && fake.performed == ["click"], "a press checks its centre too: \(press.status)")
+        try expect(fake.contexts.last?.point == CGPoint(x: 850, y: 520), "the press goes to the element's centre: \(String(describing: fake.contexts.last?.point))")
+        fake.hitOnArrival = nil
+        let again = rig.broker.handle(line: req("press", ["element": 1, "seq": seq]), caller: a)
+        try expect(again.status == "done" && fake.performed == ["click", "press"], "and runs when nothing changed: \(again.status)")
+        // keys and typing have no target to check
+        fake.hitOnArrival = HitInfo(role: "AXLink", title: "?", pid: 1, bundleID: "x.y")
+        try expect(rig.broker.handle(line: req("type", ["text": "x"]), caller: a).status == "done", "typing has no point to check")
+        try expect(fake.contexts.last?.point == nil && fake.contexts.last?.expected == nil, "no point, nothing expected")
+        // a queued (asked) click is checked again when it runs
+        let pi = callerIn(paneB, ai: .pi)
+        let fake2 = FakeLive()
+        rig.grantLive(pi, live: fake2)
+        guard let seq2 = rig.lookSeq(pi) else { throw TestFailure(message: "no seq") }
+        let asked = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq2]), caller: pi)
+        guard asked.status == "waiting_for_person", let id = asked.result?["approval_id"] as? String else { throw TestFailure(message: "not asked: \(asked.status)") }
+        rig.services.results[id]?(.allow(foreground: false))
+        let w = rig.settle(pi, id)
+        try expect(w.status == "approved" && fake2.contexts.last?.expected == fake2.hit, "the queued step carries the hit it was approved on: \(w.status)")
+        fake2.hitOnArrival = HitInfo(role: "AXButton", title: "Other", pid: 321, bundleID: "com.apple.TextEdit")
+        let asked2 = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq2]), caller: pi)
+        guard let id2 = asked2.result?["approval_id"] as? String else { throw TestFailure(message: "not asked") }
+        fake2.hit = HitInfo(role: "AXButton", title: "OK", pid: 321, bundleID: "com.apple.TextEdit")
+        rig.services.results[id2]?(.allow(foreground: false))
+        let w2 = rig.settle(pi, id2)
+        try expect(w2.status != "approved" && fake2.performed == ["click"], "queued and changed on arrival: not done: \(w2.status) \(w2.error ?? "")")
+    }
+
+    static func testPersonMovesInGlide() throws {
+        try expect(!LiveRules.personMovedDuringGlide(secondsSinceInput: 100, glideElapsed: 0.2), "no input for a long time: the glide goes on")
+        try expect(!LiveRules.personMovedDuringGlide(secondsSinceInput: 0.25, glideElapsed: 0.2), "the helper's own last click before the glide is no one's move")
+        try expect(!LiveRules.personMovedDuringGlide(secondsSinceInput: 0, glideElapsed: 0.01), "the glide has hardly begun: nothing newer can be told")
+        try expect(LiveRules.personMovedDuringGlide(secondsSinceInput: 0.05, glideElapsed: 0.2), "input after the glide began: stop")
+        try expect(LiveRules.personMovedDuringGlide(secondsSinceInput: 0, glideElapsed: 0.1), "input just now: stop")
+        let rig = Rig()
+        let fake = FakeLive()
+        let a = callerIn(paneA)
+        rig.grantLive(a, live: fake)
+        guard let seq = rig.lookSeq(a) else { throw TestFailure(message: "no seq") }
+        fake.personMovesInGlide = true
+        let r = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq]), caller: a)
+        try expect(r.status == "person_active" && fake.performed.isEmpty, "the person moved: the existing code, nothing done: \(r.status) \(fake.performed)")
+        try expect(!r.ok && r.error?.isEmpty == false, "an error the AI reads")
+    }
+
+    static func testBannerNameFromContext() throws {
+        var asked: [String] = []
+        let ctx = StepContext(point: CGPoint(x: 1, y: 2), expected: nil, appPid: 321, appBundleID: "com.apple.TextEdit")
+        let n = ctx.appName(pidName: { asked.append("pid\($0)"); return "TextEdit" }, bundleName: { asked.append($0); return "Other" })
+        try expect(n == "TextEdit" && asked == ["pid321"], "the pid's name first: \(String(describing: n)) \(asked)")
+        let byBundle = StepContext(appPid: 321, appBundleID: "com.apple.Notes").appName(pidName: { _ in nil }, bundleName: { _ in "Notes" })
+        try expect(byBundle == "Notes", "the bundle id when the pid names nothing")
+        try expect(StepContext().appName(pidName: { _ in "x" }, bundleName: { _ in "y" }) == nil, "no pid, no bundle: no name")
+        try expect(StepContext(appBundleID: "").appName(pidName: { _ in "x" }, bundleName: { _ in "y" }) == nil, "an empty bundle id is no bundle id")
+        // the broker hands over the pid and bundle id of what it read, for every kind of step that has a target
+        let rig = Rig()
+        let fake = FakeLive()
+        fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 777, bundleID: "com.apple.TextEdit")
+        let a = callerIn(paneA)
+        rig.grantLive(a, live: fake)
+        guard let seq = rig.lookSeq(a) else { throw TestFailure(message: "no seq") }
+        _ = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq]), caller: a)
+        try expect(fake.contexts.last?.appPid == 777 && fake.contexts.last?.appBundleID == "com.apple.TextEdit", "click: \(String(describing: fake.contexts.last))")
+        _ = rig.broker.handle(line: req("scroll", ["x": 100, "y": 100, "dy": 3, "seq": seq]), caller: a)
+        try expect(fake.contexts.last?.appPid == 777, "scroll")
+        _ = rig.broker.handle(line: req("drag", ["x": 100, "y": 100, "x2": 200, "y2": 200, "seq": seq]), caller: a)
+        try expect(fake.contexts.last?.appPid == 777 && fake.contexts.last?.point == CGPoint(x: 125, y: 125), "drag starts at its first point")
     }
 
     static func testFxRequestFlags() throws {
