@@ -41,6 +41,7 @@ import tmux_sessions
 import voice_control
 import voice_hotkey
 import voice_mode
+import voice_tab_switch
 from api_host import main
 from sf_log import _dlog, _swallow
 
@@ -59,6 +60,7 @@ class VoiceModeApiMixin:
     _VM_HOTKEY = voice_hotkey.MODE           # tests put a fake here: no test registers a real hotkey
     _VM_POPEN = subprocess.Popen             # tests put a fake here: no test opens the microphone
     _VM_VOICE = staticmethod(computer_panel.voice)   # tests put a fake here: no test reaches the helper
+    _VM_APPS = staticmethod(voice_tab_switch.installed_apps)   # and here: a test's own app names
     _VM_TICK_S = 1.0
 
     def _vm(self) -> dict:
@@ -205,7 +207,7 @@ class VoiceModeApiMixin:
             if not ok:
                 return no("ended")
             st.update(on=True, sid=sid, label=label, first=True, sent=0, dropped=0, drop_until=0.0, blocked=0, whisper=0,
-                      cut_end=0.0,
+                      cut_end=0.0, ask=None, switched=False,
                       heard_at=time.time(), end_seq=seq, run=st["run"] + 1, halts=0)
             run = st["run"]
         threading.Thread(target=self._vm_watch, args=(run,), daemon=True, name="voice-mode-watch").start()
@@ -328,7 +330,8 @@ class VoiceModeApiMixin:
             if not st["on"]:
                 return
             rec, stream, ctl, q = st["ffmpeg"], st["stream"], st["ctl"], st["q"]
-            st.update(on=False, ffmpeg=None, stream=None, ctl=None, ring=None, q=None, waiting=None, idle_ticks=0)
+            st.update(on=False, ffmpeg=None, stream=None, ctl=None, ring=None, q=None, waiting=None, idle_ticks=0, ask=None,
+                      switched=False)
             sent, dropped, halts, blocked, whisper = st["sent"], st["dropped"], st["halts"], st["blocked"], st["whisper"]
         stt_server.set_tabs([])     # the tabs' names were for voice mode: push-to-talk dictation goes back to the app names
         if q is not None:
@@ -436,7 +439,7 @@ class VoiceModeApiMixin:
             if voice_mode.is_stop(words, burst):          # whisper heard the 「停」 Apple missed, with the same timing
                 self._vm_halt_now("voice")                # rule: on its own, or a short last burst after a pause
                 continue
-            if voice_mode.has_words(words) and not voice_mode.only_fillers(words):
+            if voice_mode.has_words(words) and not voice_mode.only_fillers(words) and not self._vm_tab_switch(words):
                 self._vm_deliver(words)
 
     def _vm_deliver(self, text: str) -> None:
@@ -445,6 +448,12 @@ class VoiceModeApiMixin:
         if not s or not getattr(s, "alive", True):
             self._vm_off("no_target")
             return
+        if st.get("switched"):          # the person speaks to the AI again: its steps at ShellBot get the usual reason
+            st["switched"] = False
+            try:
+                self._VM_VOICE("switched", 1.0, on=False)
+            except Exception:
+                _swallow("voice_mode:switched_off")
         if self._vm_blocked(st["sid"]):          # its own question on screen: words and Enter would answer it
             st["blocked"] += 1
             voice_control.play_sound("Basso")
@@ -455,6 +464,71 @@ class VoiceModeApiMixin:
         self._send_text_to_session(s, voice_mode.payload(text, _lang()), submit=True)
         st["sent"] += 1
         self._vm_note(_words(("Sent to ", "已送到 ")) + st["label"] + ": " + " ".join(text.split())[:60])
+
+    # ── 「切到研究分頁」: ShellBot's own screen, never the AI's ───────────────────
+    def _vm_tab_switch(self, text: str) -> bool:
+        """A sentence asking for one of ShellBot's tabs (voice_tab_switch): ShellBot switches its own screen, which the
+        AI never operates (ShellBot stays on the helper's blocked list), and speech still goes to the voice target.
+        Unsure: one question on the bar, and the next sentence is its answer (「不是」 hands the first sentence to the
+        AI). True when the sentence was this, so that it is not typed into the AI's tab."""
+        st = self._vm()
+        pend, st["ask"] = st.get("ask"), None
+        if pend and time.time() - pend["at"] <= voice_tab_switch.ASK_TTL_S:
+            got = voice_tab_switch.answer(text, pend["choices"])
+            if got == "cancel":
+                self._vm_deliver(pend["text"])     # not one of ours: the AI's, as it would have been
+                return True
+            if got:
+                score = dict(zip([c[0] for c in pend["choices"]], pend["scores"])).get(got[0], 0.0)
+                self._vm_switch_view(got[0], got[1], score)
+                return True
+        try:
+            d = voice_tab_switch.decide(text, self._vm_tab_list(), self._VM_APPS())
+        except Exception:
+            _swallow("voice_mode:tab_switch")
+            return False
+        if d is None:
+            return False
+        if d["kind"] == "switch":
+            self._vm_switch_view(d["sid"], d["label"], d["score"])
+            return True
+        st["ask"] = {"choices": d["choices"], "scores": d["scores"], "text": text, "at": time.time()}
+        voice_control.play_sound("Tink")
+        self._vm_note(voice_tab_switch.ask_line(d["choices"], _lang() == "zh"))
+        _dlog("voice", f"tab switch: asked which of {len(d['choices'])} tabs")
+        return True
+
+    def _vm_tab_list(self) -> list:
+        """[(sid, name)] of the open tabs with a name of their own, as the tab bar shows them."""
+        out = []
+        for sid, s in list(self.sessions.items()):
+            if not getattr(s, "alive", True):
+                continue
+            try:
+                name = self._session_label(sid, s)
+            except Exception:
+                continue
+            if name and name != sid:
+                out.append((sid, name))
+        return out
+
+    def _vm_switch_view(self, sid: str, label: str, score: float) -> None:
+        """ShellBot to the front with that tab selected; nothing is typed anywhere, and the voice target stays."""
+        st = self._vm()
+        win = getattr(self, "_window", None)
+        voice_control.bring_to_front(win)
+        if win is not None:
+            try:
+                win.evaluate_js(f"window.__sfHost && window.__sfHost.switchTab({json.dumps(sid)})")
+            except Exception:
+                _swallow("voice_mode:switch_tab")
+        self._vm_note(voice_tab_switch.view_line(label, st["label"], _lang() == "zh"))
+        _dlog("voice", f"voice tab switch -> {label} ({sid}, {score:.2f})")
+        st["switched"] = True
+        try:   # the helper's audit line (sid and score), and the reason an AI step at ShellBot gets while it stands
+            self._VM_VOICE("switched", 1.0, switched={"sid": sid, "tab": label, "score": score})
+        except Exception:
+            _swallow("voice_mode:switched")
 
     def _vm_intro(self, s) -> None:
         """How voice mode works, once each time it turns on, as a message of its own: when it turns on, or before the

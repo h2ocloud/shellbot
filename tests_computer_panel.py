@@ -218,6 +218,14 @@ try:
           cp.voice("waiting", 0.2, on=True) == {"ok": True} and cp.voice("waiting", 0.2, on=False) == {"ok": True}
           and cp.voice("waiting") is None and cp.voice("waiting", on="yes") is None and cp.voice("stop", on=True) is None
           and sent_voice == [("voice", {"action": "waiting", "on": True}), ("voice", {"action": "waiting", "on": False})], sent_voice)
+    del sent_voice[:]
+    check("voice switched: the sid, the tab's name and the score, or off; nothing without a sid and a name",
+          cp.voice("switched", 0.2, switched={"sid": "s2", "tab": "Research", "score": 0.93}) == {"ok": True}
+          and cp.voice("switched", 0.2, on=False) == {"ok": True}
+          and cp.voice("switched") is None and cp.voice("switched", switched={"sid": "s2"}) is None
+          and cp.voice("switched", on=True) is None
+          and sent_voice == [("voice", {"action": "switched", "sid": "s2", "tab": "Research", "score": 0.93}),
+                             ("voice", {"action": "switched", "on": False})], sent_voice)
 finally:
     cp.ask = real_ask
 main_src = (HERE / "main.py").read_text(encoding="utf-8")

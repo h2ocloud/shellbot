@@ -677,6 +677,82 @@ with patch.object(voice_control, "supported", lambda: True):
 with patch.object(voice_control, "supported", lambda: False):
     check("not macOS: no hotkey even when on", api._voice_mode_sync() is False and api._VM_HOTKEY.registered == 0)
 
+print("── 「切到 X 分頁」: ShellBot switches its own screen, speech still goes to the voice target")
+
+
+class Win:
+    def __init__(self):
+        self.js = []
+
+    def evaluate_js(self, js):
+        self.js.append(js)
+
+
+win, switched_calls = Win(), []
+saved_win, saved_label, saved_voice2, saved_apps = getattr(api, "_window", None), api._session_label, api._VM_VOICE, api._VM_APPS
+api._window = win
+api.sessions["s3"] = Sess("zsh")
+api._session_label = lambda sid, s=None: {"s1": "Ops", "s2": "研究", "s3": "專案系統"}.get(sid, sid)
+api._VM_APPS = staticmethod(lambda: ("Google Chrome", "Finder"))
+
+
+def voice_sw(action, timeout, on=None, switched=None):
+    if action == "switched":
+        switched_calls.append(dict(switched or {}, on=on))
+        return {"ok": True, "result": {"action": "switched", "on": on is not False}}
+    return voice(action, timeout, on)
+
+
+api._VM_VOICE = staticmethod(voice_sw)
+whisper["reply"] = None
+voice_control.RAISED.clear()
+turn_on([{"sleep": 0.3}, {"u": "你切到研究那個分葉好不好", "end": 1.2, "lb": 1.0, "lp": 99}, {"sleep": 0.4},
+         {"u": "幫我打開 Chrome", "end": 2.4, "lb": 2.2, "lp": 99}])
+until(lambda: len(sent) >= 1)
+time.sleep(0.2)
+zh = api_voice_mode._lang() == "zh"
+view = "畫面：研究｜語音仍給：Ops" if zh else "Screen: 研究 | voice still goes to: Ops"
+check("the switch sentence is not typed anywhere; the next one goes to the voice target as before",
+      len(sent) == 1 and "Chrome" in sent[0][1] and "研究" not in sent[0][1] and sent[0][0] is api.sessions["s1"], sent)
+check("ShellBot comes to the front with that tab selected (the page's own switchTab)",
+      voice_control.RAISED[-1:] == [win] and 'window.__sfHost.switchTab("s2")' in "".join(win.js), (voice_control.RAISED, win.js))
+check("the bar says what is on screen and where speech still goes", view in CTL.read_text(encoding="utf-8"), CTL.read_text(encoding="utf-8"))
+check("the helper hears of it (sid, name, score) and, when the person speaks to the AI again, takes it back",
+      len(switched_calls) == 2 and switched_calls[0]["sid"] == "s2" and switched_calls[0]["tab"] == "研究"
+      and switched_calls[0]["score"] >= 0.85 and switched_calls[1].get("on") is False, switched_calls)
+check("the log has the switch: the tab's name and score, nothing else said", any(m.startswith("voice tab switch -> 研究 (s2, ") for m in logs)
+      and not any("分葉" in m for m in logs), [m for m in logs if "switch" in m])
+off()
+
+print("── unsure: one question, the next sentence answers it")
+switched_calls.clear(); win.js.clear()
+turn_on([{"sleep": 0.3}, {"u": "幫我點阿迪斯公的分頁", "end": 1.2, "lb": 1.0, "lp": 99}, {"sleep": 0.4},
+         {"u": "第二個", "end": 2.0, "lb": 1.8, "lp": 99}])
+until(lambda: any("switchTab" in j for j in win.js))
+time.sleep(0.2)
+ask = api_voice_mode.voice_tab_switch
+bar = CTL.read_text(encoding="utf-8")
+check("a name like none of the tabs: a question on the bar, nothing typed, nothing switched before the answer",
+      ("要切到哪個分頁？" in bar or "Which tab?" in bar) and sent == [], (bar, sent))
+picked = [j for j in win.js if "switchTab" in j]
+check("「第二個」 picks the second choice", len(picked) == 1 and switched_calls and switched_calls[-1]["sid"] in ("s1", "s2", "s3"), (picked, switched_calls))
+off()
+turn_on([{"sleep": 0.3}, {"u": "幫我點阿迪斯公的分頁", "end": 1.2, "lb": 1.0, "lp": 99}, {"sleep": 0.4},
+         {"u": "不是", "end": 2.0, "lb": 1.8, "lp": 99}])
+until(lambda: len(sent) >= 1)
+time.sleep(0.2)
+check("「不是」: the first sentence goes to the AI as it would have (an app's or a browser's own tab), 「不是」 itself does not",
+      [x[1] for x in sent] == [VM.payload("幫我點阿迪斯公的分頁", api_voice_mode._lang())], sent)
+off()
+turn_on([{"sleep": 0.3}, {"u": "切到第二個分頁", "end": 1.2, "lb": 1.0, "lp": 99}, {"sleep": 0.3},
+         {"u": "你幫我切到Crom嗎", "end": 2.2, "lb": 2.0, "lp": 99}])
+until(lambda: len(sent) >= 2)
+check("a position and an app's name are the AI's: typed as before", len(sent) == 2 and not any("switchTab" in j for j in win.js[len(picked):] if j not in picked),
+      (sent, win.js))
+off()
+api._window, api._session_label, api._VM_VOICE, api._VM_APPS = saved_win, saved_label, saved_voice2, saved_apps
+del api.sessions["s3"]
+
 check("the log has counts and reasons, never the words", logs and not any(w in m for m in logs for w in ("記事本", "寫一封信", "刪掉", "暫停")),
       logs)
 for p in P:
@@ -693,6 +769,10 @@ arch = (HERE / "docs" / "architecture.md").read_text(encoding="utf-8")
 check("the waiting banner: voice mode asks the helper only through its voice tool, with a fixed action and on/off, nothing else",
       'self._VM_VOICE("waiting", 1.0, on=on)' in msrc and msrc.count('_VM_VOICE("waiting"') == 1 and msrc.count('_vm_waiting_ask(') == 3)
 check("architecture.md lists voice_mode.py and api_voice_mode.py", "`voice_mode.py`" in arch and "`api_voice_mode.py`" in arch)
+check("a tab switch by voice: ShellBot's own page call and the helper's voice tool only, never the AI's tab",
+      "_vm_tab_switch(words)" in msrc and 'window.__sfHost.switchTab(' in msrc and '_VM_VOICE("switched", 1.0, switched=' in msrc
+      and '_VM_VOICE("switched", 1.0, on=False)' in msrc)
+check("architecture.md lists voice_tab_switch.py", "`voice_tab_switch.py`" in arch)
 
 print(f"\nResults: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

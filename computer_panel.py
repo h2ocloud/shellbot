@@ -62,18 +62,32 @@ def ask_status(socket_path, timeout: float = STATE_TIMEOUT_S):
     return ask(socket_path, "status", {}, timeout)
 
 
-VOICE_ACTIONS = ("stop", "state", "waiting")
+VOICE_ACTIONS = ("stop", "state", "waiting", "switched")
 
 
-def voice(action: str, timeout: float = STATE_TIMEOUT_S, on: bool = None):
+def voice(action: str, timeout: float = STATE_TIMEOUT_S, on: bool = None, switched: dict = None):
     """Voice mode's one way to the helper (its `voice` tool, which takes calls from ShellBot itself and not from a tab):
     "stop" ends every session, like the stop key; "state" reads how many there are and why the last one ended;
-    "waiting" with `on` puts the red banner's fixed "the AI has stopped, say the next sentence" phrase up or down. Nothing
-    else: it cannot start or lengthen a session. Same answers as ask_status; None for any other action."""
-    if action not in VOICE_ACTIONS or (action == "waiting") != isinstance(on, bool):
+    "waiting" with `on` puts the red banner's fixed "the AI has stopped, say the next sentence" phrase up or down;
+    "switched" with `switched` ({"sid", "tab", "score"}) says the person moved the screen to one of ShellBot's tabs by
+    voice, so a step the AI aims at ShellBot is refused with that reason (it was refused anyway), and `on=False` takes
+    that back. Nothing else: it cannot start or lengthen a session. Same answers as ask_status; None for any other
+    action."""
+    if action not in VOICE_ACTIONS:
         return None
+    if action != "switched" and (action == "waiting") != isinstance(on, bool):
+        return None
+    if action == "switched":
+        if on is False:
+            args = {"action": action, "on": False}
+        elif isinstance(switched, dict) and switched.get("sid") and switched.get("tab"):
+            args = {"action": action, "sid": str(switched["sid"]), "tab": str(switched["tab"]),
+                    "score": float(switched.get("score") or 0.0)}
+        else:
+            return None
+    else:
+        args = {"action": action, "on": on} if action == "waiting" else {"action": action}
     import computer_upstream
-    args = {"action": action, "on": on} if action == "waiting" else {"action": action}
     return ask(computer_upstream.default_socket(), "voice", args, timeout)
 
 
