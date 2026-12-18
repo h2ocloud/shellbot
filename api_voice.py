@@ -31,6 +31,22 @@ def _lang(en, zh):
     return sf_lang.ui(en, zh) if sf_lang._UI_LANG else sf_lang.ui(en, zh)
 
 
+
+def _text_numbers(words: str, apple_text: str, pcm: bytes = None) -> str:
+    """For the log, never the words: how many letters whisper and Apple wrote, the share of whisper's letters that Apple
+    also has, and the audio's length (16 kHz 16-bit mono)."""
+    w, a = (re.sub(r"[\W_]+", "", str(x or "")).lower() for x in (words, apple_text))
+    pool = {}
+    for c in a:
+        pool[c] = pool.get(c, 0) + 1
+    shared = 0
+    for c in w:
+        if pool.get(c):
+            pool[c] -= 1
+            shared += 1
+    secs = f", {len(pcm) / 32000:.1f} s" if pcm else ""
+    return f"whisper {len(w)} letters, Apple {len(a)}, shared {shared / len(w) if w else 0:.2f}{secs}"
+
 class VoiceApiMixin:
     def stt_status(self) -> str:
         """Return diagnostic info: which STT backends are available."""
@@ -314,22 +330,23 @@ class VoiceApiMixin:
         words = stt_server.text_within(stt_server.TEXT_BUDGET_S, wav_path=wav_path, pcm=pcm)
         ms = (time.time() - t0) * 1000
         words = (words or "").strip()
+        n = _text_numbers(words, apple_text, pcm)     # numbers only, to set thresholds from real use later
         if words and stt_server.made_up(words):         # 「(字幕製作:某某)」 on silence or noise: nobody said it
-            _dlog("mic", f"text: Apple's words (whisper made up a sentence, {ms:.0f} ms)")
+            _dlog("mic", f"text: Apple's words (whisper made up a sentence, {ms:.0f} ms; {n})")
             return apple_text
         if words and stt_server.echoes_prompt(words, apple_text):   # its prompt written back: the tabs' names, a hint
-            _dlog("mic", f"text: Apple's words (whisper wrote its prompt back, {ms:.0f} ms)")
+            _dlog("mic", f"text: Apple's words (whisper wrote its prompt back, {ms:.0f} ms; {n})")
             return apple_text
         n_w, n_a = (len(re.sub(r"[\W_]+", "", x)) for x in (words, apple_text))
         if words and (n_w > 2 * n_a + 12 or 2 * n_w + 4 < n_a):
             # far more than Apple heard (letters, punctuation aside): whisper's made-up endings or a repeated line;
             # far fewer: part of the sentence is missing. Loose on purpose: whisper often gets words Apple dropped
-            _dlog("mic", f"text: Apple's words (whisper gave {n_w} letters for {n_a}, {ms:.0f} ms)")
+            _dlog("mic", f"text: Apple's words (whisper gave {n_w} letters for {n_a}, {ms:.0f} ms; {n})")
             return apple_text
         if words:
-            _dlog("mic", f"text: whisper in {ms:.0f} ms")
+            _dlog("mic", f"text: whisper in {ms:.0f} ms ({n})")
             return words
-        _dlog("mic", f"text: Apple's words (whisper {'late' if ms >= stt_server.TEXT_BUDGET_S * 1000 - 50 else 'gave none'}, {ms:.0f} ms)")
+        _dlog("mic", f"text: Apple's words (whisper {'late' if ms >= stt_server.TEXT_BUDGET_S * 1000 - 50 else 'gave none'}, {ms:.0f} ms; {n})")
         return apple_text
 
     def _mic_halt(self, apple: bool = False) -> str:

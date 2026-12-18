@@ -328,7 +328,7 @@ class VoiceModeApiMixin:
             if not st["on"]:
                 return
             rec, stream, ctl, q = st["ffmpeg"], st["stream"], st["ctl"], st["q"]
-            st.update(on=False, ffmpeg=None, stream=None, ctl=None, ring=None, q=None)
+            st.update(on=False, ffmpeg=None, stream=None, ctl=None, ring=None, q=None, waiting=None, idle_ticks=0)
             sent, dropped, halts, blocked, whisper = st["sent"], st["dropped"], st["halts"], st["blocked"], st["whisper"]
         stt_server.set_tabs([])     # the tabs' names were for voice mode: push-to-talk dictation goes back to the app names
         if q is not None:
@@ -519,6 +519,37 @@ class VoiceModeApiMixin:
             _swallow("voice_mode:interrupt")
 
     # ── what turns it off ───────────────────────────────────────────────────
+    def _vm_waiting_tick(self, st: dict) -> None:
+        """Once a second: when the target tab's AI has not been working for WAIT_TICKS seconds while a computer session
+        is open, the red banner (the helper's fixed phrase and its own minutes) and the bar's second row say the AI is
+        waiting for the next sentence; when it works again they stop. The helper is asked only when this changes, and it
+        also clears the banner itself at the next step or the end of the session."""
+        try:
+            state = self._agent_state_for_list(st["sid"]) if st.get("sid") else ""
+        except Exception:
+            state = ""
+        st["idle_ticks"] = st.get("idle_ticks", 0) + 1 if state in voice_mode.WAITING_STATES else 0
+        w = st.get("waiting")
+        if state == "working" and w is not None:
+            st["waiting"] = None
+            if w.get("shown"):
+                self._vm_waiting_ask(False)
+            return
+        if w is None and st["idle_ticks"] >= voice_mode.WAIT_TICKS:
+            reply = self._vm_waiting_ask(True)
+            res = reply.get("result") if isinstance(reply, dict) and reply.get("ok") else None
+            shown = isinstance(res, dict) and res.get("shown") is True and isinstance(res.get("text"), str)
+            w = st["waiting"] = {"shown": shown, "text": res["text"] if shown else "", "left": res.get("seconds_left") if shown else None,
+                                 "at": time.time()}
+        if w and w.get("shown"):
+            self._vm_note(voice_mode.waiting_line(w["text"], w["left"], time.time() - w["at"]))
+
+    def _vm_waiting_ask(self, on: bool):
+        try:
+            return self._VM_VOICE("waiting", 1.0, on=on)
+        except Exception:                      # no helper, or it did not answer: nothing on screen to keep in step
+            return None
+
     def _vm_helper_seq(self):
         reply = self._VM_VOICE("state", 1.0)
         res = reply.get("result") if isinstance(reply, dict) and reply.get("ok") else None
@@ -559,3 +590,4 @@ class VoiceModeApiMixin:
             if reason:
                 self._vm_off(reason)
                 return
+            self._vm_waiting_tick(st)

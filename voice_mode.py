@@ -23,6 +23,7 @@ to the AI), open a tab or a bot, send anything off the Mac (the recognition is A
 downloaded). Leaf module: standard library only; no `import main`.
 """
 import array
+import math
 import re
 import threading
 
@@ -35,6 +36,8 @@ STOP_TAIL_PAUSE_S = 0.25        # … after a pause: 「幫我刪掉這個檔案
 _NOT_STOP_TAIL = re.compile(r"(?:暫|暂|叫|調|调|(?:不|沒|没|別|别|未|勿)(?:要|能|用|會|会|可以|准|必|得)?)停$|(?:dont|donot|never|non)stop$")
 IDLE_OFF_S = 15 * 60            # nothing heard for this long: the microphone goes off
 DROP_AFTER_STOP_S = 2.5         # a sentence that comes out this soon after a stop is part of what was stopped
+WAITING_STATES = ("done", "decision")   # the target tab's AI is not working: it finished or it asks something
+WAIT_TICKS = 2                 # seconds of that before the banner says the AI waits for the next sentence
 RING_S = 60                     # the microphone kept in memory for whisper (about 1.9 MB), never written to disk
 SENTENCE_MAX_S = 30             # one sentence's audio at most
 MARGIN_S = 0.3                  # around a sentence's audio: its first and last sounds are not cut
@@ -227,3 +230,12 @@ def intro(lang: str) -> str:
 def payload(text: str, lang: str) -> str:
     lang = "zh" if lang == "zh" else "en"
     return TAG[lang] + " " + CMD[lang] + " ".join(str(text or "").split())
+
+
+def waiting_line(text: str, seconds_left, elapsed: float) -> str:
+    """The bar's second row while the AI waits: the helper's own phrase, its minutes counted down from what the helper
+    said `elapsed` seconds ago (rounded up, at least 1). The phrase is the helper's fixed words, never the AI's."""
+    if not isinstance(seconds_left, (int, float)) or isinstance(seconds_left, bool):
+        return text
+    mins = max(1, int(math.ceil((float(seconds_left) - max(0.0, elapsed)) / 60.0)))
+    return re.sub(r"\d+(?=\D*$)", str(mins), text, count=1)

@@ -51,12 +51,17 @@ MODELS = {
              "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"},
     "small-q5_1": {"file": "ggml-small-q5_1.bin", "size": 190085487,
                    "sha256": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"},
+    "medium-q5_0": {"file": "ggml-medium-q5_0.bin", "size": 539212467, "short_ctx": True,
+                    "sha256": "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f"},
     "large-v3-turbo-q5_0": {"file": "ggml-large-v3-turbo-q5_0.bin", "size": 574041195,
                             "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"},
 }
 BASE_FALLBACKS = (Path.home() / ".cache" / "whisper-models" / "ggml-base.bin",
                   Path("/opt/homebrew/share/whisper-cpp/ggml-base.bin"))
-LIVE_CHOICES = ("small-q5_1", "base")          # the default live model: the first one installed
+# The default live model is the first one installed. medium-q5_0 heard 12 synthetic zh-TW sentences with English names
+# at about a quarter of small's error rate (12/18); with SHORT_CTX it answers a short sentence in 0.3 to 1.4 s on an Apple silicon Mac
+# (small: 0.3 to 0.8 s), inside TEXT_BUDGET_S. It is never downloaded unless the person asks for it in Settings.
+LIVE_CHOICES = ("medium-q5_0", "small-q5_1", "base")
 FINAL_CHOICES = ("large-v3-turbo-q5_0",)       # optional second pass after the recording stops; off unless chosen
 LANGUAGES = ("", "auto", "zh", "en", "ja")     # "" follows the interface language
 # Without the first clause the small models often answer in simplified characters; the second keeps an English name
@@ -69,7 +74,11 @@ TAB_CHARS = 48             # …together this short, each name at most TAB_NAME_
 TAB_NAME_CHARS = 16
 PROMPT_TOKENS = 200        # whisper.cpp keeps a prompt's last 224 tokens and drops its start (ZH_PROMPT): stay under
 TEXT_BUDGET_S = 2.0        # whisper writes the text sent unless it takes longer: then Apple's words go
-IDLE_SECONDS = 1800        # 30 minutes: about 350 MB for small-q5_1 while it waits (agreed 12/17)
+# A model marked short_ctx encodes only as much audio as a short sentence needs (whisper.cpp's audio_ctx; 50 frames a
+# second, full = 1500 = 30 s): at least twice the sentence plus 2 s, in a few fixed sizes. Measured 12/18 with medium:
+# 3x faster and the same words; tighter windows (the sentence plus 1 s) made it repeat a sentence and mishear names.
+SHORT_CTX = (512, 768, 1024)
+IDLE_SECONDS = 1800        # 30 minutes: about 350 MB for small-q5_1, 850 MB for medium-q5_0 while it waits (12/17, 12/18)
 READY_SECONDS = 30
 FAIL_BACKOFF = 60
 RUN_DIR = Path(tempfile.gettempdir()) / "shellframe-stt"   # pidfiles: per user on macOS
@@ -407,6 +416,9 @@ class Engine:
         fields = {"response_format": "text", "language": language or "auto", "temperature": "0"}
         if prompt:
             fields["prompt"] = prompt
+        ctx = audio_ctx(self.model, data)
+        if ctx:
+            fields["audio_ctx"] = str(ctx)
         body = b"".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
                         for k, v in fields.items())
         body += (f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\n'
@@ -528,6 +540,20 @@ def text_model(model_dir=None) -> str:
     return final_model(_CHOICES["final"], model_dir)[1] or live_model(_CHOICES["live"], model_dir)[1]
 
 
+def audio_ctx(model: str, data: bytes) -> int:
+    """whisper.cpp's audio_ctx for a short_ctx model and this .wav (its bytes): the smallest of SHORT_CTX that holds
+    twice the audio plus 2 s, or 0 (the full 30 s) for another model, a longer recording or a .wav it cannot read."""
+    if not any(m.get("short_ctx") and Path(model or "").name == m["file"] for m in MODELS.values()):
+        return 0
+    try:
+        with wave.open(io.BytesIO(data)) as w:
+            seconds = w.getnframes() / float(w.getframerate() or 16000)
+    except Exception:
+        return 0
+    need = (2 * seconds + 2) * 50
+    return next((c for c in SHORT_CTX if c >= need), 0)
+
+
 def wav_bytes(pcm: bytes, rate: int = 16000) -> bytes:
     """16-bit mono PCM as the bytes of a .wav, in memory."""
     buf = io.BytesIO()
@@ -550,7 +576,11 @@ def _running_tests() -> bool:
 # whisper writes these on silence or noise, from the subtitled videos it learned from: credits and sign-offs nobody said
 _MADE_UP = re.compile(
     r"字幕\s*(?:製作|制作|由|提供|組|组|志願|志愿|翻譯|翻译|校對|校对|:|：|by)|請不吝|请不吝|點贊|点赞|明鏡|明镜|點點欄目|点点栏目"
-    r"|(?:謝謝|谢谢|感謝|感谢)(?:大家|各位)?(?:的)?(?:觀看|观看|收看|收聽|收听)"
+    r"|(?:多謝|多谢|謝謝|谢谢|感謝|感谢)(?:您|你|大家|各位)?(?:的)?(?:觀看|观看|觀賞|观赏|收看|收聽|收听)"
+    # a video's sign-off (「請在下方留言中按個讚」, 「記得訂閱我的頻道」): Apple's words go instead, so a real 「在下面留言」
+    # costs only whisper's spelling of it
+    r"|下方留言|下面留言|(?:按|點|点)(?:個|个)?(?:讚|赞)|小鈴鐺|小铃铛|開啟通知|开启通知"
+    r"|(?:請|请|歡迎|欢迎|記得|记得)[^，。,.！!？?]{0,6}(?:留言|訂閱|订阅)|(?:訂閱|订阅)(?:我的|我們的|我们的)?(?:頻道|频道)"
     r"|(?:請|请)(?:看|觀看|观看)(?:下方|下面)(?:的)?(?:影片|視頻|视频)|下方(?:的)?(?:影片|視頻|视频)"
     r"|thanks? (?:you )?for watching|please (?:like and )?subscribe|like and subscribe|subtitles? by|amara\.org",
     re.IGNORECASE)

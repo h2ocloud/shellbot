@@ -20,6 +20,7 @@
 Run: .venv/bin/python tests_apple_speech.py
 """
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -249,6 +250,9 @@ with patch.object(api_voice, "_dlog", lambda tag, msg: logged.append(msg)), \
         r = json.loads(api.mic_record_stop(""))
     check("stop, the default: whisper writes the text (Apple only showed the live words)", r.get("text") == "幫我打開 Chrome，然後寫信。"
           and not whisper and any(m.startswith("text: whisper in") for m in logged), r)
+    wl = [m for m in logged if m.startswith("text: whisper in")][-1:]
+    check("…the log line counts letters (whisper's, Apple's, the share Apple also heard), never the words",
+          wl and re.search(r"\(whisper 14 letters, Apple 11, shared 0\.57\)$", wl[0]) and "Chrome" not in wl[0] and "寫信" not in wl[0], wl)
     recording()
     with patch.object(stt_server, "text_within", lambda *a, **k: "幫我打開記事本，然後寫信。" + "接著把這份文件存到桌面，再寄給所有部門的同事們看看。"):
         r = json.loads(api.mic_record_stop(""))

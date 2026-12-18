@@ -218,7 +218,7 @@ H = types.ModuleType("office_board_harness")
 H.__file__ = str(HERE / "tests_office_board_ui.py")
 exec(compile(_src[:_src.index("\ndef run(")], H.__file__, "exec"), H.__dict__)   # its stand-in Python side and helpers, not its run
 
-M = {"base": 147951465, "small-q5_1": 190085487, "large-v3-turbo-q5_0": 574041195}
+M = {"base": 147951465, "small-q5_1": 190085487, "medium-q5_0": 539212467, "large-v3-turbo-q5_0": 574041195}
 # stt_models / stt_model_download / stt_model_progress / stt_models_save of the stand-in: a small model of the Python side
 PATCH = """
 if (window.top === window) {
@@ -232,7 +232,7 @@ if (window.top === window) {
     const s = window.__stt;
     if (prop === 'stt_models') return (...a) => { rec(prop, a); return R({
       models: Object.keys(M).map(n => ({name: n, file: 'ggml-' + n + '.bin', size: M[n], installed: !!s.installed[n]})),
-      live: {choice: s.choice.live, active: s.apple.offered && ['', 'apple'].includes(s.choice.live) ? 'apple' : (s.installed['small-q5_1'] ? 'small-q5_1' : 'base')},
+      live: {choice: s.choice.live, active: s.apple.offered && ['', 'apple'].includes(s.choice.live) ? 'apple' : (s.installed['medium-q5_0'] ? 'medium-q5_0' : s.installed['small-q5_1'] ? 'small-q5_1' : 'base')},
       apple: s.apple, final: {choice: s.choice.final, active: ''},
       language: s.choice.language, server: s.server, download: s.dl}); };
     if (prop === 'stt_model_download') return (...a) => { rec(prop, a);
@@ -296,11 +296,13 @@ def run(browser, base, engine):
                 label: document.getElementById('stt-final-label').textContent,
                 langOpts: Array.from(document.getElementById('stt-language').options).map(x => [x.value, x.textContent])}; }""")
     check("the three rows are visible", info["live"] and info["lang"] and info["fin"], info)
-    check("live model: base and small-q5_1 with size and state; base chosen while small is missing",
-          [v for v, _ in info["opts"]] == ["base", "small-q5_1"] and "148 MB" in info["opts"][0][1] and "已安裝" in info["opts"][0][1]
-          and "190 MB" in info["opts"][1][1] and "未安裝" in info["opts"][1][1] and info["sel"] == "base", info["opts"])
-    check("small-q5_1 not installed: its download button shows; the second pass has its own and the switch is off and disabled",
-          info["dlLive"] and info["dlFinal"] and info["finDisabled"] and not info["finOn"], info)
+    check("live model: base, small-q5_1 and medium-q5_0 with size and state; base chosen while the others are missing",
+          [v for v, _ in info["opts"]] == ["base", "small-q5_1", "medium-q5_0"] and "148 MB" in info["opts"][0][1] and "已安裝" in info["opts"][0][1]
+          and "190 MB" in info["opts"][1][1] and "未安裝" in info["opts"][1][1] and "539 MB" in info["opts"][2][1] and "未安裝" in info["opts"][2][1]
+          and info["sel"] == "base", info["opts"])
+    check("medium-q5_0 not installed: the live row's button offers it; the second pass has its own and the switch is off and disabled",
+          info["dlLive"] and info["dlFinal"] and info["finDisabled"] and not info["finOn"]
+          and page.inner_text("#btn-stt-dl-live").strip().endswith("medium-q5_0"), info)
     check("the language row: follow the interface (default), auto, 中文, English, 日本語",
           info["langVal"] == "" and [v for v, _ in info["langOpts"]] == ["", "auto", "zh", "en", "ja"]
           and info["langOpts"][0][1] == "跟著介面語言" and info["langOpts"][2][1] == "中文" and info["langOpts"][4][1] == "日本語", info["langOpts"])
@@ -328,9 +330,10 @@ def run(browser, base, engine):
     check("progress text with a percentage, the button put away while it runs",
           "%" in page.inner_text("#stt-dl-live-status") and page.evaluate("document.getElementById('btn-stt-dl-live').hidden"))
     check("the other download button is disabled while one runs", page.evaluate("document.getElementById('btn-stt-dl-final').disabled"))
-    page.wait_for_function("!document.getElementById('stt-live-model').options[1].textContent.includes('未安裝')", timeout=8000)
-    check("done: small-q5_1 reads installed, its button is gone", page.evaluate("document.getElementById('btn-stt-dl-live').hidden")
-          and "已安裝" in page.evaluate("document.getElementById('stt-live-model').options[1].textContent"))
+    page.wait_for_function("!document.getElementById('stt-live-model').options[2].textContent.includes('未安裝')", timeout=8000)
+    check("done: medium-q5_0 reads installed, its button is gone (small is not pushed on top of it)",
+          page.evaluate("document.getElementById('btn-stt-dl-live').hidden")
+          and "已安裝" in page.evaluate("document.getElementById('stt-live-model').options[2].textContent"))
     check("the finished download's button takes no room (computed display none)",
           page.evaluate("getComputedStyle(document.getElementById('btn-stt-dl-live')).display") == "none")
     check("the person's pinned choice (base) is kept after the download", page.input_value("#stt-live-model") == "base")
@@ -347,7 +350,12 @@ def run(browser, base, engine):
     page.wait_for_timeout(200)
     check("and off again saves ('base', '', 'ja')", saves(page)[-1] == ["base", "", "ja"], saves(page))
     check("a download was asked for by name, nothing else",
-          page.evaluate("window.__args.filter(a => a[0] === 'stt_model_download').map(a => a[1][0])") == ["small-q5_1", "large-v3-turbo-q5_0"])
+          page.evaluate("window.__args.filter(a => a[0] === 'stt_model_download').map(a => a[1][0])") == ["medium-q5_0", "large-v3-turbo-q5_0"])
+    page.select_option("#stt-live-model", "small-q5_1")
+    page.wait_for_timeout(200)
+    check("small-q5_1 chosen while missing: the live row's button now offers small-q5_1",
+          not page.evaluate("document.getElementById('btn-stt-dl-live').hidden")
+          and page.inner_text("#btn-stt-dl-live").strip().endswith("small-q5_1"), page.inner_text("#btn-stt-dl-live"))
     page.close()
 
     print(f"{tag} a failed download says why")
@@ -394,7 +402,7 @@ def run(browser, base, engine):
     check("en: whisper-cli hint", page.inner_text("#stt-engine-hint") == "whisper-server not found: using whisper-cli, slower", page.inner_text("#stt-engine-hint"))
     check("en: labels", page.inner_text("#settings-panel-bridge").count("Live words model") == 1
           and "Recognition language" in page.inner_text("#settings-panel-bridge") and "574 MB; about 1 s more" in page.inner_text("#stt-final-label")
-          and page.inner_text("#btn-stt-dl-live") == "Download small-q5_1" and "not installed" in page.evaluate("document.getElementById('stt-live-model').options[1].textContent"))
+          and page.inner_text("#btn-stt-dl-live") == "Download medium-q5_0" and "not installed" in page.evaluate("document.getElementById('stt-live-model').options[1].textContent"))
     page.close()
     page = new_page(browser, errors, lang="ja")
     open_stt(page, base)

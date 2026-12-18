@@ -177,9 +177,12 @@ sent, pages, asks, interrupts, logs = [], [], [], [], []
 helper = {"seq": 0, "reason": ""}
 
 
-def voice(action, timeout):
-    args = {"action": action}
+def voice(action, timeout, on=None):
+    args = {"action": action} if on is None else {"action": action, "on": on}
     asks.append(("voice", dict(args)))
+    if action == "waiting":
+        return {"ok": True, "result": {"action": "waiting", "on": on, "shown": helper.get("live", False) and on,
+                                       **({"text": "AI 停下來了，等你下一句 · 操作還剩 5 分鐘", "seconds_left": 290} if helper.get("live") and on else {})}}
     if args.get("action") == "stop":
         helper.update(seq=helper["seq"] + 1, reason="voice_stop")
         return {"ok": True, "result": {"action": "stop", "ended": 1}}
@@ -542,6 +545,76 @@ for label, fake_voice in (("the helper says no", lambda action, timeout: {"ok": 
           until(lambda: api._vm()["on"] is False) and pages[-1].get("computer_stopped") is False, pages[-1:])
 api._VM_VOICE = saved_voice
 
+print("── the AI waits for the next sentence: the red banner and the bar's second row say so")
+saved_note, saved_state = api._vm_note, getattr(api, "_agent_state_for_list", None)
+notes, tab_state = [], ["working"]
+api._vm_note = lambda text: notes.append(text)
+api._agent_state_for_list = lambda sid: tab_state[0]
+wst = {"sid": "s1"}
+helper["live"] = True
+
+
+def waiting_asks():
+    return [a[1].get("on") for a in asks if a[1].get("action") == "waiting"]
+
+
+del asks[:]
+api._vm_waiting_tick(wst)
+tab_state[0] = "done"
+api._vm_waiting_tick(wst)
+check("working, then 1 s done: nothing asked yet (the AI may only be between two steps)", waiting_asks() == [] and notes == [], (asks, notes))
+api._vm_waiting_tick(wst)
+check("2 s done: the helper is asked once to show the phrase, and the bar's second row repeats the helper's own words",
+      waiting_asks() == [True] and notes[-1:] == ["AI 停下來了，等你下一句 · 操作還剩 5 分鐘"], (asks, notes))
+for _ in range(3):
+    api._vm_waiting_tick(wst)
+check("while it waits: the helper is not asked again (one audit line per change), the bar row is kept up each second",
+      waiting_asks() == [True] and len(notes) == 4, (waiting_asks(), len(notes)))
+wst["waiting"]["at"] -= 200
+api._vm_waiting_tick(wst)
+check("the bar row's minutes count down from what the helper said", notes[-1].endswith("操作還剩 2 分鐘"), notes[-1:])
+tab_state[0] = "working"
+api._vm_waiting_tick(wst)
+check("the AI works again: the helper is asked to take the phrase down, the bar row stops", waiting_asks() == [True, False]
+      and wst.get("waiting") is None, (waiting_asks(), wst))
+n = len(notes)
+tab_state[0] = "decision"
+api._vm_waiting_tick(wst); api._vm_waiting_tick(wst)
+check("a question of its own (decision) also counts as waiting", waiting_asks() == [True, False, True] and len(notes) == n + 1,
+      (waiting_asks(), notes[n:]))
+helper["live"] = False
+tab_state[0] = "working"
+api._vm_waiting_tick(wst)
+tab_state[0] = "done"
+for _ in range(4):
+    api._vm_waiting_tick(wst)
+check("no computer session open: the helper shows nothing, so the bar says nothing and the helper is asked once, not each second",
+      waiting_asks() == [True, False, True, False, True] and len(notes) == n + 1, (waiting_asks(), notes[n:]))
+tab_state[0] = "working"
+api._vm_waiting_tick(wst)
+check("…and nothing to take down after it", waiting_asks() == [True, False, True, False, True], waiting_asks())
+api._VM_VOICE = staticmethod(lambda action, timeout, on=None: (_ for _ in ()).throw(OSError("gone")))
+tab_state[0] = "done"
+api._vm_waiting_tick(wst); api._vm_waiting_tick(wst)
+check("the helper is not there: no error, nothing shown", wst["waiting"] == {"shown": False, "text": "", "left": None, "at": wst["waiting"]["at"]},
+      wst)
+api._VM_VOICE = saved_voice
+api._agent_state_for_list = lambda sid: (_ for _ in ()).throw(RuntimeError("no snapshot"))
+wst2 = {"sid": "s1"}
+api._vm_waiting_tick(wst2)
+check("the tab's state cannot be read: counted as not waiting", wst2.get("idle_ticks") == 0 and wst2.get("waiting") is None, wst2)
+check("the bar row: minutes rounded up, at least 1, the phrase's words untouched",
+      VM.waiting_line("AI 停下來了，等你下一句 · 操作還剩 5 分鐘", 290, 0).endswith("還剩 5 分鐘")
+      and VM.waiting_line("The AI has stopped and is waiting for you · 5 min left", 61, 60) == "The AI has stopped and is waiting for you · 1 min left"
+      and VM.waiting_line("The AI has stopped and is waiting for you · 5 min left", 30, 600).startswith("The AI has stopped")
+      and VM.waiting_line("phrase 3", None, 0) == "phrase 3")
+api._vm_note = saved_note
+if saved_state is None:
+    del api._agent_state_for_list
+else:
+    api._agent_state_for_list = saved_state
+helper.pop("live", None)
+
 print("── the keys a stop presses")
 runs, writes = [], []
 fake_run = lambda cmd, **kw: runs.append(cmd) or types.SimpleNamespace(returncode=0)
@@ -602,11 +675,13 @@ for p in P:
 print("── static")
 src = (HERE / "voice_mode.py").read_text(encoding="utf-8")
 mods = {a.name.split(".")[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import) for a in n.names}
-check("voice_mode.py: standard library only, no network", mods <= {"array", "re", "threading"}, mods)
+check("voice_mode.py: standard library only, no network", mods <= {"array", "math", "re", "threading"}, mods)
 msrc = (HERE / "api_voice_mode.py").read_text(encoding="utf-8")
 check("the mixin never writes the recording to a file: the recorder's output is a pipe",
       '"pcm_s16le", "-"]' in msrc and ".pcm" not in msrc and ".wav" not in msrc)
 arch = (HERE / "docs" / "architecture.md").read_text(encoding="utf-8")
+check("the waiting banner: voice mode asks the helper only through its voice tool, with a fixed action and on/off, nothing else",
+      'self._VM_VOICE("waiting", 1.0, on=on)' in msrc and msrc.count('_VM_VOICE("waiting"') == 1 and msrc.count('_vm_waiting_ask(') == 3)
 check("architecture.md lists voice_mode.py and api_voice_mode.py", "`voice_mode.py`" in arch and "`api_voice_mode.py`" in arch)
 
 print(f"\nResults: {passed} passed, {failed} failed")

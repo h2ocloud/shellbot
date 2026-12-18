@@ -1128,7 +1128,7 @@
             <div class="sx-hint" id="stt-engine-hint"></div></div>
           <div class="sx-ctl">
             <select id="stt-live-model" class="sx-input"></select>
-            <button class="btn btn-ghost" id="btn-stt-dl-live" hidden><span data-i18n="sttModelDownload">Download</span> small-q5_1</button>
+            <button class="btn btn-ghost" id="btn-stt-dl-live" hidden><span data-i18n="sttModelDownload">Download</span> <span id="stt-dl-live-name">medium-q5_0</span></button>
             <span class="sx-hint" id="stt-dl-live-status"></span>
           </div>
         </div>
@@ -6841,7 +6841,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         sel.appendChild(o);
       });
     }
-    ['base', 'small-q5_1'].forEach(name => {
+    ['base', 'small-q5_1', 'medium-q5_0'].forEach(name => {
       const m = by[name];
       if (!m) return;
       const o = document.createElement('option');
@@ -6863,7 +6863,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     sttHint();
     const dl = st.download || {};
     const busy = dl.state === 'downloading';
-    [['small-q5_1', 'btn-stt-dl-live', 'stt-dl-live-status'], [finalName, 'btn-stt-dl-final', 'stt-dl-final-status']].forEach(([name, btnId, statusId]) => {
+    // the live row's button: the model downloading or failed (to retry), else the chosen whisper model when it is
+    // missing, else the one just downloaded (its "downloaded" line), else medium while it is missing (the most accurate
+    // that stays fast; small is offered when chosen)
+    const liveNames = ['medium-q5_0', 'small-q5_1'];
+    const missing = n => !!by[n] && !by[n].installed;
+    const chosen = sel.value;
+    const mine = liveNames.includes(dl.name);
+    sttm.dlLive = mine && (dl.state === 'downloading' || dl.state === 'failed') ? dl.name
+      : liveNames.includes(chosen) && missing(chosen) ? chosen
+      : mine && dl.state === 'done' ? dl.name : (missing('medium-q5_0') ? 'medium-q5_0' : '');
+    document.getElementById('stt-dl-live-name').textContent = sttm.dlLive;
+    [[sttm.dlLive, 'btn-stt-dl-live', 'stt-dl-live-status'], [finalName, 'btn-stt-dl-final', 'stt-dl-final-status']].forEach(([name, btnId, statusId]) => {
       const m = by[name];
       const btn = document.getElementById(btnId);
       const status = document.getElementById(statusId);
@@ -6922,6 +6933,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     sttm.live = this.value;
     sttHint();
     sttModelsSave();
+    sttModelsRender();   // the download button follows the choice
   });
   document.getElementById('stt-language').addEventListener('change', function() {
     sttm.language = this.value;
@@ -6934,7 +6946,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     this.setAttribute('aria-checked', String(sttm.final !== ''));
     sttModelsSave();
   });
-  document.getElementById('btn-stt-dl-live').addEventListener('click', () => sttModelDownload('small-q5_1'));
+  document.getElementById('btn-stt-dl-live').addEventListener('click', () => { if (sttm.dlLive) sttModelDownload(sttm.dlLive); });
   document.getElementById('btn-stt-dl-final').addEventListener('click', () => sttModelDownload('large-v3-turbo-q5_0'));
 
   document.getElementById('btn-stt-refresh').addEventListener('click', () => { syncSttPanel(); sttModelsSync(); });
