@@ -42,6 +42,7 @@ import wave
 from pathlib import Path
 
 import app_names
+import whisper_tokens
 
 MODEL_DIR = Path.home() / ".local" / "share" / "shellframe" / "whisper-models"
 MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
@@ -66,6 +67,7 @@ HINT_CHARS = 150           # …and the names together stay this short
 TAB_NAMES = 6              # the open tabs' names ("switch to the … tab"), before the app names
 TAB_CHARS = 48             # …together this short, each name at most TAB_NAME_CHARS
 TAB_NAME_CHARS = 16
+PROMPT_TOKENS = 200        # whisper.cpp keeps a prompt's last 224 tokens and drops its start (ZH_PROMPT): stay under
 TEXT_BUDGET_S = 2.0        # whisper writes the text sent unless it takes longer: then Apple's words go
 IDLE_SECONDS = 1800        # 30 minutes: about 350 MB for small-q5_1 while it waits (agreed 12/17)
 READY_SECONDS = 30
@@ -126,16 +128,26 @@ def app_hint(lang: str, names=None) -> str:
     """A short plain list of app names for whisper's prompt ("常用 App：Chrome、Safari、…"), so that an English name
     inside a Chinese sentence is written as the name. Common words first, at most HINT_NAMES names and HINT_CHARS
     characters; '' for a language that has no hint. Kept plain on purpose: a long or odd prompt leaks into the text."""
+    return _apps_text(lang, _hint_names(lang, names))
+
+
+def _hint_names(lang: str, names=None) -> list:
+    """The app names the hint holds: the first ones, at most HINT_NAMES and HINT_CHARS characters."""
     if lang not in ("zh", "en"):
-        return ""
+        return []
     sep = "、" if lang == "zh" else ", "
     chosen = []
     for n in (app_names.names(limit=HINT_NAMES) if names is None else names):
         if len(chosen) >= HINT_NAMES or len(sep.join(chosen + [n])) > HINT_CHARS:
             break
         chosen.append(n)
-    if not chosen:
+    return chosen
+
+
+def _apps_text(lang: str, chosen) -> str:
+    if not chosen or lang not in ("zh", "en"):
         return ""
+    sep = "、" if lang == "zh" else ", "
     return ("常用 App：" if lang == "zh" else "Apps: ") + sep.join(chosen) + ("。" if lang == "zh" else ".")
 
 
@@ -164,12 +176,28 @@ def tab_hint(lang: str, tabs=None) -> str:
     return ("分頁：" + "、".join(names) + "。") if lang == "zh" else ("Tabs: " + ", ".join(names) + ". ")
 
 
-def language_for(setting: str, ui_lang: str, names=None, tabs=None):
+def language_for(setting: str, ui_lang: str, names=None, tabs=None, path: str = ""):
     """(language, prompt) for whisper: the setting, or the interface language when the setting is ''. The prompt of
     Chinese is ZH_PROMPT, then the open tabs' names, then the app names; English gets the names alone. `names` and
-    `tabs` (tests) replace the Mac's."""
+    `tabs` (tests) replace the Mac's. With the model's `path`, app names and then tab names are dropped from the end
+    until whisper.cpp makes at most PROMPT_TOKENS tokens of the prompt: past its limit (224) it drops the beginning,
+    which is ZH_PROMPT. Unchanged when the model's vocabulary cannot be read."""
     lang = setting if setting in LANGUAGES and setting else (ui_lang if ui_lang in ("zh", "en", "ja") else "auto")
-    return lang, ((ZH_PROMPT if lang == "zh" else "") + tab_hint(lang, tabs) + app_hint(lang, names))
+    apps, tab_list = _hint_names(lang, names), list(_TABS if tabs is None else tabs)
+
+    def build():
+        return (ZH_PROMPT if lang == "zh" else "") + tab_hint(lang, tab_list) + _apps_text(lang, apps)
+    prompt = build()
+    while path and (apps or tab_list):
+        n = whisper_tokens.count(prompt, path)
+        if n is None or n <= PROMPT_TOKENS:
+            break
+        if apps:
+            apps.pop()
+        else:
+            tab_list.pop()
+        prompt = build()
+    return lang, prompt
 
 
 def download(name: str, model_dir=None, progress=None, url_base: str = MODEL_URL, opener=None) -> str:
@@ -572,8 +600,9 @@ def text_within(budget: float, wav_path: str = "", pcm: bytes = None, model_dir=
     path = text_model(model_dir)
     if not path or (not wav_path and not pcm):
         return None
-    lang, prompt = language_for(_CHOICES["language"], _CHOICES["ui"])
-    _note(f"text: language {lang}, prompt {len(prompt)} chars, {len(_TABS)} tab names")   # never the words
+    lang, prompt = language_for(_CHOICES["language"], _CHOICES["ui"], path=path)
+    _note(f"text: language {lang}, prompt {len(prompt)} chars, {whisper_tokens.count(prompt, path)} tokens, "
+          f"{len(_TABS)} tab names")                                                      # never the words
     eng = engine(path, run_dir or RUN_DIR)
     data = wav_bytes(pcm) if pcm else None
     box = []
@@ -599,7 +628,7 @@ def resident(wav_path: str, final: bool = False, model_dir=None, run_dir=None):
     path = path or live_model(_CHOICES["live"], model_dir)[1]
     if not path:
         return None
-    lang, prompt = language_for(_CHOICES["language"], _CHOICES["ui"])
+    lang, prompt = language_for(_CHOICES["language"], _CHOICES["ui"], path=path)
     return engine(path, run_dir or RUN_DIR).transcribe(wav_path, lang, prompt)
 
 

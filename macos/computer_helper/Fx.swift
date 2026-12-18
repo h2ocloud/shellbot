@@ -10,6 +10,8 @@ import QuartzCore
 // check skips this process. Nothing here decides, starts, extends or approves anything, and nothing here runs while no
 // effect is shown: there is no repeating timer, only Core Animation (which stops when the window is taken off screen)
 // and one pending fade-out after an action.
+// Two more things belong to a performed step (Live.swift calls them, never any decision): the frame pulses once, and the
+// cursor glow can land on the step's target without the real pointer moving (`glow(at:)`).
 
 /// The rules, with no AppKit window in them, so the self-test can run them.
 enum FxRules {
@@ -22,6 +24,8 @@ enum FxRules {
     /// The cursor glow's window (it holds the ripple too) and the halo inside it, in points.
     static let glowWindow: CGFloat = 220
     static let glowHalo: CGFloat = 140
+    /// The screen frame flashes brighter for this long on every performed step, then is back to normal.
+    static let pulseSeconds: TimeInterval = 0.6
 
     /// The flags a request carries: `fx` = {"cursor": bool, "screen": bool}. A flag that is missing, or not a boolean, is on.
     /// Only the exact value `false` turns one off.
@@ -45,6 +49,16 @@ enum FxRules {
     /// primary screen); the result is in AppKit points (origin bottom left).
     static func glowFrame(at p: CGPoint, primaryHeight: CGFloat) -> NSRect {
         NSRect(x: p.x - glowWindow / 2, y: primaryHeight - p.y - glowWindow / 2, width: glowWindow, height: glowWindow)
+    }
+
+    /// Where the glow lands for an element or window whose frame the helper read (global Core Graphics points, as the
+    /// accessibility API gives them: the same space as the pointer posts, so `glowFrame` does the only conversion).
+    /// nil when the frame is empty or not a number, or its centre is on no display (scrolled away): no glow then.
+    static func glowCentre(of frame: CGRect, screens: [CGRect]) -> CGPoint? {
+        guard frame.origin.x.isFinite, frame.origin.y.isFinite, frame.width.isFinite, frame.height.isFinite,
+              frame.width >= 1, frame.height >= 1 else { return nil }
+        let c = CGPoint(x: frame.midX, y: frame.midY)
+        return screens.contains { $0.contains(c) } ? c : nil
     }
 
     /// The four bands of the screen frame inside `bounds` (AppKit points, origin bottom left): top, bottom, left, right.
@@ -71,6 +85,68 @@ enum FxRules {
     }
 }
 
+/// What the red banner says for a moment when a step is performed. Fixed phrases plus the app's name, which the helper read
+/// itself: never any text the AI sent (typed text, keys, reasons) and never an element's title (page or app content).
+enum StepNote {
+    enum Kind: CaseIterable { case open, type, key, press, click, scroll, drag }
+
+    /// How long the phrase stays before the banner says its normal text again.
+    static let seconds: TimeInterval = 2
+    static let maxName = 24
+
+    /// Traditional Chinese when the first preferred language is Chinese, English otherwise.
+    static func isChinese(_ languages: [String]) -> Bool { languages.first?.lowercased().hasPrefix("zh") == true }
+
+    /// The app's name made safe for one line of the banner: no control, format (bidi, zero width) or line characters, at most
+    /// `maxName` characters. nil when nothing is left.
+    static func cleanName(_ raw: String?) -> String? {
+        guard let raw = raw else { return nil }
+        let kept = String(String.UnicodeScalarView(raw.unicodeScalars.filter {
+            ![.control, .format, .lineSeparator, .paragraphSeparator, .unassigned, .privateUse, .surrogate].contains($0.properties.generalCategory)
+        }))
+        let name = String(kept.trimmingCharacters(in: .whitespaces).prefix(maxName)).trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : name
+    }
+
+    /// The phrase for one step. `app` is the front app's name (for `open`: the app being opened); without one the
+    /// "in <app>" part is left out.
+    static func phrase(_ kind: Kind, app rawApp: String?, zh: Bool) -> String {
+        let app = cleanName(rawApp)
+        if zh {
+            if kind == .open { return "AI：開啟 " + (app ?? "App") }
+            let what: String
+            switch kind {
+            case .type: what = "輸入文字"
+            case .key: what = "按下按鍵"
+            case .press: what = "按下介面上的項目"
+            case .click: what = "點一下"
+            case .scroll: what = "捲動"
+            default: what = "拖曳"
+            }
+            return "AI：" + (app.map { "在 \($0) " } ?? "") + what
+        }
+        if kind == .open { return "AI: opening " + (app ?? "an app") }
+        let what: String
+        switch kind {
+        case .type: what = "typing"
+        case .key: what = "pressing a key"
+        case .press: what = "pressing an item"
+        case .click: what = "clicking"
+        case .scroll: what = "scrolling"
+        default: what = "dragging"
+        }
+        return "AI: " + what + (app.map { " in \($0)" } ?? "")
+    }
+
+    /// The banner's normal text and its Stop button.
+    static func normalText(zh: Bool) -> String {
+        zh ? "ShellBot：AI 正在看這個畫面並操作 · Control+Option+Esc 停止"
+           : "ShellBot: an AI is watching this screen and acting · Control+Option+Esc stops it"
+    }
+
+    static func stopLabel(zh: Bool) -> String { zh ? "停止" : "Stop" }
+}
+
 private final class FxPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -90,6 +166,7 @@ final class FxOverlay {
     private var generation = 0
     private var fadeWork: DispatchWorkItem?
     private var frames: [FxPanel] = []
+    private var frameSides: [Int] = []
     private var screenObserver: NSObjectProtocol?
 
     private static func uptime() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -124,6 +201,16 @@ final class FxOverlay {
         lock.lock(); let on = cursorOn; lock.unlock()
         guard on else { return }
         DispatchQueue.main.async { [self] in showCursor(at: p, down: down) }
+    }
+
+    /// The glow lands on `p` (global Core Graphics points) for a moment, without the real pointer moving: the helper read where
+    /// a step's target is. Only with the cursor switch on, like the pointer's own glow.
+    func glow(at p: CGPoint) { pointer(p, down: false) }
+
+    /// A performed step: the screen frame flashes brighter for `FxRules.pulseSeconds`, then is back. Only while the frame is up
+    /// (a live session with the screen switch on). With reduced motion it is the same brief change without a fade.
+    func pulse() {
+        DispatchQueue.main.async { [self] in flashFrames() }
     }
 
     /// Takes the glow down at once and waits for it: the helper looks at what is under the pointer (an AX hit test) right before
@@ -275,6 +362,7 @@ final class FxOverlay {
         lock.lock(); let show = FxRules.screenShown(active: activeOn, enabled: screenOn); lock.unlock()
         frames.forEach { $0.orderOut(nil); $0.contentView?.layer?.removeAllAnimations() }
         frames = []
+        frameSides = []
         if !show {
             if let o = screenObserver { NotificationCenter.default.removeObserver(o); screenObserver = nil }
             return
@@ -297,25 +385,47 @@ final class FxOverlay {
                 panel.setFrame(rect, display: false)
                 panel.orderFrontRegardless()
                 frames.append(panel)
+                frameSides.append(i)
             }
         }
     }
 
+    private func flashFrames() {
+        guard !frames.isEmpty else { return }
+        let animates = FxRules.animates(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        for (panel, side) in zip(frames, frameSides) {
+            guard let layer = panel.contentView?.layer else { continue }
+            let flash = FxOverlay.bandLayer(bounds: layer.bounds, side: side, bright: true)
+            layer.addSublayer(flash)
+            if animates {
+                flash.opacity = 0
+                let rise = CAKeyframeAnimation(keyPath: "opacity")
+                rise.values = [0.0, 1.0, 0.0]
+                rise.keyTimes = [0, 0.25, 1]
+                rise.duration = FxRules.pulseSeconds
+                rise.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                flash.add(rise, forKey: "pulse")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + FxRules.pulseSeconds) { flash.removeFromSuperlayer() }
+        }
+    }
+
     /// One band of the frame: strong at the screen's edge, nothing at its inner side. `side`: 0 top, 1 bottom, 2 left, 3 right.
-    private static func bandView(size: CGSize, side: Int, animates: Bool) -> NSView {
-        let bounds = CGRect(origin: .zero, size: size)
-        let view = NSView(frame: bounds)
-        view.wantsLayer = true
+    /// `bright`: the step pulse's lighter, stronger colour, drawn over the normal band for a moment.
+    private static func bandLayer(bounds: CGRect, side: Int, bright: Bool) -> CALayer {
         let root = CALayer()
         root.frame = bounds
-        let edge = NSColor(calibratedRed: 0.45, green: 0.62, blue: 1.0, alpha: 1)
+        let edge = bright ? NSColor(calibratedRed: 0.8, green: 0.9, blue: 1.0, alpha: 1)
+                          : NSColor(calibratedRed: 0.45, green: 0.62, blue: 1.0, alpha: 1)
         let g = CAGradientLayer()
         g.frame = bounds
-        g.colors = [edge.withAlphaComponent(0.8).cgColor, edge.withAlphaComponent(0.3).cgColor, edge.withAlphaComponent(0).cgColor]
+        g.colors = bright
+            ? [edge.withAlphaComponent(1).cgColor, edge.withAlphaComponent(0.6).cgColor, edge.withAlphaComponent(0).cgColor]
+            : [edge.withAlphaComponent(0.8).cgColor, edge.withAlphaComponent(0.3).cgColor, edge.withAlphaComponent(0).cgColor]
         g.locations = [0, 0.4, 1]
-        let w: CGFloat = 2
+        let w: CGFloat = bright ? 3 : 2
         let line = CALayer()
-        line.backgroundColor = edge.withAlphaComponent(0.85).cgColor
+        line.backgroundColor = edge.withAlphaComponent(bright ? 1 : 0.85).cgColor
         switch side {
         case 0:
             g.startPoint = CGPoint(x: 0.5, y: 1); g.endPoint = CGPoint(x: 0.5, y: 0)
@@ -332,6 +442,15 @@ final class FxOverlay {
         }
         root.addSublayer(g)
         root.addSublayer(line)
+        return root
+    }
+
+    /// One band of the frame, with its slow breathing unless motion is reduced.
+    private static func bandView(size: CGSize, side: Int, animates: Bool) -> NSView {
+        let bounds = CGRect(origin: .zero, size: size)
+        let view = NSView(frame: bounds)
+        view.wantsLayer = true
+        let root = bandLayer(bounds: bounds, side: side, bright: false)
         if animates {
             let breathe = CABasicAnimation(keyPath: "opacity")
             breathe.fromValue = 1.0

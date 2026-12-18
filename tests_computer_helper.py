@@ -124,6 +124,39 @@ try:
     check("the effects' flags arrive as `fx` next to args, read in one place in Broker.swift, and no tool reads them",
           sources["Broker.swift"].count('obj["fx"]') == 1 and "FxRules.flags(" in sources["Broker.swift"]
           and not re.search(r'args\["fx"\]|\.setFx\(', re.sub(r"//.*", "", sources["BrokerLive.swift"] + sources["Policy.swift"])))
+    # Every step is visible, and the red banner has a Stop the AI cannot reach.
+    live_code = re.sub(r"//.*", "", sources["Live.swift"])
+    perform_src = live_code.split("func perform(_ op: LiveOp)")[-1].split("private func announce(")[0]
+    announce_src = live_code.split("private func announce(")[1].split("static func appName(")[0]
+    banner_src = live_code.split("final class LiveBanner")[1]
+    own_src = live_code.split("func ownPanelFrames()")[-1].split("func setFx(")[0]
+    check("every performed step is announced first (pulse, banner phrase, glow), on the main thread or a background queue, never waiting",
+          perform_src.index("announce(op)") < perform_src.index("switch op") and "fx.pulse()" in announce_src
+          and "banner.note(phrase)" in announce_src and "DispatchQueue.main.async" in announce_src
+          and "DispatchQueue.global(qos: .utility).async" in announce_src and "usleep" not in announce_src and ".sync" not in announce_src)
+    check("the banner phrase is StepNote's fixed text plus an app name the helper looked up (front app or NSWorkspace); no AI text goes in it",
+          "StepNote.phrase(op.noteKind, app: named" in announce_src and "NSWorkspace.shared.frontmostApplication?.localizedName" in announce_src
+          and "appName(bundleID: id)" in announce_src
+          and not re.search(r"\.type\(let|\.setText\(let \w+, let|\.key\(let|\.title|\.value", announce_src))
+    check("the target glow comes from the element's or the focused element's frame (press, set_text, type, key) and the opened app's window (open); the pointer steps keep their own single glow",
+          "case .press(let ref), .setText(let ref, _)" in announce_src and "focusedElement()" in announce_src
+          and "glowFrontWindow(of: bundleID)" in perform_src and "fx.glow(at: c)" in live_code and live_code.count("fx.pointer(") == 1
+          and "FxRules.glowCentre(" in live_code)
+    check("the banner's text panel is click-through (ignoresMouseEvents = true) and not a FloatingPanel; only its Stop panel is a FloatingPanel that takes clicks; both are non-activating on every space; ownPanelFrames() adds the Stop panels only (an AI pointer step there is refused)",
+          banner_src.count("ignoresMouseEvents = true") == 1 and banner_src.count("FloatingPanel(") == 1 and banner_src.count("NSPanel(") == 1
+          and re.search(r"t\.ignoresMouseEvents = true", banner_src) and "ignoresMouseEvents = false" not in banner_src
+          and banner_src.count(".nonactivatingPanel") == 2 and ".canJoinAllSpaces" in banner_src and "var stopPanels: [NSPanel] { items.map { $0.stop } }" in banner_src
+          and "banner.stopPanels" in own_src and "banner.panels" not in own_src and "textPanel" not in own_src and "$0.text" not in own_src
+          and "LiveRules.hitsPanel(p, panels: live.ownPanelFrames())" in re.sub(r"//.*", "", sources["BrokerLive.swift"]))
+    check("the banner's Stop button ends every session like the stop key: bannerStopAction in main.swift -> Broker.stopFromBanner -> endAll(banner_stop, personDenied: true)",
+          "bannerStopAction?()" in banner_src
+          and re.search(r"bannerStopAction = \{ broker\.stopFromBanner\(\) \}", sources["main.swift"])
+          and re.search(r'func stopFromBanner\(\)\s*\{\s*endAll\(reason: "banner_stop", personDenied: true\)\s*\}', sources["Broker.swift"])
+          and "banner_stop" in sources["Broker.swift"].split("Why sessions last ended")[1].split("\n")[0])
+    check("the free-run hint is a plain panel line (not a warning), counted per live session, and names the real checkbox label",
+          "PanelLine(text: s.freeHintText, warn: false, hint: true)" in sources["BrokerLive.swift"]
+          and "liveState.countPanel(session.id)" in sources["BrokerLive.swift"] and "panelCounts.removeAll()" in sources["BrokerLive.swift"]
+          and "freeBox.trimmingCharacters" in sources["Panel.swift"] and len(re.findall(r"freeHint: \"", sources["Panel.swift"])) == 2)
     # The lifetime and the hand-over: shape checks on the source, so a later edit cannot quietly drop them.
     check("the helper watches its ShellBot launcher with a kqueue exit source, not a poll",
           "makeProcessSource" in sources["Lifetime.swift"] and ".exit" in sources["Lifetime.swift"]
@@ -191,7 +224,11 @@ try:
                      "test_fx_flags_absent_or_odd_is_on_only_false_is_off",
                      "test_fx_screen_frame_shows_only_for_a_live_session_with_its_switch_on",
                      "test_fx_cursor_glow_fades_1_5_seconds_after_the_last_action", "test_fx_reduce_motion_means_no_animation",
-                     "test_fx_geometry_is_a_thin_ring_and_a_centred_glow", "test_fx_switches_reach_the_backend_and_change_nothing_else"):
+                     "test_fx_geometry_is_a_thin_ring_and_a_centred_glow", "test_fx_switches_reach_the_backend_and_change_nothing_else",
+                     "test_step_banner_phrases_are_fixed_and_never_carry_the_ais_text",
+                     "test_step_glow_lands_on_the_centre_of_the_target_frame",
+                     "test_free_run_hint_shows_from_the_third_panel_of_a_session",
+                     "test_banner_stop_ends_everything_like_the_stop_key_with_a_cooldown"):
             check(f"SELFTEST: ok {name}", f"ok {name}" in lines)
         check("SELFTEST never opens the socket", not (st_base / "helper.sock").exists())
         print("  " + (results[-1] if results else "(no Results line)"))

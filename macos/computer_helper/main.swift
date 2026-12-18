@@ -5,6 +5,8 @@ import Foundation
 // Wiring only. The helper reads no environment variables and no command-line arguments.
 
 nonisolated(unsafe) var stopKeyAction: (() -> Void)?
+/// The Stop button on the red banner (Live.swift's LiveBanner calls it, on the main thread): the same end as the stop key.
+nonisolated(unsafe) var bannerStopAction: (() -> Void)?
 
 /// Carbon hot key: Ctrl+Option+Esc. Needs no permission. Returns false if it cannot be registered.
 func registerStopKey() -> Bool {
@@ -50,6 +52,7 @@ func runHelper() -> Never {
 
     services.stopKeyOK = registerStopKey()
     stopKeyAction = { broker.endAll(reason: "stop_key", personDenied: true) }
+    bannerStopAction = { broker.stopFromBanner() }
 
     // Sleep, display sleep, fast user switch and screen lock end every session.
     let ws = NSWorkspace.shared.notificationCenter

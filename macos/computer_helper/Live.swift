@@ -99,9 +99,31 @@ enum LiveOp {
         case .open: return "open"
         }
     }
+
+    /// Which fixed phrase the banner says for this step (StepNote). Says nothing of what the step carries.
+    var noteKind: StepNote.Kind {
+        switch self {
+        case .click: return .click
+        case .drag: return .drag
+        case .scroll: return .scroll
+        case .type, .setText: return .type
+        case .key: return .key
+        case .press: return .press
+        case .open: return .open
+        }
+    }
 }
 
 enum LiveRules {
+    /// The step panel that first carries the "don't ask each step" hint, counted per session.
+    static let freeHintFrom = 3
+
+    /// The hint shows on the 3rd step panel of a session and every one after it, never in a free run, and only where the
+    /// checkbox it names exists (the session request panel offers it to a verified AI only).
+    static func showsFreeHint(panelNumber: Int, freeRun: Bool, verified: Bool) -> Bool {
+        !freeRun && verified && panelNumber >= freeHintFrom
+    }
+
     /// Apps no live action may touch at all: the places where permissions, passwords and ShellBot's own decisions live.
     /// Prefix match on the bundle id (lowercased).
     static let blockedPrefixes: [String] = [
@@ -453,7 +475,8 @@ final class RealLiveBackend: LiveBackend {
     private var capturing = false
     private var content: (SCShareableContent, TimeInterval)?
     private var lastOwnPost: TimeInterval = 0
-    private var banner: [NSPanel] = []
+    /// The red banner on every screen: says an AI is acting, what each step is for a moment, and has the Stop button.
+    private let banner = LiveBanner()
     /// The cursor glow and the screen frame: the person sees whose pointer it is (Fx.swift).
     private let fx = FxOverlay()
     private let queue = DispatchQueue(label: "shellbot.computer.live")
@@ -707,7 +730,7 @@ final class RealLiveBackend: LiveBackend {
 
     func bundleID(pid: Int32) -> String? { NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }
 
-    private static func attr(_ el: AXUIElement, _ name: String) -> AnyObject? {
+    static func attr(_ el: AXUIElement, _ name: String) -> AnyObject? {
         var v: AnyObject?
         return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
     }
@@ -718,7 +741,7 @@ final class RealLiveBackend: LiveBackend {
         return ""
     }
 
-    private static func frame(_ el: AXUIElement) -> CGRect? {
+    static func frame(_ el: AXUIElement) -> CGRect? {
         guard let p = attr(el, kAXPositionAttribute), let s = attr(el, kAXSizeAttribute),
               CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
         var pt = CGPoint.zero, sz = CGSize.zero
@@ -882,8 +905,8 @@ final class RealLiveBackend: LiveBackend {
         return ids.prefix(Int(count)).map { CGDisplayBounds($0) }
     }
 
-    /// The front app's focused element, when it is one: what Enter or Space would press.
-    func focused() -> HitInfo? {
+    /// The focused accessibility element, when it belongs to the front app.
+    static func focusedElement() -> AXUIElement? {
         guard AXIsProcessTrusted() else { return nil }
         let sys = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(sys, 0.4)
@@ -893,6 +916,14 @@ final class RealLiveBackend: LiveBackend {
         let el = r as! AXUIElement  // swiftlint:disable:this force_cast
         var pid: pid_t = 0
         guard AXUIElementGetPid(el, &pid) == .success, pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        return el
+    }
+
+    /// The front app's focused element, when it is one: what Enter or Space would press.
+    func focused() -> HitInfo? {
+        guard let el = RealLiveBackend.focusedElement() else { return nil }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(el, &pid) == .success else { return nil }
         var label = RealLiveBackend.string(el, kAXTitleAttribute)
         if label.isEmpty { label = RealLiveBackend.string(el, kAXDescriptionAttribute) }
         return HitInfo(role: RealLiveBackend.string(el, kAXRoleAttribute), title: String(label.prefix(120)), pid: pid,
@@ -916,6 +947,7 @@ final class RealLiveBackend: LiveBackend {
 
     func perform(_ op: LiveOp) -> String? {
         guard AXIsProcessTrusted() else { return "no_accessibility" }
+        announce(op)      // visible effects only: nothing here waits, and nothing here decides
         switch op {
         case .click(let p, let button, let count):
             showRing(at: p)
@@ -997,8 +1029,72 @@ final class RealLiveBackend: LiveBackend {
             }
             _ = sem.wait(timeout: .now() + 5)
             if failed { return "app_not_found" }
+            glowFrontWindow(of: bundleID)
         }
         return nil
+    }
+
+    // MARK: what a step shows
+
+    /// Every performed step shows itself: the screen frame pulses, the banner says what it is for a moment, and where the target's
+    /// place is known the glow lands there. Called on the stepping thread; each part hands over to the main thread or a
+    /// background queue, so the step never waits for any of it.
+    private func announce(_ op: LiveOp) {
+        fx.pulse()
+        let named: String?
+        if case .open(let id) = op { named = RealLiveBackend.appName(bundleID: id) } else { named = NSWorkspace.shared.frontmostApplication?.localizedName }
+        let phrase = StepNote.phrase(op.noteKind, app: named, zh: StepNote.isChinese(Locale.preferredLanguages))
+        DispatchQueue.main.async { [banner = self.banner] in banner.note(phrase) }
+        switch op {
+        case .click, .drag, .scroll, .open:
+            break     // the pointer posts show their own glow; an open glows once the app is up
+        case .press(let ref), .setText(let ref, _):
+            DispatchQueue.global(qos: .utility).async { [self] in
+                let el = ref as! AXUIElement  // swiftlint:disable:this force_cast
+                AXUIElementSetMessagingTimeout(el, 0.4)
+                glow(RealLiveBackend.frame(el))
+            }
+        case .type, .key:
+            DispatchQueue.global(qos: .utility).async { [self] in
+                glow(RealLiveBackend.focusedElement().flatMap { RealLiveBackend.frame($0) })
+            }
+        }
+    }
+
+    /// The localized name of the app for a bundle id, as macOS gives it (a running copy first, else the installed one).
+    static func appName(bundleID id: String) -> String? {
+        if let n = NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.localizedName { return n }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
+        let shown = FileManager.default.displayName(atPath: url.path)
+        return shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown
+    }
+
+    private func glow(_ frame: CGRect?) {
+        guard let f = frame, let c = FxRules.glowCentre(of: f, screens: RealLiveBackend.screenFrames()) else { return }
+        fx.glow(at: c)
+    }
+
+    /// After an open: the glow lands in the middle of that app's front window when it can be read within about a second.
+    /// Best effort, in the background; nothing happens when it cannot be read.
+    private func glowFrontWindow(of bundleID: String) {
+        DispatchQueue.global(qos: .utility).async { [self] in
+            let deadline = Date().addingTimeInterval(1)
+            repeat {
+                if let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                    let ax = AXUIElementCreateApplication(app.processIdentifier)
+                    AXUIElementSetMessagingTimeout(ax, 0.3)
+                    for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+                        if let w = RealLiveBackend.attr(ax, name), CFGetTypeID(w) == AXUIElementGetTypeID(),
+                           let f = RealLiveBackend.frame(w as! AXUIElement),  // swiftlint:disable:this force_cast
+                           FxRules.glowCentre(of: f, screens: RealLiveBackend.screenFrames()) != nil {
+                            glow(f)
+                            return
+                        }
+                    }
+                }
+                usleep(100_000)
+            } while Date() < deadline
+        }
     }
 
     /// A red ring where the step lands, for about half a second: the person sees what the AI is doing. It lets clicks
@@ -1036,14 +1132,15 @@ final class RealLiveBackend: LiveBackend {
         return lastOwnPost == 0 ? 1e9 : ProcessInfo.processInfo.systemUptime - lastOwnPost
     }
 
-    /// The helper's visible panels (approvals, hand-overs), in global Core Graphics points. The banner is left out: it
-    /// lets clicks through.
+    /// The helper's visible panels (approvals, hand-overs, and the banner's Stop button panels), in global Core Graphics
+    /// points. The AI's pointer steps never land on one: only the person clicks those. The banner's text panels are left out:
+    /// they let clicks through.
     func ownPanelFrames() -> [CGRect] {
-        let read: () -> [CGRect] = {
+        let read: () -> [CGRect] = { [banner = self.banner] in
             let primary = NSScreen.screens.first?.frame.height ?? 0
-            return NSApp.windows.filter { $0.isVisible && $0 is FloatingPanel }.map {
-                PanelOcclusion.toCoreGraphics(appKitRect: $0.frame, primaryHeight: primary)
-            }
+            var windows = NSApp.windows.filter { $0.isVisible && $0 is FloatingPanel }
+            for b in banner.stopPanels where b.isVisible && !windows.contains(b) { windows.append(b) }
+            return windows.map { PanelOcclusion.toCoreGraphics(appKitRect: $0.frame, primaryHeight: primary) }
         }
         if Thread.isMainThread { return read() }
         var out: [CGRect] = []
@@ -1055,33 +1152,9 @@ final class RealLiveBackend: LiveBackend {
 
     func setBanner(_ on: Bool) {
         fx.setActive(on)
-        DispatchQueue.main.async { [self] in
-            banner.forEach { $0.orderOut(nil) }
-            banner = []
-            guard on else { return }
-            for screen in NSScreen.screens {
-                let text = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
-                    ? "ShellBot：AI 正在看這個畫面並操作 · Control+Option+Esc 停止"
-                    : "ShellBot: an AI is watching this screen and acting · Control+Option+Esc stops it"
-                let label = NSTextField(labelWithString: text)
-                label.font = .boldSystemFont(ofSize: 12)
-                label.textColor = .white
-                let size = label.fittingSize
-                let w = size.width + 28, h: CGFloat = 24
-                let f = screen.frame
-                let p = NSPanel(contentRect: NSRect(x: f.midX - w / 2, y: f.maxY - h - 30, width: w, height: h),
-                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-                p.isOpaque = false
-                p.backgroundColor = NSColor.systemRed.withAlphaComponent(0.85)
-                p.level = .statusBar
-                p.ignoresMouseEvents = true
-                p.hidesOnDeactivate = false
-                p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-                label.frame = NSRect(x: 14, y: (h - size.height) / 2, width: size.width, height: size.height)
-                p.contentView?.addSubview(label)
-                p.orderFrontRegardless()
-                banner.append(p)
-            }
+        DispatchQueue.main.async { [banner = self.banner] in
+            banner.hide()
+            if on { banner.show() }
         }
     }
 
@@ -1091,4 +1164,108 @@ final class RealLiveBackend: LiveBackend {
         _ = AXIsProcessTrustedWithOptions(opts)
         if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
     }
+}
+
+/// The red banner: on every screen a click-through text panel with, at its right end, a small panel of its own holding the Stop
+/// button, so the bar reads as one. It is up for the whole live session, says an AI is acting, says for about two seconds what
+/// each step is (StepNote), and Stop ends every session like the stop key does.
+/// Both panels are non-activating and on all spaces, so they never take focus from the person's app. Only the Stop panel takes
+/// clicks (the person's own clicks on whatever is under the text go through), and only it is a FloatingPanel: so only it is one
+/// of the helper's own panels that the AI's pointer steps are refused on (`stopPanels`). Main thread only.
+final class LiveBanner: NSObject {
+    private struct Item {
+        let text: NSPanel
+        let stop: FloatingPanel
+        let label: NSTextField
+        let button: NSButton
+        let screen: NSRect
+    }
+
+    private static let height: CGFloat = 24
+    private static let level = NSWindow.Level.statusBar
+    private var items: [Item] = []
+    private var generation = 0
+    private var normal = ""
+
+    /// The Stop button panels, the only part of the banner that takes clicks.
+    var stopPanels: [NSPanel] { items.map { $0.stop } }
+
+    private static func configure(_ p: NSPanel) {
+        p.isOpaque = false
+        p.backgroundColor = NSColor.systemRed.withAlphaComponent(0.85)
+        p.level = level
+        p.hasShadow = false
+        p.hidesOnDeactivate = false
+        p.isReleasedWhenClosed = false
+        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+    }
+
+    func show() {
+        hide()
+        let zh = StepNote.isChinese(Locale.preferredLanguages)
+        normal = StepNote.normalText(zh: zh)
+        for screen in NSScreen.screens {
+            let t = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: LiveBanner.height),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            LiveBanner.configure(t)
+            t.ignoresMouseEvents = true
+            let s = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 60, height: LiveBanner.height),
+                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            LiveBanner.configure(s)
+            let label = NSTextField(labelWithString: normal)
+            label.font = .boldSystemFont(ofSize: 12)
+            label.textColor = .white
+            let button = FirstClickButton(title: StepNote.stopLabel(zh: zh), target: self, action: #selector(stopClicked))
+            button.isBordered = false
+            button.wantsLayer = true
+            button.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.28).cgColor
+            button.layer?.cornerRadius = 4
+            button.attributedTitle = NSAttributedString(string: button.title, attributes: [
+                .font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.white])
+            button.keyEquivalent = ""
+            t.contentView?.addSubview(label)
+            s.contentView?.addSubview(button)
+            let item = Item(text: t, stop: s, label: label, button: button, screen: screen.frame)
+            items.append(item)
+            layout(item, text: normal)
+            t.orderFrontRegardless()
+            s.orderFrontRegardless()
+        }
+    }
+
+    func hide() {
+        generation += 1
+        items.forEach { $0.text.orderOut(nil); $0.stop.orderOut(nil) }
+        items = []
+    }
+
+    /// Says `text` for `StepNote.seconds`, then the normal text again. A newer step replaces it and restarts the time.
+    func note(_ text: String) {
+        guard !items.isEmpty else { return }
+        generation += 1
+        let mine = generation
+        items.forEach { layout($0, text: text) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + StepNote.seconds) { [weak self] in
+            guard let self = self, self.generation == mine else { return }
+            self.items.forEach { self.layout($0, text: self.normal) }
+        }
+    }
+
+    /// The text panel is as wide as its text; the Stop panel sits against its right edge, and the pair is centred at the top of
+    /// the screen. A new text width moves both.
+    private func layout(_ item: Item, text: String) {
+        item.label.stringValue = text
+        let size = item.label.fittingSize
+        let h = LiveBanner.height
+        let textW = 14 + size.width + 8
+        let btnW = item.button.attributedTitle.size().width + 16, btnH: CGFloat = 18
+        let stopW = btnW + 8
+        let x = item.screen.midX - (textW + stopW) / 2, y = item.screen.maxY - h - 30
+        item.label.frame = NSRect(x: 14, y: (h - size.height) / 2, width: size.width, height: size.height)
+        item.button.frame = NSRect(x: 0, y: (h - btnH) / 2, width: btnW, height: btnH)
+        item.text.setFrame(NSRect(x: x, y: y, width: textW, height: h), display: true)
+        item.stop.setFrame(NSRect(x: x + textW, y: y, width: stopW, height: h), display: true)
+    }
+
+    @objc func stopClicked() { bannerStopAction?() }
 }

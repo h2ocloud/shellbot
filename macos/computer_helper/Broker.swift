@@ -58,7 +58,7 @@ final class Broker {
     var waitLimit: TimeInterval = 30
     /// How long mac_open waits for the app to be the front app before it answers front: false.
     var openFrontWait: TimeInterval = 2
-    /// Why sessions last ended (stop_key, screen_locked, the sleep notices, expired, stopped, voice_stop, shellbot_gone)
+    /// Why sessions last ended (stop_key, banner_stop, screen_locked, the sleep notices, expired, stopped, voice_stop, shellbot_gone)
     /// and a counter that goes up at every end: ShellBot's voice mode reads it (the `voice` tool) to turn the microphone
     /// off when the person used the stop key, locked the screen or the session ran out.
     private let endLock = NSLock()
@@ -462,7 +462,11 @@ final class Broker {
 
     // MARK: lifecycle events
 
-    /// Stop key, sleep, screen lock.
+    /// The Stop button on the red banner: the same end as the stop key, cooldown included. Stopping is always safe, so nothing
+    /// gates it; the AI cannot reach the button (the banner is one of the helper's own panels, which its pointer steps refuse).
+    func stopFromBanner() { endAll(reason: "banner_stop", personDenied: true) }
+
+    /// Stop key, the banner's Stop button (both with personDenied: true, so the cooldown starts), sleep, screen lock.
     func endAll(reason: String, personDenied: Bool) {
         let pending = policy.pendingApprovals()
         let handoffs = policy.openHandoffs()

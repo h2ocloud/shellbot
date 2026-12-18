@@ -108,9 +108,10 @@ def open_tab(page, tab):
     page.wait_for_timeout(300)
 
 
-def push(page, on, label="", why=""):
+def push(page, on, label="", why="", computer=False):
     """What Python does: remember the state (the page asks again when the window gets focus), then tell the page."""
-    page.evaluate("(a) => { window.__vm.state.on = a[0]; window.__sfVoiceMode({on: a[0], label: a[1], why: a[2]}); }", [on, label, why])
+    page.evaluate("(a) => { window.__vm.state.on = a[0]; window.__sfVoiceMode({on: a[0], label: a[1], why: a[2], computer_stopped: a[3]}); }",
+                  [on, label, why, computer])
 
 
 def count(page, name):
@@ -295,6 +296,24 @@ def run(browser, base, engine):
     push(page, False, "", "toggle")
     page.wait_for_timeout(200)
     check("the person's own switch needs no notice", page.evaluate("!document.getElementById('sfvm-toast')"))
+    push(page, True, "x")
+    push(page, False, "", "toggle", True)
+    page.wait_for_selector("#sfvm-toast", timeout=3000)
+    check("…unless it also ended operating this computer: then it says so",
+          "已關閉聲控，也停止了操作電腦" in page.evaluate("document.getElementById('sfvm-toast').textContent"))
+    page.evaluate("document.getElementById('sfvm-toast').remove()")
+    push(page, True, "x")
+    push(page, False, "", "voice", True)
+    page.wait_for_selector("#sfvm-toast", timeout=3000)
+    said = page.evaluate("document.getElementById('sfvm-toast').textContent")
+    check("off by voice with a session ended: who turned it off, then that the computer stopped too",
+          "你說了關閉聲控" in said and "操作電腦也停止了" in said, said)
+    page.evaluate("document.getElementById('sfvm-toast').remove()")
+    push(page, True, "x")
+    push(page, False, "", "banner_stop")
+    page.wait_for_selector("#sfvm-toast", timeout=3000)
+    check("the red bar's Stop: the notice names it", "紅條上的停止" in page.evaluate("document.getElementById('sfvm-toast').textContent"))
+    page.evaluate("document.getElementById('sfvm-toast').remove()")
     page.close()
 
     print(f"{tag} the button follows voice_mode_state and stays in the chat view")

@@ -73,6 +73,7 @@
   function offText(code) {
     switch (code) {
       case 'stop_key': return t('The stop key ended voice mode: the microphone is off.', '停止鍵結束了聲控模式，麥克風已關閉。');
+      case 'banner_stop': return t('You pressed Stop on the red bar: operating this computer and voice mode are off.', '你按了紅條上的停止：操作電腦和聲控模式都已關閉。');
       case 'screen_locked': return t('The screen locked: voice mode and the microphone are off.', '螢幕鎖定了，聲控模式和麥克風已關閉。');
       case 'expired': return t('The live session ran out: voice mode and the microphone are off.', '即時工作階段時間到了，聲控模式和麥克風已關閉。');
       case 'idle': return t('Nothing heard for 15 minutes: voice mode and the microphone are off.', '15 分鐘沒聽到聲音，聲控模式和麥克風已關閉。');
@@ -198,7 +199,15 @@
   root.__sfVoiceMode = function (p) {
     p = p || {};
     setOn(p.on === true, p.label, p.sid);
-    if (p.on !== true && p.why) toast(offText(p.why));
+    if (p.on !== true && p.why) {
+      // Voice mode off ends operating this computer too (Python, _vm_end_computer): say so when a session ended.
+      const stopped = p.computer_stopped === true
+        ? t('Operating this computer stopped too.', '操作電腦也停止了。') : '';
+      const said = offText(p.why);
+      const text = said && stopped ? said + ' ' + stopped
+        : said || (stopped ? t('Voice mode is off, and operating this computer stopped too.', '已關閉聲控，也停止了操作電腦。') : '');
+      if (text) toast(text);
+    }
   };
 
   // ---- Esc: stop the current operation ---------------------------------------------------------------------

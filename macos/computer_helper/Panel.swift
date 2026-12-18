@@ -45,6 +45,8 @@ struct PanelStrings: Equatable {
     let closeButtonWarn: String
     let trashDropWarn: String
     let unreadWarn: String
+    /// A plain hint on a step panel (never a warning); %@ = the free-run checkbox's label as the session request panel shows it.
+    let freeHint: String
 
     static let en = PanelStrings(
         title: "An AI program asks to operate apps on this Mac",
@@ -79,7 +81,8 @@ struct PanelStrings: Equatable {
         freeStillAsks: "Steps are not asked one by one now, but this one could send, delete, pay or close something, so it waits for you",
         closeButtonWarn: "This click closes a window (unsaved work may be lost)",
         trashDropWarn: "This drop puts things in the Trash",
-        unreadWarn: "What is under the pointer could not be read (screen edge), so this step waits for you")
+        unreadWarn: "What is under the pointer could not be read (screen edge), so this step waits for you",
+        freeHint: "Asked at every step? Next time you allow, you can tick \u{201C}%@\u{201D} (sending, deleting, paying and terminals still ask)")
 
     static let zhHant = PanelStrings(
         title: "有 AI 程式要求操作這台 Mac 上的 App",
@@ -112,7 +115,16 @@ struct PanelStrings: Equatable {
         freeStillAsks: "現在不逐步問，但這一步可能會送出、刪除、付款或關閉東西，所以等你決定",
         closeButtonWarn: "這一下會關掉視窗（沒存的內容可能會不見）",
         trashDropWarn: "這樣放下會把東西丟到垃圾桶",
-        unreadWarn: "讀不到指標下面是什麼（螢幕邊緣），所以這一步等你決定")
+        unreadWarn: "讀不到指標下面是什麼（螢幕邊緣），所以這一步等你決定",
+        freeHint: "每一步都要問？下次允許時可以勾「%@」（傳送、刪除、付款、終端機仍會問）")
+
+    /// The free-run checkbox's label as the panel shows it, without the colon that leads into the lengths beside it.
+    var freeBoxName: String {
+        freeBox.trimmingCharacters(in: CharacterSet(charactersIn: ":：").union(.whitespaces))
+    }
+
+    /// The hint line for a step panel, with the checkbox's real label in it.
+    var freeHintText: String { freeHint.replacingOccurrences(of: "%@", with: freeBoxName) }
 
     /// Chosen by the macOS preferred languages. Traditional Chinese or English; Japanese can come later.
     static func choose(languages: [String]) -> PanelStrings {
@@ -135,6 +147,8 @@ struct PanelLine: Equatable {
     let text: String
     /// Shown in red: something the person should look at twice. A warning, not a refusal.
     let warn: Bool
+    /// A quiet, plain hint (grey, regular weight): neither a fact nor a warning.
+    var hint: Bool = false
 }
 
 /// How the tmux the helper just checked compares with the one the person approved last time (12 hex characters each).
@@ -468,8 +482,9 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         stack.addArrangedSubview(label(model.kind == .handoff ? s.handoffTitle : (model.kind == .action ? s.actionTitle : s.title),
                                        bold: true, size: 14))
         for entry in model.actionLines {
-            let l = label(entry.text, bold: true, size: 13)
+            let l = label(entry.text, bold: !entry.hint, size: entry.hint ? 11 : 13)
             if entry.warn { l.textColor = .systemRed }
+            if entry.hint { l.textColor = .secondaryLabelColor }
             stack.addArrangedSubview(l)
         }
         if let data = model.actionImage, let image = NSImage(data: data) {

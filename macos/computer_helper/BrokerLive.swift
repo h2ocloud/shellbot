@@ -68,10 +68,18 @@ final class LiveState {
     }
 
     func forgetAll() {
-        cond.lock(); looks.removeAll(); cond.unlock()
+        cond.lock(); looks.removeAll(); panelCounts.removeAll(); cond.unlock()
     }
 
     private var lastTargets: [String: String] = [:]
+    private var panelCounts: [String: Int] = [:]
+
+    /// A step panel is about to be shown in `session`: how many it has shown now, this one included. A new session starts at 0.
+    func countPanel(_ session: String) -> Int {
+        cond.lock(); defer { cond.unlock() }
+        panelCounts[session, default: 0] += 1
+        return panelCounts[session] ?? 1
+    }
 
     /// The app the session's last step acted on or asked about (bundle id), for the "target changed app" warning.
     func lastTarget(_ session: String) -> String? {
@@ -484,6 +492,10 @@ extension Broker {
         }
         if session.freeRun {
             lines.append(PanelLine(text: s.freeStillAsks, warn: true))
+        }
+        // From the third panel of a session on: where "don't ask each step" is. A hint only, no rule changes.
+        if LiveRules.showsFreeHint(panelNumber: liveState.countPanel(session.id), freeRun: session.freeRun, verified: session.verified) {
+            lines.append(PanelLine(text: s.freeHintText, warn: false, hint: true))
         }
         if LiveRules.menuItemClosesOrDeletes(role: hit?.role, title: hit?.title) {
             lines.append(PanelLine(text: s.closeMenuWarn, warn: true))

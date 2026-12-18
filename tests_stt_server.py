@@ -399,6 +399,48 @@ for t in ("幫我打開字幕", "打開 YouTube 訂閱這個頻道", "幫我打�
           "切到研究那個分頁", "打開影片資料夾"):
     check(f"said: {t!r}", not stt_server.made_up(t))
 
+print("── the prompt stays under whisper.cpp's limit (it drops the beginning past 224 tokens)")
+import struct, whisper_tokens
+byte_model = Path(tempfile.mkdtemp(prefix="sf-bytes-")) / "ggml-bytes.bin"
+with open(byte_model, "wb") as f:      # every token is one byte: the count is the prompt's UTF-8 length
+    f.write(struct.pack("<I", 0x67676D6C) + struct.pack("<11i", 256, 1500, 384, 6, 4, 448, 384, 6, 4, 80, 1)
+            + struct.pack("<2i", 1, 1) + b"\0" * 4 + struct.pack("<i", 256))
+    for b in range(256):
+        f.write(struct.pack("<I", 1) + bytes([b]))
+CJK = ["網路銀行轉帳", "螢幕錄影工具", "影像編輯軟體", "雲端硬碟同步", "視訊會議系統", "電子郵件管理", "行事曆提醒", "筆記本整理"]
+short = stt_server.language_for("", "zh", NAMES, ["研究", "文件"], path=str(byte_model))[1]
+check("a prompt under the limit is unchanged", short == stt_server.language_for("", "zh", NAMES, ["研究", "文件"])[1], short)
+long_ = stt_server.language_for("", "zh", CJK, ["研究", "文件"], path=str(byte_model))[1]
+full = stt_server.language_for("", "zh", CJK, ["研究", "文件"])[1]
+check("over the limit: app names go from the end, the first sentence and the tabs stay",
+      len(full.encode()) > stt_server.PROMPT_TOKENS and len(long_.encode()) <= stt_server.PROMPT_TOKENS
+      and long_.startswith(stt_server.ZH_PROMPT + "分頁：研究、文件。常用 App：網路銀行轉帳") and long_.count("、") < full.count("、"),
+      (len(full.encode()), len(long_.encode()), long_))
+saved_limit = stt_server.PROMPT_TOKENS
+try:
+    stt_server.PROMPT_TOKENS = len((stt_server.ZH_PROMPT + "分頁：研究。").encode())
+    tight = stt_server.language_for("", "zh", CJK, ["研究", "文件"], path=str(byte_model))[1]
+    check("then tab names from the end", tight == stt_server.ZH_PROMPT + "分頁：研究。", tight)
+    stt_server.PROMPT_TOKENS = 5
+    check("the first sentence is never dropped", stt_server.language_for("", "zh", CJK, ["研究"], path=str(byte_model))[1]
+          == stt_server.ZH_PROMPT)
+finally:
+    stt_server.PROMPT_TOKENS = saved_limit
+check("a model whose vocabulary cannot be read: the prompt as before",
+      stt_server.language_for("", "zh", CJK, ["研究"], path="/nonexistent/model.bin")[1]
+      == stt_server.language_for("", "zh", CJK, ["研究"])[1])
+check("Japanese and auto stay without a prompt", stt_server.language_for("", "ja", CJK, ["研究"], path=str(byte_model)) == ("ja", ""))
+real_model = stt_server.model_path("small-q5_1")
+if real_model:
+    real_prompt = stt_server.language_for("", "zh", None, ["研究", "文件", "設計", "財務", "系統", "會議"], path=real_model)[1]
+    n_real = whisper_tokens.count(real_prompt, real_model)
+    check("the real model and this Mac's app names: the prompt is at most PROMPT_TOKENS tokens", n_real <= stt_server.PROMPT_TOKENS, n_real)
+    cjk_prompt = stt_server.language_for("", "zh", CJK * 3, ["研究", "文件"], path=real_model)[1]
+    check("…and Chinese app names that would pass 224 tokens are cut to fit, the first sentence kept",
+          whisper_tokens.count(cjk_prompt, real_model) <= stt_server.PROMPT_TOKENS and cjk_prompt.startswith(stt_server.ZH_PROMPT))
+else:
+    skip("real model prompt size", "no small-q5_1 here")
+
 print("── whisper writing its prompt back")
 try:
     stt_server.set_tabs(["Research", "Docs", "Admin", "Insight", "Systems"])

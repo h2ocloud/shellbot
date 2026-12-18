@@ -450,12 +450,14 @@ check("…nothing stands out (silence only, or too short): 0", VM.speech_start(b
 check("…an even byte offset", VM.speech_start(b"\0\0" * 12345 + tone(1.0)) % 2 == 0)
 
 print("── what turns it off")
-for reason in ("stop_key", "screen_locked", "expired"):
+for reason in ("stop_key", "banner_stop", "screen_locked", "expired"):
     helper.update(seq=5, reason="voice_stop")
     turn_on([])
     time.sleep(0.15)
     helper.update(seq=6, reason=reason)
     check(f"the helper's {reason}: off", until(lambda: api._vm()["on"] is False) and pages[-1].get("why") == reason, pages[-1:])
+    check(f"…the helper already ended its sessions: no second stop, the page says nothing more",
+          ("voice", {"action": "stop"}) not in asks and pages[-1].get("computer_stopped") is False, (asks, pages[-1:]))
 for reason in ("stopped", "voice_stop"):
     helper.update(seq=7, reason="")
     turn_on([])
@@ -509,6 +511,36 @@ with patch.object(api, "_vm_blocked", lambda sid: False):
 check("…and go before the first sentence, as a message of their own", len(sent) == 2 and "mac_request" in sent[0][1]
       and sent[1][1].endswith("打開記事本") and "mac_request" not in sent[1][1], sent)
 off()
+
+print("── voice mode off ends operating this computer (whoever started it)")
+for how in ("toggle", "voice", "sfctl", "idle"):
+    turn_on([])
+    time.sleep(0.15)
+    if how == "toggle":
+        api.voice_mode_toggle("")
+    elif how == "sfctl":
+        api._voice_mode_rpc("voice_mode_off", {})
+    else:
+        api._vm_off(how)
+    check(f"off ({how}): the helper's voice stop is asked, and the page says operating the computer stopped too",
+          until(lambda: api._vm()["on"] is False) and ("voice", {"action": "stop"}) in asks
+          and pages[-1].get("computer_stopped") is True and pages[-1].get("why") == how, (asks[-2:], pages[-1:]))
+    check(f"…the log says how many ended ({how})", any("1 computer session(s) ended" in m for m in logs[-5:]), logs[-3:])
+turn_on([])
+time.sleep(0.15)
+api._vm_off("quit", page=False)
+check("quitting: no stop asked (the helper ends with ShellBot)", ("voice", {"action": "stop"}) not in asks, asks)
+saved_voice = api._VM_VOICE
+for label, fake_voice in (("the helper says no", lambda action, timeout: {"ok": False} if action == "stop" else voice(action, timeout)),
+                          ("the helper is not there", lambda action, timeout: (_ for _ in ()).throw(OSError("gone")) if action == "stop"
+                           else voice(action, timeout))):
+    api._VM_VOICE = staticmethod(fake_voice)
+    turn_on([])
+    time.sleep(0.15)
+    api.voice_mode_toggle("")
+    check(f"{label}: voice mode still turns off, nothing claimed about the computer",
+          until(lambda: api._vm()["on"] is False) and pages[-1].get("computer_stopped") is False, pages[-1:])
+api._VM_VOICE = saved_voice
 
 print("── the keys a stop presses")
 runs, writes = [], []

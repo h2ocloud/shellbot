@@ -44,7 +44,7 @@ import voice_mode
 from api_host import main
 from sf_log import _dlog, _swallow
 
-_HELPER_OFF = {"stop_key", "screen_locked", "expired"}
+_HELPER_OFF = {"stop_key", "banner_stop", "screen_locked", "expired"}   # the helper ended: voice mode goes too
 
 
 def _lang() -> str:
@@ -333,8 +333,9 @@ class VoiceModeApiMixin:
         stt_server.set_tabs([])     # the tabs' names were for voice mode: push-to-talk dictation goes back to the app names
         if q is not None:
             q.put(None)
+        stopped = 0 if reason in _HELPER_OFF or reason == "quit" else self._vm_end_computer()
         if page:   # first: the button turns grey at once, the processes take a moment to end
-            self._vm_page({"on": False, "why": reason})
+            self._vm_page({"on": False, "why": reason, "computer_stopped": stopped > 0})
         if reason != "quit":
             voice_control.play_sound("Pop")
         self._vm_kill(rec)
@@ -346,7 +347,23 @@ class VoiceModeApiMixin:
         except Exception:
             pass
         _dlog("voice", f"voice mode off ({reason}): {sent} sent ({whisper} changed by whisper), {dropped} dropped, {halts} stops, "
-                       f"{blocked} not typed (a question on screen)")
+                       f"{blocked} not typed (a question on screen), {stopped} computer session(s) ended")
+
+    def _vm_end_computer(self) -> int:
+        """Voice mode off ends operating this computer too, every session, whoever started it (typing or voice): the
+        person turned the microphone off and should not have to find a second switch; stopping more is the safe side,
+        and the red banner's Stop and the session request are there to start again. Through the helper's `voice` tool,
+        which can only end (no cooldown: nothing was refused). -> how many ended (0 when the helper is not there)."""
+        try:
+            reply = self._VM_VOICE("stop", 1.0)
+        except Exception:
+            _swallow("voice_mode:end_computer")
+            return 0
+        res = reply.get("result") if isinstance(reply, dict) and reply.get("ok") else None
+        try:
+            return int(res.get("ended") or 0) if isinstance(res, dict) else 0
+        except (TypeError, ValueError):
+            return 0
 
     # ── what was said ───────────────────────────────────────────────────────
     def _vm_volatile(self, text: str) -> None:

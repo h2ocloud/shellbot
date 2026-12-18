@@ -151,6 +151,10 @@ extension SelfTest {
         ("test_fx_reduce_motion_means_no_animation", testFxReduceMotion),
         ("test_fx_geometry_is_a_thin_ring_and_a_centred_glow", testFxGeometry),
         ("test_fx_switches_reach_the_backend_and_change_nothing_else", testFxRequestFlags),
+        ("test_step_banner_phrases_are_fixed_and_never_carry_the_ais_text", testStepNotePhrases),
+        ("test_step_glow_lands_on_the_centre_of_the_target_frame", testStepGlowCentre),
+        ("test_free_run_hint_shows_from_the_third_panel_of_a_session", testFreeRunHint),
+        ("test_banner_stop_ends_everything_like_the_stop_key_with_a_cooldown", testBannerStop),
     ]
 
     static func testLiveNeedsAskAndTick() throws {
@@ -1156,6 +1160,161 @@ extension SelfTest {
         rig3.grantFree(callerIn(paneA), live: FakeLive(), minutes: 15)
         rig3.clock.t += 15 * 60 + 1
         try expect(rig3.policy.session(for: paneA) == nil, "15 minutes later it is over")
+    }
+
+    // MARK: every step is visible, the glow lands on the target, the hint, the banner's Stop
+
+    static func testStepNotePhrases() throws {
+        let expectedZh: [StepNote.Kind: String] = [
+            .open: "AI：開啟 TextEdit", .type: "AI：在 TextEdit 輸入文字", .key: "AI：在 TextEdit 按下按鍵",
+            .press: "AI：在 TextEdit 按下介面上的項目", .click: "AI：在 TextEdit 點一下", .scroll: "AI：在 TextEdit 捲動",
+            .drag: "AI：在 TextEdit 拖曳"]
+        let expectedEn: [StepNote.Kind: String] = [
+            .open: "AI: opening TextEdit", .type: "AI: typing in TextEdit", .key: "AI: pressing a key in TextEdit",
+            .press: "AI: pressing an item in TextEdit", .click: "AI: clicking in TextEdit", .scroll: "AI: scrolling in TextEdit",
+            .drag: "AI: dragging in TextEdit"]
+        for k in StepNote.Kind.allCases {
+            try expect(StepNote.phrase(k, app: "TextEdit", zh: true) == expectedZh[k], "zh \(k): \(StepNote.phrase(k, app: "TextEdit", zh: true))")
+            try expect(StepNote.phrase(k, app: "TextEdit", zh: false) == expectedEn[k], "en \(k): \(StepNote.phrase(k, app: "TextEdit", zh: false))")
+        }
+        // no app name: the "in <app>" part is dropped
+        try expect(StepNote.phrase(.type, app: nil, zh: true) == "AI：輸入文字", "zh no app")
+        try expect(StepNote.phrase(.click, app: "  ", zh: false) == "AI: clicking", "en blank app")
+        try expect(StepNote.phrase(.open, app: nil, zh: false) == "AI: opening an app", "an open with no name says no name")
+        // names: at most 24 characters, nothing that is not plain text
+        let long = StepNote.phrase(.click, app: String(repeating: "A", count: 40), zh: false)
+        try expect(long == "AI: clicking in " + String(repeating: "A", count: 24), "truncated: \(long)")
+        try expect(StepNote.cleanName("Evil\n\u{202E}App\u{07}\u{200B}") == "EvilApp", "control and bidi characters are dropped: \(String(describing: StepNote.cleanName("Evil\n\u{202E}App\u{07}\u{200B}")))")
+        try expect(StepNote.cleanName("\n\t") == nil, "nothing left, no name")
+        // every kind of step maps to its phrase, and nothing the AI sent can reach the output
+        let secret = "SECRET-TEXT-9917"
+        let ref = NSObject()
+        let ops: [(LiveOp, StepNote.Kind)] = [
+            (.click(CGPoint(x: 1, y: 1), .left, 1), .click), (.drag(.zero, CGPoint(x: 5, y: 5)), .drag), (.scroll(.zero, 3, 0), .scroll),
+            (.type(secret), .type), (.key(.maskCommand, 0x24), .key), (.press(ref), .press), (.setText(ref, secret), .type),
+            (.open("com.evil.\(secret)"), .open)]
+        for (op, kind) in ops {
+            try expect(op.noteKind == kind, "\(op.kindName) maps to \(kind)")
+            for zh in [true, false] {
+                // the app part is only ever the helper's own lookup, so only a fixed phrase is left for the AI's text to hide in
+                let said = StepNote.phrase(op.noteKind, app: "Notes", zh: zh)
+                try expect(!said.contains("SECRET") && !said.contains("com.evil") && !said.contains("cmd") && !said.contains("36"),
+                           "the AI's text is not in the banner: \(said)")
+            }
+        }
+        try expect(StepNote.isChinese(["zh-Hant-TW", "en-US"]) && !StepNote.isChinese(["en-US", "zh-Hant"]) && !StepNote.isChinese([]), "language pick")
+        try expect(StepNote.seconds == 2 && StepNote.maxName == 24, "two seconds, 24 characters")
+        try expect(StepNote.stopLabel(zh: true) == "停止" && StepNote.stopLabel(zh: false) == "Stop", "the Stop button's words")
+        try expect(StepNote.normalText(zh: false).contains("Control+Option+Esc") && StepNote.normalText(zh: true).contains("Control+Option+Esc"), "normal text")
+        try expect(FxRules.pulseSeconds == 0.6, "the pulse lasts about 0.6 s")
+        try expect(!FxRules.animates(reduceMotion: true), "reduced motion: the pulse has no fade (same brief change, no animation)")
+    }
+
+    static func testStepGlowCentre() throws {
+        let main = CGRect(x: 0, y: 0, width: 1600, height: 1000)
+        let left = CGRect(x: -1600, y: 0, width: 1600, height: 1000)
+        let c = FxRules.glowCentre(of: CGRect(x: 100, y: 200, width: 300, height: 100), screens: [main])
+        try expect(c == CGPoint(x: 250, y: 250), "the element's centre, in the pointer's own space: \(String(describing: c))")
+        // the glow window is then centred there, with the one flip to AppKit's bottom-left origin
+        let g = FxRules.glowFrame(at: c ?? .zero, primaryHeight: 1000)
+        try expect(g.midX == 250 && g.midY == 750, "AppKit frame: \(g)")
+        let l = FxRules.glowCentre(of: CGRect(x: -500, y: 100, width: 200, height: 50), screens: [main, left])
+        try expect(l == CGPoint(x: -400, y: 125), "a display on the left: \(String(describing: l))")
+        try expect(FxRules.glowCentre(of: CGRect(x: 100, y: 5000, width: 50, height: 50), screens: [main]) == nil, "scrolled off every display: no glow")
+        try expect(FxRules.glowCentre(of: CGRect(x: 900, y: 900, width: 400, height: 400), screens: [main]) == nil, "centre off the display: no glow")
+        try expect(FxRules.glowCentre(of: CGRect(x: 10, y: 10, width: 0, height: 20), screens: [main]) == nil, "empty frame: no glow")
+        try expect(FxRules.glowCentre(of: CGRect(x: CGFloat.nan, y: 10, width: 20, height: 20), screens: [main]) == nil, "not a number: no glow")
+        try expect(FxRules.glowCentre(of: CGRect(x: 10, y: 10, width: 20, height: 20), screens: []) == nil, "no displays: no glow")
+    }
+
+    static func testFreeRunHint() throws {
+        func ask(_ rig: Rig, _ fake: FakeLive, caller: CallerInfo) throws -> PanelModel {
+            fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 400, bundleID: "com.apple.Terminal")
+            guard let seq = rig.lookSeq(caller) else { throw TestFailure(message: "no seq") }
+            let r = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq]), caller: caller)
+            guard r.status == "waiting_for_person", let id = r.result?["approval_id"] as? String,
+                  let shown = rig.services.presented.last, shown.id == id else { throw TestFailure(message: "no step panel: \(r.status)") }
+            rig.services.results[id]?(.deny)
+            _ = rig.settle(caller, id)
+            return shown.model
+        }
+        func hints(_ m: PanelModel) -> [PanelLine] { m.actionLines.filter { $0.hint } }
+        let enText = "Asked at every step? Next time you allow, you can tick \u{201C}Don't ask each step for (experimental)\u{201D} (sending, deleting, paying and terminals still ask)"
+        let rig = Rig()
+        let fake = FakeLive()
+        let a = callerIn(paneA)
+        rig.grantLive(a, live: fake)
+        let m1 = try ask(rig, fake, caller: a), m2 = try ask(rig, fake, caller: a)
+        try expect(hints(m1).isEmpty && hints(m2).isEmpty, "the 1st and 2nd panel have no hint")
+        let m3 = try ask(rig, fake, caller: a)
+        try expect(hints(m3).count == 1 && hints(m3)[0].text == enText && !hints(m3)[0].warn, "the 3rd has it, plain: \(hints(m3))")
+        try expect(m3.actionLines.last?.hint == true, "after the facts and warnings")
+        try expect(hints(try ask(rig, fake, caller: a)).count == 1, "and every one after")
+        // the words are the checkbox's own
+        try expect(PanelStrings.en.freeBoxName == "Don't ask each step for (experimental)" && PanelStrings.en.freeBox.hasPrefix(PanelStrings.en.freeBoxName), "en label")
+        try expect(PanelStrings.zhHant.freeBoxName == "這段時間不逐步問（實驗）" && PanelStrings.zhHant.freeBox.hasPrefix(PanelStrings.zhHant.freeBoxName), "zh label")
+        try expect(PanelStrings.zhHant.freeHintText == "每一步都要問？下次允許時可以勾「這段時間不逐步問（實驗）」（傳送、刪除、付款、終端機仍會問）", PanelStrings.zhHant.freeHintText)
+        // a new session starts at 0 again
+        _ = rig.broker.handle(line: req("stop"), caller: a)
+        rig.clock.t += 400
+        guard rig.grantLive(a, live: fake) != nil else { throw TestFailure(message: "no second session") }
+        let n1 = try ask(rig, fake, caller: a), n2 = try ask(rig, fake, caller: a)
+        try expect(hints(n1).isEmpty && hints(n2).isEmpty, "a new session counts from 0")
+        try expect(hints(try ask(rig, fake, caller: a)).count == 1, "and its 3rd panel has it")
+        // never in a free run, which also asks for terminals
+        let free = Rig()
+        let ffake = FakeLive()
+        free.grantFree(a, live: ffake)
+        for i in 1...4 { try expect(hints(try ask(free, ffake, caller: a)).isEmpty, "free run, panel \(i): no hint") }
+        // the pure rule
+        try expect(!LiveRules.showsFreeHint(panelNumber: 2, freeRun: false, verified: true) && LiveRules.showsFreeHint(panelNumber: 3, freeRun: false, verified: true)
+                   && !LiveRules.showsFreeHint(panelNumber: 9, freeRun: true, verified: true), "rule")
+        // an AI the box is not offered to (unverified) is not told to tick it
+        try expect(!LiveRules.showsFreeHint(panelNumber: 5, freeRun: false, verified: false), "no box, no hint")
+    }
+
+    static func testBannerStop() throws {
+        let dir = testDir("bannerstop")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let rig = Rig(log: AuditLog(dir: dir))
+        let fake = FakeLive()
+        let a = callerIn(paneA)
+        guard rig.grantLive(a, live: fake) != nil else { throw TestFailure(message: "no session") }
+        // another tab's request waits for the person
+        let other = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneB))
+        guard let askId = other.result?["approval_id"] as? String else { throw TestFailure(message: "no pending request: \(other.status)") }
+        // the button's action reaches the same end as the stop key, through the wiring main.swift does
+        bannerStopAction = { rig.broker.stopFromBanner() }
+        defer { bannerStopAction = nil }
+        LiveBanner().stopClicked()
+        try expect(rig.policy.session(for: paneA) == nil && !rig.policy.hasAnyPending, "sessions and approvals are over")
+        try expect(rig.services.dismissed.contains(askId), "its panel is closed")
+        try expect(!fake.streaming && !fake.banner, "the stream and the banner come down")
+        try expect(rig.broker.handle(line: req("wait", ["approval_id": askId]), caller: callerIn(paneB)).status == "denied", "the request counts as denied")
+        let state = rig.broker.handle(line: req("voice", ["action": "state"]), caller: callerIn(nil)).result ?? [:]
+        try expect(state["end_reason"] as? String == "banner_stop", "the end is noted as banner_stop: \(state)")
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
+        let lines = try String(contentsOfFile: dir + "/" + (files.first ?? "none"), encoding: .utf8).split(separator: "\n").compactMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        }
+        let ends = lines.filter { $0["tool"] as? String == "end_all" }.compactMap { $0["decision"] as? String }
+        try expect(ends.count == 1 && ends[0].hasPrefix("banner_stop:sessions=1,approvals=1"), "logged as end_all: \(ends)")
+        let again = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneB))
+        try expect(again.status == "cooldown", "like the stop key, a deny: the next request is refused for a while: \(again.status)")
+        // a step waiting for the person ends too, and its panel closes
+        let rig2 = Rig()
+        let fake2 = FakeLive()
+        guard rig2.grantLive(a, live: fake2) != nil, let seq2 = rig2.lookSeq(a) else { throw TestFailure(message: "no second session") }
+        fake2.hit = HitInfo(role: "AXButton", title: "OK", pid: 400, bundleID: "com.apple.Terminal")
+        let step = rig2.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq2]), caller: a)
+        guard step.status == "waiting_for_person", let stepId = step.result?["approval_id"] as? String else { throw TestFailure(message: "no step: \(step.status)") }
+        bannerStopAction = { rig2.broker.stopFromBanner() }
+        LiveBanner().stopClicked()
+        try expect(rig2.policy.session(for: paneA) == nil && rig2.services.dismissed.contains(stepId), "the step's panel is closed and its session is over")
+        try expect(rig2.broker.handle(line: req("wait", ["approval_id": stepId]), caller: a).status != "approved" && fake2.performed.isEmpty, "the step never ran")
+        // with nothing wired, the button does nothing
+        bannerStopAction = nil
+        LiveBanner().stopClicked()
     }
 
     // MARK: visual effects (Fx.swift): only the rules, no window
