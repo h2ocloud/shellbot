@@ -58,9 +58,14 @@ BASE_FALLBACKS = (Path.home() / ".cache" / "whisper-models" / "ggml-base.bin",
 LIVE_CHOICES = ("small-q5_1", "base")          # the default live model: the first one installed
 FINAL_CHOICES = ("large-v3-turbo-q5_0",)       # optional second pass after the recording stops; off unless chosen
 LANGUAGES = ("", "auto", "zh", "en", "ja")     # "" follows the interface language
-ZH_PROMPT = "以下是繁體中文的句子。"            # without it the small models often answer in simplified characters
+# Without the first clause the small models often answer in simplified characters; the second keeps an English name
+# inside a Chinese sentence in English letters (measured with synthetic speech: fewer misheard names than without it).
+ZH_PROMPT = "以下是繁體中文的句子，會夾雜英文名稱。"
 HINT_NAMES = 24            # app names in whisper's prompt: its limit is 224 tokens, and every word of it can leak into the text
 HINT_CHARS = 150           # …and the names together stay this short
+TAB_NAMES = 6              # the open tabs' names ("switch to the … tab"), before the app names
+TAB_CHARS = 48             # …together this short, each name at most TAB_NAME_CHARS
+TAB_NAME_CHARS = 16
 TEXT_BUDGET_S = 2.0        # whisper writes the text sent unless it takes longer: then Apple's words go
 IDLE_SECONDS = 1800        # 30 minutes: about 350 MB for small-q5_1 while it waits (agreed 12/17)
 READY_SECONDS = 30
@@ -134,11 +139,37 @@ def app_hint(lang: str, names=None) -> str:
     return ("常用 App：" if lang == "zh" else "Apps: ") + sep.join(chosen) + ("。" if lang == "zh" else ".")
 
 
-def language_for(setting: str, ui_lang: str, names=None):
+_TABS = []                 # the open tabs' names, as voice mode last saw them (set_tabs)
+
+
+def set_tabs(labels) -> None:
+    """The open tabs' names, for whisper's prompt: a person says 「切到研究那個分頁」, and a name it has seen written
+    is far more often written right. Kept to TAB_NAMES short names; set when voice mode starts."""
+    out = []
+    for raw in labels or ():
+        n = " ".join(str(raw or "").split())[:TAB_NAME_CHARS]
+        if not n or not n.isprintable() or n in out:
+            continue
+        if len(out) >= TAB_NAMES or len("、".join(out + [n])) > TAB_CHARS:
+            break
+        out.append(n)
+    _TABS[:] = out
+
+
+def tab_hint(lang: str, tabs=None) -> str:
+    """「分頁：研究、文件。」 ("Tabs: …" in English), or '' without tabs or for another language."""
+    names = list(_TABS if tabs is None else tabs)
+    if lang not in ("zh", "en") or not names:
+        return ""
+    return ("分頁：" + "、".join(names) + "。") if lang == "zh" else ("Tabs: " + ", ".join(names) + ". ")
+
+
+def language_for(setting: str, ui_lang: str, names=None, tabs=None):
     """(language, prompt) for whisper: the setting, or the interface language when the setting is ''. The prompt of
-    Chinese is ZH_PROMPT, then the app names; English gets the names alone. `names` (tests) replaces the Mac's."""
+    Chinese is ZH_PROMPT, then the open tabs' names, then the app names; English gets the names alone. `names` and
+    `tabs` (tests) replace the Mac's."""
     lang = setting if setting in LANGUAGES and setting else (ui_lang if ui_lang in ("zh", "en", "ja") else "auto")
-    return lang, ((ZH_PROMPT if lang == "zh" else "") + app_hint(lang, names))
+    return lang, ((ZH_PROMPT if lang == "zh" else "") + tab_hint(lang, tabs) + app_hint(lang, names))
 
 
 def download(name: str, model_dir=None, progress=None, url_base: str = MODEL_URL, opener=None) -> str:
@@ -492,16 +523,43 @@ def _running_tests() -> bool:
 _MADE_UP = re.compile(
     r"字幕\s*(?:製作|制作|由|提供|組|组|志願|志愿|翻譯|翻译|校對|校对|:|：|by)|請不吝|请不吝|點贊|点赞|明鏡|明镜|點點欄目|点点栏目"
     r"|(?:謝謝|谢谢|感謝|感谢)(?:大家|各位)?(?:的)?(?:觀看|观看|收看|收聽|收听)"
+    r"|(?:請|请)(?:看|觀看|观看)(?:下方|下面)(?:的)?(?:影片|視頻|视频)|下方(?:的)?(?:影片|視頻|视频)"
     r"|thanks? (?:you )?for watching|please (?:like and )?subscribe|like and subscribe|subtitles? by|amara\.org",
     re.IGNORECASE)
 _BRACKETED = re.compile(r"\s*[(（\[【［〔《<].*[)）\]】］〕》>]\s*", re.DOTALL)
+_CLAUSE = re.compile(r"[，,。.！!？?；;、\n]+")
+LOOP_TIMES = 3             # the same clause this many times: whisper went round in a loop (「下方,請看下方的影片。」×3)
+LOOP_CHARS = 3             # …a clause at least this long (「好的，好的，好的」 is said)
+
+
+def _looped(t: str) -> bool:
+    clauses = [re.sub(r"[\W_]+", "", c).lower() for c in _CLAUSE.split(t)]
+    clauses = [c for c in clauses if len(c) >= LOOP_CHARS]
+    return any(clauses.count(c) >= LOOP_TIMES for c in set(clauses))
+
+
+_PROMPT_BITS = ("繁體中文的句子", "夾雜英文名稱", "常用 App", "Apps:", "Tabs:")
+ECHO_NAMES = 3             # this many of the prompt's names that Apple did not hear: whisper wrote its prompt back
+
+
+def echoes_prompt(words: str, apple_text: str = "") -> bool:
+    """whisper wrote its own prompt back, as it does on noise or silence (「以下是繁體中文的句子。」, a list of the tabs'
+    names): a piece of the prompt's sentences, or ECHO_NAMES or more of the names it lists (tabs, apps) that are not
+    in Apple's words of the same audio. The caller uses Apple's words instead."""
+    w = str(words or "")
+    if any(bit in w for bit in _PROMPT_BITS):
+        return True
+    heard, wl = str(apple_text or "").lower(), w.lower()
+    names = list(_TABS) + list(app_names.names(limit=HINT_NAMES))
+    return len({n.lower() for n in names if n and n.lower() in wl and n.lower() not in heard}) >= ECHO_NAMES
 
 
 def made_up(text: str) -> bool:
     """whisper's words that nobody said: a subtitle credit (「(字幕製作:某某)」), a video sign-off ("Thank you for
-    watching"), or nothing but a note in brackets (「(音樂)」). The caller uses Apple's words instead."""
+    watching", 「請看下方的影片」), nothing but a note in brackets (「(音樂)」), or one clause over and over (a loop).
+    The caller uses Apple's words instead."""
     t = str(text or "")
-    return bool(t.strip()) and (bool(_MADE_UP.search(t)) or _BRACKETED.fullmatch(t) is not None)
+    return bool(t.strip()) and (bool(_MADE_UP.search(t)) or _BRACKETED.fullmatch(t) is not None or _looped(t))
 
 
 def text_within(budget: float, wav_path: str = "", pcm: bytes = None, model_dir=None, run_dir=None):
@@ -515,6 +573,7 @@ def text_within(budget: float, wav_path: str = "", pcm: bytes = None, model_dir=
     if not path or (not wav_path and not pcm):
         return None
     lang, prompt = language_for(_CHOICES["language"], _CHOICES["ui"])
+    _note(f"text: language {lang}, prompt {len(prompt)} chars, {len(_TABS)} tab names")   # never the words
     eng = engine(path, run_dir or RUN_DIR)
     data = wav_bytes(pcm) if pcm else None
     box = []

@@ -186,6 +186,7 @@ class VoiceModeApiMixin:
         if not main.bridge_telegram._detect_ai(getattr(s, "cmd", "") or ""):
             return no("not_ai")
         label = self._session_label(sid, s)
+        tabs = self._vm_tab_names(sid, live)
         with st["mu"]:
             if st["on"]:
                 return {"ok": True, "on": True, "reason": "", "target_label": st["label"], "sid": st["sid"]}
@@ -193,7 +194,8 @@ class VoiceModeApiMixin:
                 return no("busy")
             st["starting"] = True
         try:                                                   # no lock held while the processes start
-            ok = self._vm_spawn(st)
+            stt_server.set_tabs(tabs)                      # 「切到研究那個分頁」: names whisper has seen written
+            ok = self._vm_spawn(st, tabs)
             seq = self._vm_helper_seq() if ok else None
         except Exception:
             _swallow("voice_mode:start")
@@ -217,8 +219,22 @@ class VoiceModeApiMixin:
             self._vm_intro(target)
         return {"ok": True, "on": True, "reason": "", "target_label": label, "sid": sid}
 
-    def _vm_spawn(self, st: dict) -> bool:
-        """ffmpeg (the default microphone, 16 kHz mono PCM on a pipe) into sf-speech, with a control pipe for the bar."""
+    def _vm_tab_names(self, sid: str, live) -> list:
+        """The open tabs' names as the tab bar shows them, the operation tab first; a tab without a name of its own
+        (only its id) is left out. For the speech engines' word lists, so that a tab's name said aloud comes out right."""
+        out = []
+        for x in [sid] + [y for y in live if y != sid]:
+            try:
+                name = self._session_label(x, self.sessions.get(x))
+            except Exception:
+                continue
+            if name and name != x and name not in out:
+                out.append(name)
+        return out
+
+    def _vm_spawn(self, st: dict, tabs=()) -> bool:
+        """ffmpeg (the default microphone, 16 kHz mono PCM on a pipe) into sf-speech, with a control pipe for the bar.
+        `tabs`, the open tabs' names, and the word 「分頁」 go first in Apple's list of words to expect."""
         exe, ffmpeg = apple_speech.binary(), self._mic_ffmpeg()
         c = stt_server.choices()
         locale = apple_speech.locale_for(c["language"], c["ui"])
@@ -232,7 +248,8 @@ class VoiceModeApiMixin:
             return False
         r, w = os.pipe()
         stream = apple_speech.Stream(["--stdin", "--locale", locale, "--gap", str(voice_mode.GAP_S), "--bar", idle,
-                                      "--control-fd", str(r)] + apple_speech.context_args(), exe, on_sentence=self._vm_sentence,
+                                      "--control-fd", str(r)] + apple_speech.context_args(extra=list(tabs) + ["分頁"]),
+                                     exe, on_sentence=self._vm_sentence,
                                      on_volatile=self._vm_volatile, stdin=subprocess.PIPE, popen=self._VM_POPEN,
                                      pass_fds=(r,))
         started = stream.start()
@@ -313,6 +330,7 @@ class VoiceModeApiMixin:
             rec, stream, ctl, q = st["ffmpeg"], st["stream"], st["ctl"], st["q"]
             st.update(on=False, ffmpeg=None, stream=None, ctl=None, ring=None, q=None)
             sent, dropped, halts, blocked, whisper = st["sent"], st["dropped"], st["halts"], st["blocked"], st["whisper"]
+        stt_server.set_tabs([])     # the tabs' names were for voice mode: push-to-talk dictation goes back to the app names
         if q is not None:
             q.put(None)
         if page:   # first: the button turns grey at once, the processes take a moment to end

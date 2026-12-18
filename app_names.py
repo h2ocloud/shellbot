@@ -17,9 +17,10 @@ import os
 import threading
 from pathlib import Path
 
-# Said when operating a Mac, most useful first: whisper's hint keeps only the first few of these.
+# Said when operating a Mac, most useful first: whisper's hint keeps only the first few of these. This app's own names
+# lead ("switch back to ShellBot").
 COMMON = (
-    "Chrome", "Safari", "Finder", "Notes", "Downloads", "Desktop", "Documents", "GitHub", "Terminal",
+    "ShellBot", "ShellFrame", "Chrome", "Safari", "Finder", "Notes", "Downloads", "Desktop", "Documents", "GitHub", "Terminal",
     "System Settings", "Mail", "Calendar", "Messages", "Music", "Photos", "Preview", "Slack", "Notion", "Zoom",
     "YouTube", "Google", "Gmail", "Firefox", "Spotlight", "Dock", "Xcode", "Word", "Excel", "PowerPoint",
     "Telegram", "LINE", "Obsidian", "Figma",

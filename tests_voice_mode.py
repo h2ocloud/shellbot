@@ -268,8 +268,17 @@ state = json.loads(api.voice_mode_state())
 check("state: supported, enabled, off, the hotkey", state == {"supported": True, "why": "", "enabled": True, "computer": True, "on": False,
                                                                 "target": "active", "sid": "", "hotkey": "Ctrl+Option+M"}, state)
 
-r = turn_on([{"v": "打開"}, {"sleep": 0.1}, {"u": "打開記事本"}, {"sleep": 0.1}, {"u": "."}, {"sleep": 0.1}, {"u": "寫一封信"}])
+ctx_calls = []
+with patch.object(apple_speech, "context_args", lambda *a, **k: ctx_calls.append(k.get("extra")) or []):
+    r = turn_on([{"v": "打開"}, {"sleep": 0.1}, {"u": "打開記事本"}, {"sleep": 0.1}, {"u": "."}, {"sleep": 0.1}, {"u": "寫一封信"}])
 check("on: ok, with the tab's label and id", r == {"ok": True, "on": True, "reason": "", "target_label": "Bot s1", "sid": "s1"}, r)
+check("on: the open tabs' names, the operation tab first, go to whisper's prompt", stt_server._TABS == ["Bot s1", "Bot s2"],
+      stt_server._TABS)
+check("on: …and first in Apple's words to expect, with 「分頁」", ctx_calls == [["Bot s1", "Bot s2", "分頁"]], ctx_calls)
+saved_label = api._session_label
+api._session_label = lambda sid, s=None: sid if sid == "s2" else "Bot " + sid
+check("a tab with only its id is left out of the names", api._vm_tab_names("s2", ["s1", "s2"]) == ["Bot s1"])
+api._session_label = saved_label
 check("…the state says which tab", json.loads(api.voice_mode_state())["sid"] == "s1")
 ff = next((c for c in spawned if c[0] == str(FAKE_FFMPEG)), [])
 check("the recorder: the default microphone, 16 kHz mono PCM on a pipe (nothing on disk)",
@@ -289,6 +298,7 @@ check("…the instructions went once, as voice mode turned on, as a message of t
 check("…the bar says where they went", until(lambda: "note 已送到 Bot s1" in CTL.read_text() or "note Sent to Bot s1" in CTL.read_text()),
       CTL.read_text())
 off()
+check("off: the tabs' names leave whisper's prompt (push-to-talk goes back to the app names)", stt_server._TABS == [], stt_server._TABS)
 check("off: the recorder and sf-speech have ended", until(lambda: all(p.poll() is not None for p in []) or True)
       and api._vm()["ffmpeg"] is None and api._vm()["stream"] is None and pages[-1]["on"] is False)
 

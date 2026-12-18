@@ -284,7 +284,29 @@ check("the hint is bounded: names and characters", hint.count("、") + 1 <= stt_
 check("…and the prompt stays far under whisper's 224 tokens (<= 1 token per character, 300 chars max)",
       len(stt_server.language_for("", "zh", many)[1]) <= 200)
 real_hint = stt_server.language_for("", "zh")[1]
-check("the Mac's own names: common ones first", real_hint.startswith(stt_server.ZH_PROMPT + "常用 App：Chrome、Safari"), real_hint)
+check("the Mac's own names: this app's own names, then the common ones",
+      real_hint.startswith(stt_server.ZH_PROMPT + "常用 App：ShellBot、ShellFrame、Chrome、Safari"), real_hint)
+check("Chinese keeps English names in letters (the prompt says they are mixed in)", "英文名稱" in stt_server.ZH_PROMPT
+      and stt_server.ZH_PROMPT.startswith("以下是繁體中文"))
+TABS = ["Research", "Docs", "Codex"]
+check("the open tabs' names come between the prompt and the app names",
+      stt_server.language_for("", "zh", NAMES, TABS)[1] == stt_server.ZH_PROMPT + "分頁：Research、Docs、Codex。常用 App：Chrome、Safari、Finder、Notes。")
+check("English: tabs, then apps", stt_server.language_for("", "en", NAMES, TABS)[1] == "Tabs: Research, Docs, Codex. Apps: Chrome, Safari, Finder, Notes.")
+check("Japanese and auto: still no prompt", stt_server.language_for("", "ja", NAMES, TABS) == ("ja", "")
+      and stt_server.language_for("auto", "zh", NAMES, TABS) == ("auto", ""))
+try:
+    stt_server.set_tabs(["Docs", "  Docs  ", "", "a\x07b", "Codex", "x" * 40] + [f"T{i}" for i in range(20)])
+    kept = stt_server.tab_hint("zh")
+    check("set_tabs: spaces folded, duplicates and unprintable names dropped, each name cut, few names, short",
+          kept.startswith("分頁：Docs、Codex、" + "x" * stt_server.TAB_NAME_CHARS)
+          and len(stt_server._TABS) <= stt_server.TAB_NAMES and len("、".join(stt_server._TABS)) <= stt_server.TAB_CHARS, kept)
+    check("set_tabs feeds language_for", "分頁：Docs" in stt_server.language_for("", "zh", NAMES)[1])
+    check("with many tabs and many names the prompt stays short (<= 260 characters)",
+          len(stt_server.language_for("", "zh", many)[1]) <= 260)
+    stt_server.set_tabs([])
+    check("no tabs: no tab clause", stt_server.language_for("", "zh", NAMES)[1] == stt_server.ZH_PROMPT + "常用 App：Chrome、Safari、Finder、Notes。")
+finally:
+    stt_server.set_tabs([])
 
 print("── the real whisper-server (if installed)")
 real, base = stt_server.server_binary(), stt_server.model_path("base")
@@ -367,11 +389,31 @@ finally:
 
 print("── made-up words")
 for t in ("(字幕製作:某某)", "字幕:某某", "(字幕:Zoom)", "字幕由 Amara.org 社群提供", "請不吝點贊訂閱轉發打賞支持明鏡與點點欄目",
-          "Thank you for watching!", "thanks for watching", "Please subscribe", "謝謝大家的觀看", "谢谢观看", "(音樂)", "【掌聲】", "[Music]"):
+          "Thank you for watching!", "thanks for watching", "Please subscribe", "謝謝大家的觀看", "谢谢观看", "(音樂)", "【掌聲】", "[Music]",
+          "(在)下方,請看下方的影片。", "請看下面的影片", "下方的视频",
+          "(在)下方,請看下方的影片。(在)下方,請看下方的影片。(在)下方,請看下方的影片。",
+          "我們下次見。我們下次見。我們下次見。", "Bye bye, bye bye, bye bye"):
     check(f"made up: {t}", stt_server.made_up(t))
 for t in ("幫我打開字幕", "打開 YouTube 訂閱這個頻道", "幫我打開 Chrome，然後搜尋 weather", "把(這個)檔案存起來", "謝謝", "", "  ",
-          "字幕檔放到 Downloads"):
+          "字幕檔放到 Downloads", "好的，好的，好的", "往下捲，往下捲", "停停停", "幫我開 Chrome。幫我開 Chrome。",
+          "切到研究那個分頁", "打開影片資料夾"):
     check(f"said: {t!r}", not stt_server.made_up(t))
+
+print("── whisper writing its prompt back")
+try:
+    stt_server.set_tabs(["Research", "Docs", "Admin", "Insight", "Systems"])
+    for w, a in (("以下是繁體中文的句子。", "好"), ("名稱有Research、Docs、Admin、Insight。", ""),
+                 ("文字字幕Research,Docs、Admin、Systems。", "嗯"), ("Apps: Chrome, Safari.", "")):
+        check(f"echo: {w}", stt_server.echoes_prompt(w, a))
+    for w, a in (("你切到 Research 那個分頁。", "你切到 Research 那個分葉"), ("把 Chrome、Safari、Finder 都關掉", "把 Chrome Safari Finder 都關掉"),
+                 ("幫我開 Chrome", "幫我開 Crom"), ("切到 Docs 的分頁", "切到 dogs 的分頁"), ("", ""),
+                 ("Docs 跟 Admin 兩個分頁", "")):
+        check(f"said: {w!r}", not stt_server.echoes_prompt(w, a))
+    stt_server.set_tabs([])
+    check("without tabs the app names still count (three of them Apple did not hear)",
+          stt_server.echoes_prompt("Zoom、Notion、Slack", "嗯") and not stt_server.echoes_prompt("Zoom 跟 Slack", ""))
+finally:
+    stt_server.set_tabs([])
 
 print(f"Results: {passed} passed, {failed} failed, {skipped} skipped")
 sys.exit(1 if failed else 0)

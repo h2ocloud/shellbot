@@ -317,6 +317,9 @@ class VoiceApiMixin:
         if words and stt_server.made_up(words):         # 「(字幕製作:某某)」 on silence or noise: nobody said it
             _dlog("mic", f"text: Apple's words (whisper made up a sentence, {ms:.0f} ms)")
             return apple_text
+        if words and stt_server.echoes_prompt(words, apple_text):   # its prompt written back: the tabs' names, a hint
+            _dlog("mic", f"text: Apple's words (whisper wrote its prompt back, {ms:.0f} ms)")
+            return apple_text
         n_w, n_a = (len(re.sub(r"[\W_]+", "", x)) for x in (words, apple_text))
         if words and (n_w > 2 * n_a + 12 or 2 * n_w + 4 < n_a):
             # far more than Apple heard (letters, punctuation aside): whisper's made-up endings or a repeated line;

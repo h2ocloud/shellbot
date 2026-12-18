@@ -250,10 +250,20 @@ with patch.object(api_voice, "_dlog", lambda tag, msg: logged.append(msg)), \
     check("stop, the default: whisper writes the text (Apple only showed the live words)", r.get("text") == "幫我打開 Chrome，然後寫信。"
           and not whisper and any(m.startswith("text: whisper in") for m in logged), r)
     recording()
+    with patch.object(stt_server, "text_within", lambda *a, **k: "幫我打開記事本，然後寫信。" + "接著把這份文件存到桌面，再寄給所有部門的同事們看看。"):
+        r = json.loads(api.mic_record_stop(""))
+    check("whisper gives far more than Apple heard (a made-up ending): Apple's words", r.get("text") == "幫我打開記事本，然後寫信。"
+          and any("letters for 11" in m for m in logged), r)
+    recording()
     with patch.object(stt_server, "text_within", lambda *a, **k: "幫我打開記事本，然後寫信。" + "然後再寫一封信給大家。" * 3):
         r = json.loads(api.mic_record_stop(""))
-    check("whisper gives far more than Apple heard (a repeated line): Apple's words", r.get("text") == "幫我打開記事本，然後寫信。"
-          and any("letters for 11" in m for m in logged), r)
+    check("whisper repeats a line (a loop): Apple's words, logged as made up", r.get("text") == "幫我打開記事本，然後寫信。"
+          and any("whisper made up a sentence" in m for m in logged), r)
+    recording()
+    with patch.object(stt_server, "text_within", lambda *a, **k: "以下是繁體中文的句子。"):
+        r = json.loads(api.mic_record_stop(""))
+    check("whisper writes its prompt back: Apple's words, logged", r.get("text") == "幫我打開記事本，然後寫信。"
+          and any("whisper wrote its prompt back" in m for m in logged), r)
     for made in ("(字幕製作:某某)", "幫我打開記事本，然後寫信。請不吝點讚訂閱轉發打賞支持明鏡與點點欄目", "Thank you for watching."):
         recording()
         logged.clear()
@@ -342,6 +352,10 @@ with patch.object(apple_speech, "macos_major", lambda: 26):
     check("other names: a new file, and only one list stays", b != a and not Path(a[1]).exists() and Path(b[1]).is_file()
           and len(list(ctx_dir.glob("context-*.txt"))) == 1)
     check("no names: no arguments", apple_speech.context_args([], run_dir=ctx_dir) == [])
+    e = apple_speech.context_args(["Chrome", "Notes"], run_dir=ctx_dir, extra=["Docs", "分頁", "Chrome"])
+    check("extra words (the open tabs, 「分頁」) come first, each word once",
+          Path(e[1]).read_text(encoding="utf-8") == "Docs\n分頁\nChrome\nNotes\n", Path(e[1]).read_text(encoding="utf-8"))
+    check("extra words alone are enough", len(apple_speech.context_args([], run_dir=ctx_dir, extra=["Docs"])) == 2)
     check("the Mac's own names by default: Chrome among them", "Chrome" in Path(apple_speech.context_args(run_dir=ctx_dir)[1]).read_text())
     check("in a test nothing is written unless the test names its folder", apple_speech.context_args() == [])
     with patch.object(apple_speech, "macos_major", lambda: 15):

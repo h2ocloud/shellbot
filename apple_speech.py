@@ -101,14 +101,16 @@ def locale_for(language: str, ui_lang: str) -> str:
     return LOCALES.get(language if language in LOCALES else ui_lang, "zh-TW")
 
 
-def context_args(names=None, run_dir=None) -> list:
+def context_args(names=None, run_dir=None, extra=()) -> list:
     """["--context-file", path] for sf-speech: the app names it should expect ("Chrome", "Notes"), one per line in a
     file of its own (0600 in a 0700 folder, named after its content so two streams share it); [] when this Mac has no
     SpeechAnalyzer (macOS before 26), there are no names, or the file cannot be written. Names only, nothing else.
-    In a test nothing is written unless the test names its own `run_dir`."""
+    `extra` (voice mode: the open tabs' names and 「分頁」) comes first. In a test nothing is written unless the test
+    names its own `run_dir`."""
     if macos_major() < 26 or (run_dir is None and _running_tests()):
         return []
-    words = [w for w in (app_names.names(limit=CONTEXT_NAMES) if names is None else names) if w and "\n" not in w]
+    pool = list(extra or ()) + list(app_names.names(limit=CONTEXT_NAMES) if names is None else names)
+    words = list(dict.fromkeys(w for w in pool if w and "\n" not in w))
     if not words:
         return []
     body = "\n".join(words) + "\n"
