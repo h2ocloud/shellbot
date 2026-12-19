@@ -55,6 +55,7 @@ LOG_FILE = STATE_DIR / "agent_link.json"
 
 MAX_DEPTH = 4
 MAX_PER_MINUTE = 6
+TERMINAL = "cli"        # origin of a hand-off sent with no tab behind it (ssh, cron, a terminal outside ShellBot)
 MAX_CHARS = 4000
 LOG_KEEP = 500
 
@@ -712,7 +713,7 @@ def stop_check(sid: str, prompt_at: float, now: float = None, lang: str = None):
         if rec.get("to_sid") != sid or not got or got > prompt_at + 5:
             continue
         if _claim_flag(hid, "nudged", now):
-            return hid, reminder_text(hid, rec.get("from_label") or "", lang)
+            return hid, reminder_text(hid, rec.get("from_label") or terminal_label(lang), lang)
     return "", ""
 
 
@@ -740,7 +741,7 @@ def followups(ctx, now: float = None, lang: str = None) -> list:
         if not nudged:
             if now - got >= NUDGE_IDLE_S and ctx.idle_for(sid) >= NUDGE_IDLE_S \
                     and _claim_flag(hid, "nudged", now):
-                ctx.remind(sid, hid, "[[" + reminder_text(hid, rec.get("from_label") or "", lang) + "]]")
+                ctx.remind(sid, hid, "[[" + reminder_text(hid, rec.get("from_label") or terminal_label(lang), lang) + "]]")
                 done.append(("nudged", hid))
         elif now - nudged >= OVERDUE_S and _claim_flag(hid, "overdue_told", now):
             mins = int(OVERDUE_S // 60)
@@ -791,6 +792,38 @@ def _ok(message: str, details: dict) -> dict:
     return {"success": True, "message": message, "details": details}
 
 
+def terminal_label(lang: str = None) -> str:
+    """Who a hand-off is from when no tab sent it: never an empty name in the receiver's header."""
+    return sf_lang.pick("terminal (no tab)", "終端機（沒有分頁）", lang)
+
+
+def _origin(origin_sid: str, from_sid: str) -> str:
+    """Where a result goes back to. Sent with no tab (sfctl run over ssh has no SF_SID), it is the
+    terminal: the result is kept in the log, and a2a-result succeeds instead of failing forever."""
+    return origin_sid or from_sid or TERMINAL
+
+
+def no_tab_notice(lang: str = None) -> str:
+    return sf_lang.pick(
+        "The sender has no tab, so the result is only kept in the log (sfctl a2a-log). "
+        "Nothing more to report: do not run a2a-result again.",
+        "交辦方沒有分頁，結果只記 log（sfctl a2a-log 看得到），不用再回報，不要再跑 a2a-result。", lang)
+
+
+def final_refusal(reason: str, lang: str = None) -> str:
+    """A result that can never go through: say so, or a bot on a small model runs it again every few seconds."""
+    return reason + sf_lang.pick(
+        ". Running it again will not change this: do not retry; tell the person in one line and stop.",
+        "。重試也不會成功：不要再跑；用一句話告訴人，然後停下。", lang)
+
+
+def _final_fail(reason: str, **extra) -> dict:
+    res = _fail(reason, **extra)
+    res["message"] = final_refusal(reason)
+    res["details"]["final"] = True
+    return res
+
+
 def _is_coordinator(ctx, role: str, to_label: str) -> bool:
     """目標是總管（用角色名或分頁標籤指到都算）。總管不接交辦，但收訊息與結果。"""
     roster = ctx.roster() or {}
@@ -829,6 +862,12 @@ def deliver(ctx, *, role: str, sid: str, text: str, from_sid: str, from_label: s
                      from_sid=from_sid)
 
     to_sid, to_label = ctx.resolve(role, sid)
+    if to_sid and getattr(ctx, "closing", None) and ctx.closing(to_sid):
+        release_id(msg_id)           # the tab is writing its memory to close: what is typed now is lost with it
+        _release_fp(fp)
+        return _fail(sf_lang.pick("It is writing its memory to close; send it again when it has closed",
+                                  "它正在寫記憶準備關掉，關掉之後再送"),
+                     text=text, target=target_key, msg_id=msg_id, from_sid=from_sid, from_label=from_label)
     if role and not remote and hasattr(ctx, "role_key"):
         role = ctx.role_key(role) or role
     if kind == "handoff" and _is_coordinator(ctx, role, to_label):
@@ -878,7 +917,7 @@ def deliver(ctx, *, role: str, sid: str, text: str, from_sid: str, from_label: s
             with _lock:
                 early = _early_delivered.pop(msg_id, None)
             _put_handoff(msg_id, {
-                "direction": direction, "origin_sid": origin_sid or from_sid,
+                "direction": direction, "origin_sid": _origin(origin_sid, from_sid),
                 "reply_peer": reply_peer, "depth": depth, "answered": False,
                 "target": target_key, "from_label": from_label,
                 "to_sid": to_sid, "to_label": to_label or role or to_sid,
@@ -927,7 +966,7 @@ def deliver(ctx, *, role: str, sid: str, text: str, from_sid: str, from_label: s
             early = _early_delivered.pop(msg_id, None)
         delivered = early or ((0.0 if res.get("queued") else _now()) if to_sid else 0.0)
         _put_handoff(msg_id, {
-            "direction": direction, "origin_sid": origin_sid or from_sid,
+            "direction": direction, "origin_sid": _origin(origin_sid, from_sid),
             "reply_peer": reply_peer, "depth": depth, "answered": False,
             "target": target_key, "from_label": from_label,
             "to_sid": to_sid, "to_label": to_label or role or to_sid,
@@ -1099,7 +1138,7 @@ def dispatch(ctx, *, target: str, text: str, from_sid: str = "", from_label: str
                "from_sid": from_sid, "from_label": from_label or from_sid,
                "depth": depth, "hint": hint}
     if kind == "handoff" and not refer:
-        _put_handoff(msg_id, {"direction": "out", "origin_sid": from_sid,
+        _put_handoff(msg_id, {"direction": "out", "origin_sid": _origin("", from_sid),
                               "reply_peer": pid, "depth": depth, "answered": False,
                               "target": target, "from_label": from_label or from_sid})
     res = ctx.remote(pid, payload) or {}
@@ -1149,8 +1188,8 @@ def _keep_panel_reply(ctx, rec: dict, text: str, hid: str):
 
 def _inject_result(ctx, rec: dict, text: str, from_label: str, hid: str = "", external: bool = False) -> dict:
     sid = rec.get("origin_sid") or ""
-    if not sid:
-        return {"success": False, "message": "missing origin"}
+    if not sid or sid == TERMINAL:      # no tab sent it; a record from before the terminal origin has ""
+        return {"success": True, "message": no_tab_notice(), "details": {"recorded_only": True}}
     if sid == "ui":
         if external:        # an outside bot's answer to what the owner sent from its panel: kept there, as its words
             _keep_panel_reply(ctx, rec, text, hid)
@@ -1172,11 +1211,11 @@ def report_result(ctx, hid: str, text: str, from_sid: str = "", from_label: str 
     hid = (hid or "").strip()
     rec = _get_handoff(hid)
     if not rec:
-        return _fail("unknown handoff", text=text, msg_id=hid, from_sid=from_sid)
+        return _final_fail("unknown handoff", text=text, msg_id=hid, from_sid=from_sid)
     if rec.get("answered"):
-        return _fail("result already delivered", text=text, msg_id=hid, from_sid=from_sid)
+        return _final_fail("result already delivered", text=text, msg_id=hid, from_sid=from_sid)
     if rec.get("direction") == "out" and not remote_return:
-        return _fail("結果要由對方回報", text=text, msg_id=hid, from_sid=from_sid)
+        return _final_fail("結果要由對方回報", text=text, msg_id=hid, from_sid=from_sid)
     result_id = hid + ":result"
     if not claim_id(result_id):
         return _fail("duplicate result", text=text, msg_id=result_id, from_sid=from_sid)
@@ -1201,6 +1240,8 @@ def report_result(ctx, hid: str, text: str, from_sid: str = "", from_label: str 
     _mark_answered(hid)
     record({"kind": "result", "text": text, "msg_id": result_id, "target": hid,
             "from_sid": from_sid, "from_label": from_label})
+    if (res.get("details") or {}).get("recorded_only"):
+        return _ok(res.get("message") or no_tab_notice(), {"id": hid, "recorded_only": True})
     return _ok(f"已回報 {hid}", {"id": hid})
 
 
@@ -1213,6 +1254,8 @@ def continue_handoff(ctx, hid: str, task: str, from_sid: str = "", from_label: s
     if not rec:
         return _fail("unknown handoff", text=step, msg_id=hid, from_sid=from_sid)
     origin = rec.get("origin_sid") or ""
+    if origin == TERMINAL:              # sent with no tab: as before, whoever runs a2a-next from a terminal
+        origin = ""
     if rec.get("direction") == "in" or (origin and from_sid != origin):
         return _fail("下一步要由交辦方接續", text=step, msg_id=hid, from_sid=from_sid)
     if not rec.get("answered"):

@@ -19,6 +19,7 @@ from pathlib import Path
 
 import agent_cursor
 import cmd_poll
+import sfctl_repeat
 import dot_local
 import agent_grok
 import agent_pi
@@ -196,14 +197,24 @@ class RemoteApiMixin:
 
                         cmd = cmd_data.get("cmd", "")
                         args = cmd_data.get("args", {})
-                        if not cmd_poll.is_read_only(cmd):
-                            main._dlog("sfctl", f"exec cmd={cmd!r}")
-                        try:
-                            result = self._execute_sfctl(cmd, args)
-                        except Exception as e:
-                            import traceback
-                            main._dlog("sfctl", f"execute crashed cmd={cmd!r}: {e}\n{traceback.format_exc()}")
-                            result = {"success": False, "message": f"sfctl crashed: {e}"}
+                        counted = not cmd_poll.is_read_only(cmd)
+                        refuse, first, wait_s = sfctl_repeat.check(cmd, args) if counted else (False, False, 0.0)
+                        if refuse:
+                            _dlog("sfctl", f"refused cmd={cmd!r}: failed {sfctl_repeat.LIMIT} times in a row")
+                            result = sfctl_repeat.refusal(cmd, wait_s)
+                            if first:
+                                self._sfctl_repeat_notice(cmd, args)
+                        else:
+                            if counted:
+                                main._dlog("sfctl", f"exec cmd={cmd!r}")
+                            try:
+                                result = self._execute_sfctl(cmd, args)
+                            except Exception as e:
+                                import traceback
+                                main._dlog("sfctl", f"execute crashed cmd={cmd!r}: {e}\n{traceback.format_exc()}")
+                                result = {"success": False, "message": f"sfctl crashed: {e}"}
+                            if counted:
+                                sfctl_repeat.note(cmd, args, sfctl_repeat.succeeded(result))
                         if cmd_poll.is_read_only(cmd) and not cmd_poll.is_quiet(cmd, result):
                             main._dlog("sfctl", f"exec cmd={cmd!r} failed")
 
@@ -225,6 +236,21 @@ class RemoteApiMixin:
                     import traceback
                     main._dlog("sfctl", f"watcher loop crashed: {e}\n{traceback.format_exc()}")
         threading.Thread(target=watcher, daemon=True).start()
+
+    def _sfctl_repeat_notice(self, cmd: str, args: dict):
+        """Once per run of failures: the person hears that a tab kept running a command that fails."""
+        sid = str((args or {}).get("from_sid") or "")
+        session = (getattr(self, "sessions", None) or {}).get(sid)
+        label = getattr(session, "_custom_label", None) or sid
+        text = sf_lang.pick(
+            f"{label} kept running {cmd} and it failed {sfctl_repeat.LIMIT} times in a row; "
+            f"ShellBot stopped running it. Have a look at that tab.",
+            f"{label} 一直重跑 {cmd}，已連續失敗 {sfctl_repeat.LIMIT} 次，ShellBot 已停止執行。請看一下那個分頁。")
+        try:
+            if hasattr(self, "_push_notify"):
+                self._push_notify({"sid": sid, "status": "INFO", "message": text, "label": "ShellBot"})
+        except Exception as e:
+            _dlog("sfctl", f"repeat notice failed: {e}")
 
     def _start_api_server(self):
         """Start the optional local HTTP API (opt-in via config api_server.enabled).

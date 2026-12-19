@@ -703,7 +703,7 @@ def main():
           bad["success"] is False and seen["during"] is not None and agent_link._get_handoff(bad_id) is None
           and bad_id not in agent_link._seen_ids and agent_link.history(1)[0]["kind"] == "failed")
     check("…a reply with that id is an unknown hand-off", agent_link.report_result(
-        fake, bad_id, "late", from_sid="ext:Grok")["message"] == "unknown handoff" and fake.sent == [])
+        fake, bad_id, "late", from_sid="ext:Grok")["details"]["reason"] == "unknown handoff" and fake.sent == [])
 
     reset()
     fake.sent.clear()
@@ -715,7 +715,7 @@ def main():
           early["success"] and seen["early"]["success"] and sum(1 for sid, t in fake.sent if sid == "sA" and "answer first" in t) == 1)
     check("…and the late bookkeeping after the POST does not re-open the record: it stays answered",
           rec and rec.get("answered") is True and agent_link.report_result(
-              fake, early_id, "again", from_sid="ext:Grok")["message"] == "result already delivered")
+              fake, early_id, "again", from_sid="ext:Grok")["details"]["reason"] == "result already delivered")
 
     # ── an answer to a message the owner sent from the bot's panel (origin "ui") is kept for that panel ──
     import ext_turns

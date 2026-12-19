@@ -108,7 +108,14 @@ class Watcher(api_remote.RemoteApiMixin):
             raise RuntimeError("kaboom")
         if cmd == "peek":
             return {"success": False, "message": "No such session: s9"}
+        if cmd in ("a2a_result", "rename"):
+            return {"success": False, "message": "can never go through"}
         return {"success": True}
+
+    notices = []
+
+    def _push_notify(self, payload):
+        self.notices.append(payload)
 
 
 w = Watcher()
@@ -122,9 +129,9 @@ idle_globs = len(globs)
 check("idle for ~25 ticks: the folder was listed once or twice, not every tick", 1 <= idle_globs <= 3, idle_globs)
 
 
-def send(cmd, n):
+def send(cmd, n, args=None):
     result = RES / f"r{n}.json"
-    payload = {"cmd": cmd, "args": {}, "ts": time.time(), "request_id": str(n), "result_file": str(result)}
+    payload = {"cmd": cmd, "args": args or {}, "ts": time.time(), "request_id": str(n), "result_file": str(result)}
     tmp = CMDS / f"x{n}.tmp"
     tmp.write_text(json.dumps(payload))
     t0 = time.time()
@@ -149,6 +156,35 @@ check("a successful `list` and `state` are not in the log", "cmd='list'" not in 
 check("a `send` is logged before it runs", "exec cmd='send'" in log)
 check("a failing read-only query is logged as failed", "exec cmd='peek' failed" in log)
 check("a crash is logged with its traceback", "execute crashed cmd='boom'" in log and "kaboom" in log)
+
+# the same failing command from one tab, again and again: run LIMIT times, then refused without running
+import sfctl_repeat  # noqa: E402
+Watcher.ran.clear()
+same = {"id": "abc123", "text": "done", "from_sid": "s3"}
+for n in range(10, 15):
+    send("a2a_result", n, same)
+answers = [json.loads((RES / f"r{n}.json").read_text()) for n in range(10, 15)]
+check(f"a failing a2a_result from one tab runs {sfctl_repeat.LIMIT} times, then is not run again",
+      Watcher.ran.count("a2a_result") == sfctl_repeat.LIMIT, Watcher.ran)
+check("…the refused calls say it was not run and not to retry",
+      all(a.get("details", {}).get("reason") == "repeated failure" and a["success"] is False for a in answers[3:]), answers[3:])
+check("…the person is told once, not on every refused call",
+      len(Watcher.notices) == 1 and "a2a_result" in Watcher.notices[0]["message"], Watcher.notices)
+log = Path(sf_log.DEBUG_LOG).read_text(encoding="utf-8")
+check("…and the refusal is in the debug log", "refused cmd='a2a_result'" in log)
+send("a2a_result", 15, {"id": "abc123", "text": "done", "from_sid": "s4"})
+send("a2a_result", 16, dict(same, text="something else"))
+check("another tab, or the same tab with different arguments, still runs",
+      Watcher.ran.count("a2a_result") == sfctl_repeat.LIMIT + 2, Watcher.ran)
+for n in range(17, 21):
+    send("peek", n, {"sid": "s9", "from_sid": "s3"})
+check("a read-only query that keeps failing is not counted (a poll answering no is not a loop)",
+      Watcher.ran.count("peek") == 4, Watcher.ran)
+for n in range(21, 26):
+    send("rename", n, {"sid": "s9", "name": "x"})
+check("a failing command with no tab behind it (the Telegram bridge's) is not stopped",
+      Watcher.ran.count("rename") == 5, Watcher.ran)
+sfctl_repeat.reset()
 
 # a command left in the legacy file is picked up too
 Path(Watcher._CMD_FILE).write_text(json.dumps({"cmd": "send", "args": {}, "ts": time.time(), "result_file": str(RES / "legacy.json")}))
