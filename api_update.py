@@ -20,6 +20,7 @@ from pathlib import Path
 from api_host import main
 import app_bundle
 import restart_wait
+import update_guard
 import win_instance
 from sf_log import _dlog, TMP_DIR
 
@@ -172,8 +173,13 @@ class UpdateApiMixin:
             **_running_fields(),
         })
 
-    def do_update(self) -> str:
+    def do_update(self, replace_dev: bool = False) -> str:
         """Full upgrade with defensive fallbacks so a half-bad state doesn't brick the install.
+
+        A development build (commits here that main does not have, main not contained in HEAD)
+        is never replaced silently: the update stops before touching anything and answers
+        `needs_confirm` (update_guard). Only the app window passes `replace_dev` after the person
+        confirms; sfctl, Telegram and Frame Link call this without it and get the refusal.
 
         Steps (each with its own recovery):
           1. Auto-stash dirty working tree (so local edits never block pull).
@@ -224,6 +230,11 @@ class UpdateApiMixin:
                 capture_output=True, text=True, timeout=10
             ).stdout.strip()
 
+            if not replace_dev:
+                dropped = update_guard.held(main.APP_DIR)
+                if dropped:
+                    return json.dumps(update_guard.refusal(dropped, post_steps))
+
             try:
                 status = subprocess.run(
                     ["git", "status", "--porcelain"],
@@ -266,6 +277,10 @@ class UpdateApiMixin:
                         "post_steps": post_steps,
                         "recovery": RECOVERY_CMD,
                     })
+                # The check above could not fetch, this fetch could: ask again before the reset.
+                dropped = 0 if replace_dev else update_guard.held(main.APP_DIR)
+                if dropped:
+                    return json.dumps(update_guard.refusal(dropped, post_steps))
                 reset = subprocess.run(
                     ["git", "reset", "--hard", "origin/main"],
                     cwd=str(main.APP_DIR),

@@ -8208,14 +8208,24 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
   }
 
+  // Every update click goes through here. A development build (commits main does not have) is
+  // never replaced silently: the first call stops and says why (needs_confirm); only a yes in this
+  // window sends replace_dev. A no keeps the build and changes nothing.
+  async function runUpdate() {
+    const first = JSON.parse(await pywebview.api.do_update());
+    if (first.success || !first.needs_confirm) return first;
+    const yes = await SFDialog.confirm(first.message, {title: t('updateDevTitle'), ok: t('updateDevReplace')});
+    if (!yes) return {success: false, kept: true, message: t('updateDevKept')};
+    return JSON.parse(await pywebview.api.do_update(true));
+  }
+
   async function doUpdate() {
     $updateStatus.className = 'status checking';
     $updateStatus.textContent = t('updating');
     $updateBar.querySelectorAll('.btn-update').forEach(b => b.remove());
 
     try {
-      const raw = await pywebview.api.do_update();
-      const result = JSON.parse(raw);
+      const result = await runUpdate();
       if (result.success) {
         $updateStatus.className = 'status up-to-date';
         document.getElementById('about-version').textContent = 'v' + result.version;
@@ -8241,8 +8251,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           $updateStatus.textContent = t('updateDone');
         }
       } else {
-        $updateStatus.className = 'status error';
-        $updateStatus.textContent = t('updateFailed') + ': ' + result.message;
+        $updateStatus.className = result.kept ? 'status up-to-date' : 'status error';
+        $updateStatus.textContent = result.kept ? result.message : t('updateFailed') + ': ' + result.message;
       }
     } catch(e) {
       $updateStatus.className = 'status error';
@@ -8309,8 +8319,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     badge.textContent = t('updatingDots');
     document.getElementById('btn-update-now').disabled = true;
 
-    const raw = await pywebview.api.do_update();
-    const result = JSON.parse(raw);
+    const result = await runUpdate();
 
     if (result.success) {
       $modalUpdate.classList.remove('open');
@@ -8323,7 +8332,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         showReleaseNotes(result.version);
       }
     } else {
-      badge.textContent = t('failedPrefix') + result.message;
+      badge.textContent = result.kept ? result.message : t('failedPrefix') + result.message;
       document.getElementById('btn-update-now').disabled = false;
     }
   });
@@ -8435,9 +8444,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         banner.addEventListener('click', async () => {
           banner.textContent = t('updating');
           try {
-            const upd = JSON.parse(await pywebview.api.do_update());
+            const upd = await runUpdate();
             if (!upd.success) {
-              banner.textContent = t('failedPrefix') + (upd.message || '');
+              banner.textContent = upd.kept ? upd.message : t('failedPrefix') + (upd.message || '');
               return;
             }
             if (upd.needs_restart) confirmRestart(upd.version || info.remote, true);
