@@ -240,12 +240,12 @@ class RemoteApiMixin:
     def _sfctl_repeat_notice(self, cmd: str, args: dict):
         """Once per run of failures: the person hears that a tab kept running a command that fails."""
         sid = str((args or {}).get("from_sid") or "")
-        session = (getattr(self, "sessions", None) or {}).get(sid) if sid else None
-        label = (getattr(session, "_custom_label", None) or sid) if sid else ""
+        session = (getattr(self, "sessions", None) or {}).get(sid)
+        label = getattr(session, "_custom_label", None) or sid
         text = sf_lang.pick(
-            f"{label or 'A terminal'} kept running {cmd} and it failed {sfctl_repeat.LIMIT} times in a row; "
+            f"{label} kept running {cmd} and it failed {sfctl_repeat.LIMIT} times in a row; "
             f"ShellBot stopped running it. Have a look at that tab.",
-            f"{label or '終端機'} 一直重跑 {cmd}，已連續失敗 {sfctl_repeat.LIMIT} 次，ShellBot 已停止執行。請看一下那個分頁。")
+            f"{label} 一直重跑 {cmd}，已連續失敗 {sfctl_repeat.LIMIT} 次，ShellBot 已停止執行。請看一下那個分頁。")
         try:
             if hasattr(self, "_push_notify"):
                 self._push_notify({"sid": sid, "status": "INFO", "message": text, "label": "ShellBot"})

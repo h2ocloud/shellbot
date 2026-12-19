@@ -108,7 +108,7 @@ class Watcher(api_remote.RemoteApiMixin):
             raise RuntimeError("kaboom")
         if cmd == "peek":
             return {"success": False, "message": "No such session: s9"}
-        if cmd == "a2a_result":
+        if cmd in ("a2a_result", "rename"):
             return {"success": False, "message": "can never go through"}
         return {"success": True}
 
@@ -180,6 +180,10 @@ for n in range(17, 21):
     send("peek", n, {"sid": "s9", "from_sid": "s3"})
 check("a read-only query that keeps failing is not counted (a poll answering no is not a loop)",
       Watcher.ran.count("peek") == 4, Watcher.ran)
+for n in range(21, 26):
+    send("rename", n, {"sid": "s9", "name": "x"})
+check("a failing command with no tab behind it (the Telegram bridge's) is not stopped",
+      Watcher.ran.count("rename") == 5, Watcher.ran)
 sfctl_repeat.reset()
 
 # a command left in the legacy file is picked up too

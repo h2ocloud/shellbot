@@ -220,6 +220,13 @@ def main():
     check("results are read as dicts or their JSON text",
           sfctl_repeat.succeeded({"success": False}) is False and sfctl_repeat.succeeded('{"success": false}') is False
           and sfctl_repeat.succeeded({"success": True}) and sfctl_repeat.succeeded("not json"))
+    sfctl_repeat.reset()
+    bare = {"sid": "s9", "text": "hello"}
+    for i in range(5):
+        sfctl_repeat.note("send", bare, False, now=t + i)
+    check("a call with no tab behind it (the Telegram bridge, a person in a terminal) is never counted",
+          sfctl_repeat.check("send", bare, now=t + 6) == (False, False)
+          and sfctl_repeat.check("send", "not a dict", now=t + 6) == (False, False))
     msg = sfctl_repeat.refusal("a2a_result")
     check("the refusal says it was not run and not to retry", msg["success"] is False
           and msg["details"]["reason"] == "repeated failure" and "a2a_result" in msg["message"], msg)

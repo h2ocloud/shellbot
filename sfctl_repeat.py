@@ -7,6 +7,8 @@ identical call is refused without running. It runs again once WINDOW seconds hav
 no such call (a refused call counts as one, so a bot that keeps trying stays stopped), or as
 soon as anything about the call changes. A success clears it.
 
+Only calls made from a tab are counted (they carry its `from_sid`): the Telegram bridge, the
+local API and a person typing sfctl in a terminal act once per request and are left alone.
 Read-only commands (list, status, polls) are not counted: answering "not yet" is not a loop.
 """
 import hashlib
@@ -22,13 +24,16 @@ _lock = threading.Lock()
 _fails = {}         # key -> [count, last_at, warned]
 
 
-def _key(cmd: str, args: dict) -> tuple:
-    args = args or {}
-    sid = str(args.get("from_sid") or "")
+def _key(cmd: str, args: dict):
+    if not isinstance(args, dict):
+        return None
+    sid = str(args.get("from_sid") or "").strip()
+    if not sid:
+        return None
     try:
         blob = json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)
     except Exception:
-        blob = repr(sorted((args or {}).items()))
+        blob = repr(sorted(args.items(), key=lambda kv: str(kv[0])))
     return sid, cmd, hashlib.sha1(blob.encode("utf-8", "replace")).hexdigest()
 
 
@@ -47,6 +52,8 @@ def check(cmd: str, args: dict, now: float = None):
     first_refusal is True only the first time a run of failures gets refused (tell the person once)."""
     now = time.time() if now is None else now
     k = _key(cmd, args)
+    if k is None:
+        return False, False
     with _lock:
         row = _fails.get(k)
         if not row:
@@ -66,6 +73,8 @@ def note(cmd: str, args: dict, ok: bool, now: float = None):
     """After running: a success clears the count, a failure adds one."""
     now = time.time() if now is None else now
     k = _key(cmd, args)
+    if k is None:
+        return
     with _lock:
         if ok:
             _fails.pop(k, None)
