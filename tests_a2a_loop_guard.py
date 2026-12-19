@@ -200,23 +200,28 @@ def main():
     t = 1000.0
     runs = []
     for i in range(6):
-        refuse, first = sfctl_repeat.check("a2a_result", args, now=t + i * 3)
+        refuse, first, _wait = sfctl_repeat.check("a2a_result", args, now=t + i * 3)
         runs.append((refuse, first))
         if not refuse:
             sfctl_repeat.note("a2a_result", args, False, now=t + i * 3)
     check(f"{sfctl_repeat.LIMIT} failures run, every later identical call is refused",
           [r for r, _ in runs] == [False] * sfctl_repeat.LIMIT + [True] * (6 - sfctl_repeat.LIMIT), runs)
     check("…only the first refusal asks to tell the person", [f for _, f in runs].count(True) == 1, runs)
-    refuse, _ = sfctl_repeat.check("a2a_result", args, now=t + 15 + sfctl_repeat.WINDOW - 1)
-    check("a bot that keeps trying stays stopped (each refused try restarts the quiet time)", refuse)
-    refuse, _ = sfctl_repeat.check("a2a_result", args, now=t + 15 + 2 * sfctl_repeat.WINDOW + 1)
-    check("after the quiet time with no such call, it runs again", not refuse)
+    last_ran = t + (sfctl_repeat.LIMIT - 1) * 3
+    refuse, _, wait = sfctl_repeat.check("a2a_result", args, now=last_ran + 60)
+    check("…the refusal says how long until the same call runs again",
+          refuse and abs(wait - (sfctl_repeat.WINDOW - 60)) < 0.01, wait)
+    refuse, _, _ = sfctl_repeat.check("a2a_result", args, now=last_ran + sfctl_repeat.WINDOW - 1)
+    check("refused tries do not extend the stop: still refused just before the window ends", refuse)
+    refuse, _, _ = sfctl_repeat.check("a2a_result", args, now=last_ran + sfctl_repeat.WINDOW + 1)
+    check("…and a window after the last real failure it runs again, though the bot kept trying meanwhile",
+          not refuse)
     sfctl_repeat.reset()
     for i in range(2):
         sfctl_repeat.note("send", args, False, now=t + i)
     sfctl_repeat.note("send", args, True, now=t + 2)
     sfctl_repeat.note("send", args, False, now=t + 3)
-    check("a success clears the count", sfctl_repeat.check("send", args, now=t + 4) == (False, False))
+    check("a success clears the count", sfctl_repeat.check("send", args, now=t + 4)[0] is False)
     check("results are read as dicts or their JSON text",
           sfctl_repeat.succeeded({"success": False}) is False and sfctl_repeat.succeeded('{"success": false}') is False
           and sfctl_repeat.succeeded({"success": True}) and sfctl_repeat.succeeded("not json"))
@@ -225,11 +230,21 @@ def main():
     for i in range(5):
         sfctl_repeat.note("send", bare, False, now=t + i)
     check("a call with no tab behind it (the Telegram bridge, a person in a terminal) is never counted",
-          sfctl_repeat.check("send", bare, now=t + 6) == (False, False)
-          and sfctl_repeat.check("send", "not a dict", now=t + 6) == (False, False))
-    msg = sfctl_repeat.refusal("a2a_result")
-    check("the refusal says it was not run and not to retry", msg["success"] is False
-          and msg["details"]["reason"] == "repeated failure" and "a2a_result" in msg["message"], msg)
+          sfctl_repeat.check("send", bare, now=t + 6)[0] is False
+          and sfctl_repeat.check("send", "not a dict", now=t + 6)[0] is False)
+    msg = sfctl_repeat.refusal("a2a_result", 125)
+    check("the refusal says it was not run, for about how long, and not to keep retrying", msg["success"] is False
+          and msg["details"]["reason"] == "repeated failure" and "a2a_result" in msg["message"]
+          and msg["details"]["retry_after_s"] == 125 and "2" in msg["message"], msg)
+
+    # ── the one reminder for an old record (no sender name) names the terminal, not "" ──
+    reset()
+    agent_link._put_handoff("old0000000ab", {"direction": "local", "origin_sid": "", "reply_peer": "",
+                                             "depth": 1, "answered": False, "target": "Helper",
+                                             "from_label": "", "to_sid": "s3", "delivered_at": 100.0})
+    hid2, why = agent_link.stop_check("s3", prompt_at=200.0, now=300.0)
+    check("the reminder for a record with no sender name names the terminal",
+          hid2 == "old0000000ab" and agent_link.terminal_label() in why and '""' not in why and "「」" not in why, why)
     sfctl_repeat.reset()
 
     print()

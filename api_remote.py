@@ -198,10 +198,10 @@ class RemoteApiMixin:
                         cmd = cmd_data.get("cmd", "")
                         args = cmd_data.get("args", {})
                         counted = not cmd_poll.is_read_only(cmd)
-                        refuse, first = sfctl_repeat.check(cmd, args) if counted else (False, False)
+                        refuse, first, wait_s = sfctl_repeat.check(cmd, args) if counted else (False, False, 0.0)
                         if refuse:
                             _dlog("sfctl", f"refused cmd={cmd!r}: failed {sfctl_repeat.LIMIT} times in a row")
-                            result = sfctl_repeat.refusal(cmd)
+                            result = sfctl_repeat.refusal(cmd, wait_s)
                             if first:
                                 self._sfctl_repeat_notice(cmd, args)
                         else:

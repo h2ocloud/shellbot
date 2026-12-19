@@ -3,9 +3,10 @@
 A bot on a small local model ran one `sfctl a2a-result` that could never succeed every three
 seconds for six hours, each try sending its whole conversation to the model again. After LIMIT
 failures in a row of the same command with the same arguments from the same tab, the next
-identical call is refused without running. It runs again once WINDOW seconds have passed with
-no such call (a refused call counts as one, so a bot that keeps trying stays stopped), or as
-soon as anything about the call changes. A success clears it.
+identical call is refused without running, until WINDOW seconds after the last failure that
+really ran (a refused call does not extend it, so a failure that was only for a while, a rate
+limit or a tab still closing, is tried again; a bot that keeps going gets LIMIT real tries per
+WINDOW instead of one every few seconds). A change in the call runs at once; a success clears it.
 
 Only calls made from a tab are counted (they carry its `from_sid`): the Telegram bridge, the
 local API and a person typing sfctl in a terminal act once per request and are left alone.
@@ -37,36 +38,36 @@ def _key(cmd: str, args: dict):
     return sid, cmd, hashlib.sha1(blob.encode("utf-8", "replace")).hexdigest()
 
 
-def refusal(cmd: str, lang: str = None) -> dict:
+def refusal(cmd: str, wait_s: float = WINDOW, lang: str = None) -> dict:
     import sf_lang
+    mins = max(1, int(round(wait_s / 60.0)))
     return {"success": False, "message": sf_lang.pick(
-        f"Stopped: this exact {cmd} has failed {LIMIT} times in a row. It was not run. "
-        f"Running it again will not help: tell the person in one line and wait for them.",
-        f"已停下：同一個 {cmd}（參數也相同）已連續失敗 {LIMIT} 次，這次沒有執行。"
-        f"再跑也不會成功：用一句話告訴人，然後等他。", lang),
-        "details": {"reason": "repeated failure", "repeat_limit": LIMIT}}
+        f"Stopped: this exact {cmd} has failed {LIMIT} times in a row, so it was not run, and the same call "
+        f"will not run for about {mins} min. Do not keep retrying: tell the person in one line and wait for them.",
+        f"已停下：同一個 {cmd}（參數也相同）已連續失敗 {LIMIT} 次，這次沒有執行，約 {mins} 分鐘內同樣的呼叫都不會執行。"
+        f"不要一直重試：用一句話告訴人，然後等他。", lang),
+        "details": {"reason": "repeated failure", "repeat_limit": LIMIT, "retry_after_s": int(wait_s)}}
 
 
 def check(cmd: str, args: dict, now: float = None):
-    """Before running: (refuse, first_refusal). refuse is True when this call is to be refused;
-    first_refusal is True only the first time a run of failures gets refused (tell the person once)."""
+    """Before running: (refuse, first_refusal, seconds until it runs again). first_refusal is True
+    only the first time a run of failures gets refused (tell the person once)."""
     now = time.time() if now is None else now
     k = _key(cmd, args)
     if k is None:
-        return False, False
+        return False, False, 0.0
     with _lock:
         row = _fails.get(k)
         if not row:
-            return False, False
+            return False, False, 0.0
         if now - row[1] >= WINDOW:
             _fails.pop(k, None)
-            return False, False
+            return False, False, 0.0
         if row[0] < LIMIT:
-            return False, False
-        row[1] = now
+            return False, False, 0.0
         first = not row[2]
         row[2] = True
-        return True, first
+        return True, first, WINDOW - (now - row[1])
 
 
 def note(cmd: str, args: dict, ok: bool, now: float = None):

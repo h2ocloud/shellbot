@@ -713,7 +713,7 @@ def stop_check(sid: str, prompt_at: float, now: float = None, lang: str = None):
         if rec.get("to_sid") != sid or not got or got > prompt_at + 5:
             continue
         if _claim_flag(hid, "nudged", now):
-            return hid, reminder_text(hid, rec.get("from_label") or "", lang)
+            return hid, reminder_text(hid, rec.get("from_label") or terminal_label(lang), lang)
     return "", ""
 
 
@@ -741,7 +741,7 @@ def followups(ctx, now: float = None, lang: str = None) -> list:
         if not nudged:
             if now - got >= NUDGE_IDLE_S and ctx.idle_for(sid) >= NUDGE_IDLE_S \
                     and _claim_flag(hid, "nudged", now):
-                ctx.remind(sid, hid, "[[" + reminder_text(hid, rec.get("from_label") or "", lang) + "]]")
+                ctx.remind(sid, hid, "[[" + reminder_text(hid, rec.get("from_label") or terminal_label(lang), lang) + "]]")
                 done.append(("nudged", hid))
         elif now - nudged >= OVERDUE_S and _claim_flag(hid, "overdue_told", now):
             mins = int(OVERDUE_S // 60)
