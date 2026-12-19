@@ -93,6 +93,10 @@ class _Ctx:
         return tab_delivery.deliver(api, sid, text, now=self.now, from_sid=sender, label=label,
                                     what=self.what, max_wait=self.max_wait)
 
+    def closing(self, sid: str) -> bool:
+        """The tab is writing its memory to close: a hand-off typed into it now would be lost."""
+        return bool(getattr(self.api, "_bots_closing", lambda _sid: False)(sid))
+
     def tab_alive(self, sid: str) -> bool:
         return sid in self.api.sessions
 
@@ -158,7 +162,7 @@ def _from(api, args: dict):
                                       f"--as {as_role}：名冊裡沒有這個外部 bot")
         return f"ext:{as_role}", label
     sid = (args.get("from_sid") or os.environ.get("SF_SID") or "").strip()
-    label = (args.get("from_label") or "").strip() or _label(api, sid)
+    label = (args.get("from_label") or "").strip() or _label(api, sid) or agent_link.terminal_label()
     return sid, label
 
 

@@ -1748,13 +1748,16 @@ class Session:
 
     def _reader_unix(self):
         _last_data = time.time()
-        while self.alive and self.master_fd is not None:
+        while self.alive:
+            fd = self.master_fd        # close() sets it to None from another thread: read one value per pass
+            if fd is None:
+                break
             try:
                 _timeout = 0.05 if (time.time() - _last_data) < 2.0 else 0.3
-                r, _, _ = select.select([self.master_fd], [], [], _timeout)
+                r, _, _ = select.select([fd], [], [], _timeout)
                 if r:
                     _last_data = time.time()
-                    data = os.read(self.master_fd, 16384)
+                    data = os.read(fd, 16384)
                     if not data:
                         self.alive = False
                         break
@@ -1768,7 +1771,7 @@ class Session:
                         self._last_output_activity_time = now
                     if self._on_data:
                         self._on_data()
-            except (OSError, ValueError):
+            except (OSError, ValueError, TypeError):
                 self.alive = False
                 break
 
