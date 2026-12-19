@@ -43,6 +43,11 @@ def _stale_snapshot_message():
     return _lang("This account’s snapshot credential was rejected (it may have expired); usage is unavailable (the account may still work: run it once, or refresh signed-in accounts)", "這個帳號的快照憑證被拒（可能已過期），查不到用量（帳號本身可能還好用：切到它跑一次，或按「重新整理已登入」）")
 
 
+def _window_reset_message():
+    return _lang("A usage window has already reset, so this reading is out of date (it refreshes after the next Codex turn)",
+                 "有個用量窗口已經重置，這筆讀數是重置前的舊值（下一次 Codex 回合後會更新）")
+
+
 # with the local Keychain token (no browser, no external script). The old
 CLAUDE_USAGE_API = "https://api.anthropic.com/api/oauth/usage"
 _CLAUDE_OAUTH_BETA = "oauth-2025-04-20"
@@ -947,6 +952,14 @@ def _shape(ai, data, account="") -> dict:
         out["stale"] = True
         if data.get("_error_message"):
             out["error_message"] = data["_error_message"]
+    # A Codex reading is a snapshot of the last turn, not a live query, so it
+    # can outlive its own window: once the reset instant has passed the used %
+    # is back near 0 but we do not know the new value. "Stale" is the honest
+    # label; showing the old percent as current is how a nearly-empty 5h quota
+    # looked fine (or a weekly one looked half used). Claude's API is always
+    # live, so it is left alone.
+    expired = False
+    now = time.time()
     for key, target in (("5hr", "five_hr"), ("week", "week")):
         if key not in data:
             continue
@@ -957,8 +970,14 @@ def _shape(ai, data, account="") -> dict:
         minutes = (data.get("_window_minutes") or {}).get(key)
         if epoch:
             out[target]["reset_epoch"] = epoch
+            if ai == "codex" and epoch <= now:
+                expired = True
         if minutes:
             out[target]["window_minutes"] = minutes
+    if expired:
+        out["stale"] = True
+        out["stale_reason"] = "window_reset"
+        out.setdefault("error_message", _window_reset_message())
     if data.get("_ts"):
         out["snapshot"] = _fmt_epoch(data["_ts"])
     if data.get("_groups"):
@@ -1297,7 +1316,9 @@ def probe_text(d: dict) -> str:
 
     lines = [_lang(f"AI usage {ai}", f"AI 水位 {ai}")]
     if account: lines.append(_lang(f"Account {account}", f"帳號 {account}"))
-    if d.get("stale"):
+    if d.get("stale_reason") == "window_reset":
+        lines.append("⚠ " + (d.get("error_message") or _window_reset_message()))
+    elif d.get("stale"):
         lines.append(_lang("⚠ This update failed; showing the last known data", "⚠ 本次更新失敗，顯示上次資料"))
     if d.get("five_hr"):
         fh = d["five_hr"]
