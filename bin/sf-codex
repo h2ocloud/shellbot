@@ -18,14 +18,26 @@ set -euo pipefail
 # for a Homebrew install and its "Update now" runs brew, which leaves the npm
 # copy as it was: the prompt came back on every start. Set them the same way.
 
-# Started again while this launcher is still looking (its last resort runs
-# `codex` from PATH, which may be a wrapper that calls sf-codex): stop here
-# instead of the two calling each other without end.
-if [[ -n "${SF_CODEX_LAUNCHED:-}" ]]; then
-  echo "sf-codex: started again by the codex it runs (a codex on PATH that calls sf-codex?); stopping so the two do not call each other forever" >&2
+# Its last resort runs `codex` from PATH, which may be a wrapper that calls
+# sf-codex again. SF_CODEX_LAUNCHED counts how many times this launcher has
+# started on the way here, and three in a row means the two are calling each
+# other: stop instead of going on without end. A count, not a yes/no, because
+# the last resort cannot take the variable out of the environment of the Codex
+# it starts (npm's Node wrapper starts it), and a sf-codex run from inside that
+# Codex session has to keep working: it arrives with a count of one.
+launch_depth="${SF_CODEX_LAUNCHED:-0}"
+if [[ ! "$launch_depth" =~ ^[0-9]+$ ]]; then
+  launch_depth=1            # some other value: count it as one start
+elif (( ${#launch_depth} > 4 )); then
+  launch_depth=9999         # longer than any count this launcher writes
+else
+  launch_depth=$((10#$launch_depth))
+fi
+if (( launch_depth >= 3 )); then
+  echo "sf-codex: started again by the codex it runs (SF_CODEX_LAUNCHED=${SF_CODEX_LAUNCHED}: a codex on PATH that calls sf-codex?); stopping so the two do not call each other forever" >&2
   exit 1
 fi
-export SF_CODEX_LAUNCHED=1
+export SF_CODEX_LAUNCHED=$((launch_depth + 1))
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -123,4 +135,6 @@ if [[ -n "$best" ]]; then
   exec "$best" "$@"
 fi
 
+# The count stays set here: if this `codex` is a wrapper that calls sf-codex,
+# the next start sees it.
 exec codex "$@"
