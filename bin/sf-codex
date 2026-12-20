@@ -18,6 +18,15 @@ set -euo pipefail
 # for a Homebrew install and its "Update now" runs brew, which leaves the npm
 # copy as it was: the prompt came back on every start. Set them the same way.
 
+# Started again while this launcher is still looking (its last resort runs
+# `codex` from PATH, which may be a wrapper that calls sf-codex): stop here
+# instead of the two calling each other without end.
+if [[ -n "${SF_CODEX_LAUNCHED:-}" ]]; then
+  echo "sf-codex: started again by the codex it runs (a codex on PATH that calls sf-codex?); stopping so the two do not call each other forever" >&2
+  exit 1
+fi
+export SF_CODEX_LAUNCHED=1
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
@@ -108,6 +117,9 @@ if [[ -n "$best" ]]; then
     export CODEX_MANAGED_BY_NPM=1
     export CODEX_MANAGED_PACKAGE_ROOT="$package_root"
   fi
+  # A real Codex binary cannot call this launcher back; leave the guard out of
+  # its environment so a sf-codex started from inside a Codex session still runs.
+  unset SF_CODEX_LAUNCHED
   exec "$best" "$@"
 fi
 

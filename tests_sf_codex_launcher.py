@@ -47,7 +47,7 @@ def fake_codex(path: Path, version, label, first_line="#!/bin/sh"):
 if [ "$1" = "--version" ]; then {answer}; fi
 echo "RAN {label}"
 for a in "$@"; do echo "ARG $a"; done
-echo "ENV npm=${{CODEX_MANAGED_BY_NPM:-}} root=${{CODEX_MANAGED_PACKAGE_ROOT:-}} bun=${{CODEX_MANAGED_BY_BUN:-}}"
+echo "ENV npm=${{CODEX_MANAGED_BY_NPM:-}} root=${{CODEX_MANAGED_PACKAGE_ROOT:-}} bun=${{CODEX_MANAGED_BY_BUN:-}} launched=${{SF_CODEX_LAUNCHED:-}}"
 """)
     path.chmod(0o755)
 
@@ -257,6 +257,44 @@ def main():
             box.close()
     else:
         print("  SKIP  a native codex on PATH gets no npm variables (no C compiler)")
+
+    print("started again by the codex it runs")
+    box = Box()
+    try:
+        counter = box.wrapper_on_path()
+        code, out, err = box.run("--search")
+        calls = int(counter.read_text().strip()) if counter.exists() else 0
+        check("the last resort (codex on PATH) calling sf-codex back stops at once with exit 1 and says why",
+              code == 1 and calls == 1 and "sf-codex" in err and "RAN" not in out,
+              f"exit={code} wrapper calls={calls}\nstdout: {out}\nstderr: {err}")
+    finally:
+        box.close()
+    box = Box()
+    try:
+        box.npm("0.175.0")
+        code, out, err = box.run("--search", extra_env={"SF_CODEX_LAUNCHED": "1"})
+        check("an inherited SF_CODEX_LAUNCHED stops it before any copy runs",
+              code == 1 and "RAN" not in out and "sf-codex" in err, f"exit={code}\n{out}\n{err}")
+    finally:
+        box.close()
+    box = Box()
+    try:
+        box.npm("0.175.0")
+        seen, out = box.env_seen()
+        check("the Codex that runs does not get SF_CODEX_LAUNCHED",
+              seen.get("launched") == "" and "RAN npm-root" in out, f"{seen}\n{out}")
+        copy = box.npm_root / VENDOR
+        copy.write_text(f"""#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 0.175.0"; exit 0; fi
+if [ "$1" = "nested" ]; then out=$("{box.app / 'bin' / 'sf-codex'}" --version 2>&1); echo "NESTED rc=$? $out"; exit 0; fi
+echo "RAN npm-root"
+""")
+        copy.chmod(0o755)
+        _, out, err = box.run("nested")
+        check("so a sf-codex started from inside a Codex session still runs",
+              "NESTED rc=0 codex-cli 0.175.0" in out, f"{out}\n{err}")
+    finally:
+        box.close()
 
     print("arguments")
     case("arguments reach Codex unchanged, spaces included",
