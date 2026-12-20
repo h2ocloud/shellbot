@@ -47,12 +47,14 @@ if [[ "$(uname -s 2>/dev/null)" == "Darwin" ]]; then
     candidates+=("${root}/${vendor_rel}")
   done
 
-  # A native codex on PATH (a Homebrew cask, a standalone install); the Node
-  # wrapper is left out, it is the one that can run under Rosetta.
+  # A native codex on PATH (a Homebrew cask, a standalone install). Any script
+  # (#!) is left out: the Node wrapper can run under Rosetta, and a shell
+  # wrapper that calls sf-codex would call this launcher again when asked its
+  # version, without end.
   while IFS= read -r path_bin; do
     [[ -n "$path_bin" && -x "$path_bin" ]] || continue
-    first="$(head -c 64 "$path_bin" 2>/dev/null | tr -d '\0' || true)"
-    [[ "$first" == "#!"*node* ]] && continue
+    first="$(head -c 2 "$path_bin" 2>/dev/null | tr -d '\0' || true)"
+    [[ "$first" == "#!" ]] && continue
     candidates+=("$path_bin")
   done < <(type -ap codex 2>/dev/null || true)
 fi

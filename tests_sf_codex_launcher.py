@@ -52,6 +52,37 @@ echo "ENV npm=${{CODEX_MANAGED_BY_NPM:-}} root=${{CODEX_MANAGED_PACKAGE_ROOT:-}}
     path.chmod(0o755)
 
 
+NATIVE_SRC = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(int argc, char **argv) {
+  if (argc > 1 && strcmp(argv[1], "--version") == 0) { puts("codex-cli " VERSION); return 0; }
+  puts("RAN " LABEL);
+  for (int i = 1; i < argc; i++) printf("ARG %s\n", argv[i]);
+  const char *n = getenv("CODEX_MANAGED_BY_NPM"), *r = getenv("CODEX_MANAGED_PACKAGE_ROOT"),
+             *b = getenv("CODEX_MANAGED_BY_BUN");
+  printf("ENV npm=%s root=%s bun=%s\n", n ? n : "", r ? r : "", b ? b : "");
+  return 0;
+}
+"""
+
+
+def native_codex(path: Path, version, label) -> bool:
+    """A real Mach-O executable that behaves like fake_codex (a script would now be left out
+    on PATH). False when there is no C compiler here."""
+    cc = shutil.which("cc")
+    if not cc:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    src = path.parent / "native_codex.c"
+    src.write_text(NATIVE_SRC)
+    p = subprocess.run([cc, "-O0", f'-DVERSION="{version}"', f'-DLABEL="{label}"', "-o", str(path), str(src)],
+                       capture_output=True, text=True, timeout=120)
+    src.unlink(missing_ok=True)
+    return p.returncode == 0 and path.exists()
+
+
 class Box:
     """A fake machine: HOME with nvm Nodes, npm's global root, two system roots, a PATH folder."""
 
@@ -82,6 +113,22 @@ class Box:
 
     def on_path(self, version, label, first_line="#!/bin/sh"):
         fake_codex(self.path_dir / "codex", version, label, first_line)
+
+    def native_on_path(self, version, label) -> bool:
+        return native_codex(self.path_dir / "codex", version, label)
+
+    def wrapper_on_path(self):
+        """A shell `codex` on PATH that calls this launcher, as someone might write one; every call
+        is counted in a file, and it gives up after 3 so a loop ends instead of hanging."""
+        counter = self.root / "wrapper-calls"
+        w = self.path_dir / "codex"
+        w.write_text(f"""#!/bin/bash
+n=$(cat "{counter}" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "{counter}"
+[ "$n" -gt 3 ] && exit 9
+exec "{self.app / 'bin' / 'sf-codex'}" "$@"
+""")
+        w.chmod(0o755)
+        return counter
 
     def run(self, *args, extra_env=None):
         env = {
@@ -150,8 +197,24 @@ def main():
          lambda b: (b.nvm("v22.0.0", None, "broken-a"), b.npm(None, "broken-b")), "broken-a")
 
     print("codex on PATH")
-    case("a native codex on PATH (not the Node wrapper) counts, and wins when newest",
-         lambda b: (b.npm("0.171.0"), b.on_path("0.179.0", "path-native")), "path-native")
+    have_cc = bool(shutil.which("cc"))
+    if have_cc:
+        case("a native codex on PATH (a real executable) counts, and wins when newest",
+             lambda b: (b.npm("0.171.0"), b.native_on_path("0.179.0", "path-native")), "path-native")
+    else:
+        print("  SKIP  a native codex on PATH counts (no C compiler to build one)")
+    case("a shell script on PATH is left out even when it reports a newer version",
+         lambda b: (b.npm("0.171.0"), b.on_path("0.179.0", "shell-script")), "npm-root")
+    box = Box()
+    try:
+        box.npm("0.171.0")
+        counter = box.wrapper_on_path()
+        label, _, code, out = box.ran("--search")
+        check("a shell `codex` on PATH that calls sf-codex is never run, so it cannot call the launcher back",
+              label == "npm-root" and code == 0 and not counter.exists(),
+              f"ran={label!r} exit={code} wrapper calls={counter.read_text().strip() if counter.exists() else 0}\n{out}")
+    finally:
+        box.close()
     case("the Node wrapper on PATH is left out even when it reports a newer version",
          lambda b: (b.npm("0.171.0"), b.on_path("0.179.0", "node-wrapper", "#!/usr/bin/env node")),
          "npm-root")
@@ -181,15 +244,19 @@ def main():
               seen.get("npm") == "1" and seen.get("root") == root, f"{seen}\nwant root {root}\n{out}")
     finally:
         box.close()
-    box = Box()
-    try:
-        box.npm("0.171.0")
-        box.on_path("0.179.0", "path-native")
-        seen, out = box.env_seen()
-        check("a native codex on PATH (not from npm) gets no npm variables",
-              seen.get("npm") == "" and seen.get("root") == "", f"{seen}\n{out}")
-    finally:
-        box.close()
+    if have_cc:
+        box = Box()
+        try:
+            box.npm("0.171.0")
+            box.native_on_path("0.179.0", "path-native")
+            seen, out = box.env_seen()
+            check("a native codex on PATH (not from npm) gets no npm variables",
+                  seen.get("npm") == "" and seen.get("root") == "" and "RAN path-native" in out,
+                  f"{seen}\n{out}")
+        finally:
+            box.close()
+    else:
+        print("  SKIP  a native codex on PATH gets no npm variables (no C compiler)")
 
     print("arguments")
     case("arguments reach Codex unchanged, spaces included",
