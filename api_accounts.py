@@ -621,6 +621,17 @@ class AccountsApiMixin:
         provider = main.usage_probe.detect_ai(session.cmd)
         ref = session.account_refs.get(provider) if provider else None
         env = main.ACCOUNT_MANAGER.env_for(provider, ref) if ref else {}
+        if not env and provider == "codex":
+            # After a reattach account_refs is rebuilt from a tmux marker that
+            # may be missing, while the process still runs with CODEX_HOME set.
+            # No ref must not mean "read ~/.codex": that is another account's
+            # (often months-old) rollout. Ask what the tab really uses.
+            try:
+                live = self._live_config_dir(session, provider)
+            except Exception:
+                live = ""
+            if live:
+                env = {"CODEX_HOME": live}
         cfg = self._account_config() if provider else {}
         shared_ref = None
         if provider in self._GLOBAL_LOGIN_PROVIDERS:

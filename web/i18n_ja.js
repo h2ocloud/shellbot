@@ -1754,6 +1754,7 @@ window.SF_JA = {
   "No weekly quota data.": "週間利用枠のデータがありません。",
   "Could not parse weekly quota response": "週間利用枠の応答を解析できませんでした",
   "This account’s snapshot credential was rejected (it may have expired); usage is unavailable (the account may still work: run it once, or refresh signed-in accounts)": "このアカウントのスナップショット認証情報が拒否されました（期限切れの可能性があります）。使用量を取得できません（アカウント自体は使える場合があります。一度そのアカウントで実行するか、「ログイン済みのアカウント一覧を更新」を押してください）",
+  "A usage window has already reset, so this reading is out of date (it refreshes after the next Codex turn)": "使用量の枠はすでにリセットされているため、この値はリセット前の古いものです（次の Codex のターンの後に更新されます）",
   "This computer's own Claude sign-in (not an account a tab is linked to) is signed out or expired: run claude in a terminal and sign in again": "このコンピューター自体の Claude ログイン（タブに紐づいたアカウントではありません）がログアウト済みか期限切れです。ターミナルで claude を実行して再ログインしてください",
   "This tab is not claude/codex; usage cannot be checked.": "このタブは claude / codex ではないため、使用量を確認できません。",
   "AI usage {}": "AI 使用量 {}",

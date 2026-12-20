@@ -4802,7 +4802,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     el.innerHTML = (d.stale ? '<span class="ub-seg ub-none">' + SFIcons.html('warn') + '</span>' : '') +
       win(seg('5h', d.five_hr), paceSeg(pace5)) + win(seg('wk', d.week), paceSeg(paceWk));
     const tip = [];
-    if (d.stale) tip.push(t('usageStaleTip'));
+    if (d.stale) tip.push(d.stale_reason === 'window_reset' && d.error_message ? d.error_message : t('usageStaleTip'));
     if (d.account) tip.push(d.account);
     if (d.five_hr) tip.push(t('usageFiveHrTip').replace('{pct}', d.five_hr.pct).replace('{reset}', d.five_hr.reset));
     if (d.week) tip.push(t('usageWeekTip').replace('{pct}', d.week.pct).replace('{reset}', d.week.reset));

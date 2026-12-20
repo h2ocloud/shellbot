@@ -5,6 +5,27 @@ set -euo pipefail
 # runs under x64/Rosetta while only the arm64 Codex optional package is present.
 # Prefer the native packaged binary when it exists, then fall back to codex on
 # PATH.
+#
+# A Mac can hold several Codex installs (one per nvm Node, npm's global root,
+# Homebrew). Codex's own "Update now" writes to only one of them, so running the
+# first one found could start an old copy again after every update: the update
+# prompt comes back each time. Run the newest version found instead (the first
+# one found wins a tie).
+#
+# npm's own codex command tells the binary it came from npm (the
+# CODEX_MANAGED_BY_NPM and CODEX_MANAGED_PACKAGE_ROOT variables). Started
+# directly without them, a copy under /opt/homebrew or /usr/local takes itself
+# for a Homebrew install and its "Update now" runs brew, which leaves the npm
+# copy as it was: the prompt came back on every start. Set them the same way.
+
+# Started again while this launcher is still looking (its last resort runs
+# `codex` from PATH, which may be a wrapper that calls sf-codex): stop here
+# instead of the two calling each other without end.
+if [[ -n "${SF_CODEX_LAUNCHED:-}" ]]; then
+  echo "sf-codex: started again by the codex it runs (a codex on PATH that calls sf-codex?); stopping so the two do not call each other forever" >&2
+  exit 1
+fi
+export SF_CODEX_LAUNCHED=1
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -31,18 +52,75 @@ if [[ "$(uname -s 2>/dev/null)" == "Darwin" ]]; then
     candidates+=("${npm_root}/${vendor_rel}")
   fi
 
-  candidates+=(
-    "/opt/homebrew/lib/node_modules/${vendor_rel}"
-    "/usr/local/lib/node_modules/${vendor_rel}"
-  )
+  for root in ${SF_CODEX_SYSTEM_ROOTS:-/opt/homebrew/lib/node_modules /usr/local/lib/node_modules}; do
+    candidates+=("${root}/${vendor_rel}")
+  done
+
+  # A native codex on PATH (a Homebrew cask, a standalone install). Any script
+  # (#!) is left out: the Node wrapper can run under Rosetta, and a shell
+  # wrapper that calls sf-codex would call this launcher again when asked its
+  # version, without end.
+  while IFS= read -r path_bin; do
+    [[ -n "$path_bin" && -x "$path_bin" ]] || continue
+    first="$(head -c 2 "$path_bin" 2>/dev/null | tr -d '\0' || true)"
+    [[ "$first" == "#!" ]] && continue
+    candidates+=("$path_bin")
+  done < <(type -ap codex 2>/dev/null || true)
 fi
 
 candidates+=("${APP_ROOT}/.codex/bin/codex")
 
+# "codex-cli 0.175.0" -> 0.175.0; empty when the binary does not answer.
+codex_version() {
+  local out
+  out="$("$1" --version 2>/dev/null | head -n 1)" || out=""
+  if [[ "$out" =~ ([0-9]+(\.[0-9]+)+) ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+  fi
+}
+
+# True when version $1 is newer than $2; a version is newer than none.
+version_newer() {
+  local a="$1" b="$2" i n p q
+  [[ -n "$a" ]] || return 1
+  [[ -n "$b" ]] || return 0
+  local IFS=.
+  local -a x=($a) y=($b)
+  n=${#x[@]}
+  (( ${#y[@]} > n )) && n=${#y[@]}
+  for (( i = 0; i < n; i++ )); do
+    p="${x[i]:-0}"
+    q="${y[i]:-0}"
+    (( 10#$p > 10#$q )) && return 0
+    (( 10#$p < 10#$q )) && return 1
+  done
+  return 1
+}
+
+best=""
+best_version=""
 for bin in "${candidates[@]}"; do
-  if [[ -x "$bin" ]]; then
-    exec "$bin" "$@"
+  [[ -x "$bin" ]] || continue
+  version="$(codex_version "$bin")"
+  if [[ -z "$best" ]] || version_newer "$version" "$best_version"; then
+    best="$bin"
+    best_version="$version"
   fi
 done
+
+if [[ -n "$best" ]]; then
+  package_suffix="/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex"
+  if [[ "$best" == */@openai/codex"$package_suffix" ]]; then
+    package_root="${best%"$package_suffix"}"
+    package_root="$(cd "$package_root" 2>/dev/null && pwd -P || printf '%s' "$package_root")"
+    unset CODEX_MANAGED_BY_BUN CODEX_MANAGED_BY_PNPM CODEX_MANAGED_BY_VITE_PLUS
+    export CODEX_MANAGED_BY_NPM=1
+    export CODEX_MANAGED_PACKAGE_ROOT="$package_root"
+  fi
+  # A real Codex binary cannot call this launcher back; leave the guard out of
+  # its environment so a sf-codex started from inside a Codex session still runs.
+  unset SF_CODEX_LAUNCHED
+  exec "$best" "$@"
+fi
 
 exec codex "$@"
