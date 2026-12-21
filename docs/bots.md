@@ -451,7 +451,9 @@ under it, and the tab bar stays as it was. **Close**, or any tab, goes back.
 - Where it is kept: `ext_turns.py`, one private file per role under `<config folder>/ext-chat/` (folder 0700, files 0600,
   written atomically, read with `O_NOFOLLOW` and refused unless it is a regular file of this user with no group/other
   bits; a bad file or a symlink is refused, never repaired). Rows `{id, who, text, at, status, a2a_id}`, status `waiting`
-  (delivered, an id to answer), `sent` (delivered, no id), `answered`, `failed` (with `reason`), `expired`; the last 500 rows.
+  (delivered, an id to answer), `sent` (delivered, no id), `answered`, `failed` (with `reason`), `expired`; the last 500 rows, and a write drops the oldest rows until the file
+  fits in 4 MB. A file larger than 4 MB is refused before it is read; reading uses at most the last 500 rows, each cut at
+  20 000 characters, so one oversized file cannot slow the panel down.
 - Written from two places only: `bots_external_send` (the owner's message, success or failure) and the reply to that
   message (`agent_link._inject_result` when the asker is the panel and the sender is an outside bot). A tab that
   talks to the bot over A2A gets its answer in the tab and writes nothing here.
