@@ -210,7 +210,10 @@ def a_now(page, a):
 def main():
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(HERE / "web"))
     handler.log_message = lambda *args: None
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    class Server(http.server.ThreadingHTTPServer):
+        request_queue_size = 64   # the page loads many files at once; the default backlog of 5 reset connections under load
+        daemon_threads = True
+    srv = Server(("127.0.0.1", 0), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     SHOTS.mkdir(exist_ok=True)
