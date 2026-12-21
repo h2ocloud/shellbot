@@ -448,6 +448,21 @@
     s = s.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
     return s.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[+i]);
   }
+  // An outside bot's link whose words are not its address ([https://a.example](https://b.example), [log in](…)) shows
+  // where it really goes: the real host after the words, the whole address on hover. md() makes every link the same
+  // way (`<a class="cm-link" href="#" data-url="…">words</a>`, the address already escaped), so this reads that back.
+  const unesc = t => String(t).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+  function linkHosts(html) {
+    return String(html || '').replace(/<a class="cm-link" href="#" data-url="([^"]*)">([\s\S]*?)<\/a>/g, (whole, url, label) => {
+      const words = unesc(label.replace(/<[^>]*>/g, '')).trim();
+      const addr = unesc(url);
+      if (words === addr) return whole;
+      let host = '';
+      try { host = new URL(addr).host; } catch (e) { host = ''; }
+      if (!host) return whole;
+      return `<a class="cm-link" href="#" data-url="${url}" title="${url}">${label}<span class="cm-link-host"> (${escHtml(host)})</span></a>`;
+    });
+  }
   const CODE_FOLD = 24;
   function codeBlock(body, lang, zh) {
     const lines = body.split('\n');
@@ -536,7 +551,7 @@
 
   const RULES = { isZh, CHAT_PROVIDERS, guessProvider, commandNamed, plainName, mapOption, mapQuestion, mapDecision, toolKind, toolSummary,
                   plainDoing, runWords, isCompaction, userView, botView, preview, pastedLabel, buildTimeline, pendingCall, sameWords, sentIn, stripMarks, askContext,
-                  md, inline, escHtml, OPTION_RULES, QUESTION_RULES };
+                  md, inline, linkHosts, escHtml, OPTION_RULES, QUESTION_RULES };
 
   if (typeof module === 'object' && module.exports) module.exports = RULES;
   root.SFChatRules = RULES;

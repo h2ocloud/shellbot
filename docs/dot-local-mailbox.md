@@ -109,8 +109,15 @@ program can already read your files and run commands as you; the mailbox gives i
 
 What a faked reply can do is limited: it is one more message in the asking tab, behind the A2A header
 (always first), as an outside bot's words and not yours. Control characters in its text are removed (the
-security fix of v0.75.4, `agent_link.strip_controls`, called from `agent_link.defang`), but the text
-itself can still influence the AI that reads it. It cannot run a command by itself. Do not use this role
+security fix of v0.75.4, `agent_link.strip_controls`, called from `agent_link.defang`), and from v0.75.6 also
+the characters that hide or reorder text: the Unicode tag block (U+E0000-E007F, invisible words an AI still
+reads) and the bidi controls (U+202A-202E, U+2066-2069). Joiners such as U+200D stay, since emoji and some
+scripts need them; a subdivision flag (England's, for one) shows as a plain black flag. The same text goes,
+with no A2A header, to the task's note and the phone push (cleaned the same way, its sender's name in front),
+to the panel's conversation file (only the hiding characters removed) and to the A2A audit record, which keeps
+it as it came (up to 20 000 characters, `agent_link.AUDIT_TEXT_MAX`) for checking later; the bot editor's
+connection log and the history a paired device asks for (`/link/a2a`) show that record without the hiding
+characters, and `sfctl a2a-log` prints the entries only as escaped text, so nothing in the record is pasted into a tab. The text itself can still influence the AI that reads it. It cannot run a command by itself. Do not use this role
 for secrets, private customer content, or privileged agents; the person who asks Dot to read the inbox is
 responsible for what Dot does with the text.
 

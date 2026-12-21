@@ -58,6 +58,7 @@ MAX_PER_MINUTE = 6
 TERMINAL = "cli"        # origin of a hand-off sent with no tab behind it (ssh, cron, a terminal outside ShellBot)
 MAX_CHARS = 4000
 LOG_KEEP = 500
+AUDIT_TEXT_MAX = 20000   # a result's words in the audit record: kept as they came (not cleaned), for checking later
 
 _lock = threading.RLock()
 _recent = {}
@@ -1176,12 +1177,13 @@ def dispatch(ctx, *, target: str, text: str, from_sid: str = "", from_label: str
 
 
 def _keep_panel_reply(ctx, rec: dict, text: str, hid: str):
-    """ext_turns keeps it for the panel's conversation; a failed write never fails the reply."""
+    """ext_turns keeps it for the panel's conversation, without the characters that hide or reorder what is shown
+    (term_text.strip_hidden); a failed write never fails the reply."""
     try:
         dest = rec.get("target") or ""
         role = ctx.role_key(dest) if dest and hasattr(ctx, "role_key") else dest
         if role and getattr(ctx, "sender", "") == "ext:" + role:      # the bot itself answering, not another outside bot
-            ext_turns.append_bot(role, text, hid)
+            ext_turns.append_bot(role, term_text.strip_hidden(text), hid)
     except Exception:
         pass
 
@@ -1238,7 +1240,10 @@ def report_result(ctx, hid: str, text: str, from_sid: str = "", from_label: str 
         return {"success": False, "message": res.get("message") or "result failed",
                 "details": {"id": hid}}
     _mark_answered(hid)
-    record({"kind": "result", "text": text, "msg_id": result_id, "target": hid,
+    # The audit record is the one place an outside bot's words stay as they came (control and hidden characters
+    # included) so they can be checked later; the task's note, the push and the panel get them cleaned. Nothing
+    # pastes this text into a tab: `sfctl a2a-log` prints the kinds and names, and the entries only as repr.
+    record({"kind": "result", "text": str(text)[:AUDIT_TEXT_MAX], "msg_id": result_id, "target": hid,
             "from_sid": from_sid, "from_label": from_label})
     if (res.get("details") or {}).get("recorded_only"):
         return _ok(res.get("message") or no_tab_notice(), {"id": hid, "recorded_only": True})

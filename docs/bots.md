@@ -440,7 +440,10 @@ under it, and the tab bar stays as it was. **Close**, or any tab, goes back.
 - What is shown: the messages the owner sent from this view, and the replies to exactly those. A reply is a bubble on the
   left with the bot's name and the mark **外部 bot 的回覆（不是你）** / "External bot’s reply (not you)", the same
   "an outside bot's words" rule A2A applies to a tab; it is drawn as text (Markdown, no HTML, only `http(s)` links,
-  nothing in it is run, no file path in it is opened). Every turn is shown whole (up to 20 000 characters).
+  nothing in it is run, no file path in it is opened). A link whose words are not its address (`[https://a.example](https://b.example)`,
+  `[log in](…)`) shows the real host after the words, in the browser's reading (a look-alike name in punycode), and the
+  whole address on hover; a bare address is shown once (`chat_rules.linkHosts`, for an outside bot's bubbles only).
+  Every turn is shown whole (up to 20 000 characters).
 - Waiting: while a message has no reply the last line says **等它回 · 已等 N 秒** / "Waiting for it · N s". Nothing is
   resent. After 24 hours with no reply the turn reads "no answer in 24 hours" (the same lifetime as a pending A2A reply).
 - Failure: a message that could not go out (no webhook, unreachable) stays as a turn with the reason and **重送** / "Send
@@ -451,7 +454,11 @@ under it, and the tab bar stays as it was. **Close**, or any tab, goes back.
 - Where it is kept: `ext_turns.py`, one private file per role under `<config folder>/ext-chat/` (folder 0700, files 0600,
   written atomically, read with `O_NOFOLLOW` and refused unless it is a regular file of this user with no group/other
   bits; a bad file or a symlink is refused, never repaired). Rows `{id, who, text, at, status, a2a_id}`, status `waiting`
-  (delivered, an id to answer), `sent` (delivered, no id), `answered`, `failed` (with `reason`), `expired`; the last 500 rows.
+  (delivered, an id to answer), `sent` (delivered, no id), `answered`, `failed` (with `reason`), `expired`; the last 500 rows, and a write drops the oldest rows until the file
+  fits in 4 MB. Reading uses at most the last 500 rows, each cut at 20 000 characters, so one oversized file cannot slow
+  the panel down. A file over 4 MB can only be left by a version before that limit: it is read whole once and written
+  straight back within 4 MB (newest rows kept), so a long conversation is never stuck. A file larger than any older
+  version could write (64 MB) is refused before it is read.
 - Written from two places only: `bots_external_send` (the owner's message, success or failure) and the reply to that
   message (`agent_link._inject_result` when the asker is the panel and the sender is an outside bot). A tab that
   talks to the bot over A2A gets its answer in the tab and writes nothing here.

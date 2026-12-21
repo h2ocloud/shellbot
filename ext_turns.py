@@ -11,7 +11,12 @@ A row is `{id, who: "you"|"bot", text, at, status, a2a_id}` (a failed one also h
   sent      delivered with no id to answer, so nothing is waited for
   answered  a message the bot replied to, and the bot's reply itself
   failed    not delivered (`reason`); the person sends it again by hand, nothing is resent on its own
-Texts are cut at 20 000 characters, the last 500 rows are kept. Stdlib and sf_config only; never imports main.
+Texts are cut at 20 000 characters, the last 500 rows are kept, and a write drops the oldest rows until the file
+fits in 4 MB (MAX_FILE_BYTES), so the panel never has to read or draw more than that. Reading uses at most the last
+500 rows, each cut at 20 000 characters. A file over 4 MB can only come from a version before that limit: it is read
+whole once and written straight back within the limit, so a long conversation is never stuck. A file larger than
+any older version could write (OLD_FILE_BYTES) is refused before anything is read. Stdlib and sf_config only; never
+imports main.
 A store that cannot be read safely is refused, not repaired or overwritten (`view` says so; writes return False)."""
 import hashlib
 import json
@@ -25,6 +30,10 @@ import sf_config
 
 MAX_TEXT = 20000
 MAX_ROWS = 500
+MAX_FILE_BYTES = 4_000_000
+# Older versions kept 500 rows of up to 20 500 characters (text and reason) with no size limit: at most 6 bytes a
+# character as JSON, about 62 MB. Such a file is read once and written back within MAX_FILE_BYTES.
+OLD_FILE_BYTES = 64_000_000
 EXPIRE_S = 24 * 3600
 MAX_REASON = 500
 STATUSES = ("sent", "waiting", "answered", "failed", "expired")
@@ -59,17 +68,24 @@ def _ensure_dir():
 
 
 def _read(path):
+    """(rows, over): the rows to use, and whether the file is over MAX_FILE_BYTES (to be written back smaller)."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     fd = os.open(path, flags)
-    with os.fdopen(fd, encoding="utf-8") as f:
+    with os.fdopen(fd, "rb") as f:
         st = os.fstat(f.fileno())
         if not stat.S_ISREG(st.st_mode) or not _private(st):
             raise PermissionError("Not a private file")
-        data = json.loads(f.read(4_000_000))
+        if st.st_size > OLD_FILE_BYTES:   # refused, not cut: a cut file would be written back without its start
+            raise ValueError("Conversation file too large")
+        raw = f.read(OLD_FILE_BYTES + 1)
+    if len(raw) > OLD_FILE_BYTES:
+        raise ValueError("Conversation file too large")
+    data = json.loads(raw.decode("utf-8"))
     rows = data.get("rows") if isinstance(data, dict) else None
     if not isinstance(rows, list) or not all(_row_ok(r) for r in rows):
         raise ValueError("Not a conversation file")
-    return rows
+    rows = [dict(r, text=r["text"][:MAX_TEXT]) if len(r["text"]) > MAX_TEXT else r for r in rows[-MAX_ROWS:]]
+    return rows, len(raw) > MAX_FILE_BYTES
 
 
 def _row_ok(r):
@@ -79,15 +95,46 @@ def _row_ok(r):
 
 
 def _load(role):
+    """The rows of `role`. A file from before the size limit is written back within it here, once (every caller
+    holds _LOCK); if that write fails the rows are still used and the next write tries again."""
     _ensure_dir()
     try:
-        return _read(_path(role))
+        rows, over = _read(_path(role))
     except FileNotFoundError:
         return []
+    if over:
+        try:
+            rows = _save(role, rows)
+        except OSError:
+            pass
+    return rows
+
+
+def _encode(rows):
+    """(text, kept): the file's text and the rows in it: the last MAX_ROWS, then the oldest dropped until it fits
+    in MAX_FILE_BYTES. One row always fits (20 000 characters of 4-byte UTF-8 plus its fields is well under the limit)."""
+    rows = rows[-MAX_ROWS:]
+    text = json.dumps({"rows": rows}, ensure_ascii=False)
+    size = len(text.encode("utf-8"))
+    if size <= MAX_FILE_BYTES:
+        return text, rows
+    sizes = [len(json.dumps(r, ensure_ascii=False).encode("utf-8")) + 2 for r in rows]   # + ", "
+    drop = 0
+    while size > MAX_FILE_BYTES and drop < len(rows) - 1:
+        size -= sizes[drop]
+        drop += 1
+    text = json.dumps({"rows": rows[drop:]}, ensure_ascii=False)
+    while len(text.encode("utf-8")) > MAX_FILE_BYTES and drop < len(rows) - 1:   # the estimate was short
+        drop += 1
+        text = json.dumps({"rows": rows[drop:]}, ensure_ascii=False)
+    return text, rows[drop:]
 
 
 def _save(role, rows):
-    sf_config.write_private_atomic(_path(role), json.dumps({"rows": rows[-MAX_ROWS:]}, ensure_ascii=False))
+    """Writes `rows` (as `_encode` fits them) and returns the rows written."""
+    text, kept = _encode(rows)
+    sf_config.write_private_atomic(_path(role), text)
+    return kept
 
 
 def _expired(rows, now):

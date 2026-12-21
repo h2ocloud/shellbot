@@ -54,6 +54,23 @@ def unit():
     check("the escape sequence's printable tail stays as plain text ([201~)", "[201~" in out and ESC not in out, out)
     check("empty and None are empty", agent_link.strip_controls("") == "" and agent_link.strip_controls(None) == "")
 
+    print("characters that hide or reorder text")
+    hidden = ("\U000e0049\U000e0067\U000e006e\U000e006f\U000e0072\U000e0065"   # tag letters: invisible words
+              "\u202edesrever\u202c \u202a\u202b\u202d\u2066\u2067\u2068\u2069\U000e0000\U000e007f")
+    out = agent_link.strip_controls("ok " + hidden + " done")
+    check("the Unicode tag block (U+E0000-E007F) and the bidi controls (U+202A-202E, U+2066-2069) are dropped",
+          out == "ok desrever  done", out)
+    check("defang drops them too", agent_link.defang("a\u202eb\U000e0041c") == "abc")
+    keep = "\U0001F468\u200d\U0001F469\u200d\U0001F467 \u0645\u200c\u0646 \u200e\u200f x\u200by \ufeff"
+    check("joiners and the marks that are part of normal text stay (ZWJ emoji, ZWNJ, LRM/RLM, ZWSP, BOM)",
+          agent_link.strip_controls(keep) == keep, agent_link.strip_controls(keep))
+    import term_text
+    check("strip_hidden drops only those, other controls stay for the page to escape",
+          term_text.strip_hidden("a\u202eb\U000e0041c\x1bd\te") == "abc\x1bd\te")
+    check("strip_hidden of empty and None is empty", term_text.strip_hidden("") == "" and term_text.strip_hidden(None) == "")
+    import even_live
+    check("the glasses' text loses the same characters", even_live.sanitize("a\u202eb\U000e0041c\u2066d") == "abcd")
+
     d = agent_link.defang(HOSTILE)
     check("defang drops the controls too", no_controls(d), d)
     check("defang still makes [[ ]] and <<TG_REPLY_ inert",

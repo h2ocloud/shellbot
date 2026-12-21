@@ -22,7 +22,7 @@
   'use strict';
 
   const RULES = (root && root.SFChatRules) || require('./chat_rules.js');
-  const { isZh, CHAT_PROVIDERS, mapDecision, toolSummary, plainDoing, guessProvider, commandNamed, plainName, pastedLabel, buildTimeline, pendingCall, sentIn, escHtml, md, askContext } = RULES;
+  const { isZh, CHAT_PROVIDERS, mapDecision, toolSummary, plainDoing, guessProvider, commandNamed, plainName, pastedLabel, buildTimeline, pendingCall, sentIn, escHtml, md, linkHosts, askContext } = RULES;
   if (typeof module === 'object' && module.exports) module.exports = RULES;
   if (typeof document === 'undefined' || !root) return;
 
@@ -670,7 +670,7 @@
               Date.now() / 1000 - v.lastUserTs > NO_REPLY_S);
   }
   const itemKey = (it, idx) => `${it.type}:${it.ts || 0}:${idx}`;
-  function longText(sid, key, text, cls, markdown) {
+  function longText(sid, key, text, cls, markdown, untrusted) {
     const v = view(sid);
     const cap = isExt(sid) ? 20001 : LONG_TEXT;           // an external bot's turn (at most 20 000 characters) is shown whole
     const long = text.length > cap && !v.open.has(key);
@@ -681,7 +681,8 @@
       copy = `<button class="cm-copy" data-act="copy" data-key="${escHtml(key)}" data-label="${escHtml(T('Copy', '複製'))}" ` +
         `aria-label="${escHtml(T('Copy this message', '複製這則訊息'))}" title="${escHtml(T('Copy this message', '複製這則訊息'))}"></button>`;
     }
-    return `<div class="${cls}">${copy}${markdown ? md(shown, isZh(lang())).replace(/⏳\u2060/g, SFIcons.html('hourglass', { cls: 'sfi-lead' })) : escHtml(shown)}` +
+    const html = markdown ? md(shown, isZh(lang())).replace(/⏳\u2060/g, SFIcons.html('hourglass', { cls: 'sfi-lead' })) : escHtml(shown);
+    return `<div class="${cls}">${copy}${untrusted ? linkHosts(html) : html}` +   // an outside bot's link shows its real host
       (text.length > cap ? `<button class="cm-more-text" data-act="open" data-key="${escHtml(key)}">${escHtml(
         v.open.has(key) ? T('Show less', '收合') : T(`Show all (${text.length} characters)`, `顯示全部（${text.length} 字）`))}</button>` : '') +
       '</div>';
@@ -729,7 +730,7 @@
         : '';
       return `<div class="cm-row cm-peer${it.blocked ? ' is-blocked' : ''}${it.external ? ' is-external' : ''}"${it.external ? ' data-untrusted="1"' : ''} data-who="${escHtml(it.who || '')}">${again ? '<span class="cm-face-gap"></span>' : it.external ? `<span class="cm-face cm-peer-face">${EXT.face(EXT.roleOf(sid))}</span>` : peerFace(it.who)}` +
         `<div class="cm-peer-col">${name || tag ? `<div class="cm-peer-head">${name}${tag}</div>` : ''}` +
-        `${longText(sid, key, it.text, 'cm-bubble', true)}</div></div>`;
+        `${longText(sid, key, it.text, 'cm-bubble', true, !!it.external)}</div></div>`;
     }
     if (it.type === 'bot') {
       let j = idx - 1;

@@ -113,6 +113,15 @@ for lang, prefix in (("en", 'External bot "示範外部": '), ("zh", "外部 bot
     check(f"the task's note starts with the outside bot's name ({lang})",
           r["success"] and len(ev) == 1 and ev[0]["text"] == prefix + "資料在這裡", ev)
     check(f"…and so does the phone push ({lang})", pushed == [("ext:示範外部", "示範外部", prefix + "資料在這裡")], pushed)
+with patch.object(sf_lang, "prompt_lang", return_value="en"):
+    a2a_host.handle(app, "a2a_handoff", {"target": "示範外部", "text": "再查", "from_sid": "s1", "for_task": str(N)})
+    hid = f"msg{len(sent)}"
+    pushed.clear()
+    a2a_host.handle(app, "a2a_result", {"id": hid, "text": "ok\x1b[201~\r\u202edone\U000e0041", "as": "示範外部"})
+ev = [e for e in ss.get(N)["events"] if e["kind"] == "result" and e["ref"] == hid]
+check("an outside bot's note and push lose control characters and hidden/reordering ones",
+      len(ev) == 1 and "\x1b" not in ev[0]["text"] and "\u202e" not in ev[0]["text"] and "\U000e0041" not in ev[0]["text"]
+      and ev[0]["text"].endswith("ok[201~ done") and pushed and pushed[0][2] == 'External bot "示範外部": ok[201~\ndone', (ev, pushed))
 pushed.clear()
 t = ss.add("另一件事", actor="示範助理", owner="示範助理")
 a2a_host.handle(app, "a2a_handoff", {"target": "示範秘書", "text": "寄信", "from_sid": "s1", "for_task": str(t["id"])})

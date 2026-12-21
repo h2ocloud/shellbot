@@ -119,12 +119,12 @@ class Box:
 
     def wrapper_on_path(self):
         """A shell `codex` on PATH that calls this launcher, as someone might write one; every call
-        is counted in a file, and it gives up after 3 so a loop ends instead of hanging."""
+        is counted in a file, and it gives up after 10 so a loop ends instead of hanging."""
         counter = self.root / "wrapper-calls"
         w = self.path_dir / "codex"
         w.write_text(f"""#!/bin/bash
 n=$(cat "{counter}" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "{counter}"
-[ "$n" -gt 3 ] && exit 9
+[ "$n" -gt 10 ] && exit 9
 exec "{self.app / 'bin' / 'sf-codex'}" "$@"
 """)
         w.chmod(0o755)
@@ -264,17 +264,22 @@ def main():
         counter = box.wrapper_on_path()
         code, out, err = box.run("--search")
         calls = int(counter.read_text().strip()) if counter.exists() else 0
-        check("the last resort (codex on PATH) calling sf-codex back stops at once with exit 1 and says why",
-              code == 1 and calls == 1 and "sf-codex" in err and "RAN" not in out,
+        check("the last resort (codex on PATH) calling sf-codex back stops on the third round with exit 1 and says why",
+              code == 1 and calls == 3 and "sf-codex" in err and "RAN" not in out,
               f"exit={code} wrapper calls={calls}\nstdout: {out}\nstderr: {err}")
     finally:
         box.close()
     box = Box()
     try:
         box.npm("0.175.0")
-        code, out, err = box.run("--search", extra_env={"SF_CODEX_LAUNCHED": "1"})
-        check("an inherited SF_CODEX_LAUNCHED stops it before any copy runs",
-              code == 1 and "RAN" not in out and "sf-codex" in err, f"exit={code}\n{out}\n{err}")
+        for inherited in ("3", "08", "99999"):
+            code, out, err = box.run("--search", extra_env={"SF_CODEX_LAUNCHED": inherited})
+            check(f"an inherited count of three or more ({inherited!r}) stops it before any copy runs",
+                  code == 1 and "RAN" not in out and "sf-codex" in err, f"exit={code}\n{out}\n{err}")
+        for inherited in ("1", "2", "yes"):
+            label, _, code, out = box.ran("--search", extra_env={"SF_CODEX_LAUNCHED": inherited})
+            check(f"an inherited count below three ({inherited!r}) still runs Codex",
+                  label == "npm-root" and code == 0, f"ran={label!r} exit={code}\n{out}")
     finally:
         box.close()
     box = Box()
@@ -293,6 +298,23 @@ echo "RAN npm-root"
         _, out, err = box.run("nested")
         check("so a sf-codex started from inside a Codex session still runs",
               "NESTED rc=0 codex-cli 0.175.0" in out, f"{out}\n{err}")
+    finally:
+        box.close()
+
+    box = Box()
+    try:
+        # No packaged copy, so the last resort runs: a script standing in for npm's Node wrapper,
+        # which starts Codex without taking SF_CODEX_LAUNCHED out of its environment.
+        stand_in = box.path_dir / "codex"
+        stand_in.write_text(f"""#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 0.179.0"; exit 0; fi
+if [ "$1" = "nested" ]; then out=$("{box.app / 'bin' / 'sf-codex'}" --version 2>&1); echo "NESTED rc=$? launched=${{SF_CODEX_LAUNCHED:-}} $out"; exit 0; fi
+echo "RAN fallback"
+""")
+        stand_in.chmod(0o755)
+        _, out, err = box.run("nested")
+        check("a sf-codex started inside a Codex that the last resort ran (Node wrapper) still runs",
+              "NESTED rc=0 launched=1 codex-cli 0.179.0" in out, f"{out}\n{err}")
     finally:
         box.close()
 
