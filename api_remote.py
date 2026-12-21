@@ -36,6 +36,7 @@ import sf_config_history
 import link_usage
 import link_presets
 import tab_delivery
+import term_text
 import tab_login
 import tmux_sessions
 import tmux_watch
@@ -988,8 +989,12 @@ class RemoteApiMixin:
 
         elif cmd == "a2a_history":
             try:
+                # Paired devices show these: an outside bot's words lose what hides or reorders text, as in the
+                # bot editor's log. The audit record itself keeps them as they came.
+                entries = [dict(e, text=term_text.strip_hidden(e["text"])) if isinstance(e.get("text"), str) else e
+                           for e in agent_link.history(int(args.get("limit") or 100))]
                 return {"success": True,
-                        "details": {"entries": agent_link.history(int(args.get("limit") or 100)),
+                        "details": {"entries": entries,
                                     "enabled": bool((main.load_config().get("settings") or {})
                                                     .get("experimental_a2a", False))}}
             except Exception as e:

@@ -116,8 +116,8 @@ scripts need them; a subdivision flag (England's, for one) shows as a plain blac
 with no A2A header, to the task's note and the phone push (cleaned the same way, its sender's name in front),
 to the panel's conversation file (only the hiding characters removed) and to the A2A audit record, which keeps
 it as it came (up to 20 000 characters, `agent_link.AUDIT_TEXT_MAX`) for checking later; the bot editor's
-connection log shows that record without the hiding characters, and `sfctl a2a-log` prints the entries only as
-escaped text, so nothing in the record is pasted into a tab. The text itself can still influence the AI that reads it. It cannot run a command by itself. Do not use this role
+connection log and the history a paired device asks for (`/link/a2a`) show that record without the hiding
+characters, and `sfctl a2a-log` prints the entries only as escaped text, so nothing in the record is pasted into a tab. The text itself can still influence the AI that reads it. It cannot run a command by itself. Do not use this role
 for secrets, private customer content, or privileged agents; the person who asks Dot to read the inbox is
 responsible for what Dot does with the text.
 

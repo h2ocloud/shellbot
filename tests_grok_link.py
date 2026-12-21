@@ -333,6 +333,10 @@ agent_link.record({"kind": "result", "text": "a\u202eb\U000e0041c\x1b", "target"
 shown = [e for e in json.loads(api.bots_external_info(ROLE)).get("log") or [] if e.get("target") == "x"]
 check("the editor's connection log shows the bot's words without what hides or reorders text (the record keeps them)",
       shown and shown[-1]["text"] == "abc\x1b" and agent_link.history(1)[0]["text"] == "a\u202eb\U000e0041c\x1b", shown)
+paired = api._execute_sfctl("a2a_history", {"limit": 5})
+check("…and so does the history a paired device asks for (/link/a2a), while the record keeps them",
+      paired.get("success") and paired["details"]["entries"][-1]["text"] == "abc\x1b"
+      and agent_link.history(1)[0]["text"] == "a\u202eb\U000e0041c\x1b", paired)
 res = post_reply("0" * 12, "invented")
 check("an id ShellBot never sent: 404, nothing delivered", res[0] == 404 and len(api.sent) == 1)
 
