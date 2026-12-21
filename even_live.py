@@ -82,7 +82,7 @@ class SfctlRpc:
 
 
 # ── text ───────────────────────────────────────────────────────────────────
-_CTRL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f  ]")
+_CTRL = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029\U000e0000-\U000e007f\u202a-\u202e\u2066-\u2069]")   # = term_text._CONTROLS
 
 
 def sanitize(text: str) -> str:

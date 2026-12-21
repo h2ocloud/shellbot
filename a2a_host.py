@@ -168,10 +168,12 @@ def _from(api, args: dict):
 
 def _sourced(sid: str, label: str, text: str) -> str:
     """Where an outside bot's reply lands with no A2A header (the phone's push, the task card's note) its name
-    goes in front, so it is never read as written by this computer's own bots or by the user."""
+    goes in front, so it is never read as written by this computer's own bots or by the user. Its words lose their
+    control characters and the characters that hide or reorder text (agent_link.strip_controls), since the note is
+    printed by `sfctl task show` and read by agents; the A2A audit record keeps the words as they came."""
     if not text or not agent_link.is_external_sender(sid):
         return text
-    return sf_lang.pick(f'External bot "{label}": ', f"外部 bot「{label}」：") + text
+    return sf_lang.pick(f'External bot "{label}": ', f"外部 bot「{label}」：") + agent_link.strip_controls(text)
 
 
 def annotate_delegate(result, task):

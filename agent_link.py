@@ -1176,12 +1176,13 @@ def dispatch(ctx, *, target: str, text: str, from_sid: str = "", from_label: str
 
 
 def _keep_panel_reply(ctx, rec: dict, text: str, hid: str):
-    """ext_turns keeps it for the panel's conversation; a failed write never fails the reply."""
+    """ext_turns keeps it for the panel's conversation, without the characters that hide or reorder what is shown
+    (term_text.strip_hidden); a failed write never fails the reply."""
     try:
         dest = rec.get("target") or ""
         role = ctx.role_key(dest) if dest and hasattr(ctx, "role_key") else dest
         if role and getattr(ctx, "sender", "") == "ext:" + role:      # the bot itself answering, not another outside bot
-            ext_turns.append_bot(role, text, hid)
+            ext_turns.append_bot(role, term_text.strip_hidden(text), hid)
     except Exception:
         pass
 
