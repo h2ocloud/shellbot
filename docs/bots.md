@@ -440,7 +440,10 @@ under it, and the tab bar stays as it was. **Close**, or any tab, goes back.
 - What is shown: the messages the owner sent from this view, and the replies to exactly those. A reply is a bubble on the
   left with the bot's name and the mark **外部 bot 的回覆（不是你）** / "External bot’s reply (not you)", the same
   "an outside bot's words" rule A2A applies to a tab; it is drawn as text (Markdown, no HTML, only `http(s)` links,
-  nothing in it is run, no file path in it is opened). Every turn is shown whole (up to 20 000 characters).
+  nothing in it is run, no file path in it is opened). A link whose words are not its address (`[https://a.example](https://b.example)`,
+  `[log in](…)`) shows the real host after the words, in the browser's reading (a look-alike name in punycode), and the
+  whole address on hover; a bare address is shown once (`chat_rules.linkHosts`, for an outside bot's bubbles only).
+  Every turn is shown whole (up to 20 000 characters).
 - Waiting: while a message has no reply the last line says **等它回 · 已等 N 秒** / "Waiting for it · N s". Nothing is
   resent. After 24 hours with no reply the turn reads "no answer in 24 hours" (the same lifetime as a pending A2A reply).
 - Failure: a message that could not go out (no webhook, unreachable) stays as a turn with the reason and **重送** / "Send
