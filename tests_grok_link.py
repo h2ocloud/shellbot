@@ -329,6 +329,10 @@ check("…and lands in the tab that asked, framed as a message from that bot, no
       any(s == "s1" and "Grok Bot" in t and "not from the user" in t and "X is summarised: all good" in t for s, t in api.sent), api.sent)
 check("a second reply to it is refused (409) and delivers nothing more", post_reply(mid, "again")[0] == 409 and len(api.sent) == 1)
 check("the audit log has the result from that bot", any(e.get("kind") == "result" and e.get("from_sid") == "ext:" + ROLE for e in agent_link.history(50)))
+agent_link.record({"kind": "result", "text": "a\u202eb\U000e0041c\x1b", "target": "x", "from_sid": "ext:" + ROLE, "from_label": ROLE})
+shown = [e for e in json.loads(api.bots_external_info(ROLE)).get("log") or [] if e.get("target") == "x"]
+check("the editor's connection log shows the bot's words without what hides or reorders text (the record keeps them)",
+      shown and shown[-1]["text"] == "abc\x1b" and agent_link.history(1)[0]["text"] == "a\u202eb\U000e0041c\x1b", shown)
 res = post_reply("0" * 12, "invented")
 check("an id ShellBot never sent: 404, nothing delivered", res[0] == 404 and len(api.sent) == 1)
 

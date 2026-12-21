@@ -738,6 +738,18 @@ def main():
     check("…the bot's answer to a tab goes to that tab and is not kept for the panel",
           any(sid == "sA" and "to the tab" in t for sid, t in fake.sent)
           and [t["text"] for t in ext_turns.view("Grok")["turns"]] == ["panel answer"])
+    agent_link.remember_outbound("ui-3", origin_sid="ui", target="Grok", from_label="user")
+    raw = "see \u202etxet\u202c\U000e0041\U000e0042 now\x1b[31m"
+    agent_link.report_result(fake, "ui-3", raw, from_sid="ext:Grok", from_label="Grok")
+    check("…the panel keeps an answer without the characters that hide or reorder text (other text as written)",
+          ext_turns.view("Grok")["turns"][-1]["text"] == "see txet now\x1b[31m")
+    audit = [e for e in agent_link.history(20) if e.get("kind") == "result" and e.get("target") == "ui-3"]
+    check("…while the A2A audit record keeps the words as they came, for checking later",
+          len(audit) == 1 and audit[0]["text"] == raw)
+    agent_link.remember_outbound("ui-4", origin_sid="ui", target="Grok", from_label="user")
+    agent_link.report_result(fake, "ui-4", "長" * (agent_link.AUDIT_TEXT_MAX + 50), from_sid="ext:Grok", from_label="Grok")
+    audit = [e for e in agent_link.history(20) if e.get("kind") == "result" and e.get("target") == "ui-4"]
+    check("…cut at AUDIT_TEXT_MAX characters", len(audit) == 1 and len(audit[0]["text"]) == agent_link.AUDIT_TEXT_MAX == 20000)
 
     # ── external bot: the send raises (reading the bot's key, building its payload) ──
     reset()

@@ -15,6 +15,7 @@ import ext_turns
 import grok_link
 import sf_lang
 import sf_notify
+import term_text
 from api_host import main
 from sf_log import _swallow
 
@@ -85,7 +86,10 @@ class BotsExternalApiMixin:
             for x in agent_link.history(200):
                 if role in (x.get("target"), x.get("to_role")) or x.get("from_sid") == f"ext:{role}" \
                         or x.get("from_label") == label:
-                    log.append({k: x.get(k) for k in ("kind", "from_label", "from_sid", "target", "text", "reason")})
+                    row = {k: x.get(k) for k in ("kind", "from_label", "from_sid", "target", "text", "reason")}
+                    if isinstance(row.get("text"), str):      # the record keeps the words as they came; shown, they lose
+                        row["text"] = term_text.strip_hidden(row["text"])   # what hides or reorders text
+                    log.append(row)
         except Exception:
             _swallow("bots:external_log")
         if (self._bots_external_target(role) or {}).get("url") == dot_local.URI:

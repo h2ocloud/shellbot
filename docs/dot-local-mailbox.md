@@ -115,7 +115,9 @@ reads) and the bidi controls (U+202A-202E, U+2066-2069). Joiners such as U+200D 
 scripts need them; a subdivision flag (England's, for one) shows as a plain black flag. The same text goes,
 with no A2A header, to the task's note and the phone push (cleaned the same way, its sender's name in front),
 to the panel's conversation file (only the hiding characters removed) and to the A2A audit record, which keeps
-it as it came for checking later. The text itself can still influence the AI that reads it. It cannot run a command by itself. Do not use this role
+it as it came (up to 20 000 characters, `agent_link.AUDIT_TEXT_MAX`) for checking later; the bot editor's
+connection log shows that record without the hiding characters, and `sfctl a2a-log` prints the entries only as
+escaped text, so nothing in the record is pasted into a tab. The text itself can still influence the AI that reads it. It cannot run a command by itself. Do not use this role
 for secrets, private customer content, or privileged agents; the person who asks Dot to read the inbox is
 responsible for what Dot does with the text.
 
