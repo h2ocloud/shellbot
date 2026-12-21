@@ -4,8 +4,9 @@
 Guarded here, against a temp config folder and no app:
   - the folder is 0700 and every file 0600, one file per role named by a hash (a role name never reaches a path)
   - a turn is cut at 20 000 characters, the last 500 rows are kept; a write drops the oldest rows until the file
-    fits in MAX_FILE_BYTES; reading uses at most the last 500 rows, each cut at 20 000 characters, and a file
-    larger than MAX_FILE_BYTES is refused (not cut and written back)
+    fits in MAX_FILE_BYTES; reading uses at most the last 500 rows, each cut at 20 000 characters; a file over
+    MAX_FILE_BYTES (left by an older version) is read whole and written back within it at once, so it is never
+    stuck, and a file larger than any older version could write (OLD_FILE_BYTES) is refused (not cut and written back)
   - `view` hands back turns, a sha1 rev and the waiting line's start; the same rev answers `unchanged`
   - a message waits (`waiting`), is `answered` by the reply with its id, is `expired` after 24 hours (shown that
     way, and the rev moves with the clock), a late reply still finds it; a reply that beat its own question's
@@ -157,10 +158,10 @@ refused("Junk", lambda p: (p.write_text("{not json"), os.chmod(p, 0o600)), "a fi
 refused("Shape", lambda p: (p.write_text(json.dumps({"rows": [{"who": "root"}]})), os.chmod(p, 0o600)), "rows of the wrong shape")
 refused("List", lambda p: (p.write_text("[]"), os.chmod(p, 0o600)), "a JSON file that is not a conversation")
 refused("Fifo", lambda p: os.mkfifo(p, 0o600), "a pipe in the file's place")
-with patch.object(ET, "MAX_FILE_BYTES", 5000):
+with patch.object(ET, "MAX_FILE_BYTES", 2000), patch.object(ET, "OLD_FILE_BYTES", 5000):
     refused("Huge", lambda p: (p.write_text(json.dumps({"rows": [{"id": "a", "who": "bot", "text": "字" * 3000, "at": 1.0,
             "status": "answered", "a2a_id": ""}]}), encoding="utf-8"), os.chmod(p, 0o600)),
-            "a file larger than MAX_FILE_BYTES")
+            "a file larger than OLD_FILE_BYTES")
 
 print("size limits")
 
@@ -190,6 +191,31 @@ with patch.object(ET, "MAX_FILE_BYTES", 40000):
     check("a write drops the oldest rows until the file fits in MAX_FILE_BYTES",
           size <= 40000 and 0 < len(kept) < 30 and kept[-1]["text"].startswith("29"), (size, len(kept)))
     check("…and the file stays readable afterwards", "error" not in ET.view("Fill") and bool(ET.append_you("Fill", "ok", "")))
+print("a file left by an older version")
+old_rows = [row(i, f"{i:02d}" + "舊" * 1500) for i in range(12)]          # about 54 000 bytes, 18 000 characters
+with patch.object(ET, "MAX_FILE_BYTES", 40000):
+    own_file("Old", {"rows": old_rows})
+    before = path_of("Old").stat().st_size
+    v = ET.view("Old")
+    after = path_of("Old").stat().st_size
+    check("a file over MAX_FILE_BYTES is read, not refused (bytes, not characters: CJK text is 3 bytes a character)",
+          before > 40000 and "error" not in v and v["turns"][-1]["id"] == "r11", (before, v.get("error")))
+    check("…and written back within MAX_FILE_BYTES at once, keeping the newest rows",
+          after <= 40000 and [t["id"] for t in rows("Old")] == [t["id"] for t in v["turns"]]
+          and 0 < len(v["turns"]) < 12, (after, len(v["turns"])))
+    check("…so the conversation goes on: a message and a reply are stored",
+          bool(ET.append_you("Old", "還在", "q1")) and bool(ET.append_bot("Old", "在", "q1"))
+          and [t["text"] for t in rows("Old")][-2:] == ["還在", "在"] and path_of("Old").stat().st_size <= 40000)
+    own_file("OldRO", {"rows": old_rows})
+    with patch.object(ET.sf_config, "write_private_atomic", side_effect=OSError("disk full")):
+        v = ET.view("OldRO")
+    check("if writing it back fails, the rows are still shown and the next write tries again",
+          "error" not in v and v["turns"][-1]["id"] == "r11" and path_of("OldRO").stat().st_size > 40000, v.get("error"))
+    check("…and the next write does", bool(ET.append_bot("OldRO", "後來", "")) and path_of("OldRO").stat().st_size <= 40000)
+worst = 500 * (ET.MAX_TEXT + ET.MAX_REASON) * 6
+check("OLD_FILE_BYTES is above the largest file an older version could write (500 rows, 6 bytes a character as JSON)",
+      worst < ET.OLD_FILE_BYTES and ET.OLD_FILE_BYTES < worst * 1.1, worst)
+
 biggest = json.dumps({"rows": [row(0, "\U0001F600" * ET.MAX_TEXT)]}, ensure_ascii=False).encode("utf-8")
 check("the largest possible row (20 000 four-byte characters) fits in MAX_FILE_BYTES with room to spare",
       len(biggest) * 2 < ET.MAX_FILE_BYTES, len(biggest))

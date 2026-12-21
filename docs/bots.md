@@ -455,8 +455,10 @@ under it, and the tab bar stays as it was. **Close**, or any tab, goes back.
   written atomically, read with `O_NOFOLLOW` and refused unless it is a regular file of this user with no group/other
   bits; a bad file or a symlink is refused, never repaired). Rows `{id, who, text, at, status, a2a_id}`, status `waiting`
   (delivered, an id to answer), `sent` (delivered, no id), `answered`, `failed` (with `reason`), `expired`; the last 500 rows, and a write drops the oldest rows until the file
-  fits in 4 MB. A file larger than 4 MB is refused before it is read; reading uses at most the last 500 rows, each cut at
-  20 000 characters, so one oversized file cannot slow the panel down.
+  fits in 4 MB. Reading uses at most the last 500 rows, each cut at 20 000 characters, so one oversized file cannot slow
+  the panel down. A file over 4 MB can only be left by a version before that limit: it is read whole once and written
+  straight back within 4 MB (newest rows kept), so a long conversation is never stuck. A file larger than any older
+  version could write (64 MB) is refused before it is read.
 - Written from two places only: `bots_external_send` (the owner's message, success or failure) and the reply to that
   message (`agent_link._inject_result` when the asker is the panel and the sender is an outside bot). A tab that
   talks to the bot over A2A gets its answer in the tab and writes nothing here.
