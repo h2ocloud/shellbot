@@ -103,6 +103,7 @@ STUB_ADD = """
         return R({success: true, tasks: out, related_last: window.__relLast || null}); }
       case 'task_answer_all': { const a = JSON.parse(args[0]).answers; window.__answerCalls.push(a);
         return (async () => { if (window.__delay) await new Promise(r => setTimeout(r, window.__delay));
+            while (window.__hold) await new Promise(r => setTimeout(r, 20));
           const fail = window.__fail || {}, results = a.map(x => fail[x.id] ? {id: x.id, success: false, code: 'closed', message: fail[x.id], tell: ''}
             : x.text.trim() ? {id: x.id, success: true, code: 'sent', message: 'ok', tell: ''} : {id: x.id, success: false, code: 'empty', message: 'empty'});
           // the backend tells an asker whose tab is here in the same call (api_tasks._answer_tell → chat_send)
@@ -353,13 +354,14 @@ def run(browser, engine):
         ta.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', shiftKey: true, keyCode: 229, bubbles: true, cancelable: true})); }""")
     page.wait_for_timeout(200)
     check("…nor the Enter that confirms the composition (keyCode 229, right after it ends)", answer_calls(page) == [], answer_calls(page))
-    page.evaluate("window.__delay = 500")
+    page.evaluate("window.__delay = 500; window.__hold = true")      # held until the sending state was looked at: 500 ms can pass before that on a busy computer
     fr.click("#bt-row-41 textarea")
     page.wait_for_timeout(120)
     page.keyboard.press("Shift+Enter")
     page.keyboard.press("Shift+Enter")
     page.wait_for_timeout(150)
     mid = fr.evaluate("({res: document.querySelector('.btres').textContent, ro: document.querySelector('#bt-row-41 textarea').readOnly, dis: document.querySelector('[data-act=btsend]').disabled})")
+    page.evaluate("window.__hold = false")
     check("while sending: 送出中…, the boxes are read only, the button is off, and a second Shift+Enter is ignored (one call)",
           mid["res"] == "送出中…" and mid["ro"] and mid["dis"] and len(answer_calls(page)) == 1, (mid, answer_calls(page)))
     page.wait_for_function("window.__sent.length >= 2", timeout=6000)

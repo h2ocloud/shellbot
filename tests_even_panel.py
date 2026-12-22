@@ -331,14 +331,15 @@ def run_serve(name, lan_list, ts=TS_IP, fail=()):
         return srv
 
     th = threading.Thread(target=lambda: EA.serve(sd, stop=stop, resolve=lambda: state.get("ts", ts), lan_resolve=lambda: list(lan_list),
-                                                  settings=lambda: dict(EA.DEFAULT_SETTINGS, **state), bind=bind, say=lambda m: None))
+                                                  settings=lambda: dict(EA.DEFAULT_SETTINGS, **state), bind=bind, say=lambda m: None),
+                          daemon=True)                 # a check that raises ends the run instead of leaving it waiting for this thread
     th.start()
     return sd, binds, state, live, stop, th
 
 
-def read_addr(sd, secs=5.0):
-    """The address file's lines, waiting for the file: under load the endpoint may not have written it yet.
-    Polls every 50 ms for up to `secs` until it exists and is non-empty, then reads it. [] on timeout."""
+def read_addr(sd, secs=5.0, n=1):
+    """The address file's lines, waiting for `n` of them: the endpoint binds first and writes the file after, and under
+    load that takes a while. Polls every 50 ms for up to `secs`, then gives what is there ([] when there is no file)."""
     path = sd / "even_agent.addr"
     end = time.time() + secs
     while True:
@@ -346,10 +347,8 @@ def read_addr(sd, secs=5.0):
             text = path.read_text(encoding="utf-8")
         except OSError:
             text = ""
-        if text.strip():
+        if len(text.split()) >= n or time.time() >= end:
             return text.split()
-        if time.time() >= end:
-            return []
         time.sleep(0.05)
 
 
@@ -375,11 +374,11 @@ check("switch on: the private LAN addresses are bound too, each on its own addre
       until(lambda: sorted(up()) == sorted([TS_IP, LAN1, LAN3])) and time.time() - t0 < 3, (up(), binds))
 check("…and nothing else: no loopback, link-local, public, other CGNAT, or the all-interfaces address",
       all(h in (TS_IP, LAN1, LAN3) for h, _ in binds) and all(h not in (ALL, "::", "") for h, _ in binds), binds)
-addr = (sd / "even_agent.addr").read_text().split()
-check("the address file lists the Tailscale address first, then the LAN ones", addr[0] == f"{TS_IP}:18999" and len(addr) == 3, addr)
+addr = read_addr(sd, n=3)
+check("the address file lists the Tailscale address first, then the LAN ones", addr[:1] == [f"{TS_IP}:18999"] and len(addr) == 3, addr)
 state["lan"] = False
 check("switch off again: the LAN listeners are closed, Tailscale stays", until(lambda: up() == [TS_IP]), up())
-check("…and the address file is back to one line", until(lambda: (sd / "even_agent.addr").read_text().split() == [f"{TS_IP}:18999"]))
+check("…and the address file is back to one line", until(lambda: read_addr(sd, 0) == [f"{TS_IP}:18999"]))
 state["port"] = 18998
 check("a port change rebinds on the new port", until(lambda: any(p == 18998 for _, p in binds)) and up() == [TS_IP])
 stop.set()
@@ -418,8 +417,7 @@ state["ts"] = NEW_TS
 check("the Tailscale address changes while the LAN switch is on: the new one is bound, the old one dropped",
       until(lambda: NEW_TS in up() and TS_IP not in up()), up())
 check("…and the address file still has the Tailscale address first, then the LAN ones",
-      until(lambda: (sd / "even_agent.addr").read_text().split()[:1] == [f"{NEW_TS}:18999"]
-            and len((sd / "even_agent.addr").read_text().split()) == 3), (sd / "even_agent.addr").read_text())
+      until(lambda: read_addr(sd, 0)[:1] == [f"{NEW_TS}:18999"] and len(read_addr(sd, 0)) == 3), read_addr(sd, 0))
 check("…and the file's first line is what even_panel reads as the Tailscale address", EP._read_addrs(sd)[0] == (NEW_TS, 18999), EP._read_addrs(sd))
 fails.append(ip(100, 64, 1, 78))
 state["ts"] = ip(100, 64, 1, 78)
@@ -432,7 +430,7 @@ check("…and while that bind keeps failing no LAN address is bound (it retries 
 fails.clear()
 check("…the retry binds the Tailscale address, then the LAN ones, the file Tailscale first",
       until(lambda: sorted(up()) == sorted([ip(100, 64, 1, 78), LAN1, LAN3]))
-      and (sd / "even_agent.addr").read_text().split()[0] == f"{ip(100, 64, 1, 78)}:18999")
+      and read_addr(sd, n=3)[:1] == [f"{ip(100, 64, 1, 78)}:18999"])
 state["ts"] = None
 check("Tailscale goes away: every listener closes, LAN included, and the file goes", until(lambda: up() == [] and not (sd / "even_agent.addr").exists()), up())
 stop.set()
