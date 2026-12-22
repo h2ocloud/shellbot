@@ -133,6 +133,8 @@ extension SelfTest {
     static let liveTests: [(String, () throws -> Void)] = [
         ("test_live_needs_the_ask_and_the_persons_tick", testLiveNeedsAskAndTick),
         ("test_live_panel_shows_live_box_only_when_asked", testLiveBoxOnlyWhenAsked),
+        ("test_live_window_starts_ticked_for_a_verified_ai_only", testLiveWindowStartsTicked),
+        ("test_one_allow_is_enough_for_a_browser_task", testOneAllowForABrowserTask),
         ("test_live_tools_refused_without_a_live_session", testLiveRefusedWithoutLive),
         ("test_live_look_returns_frame_elements_and_ocr", testLiveLook),
         ("test_live_step_needs_a_fresh_look", testLiveStaleSeq),
@@ -225,6 +227,51 @@ extension SelfTest {
         let rig2 = Rig()
         _ = rig2.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"], "live": "yes"]), caller: callerIn(paneA))
         try expect(rig2.services.presented.last?.model.liveAsked == false, "only a JSON true asks")
+    }
+
+    /// The defaults of the window for a live request: one Allow lets a verified AI finish; nothing is ticked otherwise.
+    static func testLiveWindowStartsTicked() throws {
+        try expect(PanelDefaults.ticked(liveAsked: true, verified: true), "live asked by a verified AI: ticked")
+        try expect(!PanelDefaults.ticked(liveAsked: true, verified: false), "an unverified AI: not ticked")
+        try expect(!PanelDefaults.ticked(liveAsked: false, verified: true), "live not asked: not ticked")
+        try expect(Limits.freeRunMinutes.contains(PanelDefaults.minutes), "the default length is one the policy accepts")
+        for s in [PanelStrings.en, PanelStrings.zhHant] {
+            try expect(!s.liveNote.contains(s.everyStepNote), "\"every step asks\" is not said beside a ticked \"don't ask each step\"")
+        }
+        // the ticks are only how the window opens: a request that never asked for live gets neither, whatever comes back
+        let rig = Rig()
+        rig.broker.live = FakeLive()
+        let r = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.TextEdit"], "reason": "test"]), caller: callerIn(paneA))
+        guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no approval") }
+        try expect(rig.policy.session(for: paneA) == nil, "no session before the person's answer")
+        rig.services.results[id]?(.allow(foreground: false, live: true, freeMinutes: PanelDefaults.minutes))
+        let s = rig.policy.session(for: paneA)
+        try expect(s?.live == false && s?.freeRun == false, "live not asked: neither live nor a free run")
+    }
+
+    /// A task in a web page (two clicks and some typing) after one Allow with the window's own defaults: no more windows
+    /// until the step that makes the new key, which asks.
+    static func testOneAllowForABrowserTask() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake, minutes: PanelDefaults.minutes)
+        let windows = rig.services.presented.count
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 505, active: true)
+        func step(_ tool: String, _ args: [String: Any]) throws -> Reply {
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            var a = args; a["seq"] = seq
+            return rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
+        }
+        fake.hit = HitInfo(role: "AXLink", title: "Developer settings", pid: 505, bundleID: "com.google.Chrome")
+        try expect(try step("click", ["x": 400, "y": 300]).status == "done", "a link")
+        fake.hit = HitInfo(role: "AXTextField", title: "Note", pid: 505, bundleID: "com.google.Chrome")
+        try expect(try step("click", ["x": 400, "y": 300]).status == "done", "a field")
+        fake.focusedHit = fake.hit
+        try expect(try step("type", ["text": "release job"]).status == "done", "typing")
+        try expect(rig.services.presented.count == windows, "no window for any of them")
+        fake.hit = HitInfo(role: "AXButton", title: "Regenerate token", pid: 505, bundleID: "com.google.Chrome")
+        try expect(try step("click", ["x": 400, "y": 300]).status == "waiting_for_person", "voiding the old key asks")
+        try expect(rig.services.presented.count == windows + 1, "with one window")
     }
 
     static func testLiveRefusedWithoutLive() throws {
@@ -964,6 +1011,10 @@ extension SelfTest {
         try asks("key", ["keys": "return"], "Enter in an AI app")
         fake.front = RunningApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 321, active: true)
         try asks("press", ["element": 1], "a Close Window menu item")
+        for title in ["Publish", "Authorize app", "Approve", "Revoke", "Regenerate token", "發布", "授權", "核准", "撤銷"] {
+            fake.hit = HitInfo(role: "AXButton", title: title, pid: 500, bundleID: "com.apple.Safari")
+            try asks("click", ["x": 400, "y": 300], "a \(title) button")
+        }
         fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 500, bundleID: "com.apple.Safari")
         try asks("click", ["x": 400, "y": 300, "commit": true], "a step the AI marked commit")
     }
@@ -1275,7 +1326,7 @@ extension SelfTest {
             return shown.model
         }
         func hints(_ m: PanelModel) -> [PanelLine] { m.actionLines.filter { $0.hint } }
-        let enText = "Asked at every step? Next time you allow, you can tick \u{201C}Don't ask each step for (experimental)\u{201D} (sending, deleting, paying and terminals still ask)"
+        let enText = "Asked at every step? Next time you allow, leave \u{201C}Don't ask each step for (experimental)\u{201D} ticked (sending, deleting, paying and terminals still ask)"
         let rig = Rig()
         let fake = FakeLive()
         let a = callerIn(paneA)
@@ -1289,7 +1340,7 @@ extension SelfTest {
         // the words are the checkbox's own
         try expect(PanelStrings.en.freeBoxName == "Don't ask each step for (experimental)" && PanelStrings.en.freeBox.hasPrefix(PanelStrings.en.freeBoxName), "en label")
         try expect(PanelStrings.zhHant.freeBoxName == "這段時間不逐步問（實驗）" && PanelStrings.zhHant.freeBox.hasPrefix(PanelStrings.zhHant.freeBoxName), "zh label")
-        try expect(PanelStrings.zhHant.freeHintText == "每一步都要問？下次允許時可以勾「這段時間不逐步問（實驗）」（傳送、刪除、付款、終端機仍會問）", PanelStrings.zhHant.freeHintText)
+        try expect(PanelStrings.zhHant.freeHintText == "每一步都要問？下次允許時讓「這段時間不逐步問（實驗）」保持勾選（傳送、刪除、付款、終端機仍會問）", PanelStrings.zhHant.freeHintText)
         // a new session starts at 0 again
         _ = rig.broker.handle(line: req("stop"), caller: a)
         rig.clock.t += 400

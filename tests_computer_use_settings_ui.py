@@ -299,8 +299,8 @@ def run(browser, base, engine):
     check("the Live view switch is in the section, off by default, worded 「即時畫面（實驗性）」, no guide mark of its own (the row exists only "
           "while the section shows; the entry \"computer-use\" describes it)",
           lv and not lv["on"] and lv["aria"] == "false" and lv["label"] == "即時畫面（實驗性）" and not lv["guide"], lv)
-    check("its hint says every session still needs the Live box, important actions still ask, the stop key, off by default",
-          lv and "勾選「即時」" in lv["hint"] and "重要動作照樣會問你" in lv["hint"] and "Ctrl+Option+Esc" in lv["hint"] and "預設關閉" in lv["hint"], lv)
+    check("its hint says one Allow per session is enough, important actions still ask, the stop key, off by default",
+          lv and "按一次允許" in lv["hint"] and "重要動作照樣會問你" in lv["hint"] and "Ctrl+Option+Esc" in lv["hint"] and "預設關閉" in lv["hint"], lv)
     before = page.evaluate("JSON.parse(JSON.stringify(window.__cfg.settings))")
     page.click("#setting-computer-use-live")
     page.wait_for_timeout(300)

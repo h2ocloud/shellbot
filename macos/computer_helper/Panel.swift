@@ -31,6 +31,8 @@ struct PanelStrings: Equatable {
     let handoffNote: String
     let liveBox: String
     let liveNote: String
+    /// Under the live box when there is no "don't ask each step" box (an unverified AI).
+    let everyStepNote: String
     let actionTitle: String
     let actionLabel: String
     let typedLabel: String
@@ -66,23 +68,23 @@ struct PanelStrings: Equatable {
         handoffNote: "While this window is open the AI cannot read or act in this session. Click when you are done.",
         liveBox: "Live (experimental): let it see the whole screen and use the mouse and keyboard",
         liveNote: "Live: each time this AI looks during the session (it may look again and again), a picture of the whole screen "
-            + "goes to it and its provider. "
-            + "Browsers, mail and chat, money and file apps, terminals and other AI apps still ask you before every step.",
+            + "goes to it and its provider.",
+        everyStepNote: "Browsers, mail and chat, money and file apps, terminals and other AI apps still ask you before every step.",
         actionTitle: "An AI program asks to do this step",
         actionLabel: "Step", typedLabel: "Text it will type", targetLabel: "On",
         closeKeyWarn: "This key closes or deletes something in that app",
         closeMenuWarn: "This menu item closes, quits, deletes or empties something in that app",
         appChangedWarn: "The target changed app: the last step was in %@, this one is in %@",
         freeBox: "Don't ask each step for (experimental):",
-        freeNote: "For the time you choose it acts without asking you. It still asks before anything that sends, deletes, "
-            + "pays or closes, and before every step in terminals and AI apps. Finance apps, remote desktop, VPN, passwords and "
-            + "System Settings stay off limits. The stop key ends it at any time; locking the screen ends it. Every step is logged.",
+        freeNote: "While this is ticked it finishes the job without asking you at each step; clear it to be asked every time. "
+            + "It still asks before anything that sends, deletes, pays, closes, publishes or grants access, and before every step in "
+            + "terminals and AI apps. Finance apps, remote desktop, VPN, passwords and System Settings stay off limits. The stop key ends it at any time; locking the screen ends it. Every step is logged.",
         minutes: "%d min",
-        freeStillAsks: "Steps are not asked one by one now, but this one could send, delete, pay or close something, so it waits for you",
+        freeStillAsks: "Steps are not asked one by one now, but this one could send, delete, pay, close, publish or grant something, so it waits for you",
         closeButtonWarn: "This click closes a window (unsaved work may be lost)",
         trashDropWarn: "This drop puts things in the Trash",
         unreadWarn: "What is under the pointer could not be read (screen edge), so this step waits for you",
-        freeHint: "Asked at every step? Next time you allow, you can tick \u{201C}%@\u{201D} (sending, deleting, paying and terminals still ask)")
+        freeHint: "Asked at every step? Next time you allow, leave \u{201C}%@\u{201D} ticked (sending, deleting, paying and terminals still ask)")
 
     static let zhHant = PanelStrings(
         title: "有 AI 程式要求操作這台 Mac 上的 App",
@@ -101,22 +103,23 @@ struct PanelStrings: Equatable {
         handBack: "我做完了，交還給 AI",
         handoffNote: "這個視窗開著的時候，AI 在這個 session 裡不能讀也不能動。做完再按。",
         liveBox: "即時模式（實驗）：讓它看整個螢幕，並使用滑鼠和鍵盤",
-        liveNote: "即時模式：session 期間，這個 AI 每看一次畫面（它可以一直看），整個螢幕的畫面就會送給它和它的供應商。"
-            + "瀏覽器、郵件和聊天、金錢、檔案、終端機和其他 AI 類 App 每一步仍會先問你。",
+        liveNote: "即時模式：session 期間，這個 AI 每看一次畫面（它可以一直看），整個螢幕的畫面就會送給它和它的供應商。",
+        everyStepNote: "瀏覽器、郵件和聊天、金錢、檔案、終端機和其他 AI 類 App 每一步仍會先問你。",
         actionTitle: "有 AI 程式要做這一步",
         actionLabel: "動作", typedLabel: "要打的字", targetLabel: "對象",
         closeKeyWarn: "這個按鍵會關掉或刪掉那個 App 裡的東西",
         closeMenuWarn: "這個選單項會關掉、結束、刪除或清空那個 App 裡的東西",
         appChangedWarn: "目標換了 App：上一步在 %@，這一步在 %@",
         freeBox: "這段時間不逐步問（實驗）：",
-        freeNote: "選的時間內它直接做、不再問你。會送出、刪除、付款、關閉的步驟，以及終端機和 AI 類 App 裡的每一步，仍會先問你。"
+        freeNote: "勾著的時候它會自己做完，不會每一步都問你；想每一步都確認就取消勾選。"
+            + "會送出、刪除、付款、關閉、發布或授權的步驟，以及終端機和 AI 類 App 裡的每一步，仍會先問你。"
             + "金融 App、遠端桌面、VPN、密碼和系統設定一律不碰。停止鍵隨時有效，鎖定螢幕就結束。每一步都記在稽核紀錄。",
         minutes: "%d 分鐘",
-        freeStillAsks: "現在不逐步問，但這一步可能會送出、刪除、付款或關閉東西，所以等你決定",
+        freeStillAsks: "現在不逐步問，但這一步可能會送出、刪除、付款、關閉、發布或授權，所以等你決定",
         closeButtonWarn: "這一下會關掉視窗（沒存的內容可能會不見）",
         trashDropWarn: "這樣放下會把東西丟到垃圾桶",
         unreadWarn: "讀不到指標下面是什麼（螢幕邊緣），所以這一步等你決定",
-        freeHint: "每一步都要問？下次允許時可以勾「%@」（傳送、刪除、付款、終端機仍會問）")
+        freeHint: "每一步都要問？下次允許時讓「%@」保持勾選（傳送、刪除、付款、終端機仍會問）")
 
     /// The free-run checkbox's label as the panel shows it, without the colon that leads into the lengths beside it.
     var freeBoxName: String {
@@ -194,7 +197,7 @@ struct PanelModel: Equatable {
     let strings: PanelStrings
     /// Set when the tmux the helper checked is not the one the person last approved.
     let tmuxFact: TmuxFact
-    /// The AI asked for live mode: the approval panel shows the live box (unticked).
+    /// The AI asked for live mode: the approval panel shows the live box (PanelDefaults says whether it starts ticked).
     var liveAsked: Bool = false
     /// An action panel: what the step is, each line from the helper's own facts, and its own picture of the target.
     var actionLines: [PanelLine] = []
@@ -268,6 +271,15 @@ enum PanelResult: Equatable {
     case deny
     /// A hand-over panel: the person clicked the button, or closed the window.
     case handBack
+}
+
+/// How the window for a live request opens. For a verified AI both boxes, "Live" and "don't ask each step", start ticked:
+/// one Allow lets it finish the job, and the person clears a box to be asked at each step or to keep it in the background.
+/// An unverified AI is asked at every step anyway, so nothing is ticked for it. Allow itself still needs a hardware click.
+enum PanelDefaults {
+    static let minutes = 30
+
+    static func ticked(liveAsked: Bool, verified: Bool) -> Bool { liveAsked && verified }
 }
 
 /// Does a click land inside a control? Both arguments are in window coordinates.
@@ -438,7 +450,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     private var freeBox: FirstClickButton?
     private var minuteButtons: [FirstClickButton] = []
     /// The length the person chose for "don't ask each step"; 30 until a radio button is clicked.
-    private var chosenMinutes = 30
+    private var chosenMinutes = PanelDefaults.minutes
     private var coverLabel: NSTextField?
     private var gate = CoverGate(shownAt: .infinity)
     private var sampler: Timer?
@@ -550,11 +562,12 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
                 lv.title = s.liveBox
                 lv.target = self
                 lv.action = #selector(liveToggled)
-                lv.state = .off
+                let ticked = PanelDefaults.ticked(liveAsked: model.liveAsked, verified: model.verified)
+                lv.state = ticked ? .on : .off
                 lv.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
                 liveBox = lv
                 stack.addArrangedSubview(lv)
-                let note = label(s.liveNote, size: 11)
+                let note = label(s.liveNote + (model.verified ? "" : " " + s.everyStepNote), size: 11)
                 note.textColor = .systemRed
                 stack.addArrangedSubview(note)
                 if model.verified {
@@ -565,7 +578,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
                     fr.title = s.freeBox
                     fr.target = self
                     fr.action = #selector(freeToggled)
-                    fr.state = .off
+                    fr.state = ticked ? .on : .off
                     fr.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
                     freeBox = fr
                     var row: [NSView] = [fr]

@@ -23,7 +23,7 @@
  * saved as false: purely visual, the helper draws them while an AI moves the mouse / while a live session exists. They never decide anything.
  *
  * A third switch, settings.computer_use.live ("Live view (experimental)"; the guide entry "computer-use" describes it, since the row exists only while the section shows), is what lets the AI side
- * offer mac_look / mac_click ...; the person still ticks a Live box in the helper's window for each session.
+ * offer mac_look / mac_click ...; the person still allows each session in the helper's window.
  */
 (function (root) {
   'use strict';
@@ -136,8 +136,8 @@
       '</div><button type="button" class="toggle-switch" id="setting-computer-use-enabled" role="switch"></button></div>' +
       '<div class="sfcu-enable sfcu-live"><div class="sx-txt">' +
         `<div class="sx-label">${esc(t('Live view (experimental)', '即時畫面（實驗性）'))}</div>` +
-        `<div class="sx-hint">${esc(t('Lets an AI see the whole screen and use the mouse and keyboard while you watch. Each session still needs you to tick the Live box in the ShellBot Computer window, important actions still ask you, and Ctrl+Option+Esc stops it. Off by default.',
-          '讓 AI 在你看著的時候，看整個畫面、使用滑鼠和鍵盤。每次 session 還是要你在「ShellBot Computer」視窗勾選「即時」，重要動作照樣會問你，按 Ctrl+Option+Esc 就會停止。預設關閉。'))}</div>` +
+        `<div class="sx-hint">${esc(t('Lets an AI see the whole screen and use the mouse and keyboard while you watch. You allow each session once in the ShellBot Computer window; then it works without asking at each step, except for important actions (send, delete, pay, close), and Ctrl+Option+Esc stops it. Off by default.',
+          '讓 AI 在你看著的時候，看整個畫面、使用滑鼠和鍵盤。每次在「ShellBot Computer」視窗按一次允許，它就會自己做完；送出、刪除、付款、關閉這類重要動作照樣會問你，按 Ctrl+Option+Esc 就會停止。預設關閉。'))}</div>` +
       '</div><button type="button" class="toggle-switch" id="setting-computer-use-live" role="switch"></button></div>' +
       '<div class="sfcu-enable sfcu-fx"><div class="sx-txt">' +
         `<div class="sx-label">${esc(t('Glow around the pointer', '指標光暈'))}</div>` +

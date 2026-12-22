@@ -311,7 +311,21 @@ enum LiveRules {
         // already has a shell.
         if category == .powerTool { return true }
         return commit || CommitRules.titleIsCommit(title) || CommitRules.keysAreCommit(keys, category: category)
-            || closesOrDeletes(keys) || titleCloses(title)
+            || closesOrDeletes(keys) || titleCloses(title) || titleGrants(title)
+    }
+
+    /// Titles that make something public, hand out access or void a key: asked in a free run too, since it is the default.
+    /// Lowercase substrings; a false positive costs one approval.
+    static let grantingWords: [String] = [
+        "publish", "authorize", "authorise", "approve", "revoke", "regenerate",
+        "發布", "發佈", "授權", "核准", "簽核", "撤銷", "重新產生",
+        "发布", "授权", "批准", "撤销", "重新生成",
+        "公開", "承認", "許可", "取り消", "再生成",
+    ]
+
+    static func titleGrants(_ title: String?) -> Bool {
+        guard let t = title?.lowercased(), !t.isEmpty else { return false }
+        return grantingWords.contains { t.contains($0) }
     }
 
     /// A control whose title closes, quits, deletes, clears or empties (a browser tab's Close button, Remove, Clear ...):

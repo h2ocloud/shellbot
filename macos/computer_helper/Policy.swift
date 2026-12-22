@@ -159,9 +159,9 @@ struct Session {
     let foregroundAllowed: Bool
     let startedAt: TimeInterval
     let expiresAt: TimeInterval
-    /// Live mode (experimental): the person ticked "see the whole screen and use the mouse and keyboard" in the panel.
+    /// Live mode (experimental): the person allowed with "see the whole screen and use the mouse and keyboard" ticked.
     var live: Bool = false
-    /// "Don't ask each step" (experimental): the person also ticked that box and chose how long. Only with live and a
+    /// "Don't ask each step" (experimental): that box was ticked too, for the time shown. Only with live and a
     /// verified AI. Steps that were asked only because of the app's kind then run; the irreversible ones still ask.
     var freeRun: Bool = false
 }

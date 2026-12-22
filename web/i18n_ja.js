@@ -2048,7 +2048,7 @@ window.SF_JA = {
   "While an AI moves or clicks the mouse, a soft glow follows the pointer and ripples on each click, so you can tell it is not you. It fades about 1.5 seconds after the last move. Only a visual effect. On by default.": "AIがマウスを動かしたりクリックしたりしている間、ポインターのまわりにやわらかな光がついて回り、クリックのたびに波紋が広がります。自分の操作ではないとひと目で分かります。最後の動きから約1.5秒で消えます。見た目だけの効果で、初期設定はオンです。",
   "Frame around the screen": "画面の縁の光のフレーム",
   "While an AI session is live, a thin glowing frame runs along the edges of your screens. It does not cover your content and goes away when the session ends. Only a visual effect. On by default.": "AIのライブセッション中は、画面の縁に細く光るフレームが表示されます。内容は隠さず、セッションが終わると消えます。見た目だけの効果で、初期設定はオンです。",
-  "Lets an AI see the whole screen and use the mouse and keyboard while you watch. Each session still needs you to tick the Live box in the ShellBot Computer window, important actions still ask you, and Ctrl+Option+Esc stops it. Off by default.": "あなたが見ている間に、AIが画面全体を見て、マウスとキーボードを使えるようにします。セッションごとに「ShellBot Computer」のウィンドウで「ライブ」にチェックを入れる必要があり、重要な操作はこれまでどおり確認され、Ctrl+Option+Escで停止します。初期状態はオフです。",
+  "Lets an AI see the whole screen and use the mouse and keyboard while you watch. You allow each session once in the ShellBot Computer window; then it works without asking at each step, except for important actions (send, delete, pay, close), and Ctrl+Option+Esc stops it. Off by default.": "あなたが見ている間に、AIが画面全体を見て、マウスとキーボードを使えるようにします。セッションごとに「ShellBot Computer」のウィンドウで一度許可すれば最後まで進めます。送信、削除、支払い、閉じるなどの重要な操作はこれまでどおり確認され、Ctrl+Option+Escで停止します。初期状態はオフです。",
   "In the list, switch on “ShellBot Computer”. Opening a settings page asks macOS for nothing.": "一覧で「ShellBot Computer」をオンにします。設定画面を開くだけでは、macOSに何も要求しません。",
   "Grant permissions": "権限を付与",
   "Recheck": "権限を再確認",
