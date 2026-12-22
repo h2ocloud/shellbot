@@ -215,7 +215,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.75.5",
+      "since": "0.75.6",
       "open": "settings:bridge",
       "title": {
         "en": "Voice control (experimental)",
@@ -231,7 +231,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.75.5",
+      "since": "0.75.6",
       "open": "settings:advanced",
       "title": {
         "en": "Voice mode (experimental)",
@@ -247,7 +247,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.75.5",
+      "since": "0.75.6",
       "open": "settings:bridge",
       "title": {
         "en": "Microphone speech models",
@@ -617,7 +617,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.75.2",
+      "since": "0.75.6",
       "flag": "experimental_computer_use",
       "open": "settings:advanced",
       "title": {

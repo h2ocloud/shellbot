@@ -6,6 +6,142 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.75.6 (2026-12-23)
+
+### Added
+
+- **Operate this computer (experimental, macOS only, off by default).** An AI tab can ask to operate apps on this Mac:
+  look at the screen, click, type, scroll. A separate helper app, ShellBot Computer, does the work and makes every
+  decision; the AI only asks. For now you build that helper from source (`scripts/build_computer_helper.sh
+  build/computer`), and Settings → Advanced walks through it and the two macOS permissions.
+  - Each session starts with your click in the helper's window and lasts 15 minutes. Live view, a second switch, lets
+    the AI see the whole screen and use the mouse and keyboard while you watch, with a glow on the pointer and a thin
+    frame around the screen.
+  - In browsers, mail, chat, money and file apps, terminals and AI apps, every step asks you. In other apps it asks
+    before a step it can tell is important (send, delete, pay); it cannot tell when a button's name cannot be read, so
+    watch what it does there. There is no way to turn the questions off in this version.
+  - System Settings, password apps, remote desktop, VPN and ShellBot itself are refused outright. Ctrl+Option+Esc or
+    the Stop button ends everything, and so does locking the screen.
+  - Pictures of the screen go to the AI in that tab, and so to its provider.
+
+  Guide entry: "Operate this computer"; details and known gaps: `docs/computer-use-for-ai.md`. Tests:
+  `tests_computer_helper.py`, `tests_computer_live.py`, `tests_computer_use_settings_ui.py` and the helper's own.
+
+  **操作這台電腦（實驗性，只有 macOS，預設關閉）。** AI 分頁可以要求操作這台 Mac 上的 App：看畫面、點擊、打字、捲動。實際動手和
+  做決定的是另一支輔助程式 ShellBot Computer，AI 只能提出要求。目前輔助程式要自己從原始碼建置（`scripts/build_computer_helper.sh
+  build/computer`），設定 → 進階會一步步帶你做，包括兩個 macOS 權限。
+  - 每次 session 都要你在輔助程式的視窗按允許，有效 15 分鐘。「即時畫面」是另一個開關，讓 AI 在你看著的時候看整個螢幕、使用滑鼠和鍵盤，
+    指標會有光暈，螢幕邊緣有一圈細框。
+  - 在瀏覽器、郵件、聊天、金錢、檔案、終端機和 AI 類 App 裡，每一步都會問你。其他 App 只有認得出是重要步驟（送出、刪除、付款）時才問；
+    讀不到名稱的按鈕認不出來，所以請看著它做。這一版沒有關掉詢問的選項。
+  - 系統設定、密碼 App、遠端桌面、VPN 和 ShellBot 自己一律拒絕。按 Ctrl+Option+Esc 或「停止」按鈕就全部結束，鎖定螢幕也會結束。
+  - 螢幕畫面會送給那個分頁的 AI，也就會送到它的供應商。
+
+  導覽：「操作這台電腦」；細節和已知缺口：`docs/computer-use-for-ai.md`。測試：`tests_computer_helper.py`、`tests_computer_live.py`、
+  `tests_computer_use_settings_ui.py`，以及輔助程式自己的測試。
+
+- **Voice control and voice mode (both experimental, macOS only, off by default).** Speech is recognised on this Mac only.
+  - Voice control: press Ctrl+Option+V, speak, press it again. The words open in a box; Enter types them into the
+    primary bot's tab (or the tab on screen), Esc sends nothing.
+  - Voice mode (macOS 26 or later, with Operate this computer on): press Ctrl+Option+M and speak. Each sentence goes to
+    one tab, where an AI operates the computer, with no box in between, and sounds from the speakers are heard too.
+    Saying stop, Esc or Ctrl+Option+Esc stops it. It can also switch ShellBot's own tabs by name.
+
+  Neither one can press Allow for you. Guides: "Voice control", "Voice mode"; details: `docs/voice-control.md`. Tests:
+  `tests_voice_control.py`, `tests_voice_mode.py`, `tests_voice_tab_switch.py`.
+
+  **語音控制和聲控模式（都是實驗性，只有 macOS，預設關閉）。** 語音只在這台 Mac 上辨識。
+  - 語音控制：按 Ctrl+Option+V 說話，再按一次，文字會出現在確認框；按 Enter 打進主要 bot 的分頁（或畫面上的分頁），按 Esc 什麼都不送。
+  - 聲控模式（macOS 26 以上，要先打開「操作這台電腦」）：按 Ctrl+Option+M 開口說話，每句直接送到一個分頁，由裡面的 AI 操作電腦，中間沒有
+    確認框，喇叭播出的聲音也會被聽到。說停、按 Esc 或 Ctrl+Option+Esc 就停止。也可以用分頁名稱切換 ShellBot 自己的分頁。
+
+  兩個都不能替你按「允許」。導覽：「語音控制」「聲控模式」；細節：`docs/voice-control.md`。測試：`tests_voice_control.py`、
+  `tests_voice_mode.py`、`tests_voice_tab_switch.py`。
+
+- **The microphone shows your words while you talk, and you choose the speech model.** The words appear in a box while it
+  records, and after you stop you can correct them before they are sent. On macOS 26 or later the live words come from Apple's
+  on-device recognition and the text that is sent from whisper. Settings → Telegram Bridge picks the live model, the language and an
+  optional second pass with the most accurate model; a model is downloaded only when you press Download, and its size and
+  checksum are checked. Guide: "Microphone speech models". Tests: `tests_mic_review.py`, `tests_stt_models.py`.
+
+  **麥克風邊說邊顯示文字，辨識模型可以自己選。** 錄音時文字就會出現在框裡，停止後可以先改再送。macOS 26 以上，即時字用 Apple 裝置端
+  辨識，送出的字由 whisper 寫。設定 → Telegram 橋接可以選即時模型、語言，以及要不要用最準的模型再轉一次；模型只有你按「下載」才會下載，並核對大小
+  和檢查碼。導覽：「麥克風語音模型」。測試：`tests_mic_review.py`、`tests_stt_models.py`。
+
+### Changes
+
+- **The notification webhook sends only what needs you.** By default it now carries stuck, question and error events. Routine
+  "turn finished" messages are held back, because they buried the ones that mattered. Settings → General → "Send every
+  update to the webhook" brings them all back. The phone's push is unchanged. Details: `docs/notify-webhook.md`.
+
+  **通知 webhook 只送需要你處理的。** 預設只送卡住、提問和錯誤三種；例行的「做完了」不再送，因為會把真正要看的蓋掉。設定 → 一般 →
+  「每則更新都送到 webhook」可以改回全部都送。手機推播不變。細節：`docs/notify-webhook.md`。
+
+- **Updating never silently replaces a development build.** When this computer runs commits that the main branch does not
+  have, one click on Update used to drop them. It now stops before changing anything and asks in the app window; `sfctl`,
+  Telegram and a paired computer get a refusal. A normal install updates as before. Tests: `tests_update_dev_guard.py`.
+
+  **更新不會再默默蓋掉開發版。** 這台電腦跑的版本如果有主線沒有的 commit，以前按一下更新就會丟掉它們。現在會先停下來，在 App 視窗問你；從
+  `sfctl`、Telegram 或配對的電腦更新則直接拒絕。一般安裝的更新方式不變。測試：`tests_update_dev_guard.py`。
+
+- **An external bot's words lose the characters that hide or reorder text.** Its text now also loses the Unicode tag
+  characters (invisible words that an AI still reads) and the bidi controls (which make text read in another order),
+  wherever it goes: a tab, a task's note, the phone's push, its conversation, the glasses. One cost: a regional flag such
+  as England's shows as a plain black flag. The A2A audit record keeps the original words, cut at 20,000 characters. Tests:
+  `tests_external_text_controls.py`, `tests_tasks_a2a.py`, `tests_grok_link.py`.
+
+  **外部 bot 的文字會清掉能藏字或改變順序的字元。** 除了控制字元，現在也清掉 Unicode tag 字元（人看不到、AI 讀得到）和雙向控制字元（讓文字換
+  順序顯示），不論文字去哪裡：分頁、任務卡備註、手機推播、它的對話、眼鏡。代價是英格蘭這類地區旗會變成一般黑旗。A2A 稽核紀錄保留原文，截到
+  2 萬字。測試：`tests_external_text_controls.py`、`tests_tasks_a2a.py`、`tests_grok_link.py`。
+
+- **A link in an external bot's reply shows where it really goes.** When a link's words are not its address, the real host
+  now follows the words and the whole address shows when you hover over it; a look-alike name shows in punycode. Your own
+  AI's links are unchanged. Tests: `tests_chat_link_hosts.js`, `tests_ext_chat_ui.py`.
+
+  **外部 bot 回覆裡的連結會標出實際連到哪裡。** 顯示文字不是實際網址時，文字後面會標出真正的主機名，滑鼠移上去可以看完整網址，仿冒字形的網域顯示成
+  punycode。你自己 AI 的連結不變。測試：`tests_chat_link_hosts.js`、`tests_ext_chat_ui.py`。
+
+### Fixes
+
+- **A Codex tab no longer gets stuck on the update prompt.** The launcher ran the npm copy of Codex without the two
+  variables npm's own command sets, so a copy under Homebrew's folder took itself for a Homebrew install, updated the
+  wrong one, and asked again at every start. It now sets them, and runs the newest install it finds instead of the first. A
+  launcher and a wrapper that call each other stop after three starts with a reason. Tests: `tests_sf_codex_launcher.py`.
+
+  **Codex 分頁不會再卡在更新提示。** 啟動程式直接執行 npm 那份 Codex，沒帶 npm 會設的兩個變數；放在 Homebrew 資料夾底下的那份就以為自己是
+  Homebrew 裝的，更新到別份，每次啟動又問一次。現在會照 npm 的方式設好，並改成執行找到的最新版，不再挑第一個。啟動程式和包裝檔互相呼叫時，
+  連續三次就停下並說明原因。測試：`tests_sf_codex_launcher.py`。
+
+- **The Codex usage in the top bar belongs to the tab's own account.** After a restart a tab could show the default
+  account's numbers, sometimes months old. It now reads the folder the tab really runs with, and a reading from before the
+  last reset is dimmed and says so. Tests: `tests_codex_usage_home.py`.
+
+  **上方列的 Codex 用量，現在是那個分頁自己帳號的。** 重開後，分頁可能顯示預設帳號的數字，有時是幾個月前的。現在讀分頁實際使用的資料夾；如果
+  讀到的是上次重置之前的紀錄，會變淡並註明。測試：`tests_codex_usage_home.py`。
+
+- **A bot that keeps repeating a failing command is stopped.** A result sent for a hand-off with no tab behind it failed
+  every time, and a bot on a small model retried it for hours. Such a hand-off now belongs to the terminal and its result
+  is accepted; the same command failing three times in a row from one tab is stopped for ten
+  minutes, and you are told once. Tests: `tests_a2a_loop_guard.py`.
+
+  **一直重複失敗指令的 bot 會被停下來。** 沒有分頁來源的交辦，回報結果每次都失敗，用小模型的 bot 曾經重試好幾個小時。現在這種交辦算是終端機
+  發出的，結果收得進來；同一個分頁裡，同一個指令連續失敗三次，就停十分鐘，並通知你一次。測試：`tests_a2a_loop_guard.py`。
+
+- **A long conversation with an external bot no longer gets stuck.** Its file could outgrow what the page reads, and then
+  could not be opened or added to. It now stays under 4 MB by dropping the oldest messages, and a file that is already
+  larger is shrunk the first time it is opened, keeping the newest. Tests: `tests_ext_turns.py`.
+
+  **跟外部 bot 的長對話不會再卡住。** 對話檔以前可能長到超過頁面讀得了的大小，之後就打不開也記不下來。現在保持在 4 MB 內，從最舊的開始丟；已經太大
+  的檔，第一次打開時會縮小並保留最新的訊息。測試：`tests_ext_turns.py`。
+
+### Internal
+
+- Four tests no longer fail now and then on a busy computer. Two page tests' server accepts 64 waiting connections instead
+  of 5; `tests_even_panel.py` and `tests_board_table_ui.py` now wait for the state they look at.
+
+  四支測試不再於電腦忙碌時偶發失敗：兩支畫面測試的伺服器，可排隊的連線從 5 個提到 64 個；`tests_even_panel.py` 和 `tests_board_table_ui.py`
+  改成等到要看的狀態出現才檢查。
+
 ## v0.75.5 (2026-12-16)
 
 ### Added
