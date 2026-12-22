@@ -40,6 +40,7 @@ struct PanelStrings: Equatable {
     let outsideApps: String
     /// What Allow gives, on the button itself; %d = minutes.
     let allowFree: String
+    let allowFreeAll: String    // the same when no app was named
     let allowAsking: String
     let allowPlain: String
     let actionTitle: String
@@ -83,7 +84,8 @@ struct PanelStrings: Equatable {
         freeForAll: " No app is named, so this covers the whole computer.",
         wholeComputer: "No app named: this is for the whole computer",
         outsideApps: "This app is not one you allowed at the start, so every step in it waits for you",
-        allowFree: "Allow for %d min, without asking each step", allowAsking: "Allow for %d min, asking at each step", allowPlain: "Allow for %d min",
+        allowFree: "Allow for %d min, without asking each step", allowFreeAll: "Allow the whole computer for %d min, without asking each step",
+        allowAsking: "Allow for %d min, asking at each step", allowPlain: "Allow for %d min",
         actionTitle: "An AI program asks to do this step",
         actionLabel: "Step", typedLabel: "Text it will type", targetLabel: "On",
         closeKeyWarn: "This key closes or deletes something in that app",
@@ -91,10 +93,10 @@ struct PanelStrings: Equatable {
         appChangedWarn: "The target changed app: the last step was in %@, this one is in %@",
         freeBox: "Don't ask each step for (experimental):",
         freeNote: "While this is ticked it finishes the job without asking you at each step; clear it to be asked every time. "
-            + "It still asks before steps it can tell will send, delete, pay, close, publish, share, grant access, make a key or fill in a password, "
+            + "It still asks before steps it can tell will send, delete, pay, close, publish, share, grant access, make a key, fill in a password or paste in a browser, "
             + "and before every step in terminals and AI apps; a button with no readable label is not asked. Finance apps, remote desktop, VPN, passwords and System Settings stay off limits. The stop key ends it at any time; locking the screen ends it. Every step is logged (app and button, not what is typed).",
         minutes: "%d min",
-        freeStillAsks: "Steps are not asked one by one now, but this one could send, delete, pay, close, publish, share, grant something, make a key, type a password or run code, so it waits for you",
+        freeStillAsks: "Steps are not asked one by one now, but this one could send, delete, pay, close, publish, share, grant something, make a key, type a password, paste or run code, so it waits for you",
         closeButtonWarn: "This click closes a window (unsaved work may be lost)",
         trashDropWarn: "This drop puts things in the Trash",
         unreadWarn: "What is under the pointer could not be read (screen edge), so this step waits for you",
@@ -123,7 +125,8 @@ struct PanelStrings: Equatable {
         freeForAll: "它沒有指定 App，所以範圍是整台電腦。",
         wholeComputer: "沒有指定 App：範圍是整台電腦",
         outsideApps: "這個 App 不在你一開始允許的清單裡，所以每一步都等你決定",
-        allowFree: "允許 %d 分鐘，不逐步問", allowAsking: "允許 %d 分鐘，逐步問", allowPlain: "允許 %d 分鐘",
+        allowFree: "允許 %d 分鐘，不逐步問", allowFreeAll: "允許整台電腦 %d 分鐘，不逐步問",
+        allowAsking: "允許 %d 分鐘，逐步問", allowPlain: "允許 %d 分鐘",
         actionTitle: "有 AI 程式要做這一步",
         actionLabel: "動作", typedLabel: "要打的字", targetLabel: "對象",
         closeKeyWarn: "這個按鍵會關掉或刪掉那個 App 裡的東西",
@@ -131,10 +134,10 @@ struct PanelStrings: Equatable {
         appChangedWarn: "目標換了 App：上一步在 %@，這一步在 %@",
         freeBox: "這段時間不逐步問（實驗）：",
         freeNote: "勾著的時候它會自己做完，不會每一步都問你；想每一步都確認就取消勾選。"
-            + "看得出會送出、刪除、付款、關閉、發布、分享、授權、產生金鑰或打密碼的步驟，以及終端機和 AI 類 App 裡的每一步，仍會先問你；讀不到文字的按鈕認不出來，不會問。"
+            + "看得出會送出、刪除、付款、關閉、發布、分享、授權、產生金鑰、打密碼或在瀏覽器貼上的步驟，以及終端機和 AI 類 App 裡的每一步，仍會先問你；讀不到文字的按鈕認不出來，不會問。"
             + "金融 App、遠端桌面、VPN、密碼和系統設定一律不碰。停止鍵隨時有效，鎖定螢幕就結束。每一步都記在稽核紀錄（App 和按鈕，不記打的字）。",
         minutes: "%d 分鐘",
-        freeStillAsks: "現在不逐步問，但這一步可能會送出、刪除、付款、關閉、發布、分享、授權、產生金鑰、打密碼或執行程式碼，所以等你決定",
+        freeStillAsks: "現在不逐步問，但這一步可能會送出、刪除、付款、關閉、發布、分享、授權、產生金鑰、打密碼、貼上或執行程式碼，所以等你決定",
         closeButtonWarn: "這一下會關掉視窗（沒存的內容可能會不見）",
         trashDropWarn: "這樣放下會把東西丟到垃圾桶",
         unreadWarn: "讀不到指標下面是什麼（螢幕邊緣），所以這一步等你決定",
@@ -146,8 +149,8 @@ struct PanelStrings: Equatable {
     }
 
     /// The label of Allow for what is ticked right now.
-    func allowTitle(live: Bool, free: Bool, minutes: Int) -> String {
-        live && free ? String(format: allowFree, minutes) : String(format: live ? allowAsking : allowPlain, PanelStrings.plainMinutes)
+    func allowTitle(live: Bool, free: Bool, minutes: Int, namedApps: Bool = true) -> String {
+        live && free ? String(format: namedApps ? allowFree : allowFreeAll, minutes) : String(format: live ? allowAsking : allowPlain, PanelStrings.plainMinutes)
     }
     static let plainMinutes = 15        // Limits.sessionTTL
 
@@ -301,13 +304,17 @@ enum PanelResult: Equatable {
     case handBack
 }
 
-/// How the window for a live request opens. For a verified AI both boxes, "Live" and "don't ask each step", start ticked:
-/// one Allow lets it finish the job, and the person clears a box to be asked at each step or to keep it in the background.
-/// An unverified AI is asked at every step anyway, so nothing is ticked for it. Allow itself still needs a hardware click.
+/// How the window for a live request opens. For a verified AI that named its apps both boxes, "Live" and "don't ask each
+/// step", start ticked: one Allow lets it finish the job, and the person clears a box to be asked at each step or to keep it
+/// in the background. Named no app: only Live is ticked, for the whole computer is the person's to give. An unverified AI is
+/// asked at every step anyway, so nothing is ticked for it. Allow itself still needs a hardware click.
 enum PanelDefaults {
     static let minutes = 30
 
     static func ticked(liveAsked: Bool, verified: Bool) -> Bool { liveAsked && verified }
+    static func freeTicked(liveAsked: Bool, verified: Bool, namedApps: Bool) -> Bool {
+        ticked(liveAsked: liveAsked, verified: verified) && namedApps
+    }
 }
 
 /// Does a click land inside a control? Both arguments are in window coordinates.
@@ -606,7 +613,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
                     fr.title = s.freeBox
                     fr.target = self
                     fr.action = #selector(freeToggled)
-                    fr.state = ticked ? .on : .off
+                    fr.state = PanelDefaults.freeTicked(liveAsked: model.liveAsked, verified: model.verified, namedApps: !model.apps.isEmpty) ? .on : .off
                     fr.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
                     freeBox = fr
                     var row: [NSView] = [fr]
@@ -763,7 +770,8 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     /// Allow says what it gives. It is the last control of its row, so a longer label moves nothing else.
     private func updateAllowTitle() {
         guard model.kind == .approval else { return }
-        allowButton?.title = model.strings.allowTitle(live: liveBox?.state == .on, free: freeBox?.state == .on, minutes: chosenMinutes)
+        allowButton?.title = model.strings.allowTitle(live: liveBox?.state == .on, free: freeBox?.state == .on, minutes: chosenMinutes,
+                                                      namedApps: !model.apps.isEmpty)
     }
 
     @objc private func liveToggled() {

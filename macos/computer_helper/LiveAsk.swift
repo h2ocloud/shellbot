@@ -42,15 +42,26 @@ extension LiveRules {
 
     /// The element a click presses: the hit itself, or the control it is part of (a web button's inner text has no name of
     /// its own). In a field: the field. No control around it: the hit, named by its own short text when it is one.
-    static func pressed(_ chain: [AXNodeInfo]) -> (role: String, title: String, subrole: String, fromText: Bool) {
-        guard let own = chain.first else { return ("", "", "", false) }
-        if let c = chain.first(where: { pressable.contains($0.role) || textEntry.contains($0.role) }) {
-            if !c.title.isEmpty || textEntry.contains(c.role) { return (c.role, c.title, c.subrole, false) }
-            return (c.role, label(own), c.subrole, false)
+    /// `inner`: the other names under the control's own, which a control's name must not hide (an icon "Delete" in a link
+    /// "repo"). None in a field: what is inside is what was typed there.
+    static func pressed(_ chain: [AXNodeInfo]) -> (role: String, title: String, subrole: String, fromText: Bool, inner: [String]) {
+        guard let own = chain.first else { return ("", "", "", false, []) }
+        if let i = chain.firstIndex(where: { pressable.contains($0.role) || textEntry.contains($0.role) }) {
+            let c = chain[i]
+            if textEntry.contains(c.role) { return (c.role, c.title, c.subrole, false, []) }
+            let title = c.title.isEmpty ? label(own) : c.title
+            return (c.role, title, c.subrole, false, chain[..<i].map(label).filter { !$0.isEmpty && $0 != title })
         }
-        if !own.title.isEmpty { return (own.role, own.title, own.subrole, false) }
+        if !own.title.isEmpty { return (own.role, own.title, own.subrole, false, []) }
         let t = label(own)
-        return (own.role, t, own.subrole, !t.isEmpty)
+        return (own.role, t, own.subrole, !t.isEmpty, [])
+    }
+
+    /// The tier of a step on `hit`: every name it goes by is judged, and the strictest answer counts.
+    static func tier(action: Action, category: Category, hit: HitInfo?, keys: String?, commit: Bool, verified: Bool, free: Bool = false) -> Tier {
+        (hit?.names ?? [nil]).map {
+            tier(action: action, category: category, role: hit?.role, title: $0, keys: keys, commit: commit, verified: verified, free: free)
+        }.max() ?? .L3
     }
 
     private static func label(_ n: AXNodeInfo) -> String {
@@ -84,6 +95,7 @@ extension LiveRules {
             || closesOrDeletes(keys) || titleCloses(title) || titleGrants(role: role, title: title)
             || titleShares(role: role, title: title) || titleMakesKey(role: role, title: title)
             || sendsMail(keys, category: category) || opensDevTools(keys: keys, title: title, category: category)
+            || pastesInBrowser(keys: keys, role: role, title: title, category: category)
     }
 
     /// The words of a title, English only: whole words, so "keyboard" is not a key and "disallow" does not allow.
@@ -142,6 +154,15 @@ extension LiveRules {
         return Int(code) == kVK_ANSI_D && flags.contains(.maskCommand) && flags.contains(.maskShift)
     }
 
+    /// A paste in a browser: what is on the clipboard was never shown to the helper, and a page reads it the moment it lands. A
+    /// key copied from one page could leave with it. An AI types or uses set_text, so this asks seldom.
+    static func pastesInBrowser(keys: String?, role: String?, title: String?, category: Category) -> Bool {
+        guard category == .browser else { return false }
+        if role == "AXMenuItem" && (words(title).contains("paste") || has(title, ["貼上", "粘贴", "ペースト", "貼り付け"])) { return true }
+        guard let k = keys, let (flags, code) = parseCombo(k) else { return false }
+        return Int(code) == kVK_ANSI_V && flags.contains(.maskCommand)
+    }
+
     /// A browser's developer tools: their console runs any code in the page, signed in as the person.
     static let devToolsTitles: [String] = ["developer tools", "javascript console", "inspect element", "web inspector",
                                            "開發人員工具", "開發者工具", "檢查元素", "开发者工具", "检查元素", "デベロッパー ツール", "デベロッパーツール"]
@@ -174,10 +195,13 @@ extension LiveRules {
     // MARK: typing
 
     /// Keys and tokens by the way they start (GitHub, GitLab, OpenAI/Anthropic/Stripe, Slack, AWS, Google, npm, Hugging Face,
-    /// a JWT, a private key). Typed or put in anywhere, in any app, it asks. One typed in several pieces is not recognised.
+    /// a JWT, a private key), whatever stands before them ("%3Dghp_…"). Only "sk-" and "sk_test_" also end words (task-,
+    /// risk-): a short one counts at the start of a word or after a %-escape. Typed or put in anywhere, in any app, it asks.
+    /// One typed in several pieces is not recognised.
     private static let secretPattern = try? NSRegularExpression(pattern:
-        "(?<![A-Za-z0-9])(github_pat_[A-Za-z0-9_]{10,}|gh[opsur]_[A-Za-z0-9]{10,}|glpat-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{16,}"
-        + "|[sr]k_(live|test)_[A-Za-z0-9]{10,}|xox[abeprs]-[A-Za-z0-9-]{10,}|A[KS]IA[A-Z0-9]{12,}|AIza[A-Za-z0-9_-]{20,}"
+        "((?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2}))(sk-[A-Za-z0-9_-]{16,}|[sr]k_(live|test)_[A-Za-z0-9]{10,})"
+        + "|(sk-(proj|ant|svcacct|admin)-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9]{20,}|[sr]k_(live|test)_[A-Za-z0-9]{20,}"
+        + "|github_pat_[A-Za-z0-9_]{10,}|gh[opsur]_[A-Za-z0-9]{10,}|glpat-[A-Za-z0-9_-]{10,}|xox[abeprs]-[A-Za-z0-9-]{10,}|A[KS]IA[A-Z0-9]{12,}|AIza[A-Za-z0-9_-]{20,}"
         + "|ya29\\.[A-Za-z0-9_-]{10,}|npm_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{16,})|-----BEGIN [A-Z ]*PRIVATE KEY")
 
     static func looksLikeSecret(_ text: String?) -> Bool {

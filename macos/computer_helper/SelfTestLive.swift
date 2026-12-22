@@ -249,6 +249,10 @@ extension SelfTest {
         try expect(PanelDefaults.ticked(liveAsked: true, verified: true), "live asked by a verified AI: ticked")
         try expect(!PanelDefaults.ticked(liveAsked: true, verified: false), "an unverified AI: not ticked")
         try expect(!PanelDefaults.ticked(liveAsked: false, verified: true), "live not asked: not ticked")
+        try expect(PanelDefaults.freeTicked(liveAsked: true, verified: true, namedApps: true), "apps named: \"don't ask\" is ticked too")
+        try expect(!PanelDefaults.freeTicked(liveAsked: true, verified: true, namedApps: false), "no app named: it is not")
+        try expect(!PanelDefaults.freeTicked(liveAsked: true, verified: false, namedApps: true)
+                   && !PanelDefaults.freeTicked(liveAsked: false, verified: true, namedApps: true), "nor for an unverified AI, nor without live")
         try expect(Limits.freeRunMinutes.contains(PanelDefaults.minutes), "the default length is one the policy accepts")
         for s in [PanelStrings.en, PanelStrings.zhHant] {
             try expect(!s.liveNote.contains(s.everyStepNote), "\"every step asks\" is not said beside a ticked \"don't ask each step\"")
@@ -467,6 +471,11 @@ extension SelfTest {
         try expect(try go("type", ["text": "github.com/settings\n"], bar) == "done", "a normal address runs")
         try expect(try go("type", ["text": "Data: five rows"], field("Notes", role: "AXTextArea")) == "done", "the word in running text is no address")
         for k in ["cmd+option+i", "cmd+alt+j", "f12", "cmd+shift+c", "option+cmd+k"] { try expect(try go("key", ["keys": k], bar) == "waiting_for_person", "\(k) opens the developer tools") }
+        for k in ["cmd+v", "cmd+shift+v", "cmd+option+shift+v"] { try expect(try go("key", ["keys": k], bar) == "waiting_for_person", "\(k) in a browser asks") }
+        for t in ["Paste", "Paste and Match Style", "貼上", "貼上並符合樣式"] {
+            try expect(freeAsks(.browser, "AXMenuItem", t) && !freeAsks(.general, "AXMenuItem", t) && !freeAsks(.browser, "AXLink", t), "\(t) in a browser's menu")
+        }
+        try expect(!freeAsks(.general, "", "", keys: "cmd+v"), "a paste elsewhere runs")
         for k in ["cmd+c", "cmd+t", "cmd+l", "cmd+shift+t", "f5"] { try expect(try go("key", ["keys": k], bar) == "done", "\(k) runs") }
         try expect(freeAsks(.browser, "AXMenuItem", "Developer Tools") && freeAsks(.browser, "AXMenuItem", "檢查") && !freeAsks(.browser, "AXLink", "檢查報告"), "from the menu too")
     }
@@ -478,12 +487,15 @@ extension SelfTest {
                     "AI" + "za" + long, "ey" + "J" + long + "." + long, "-----BEGIN " + "RSA PRIVATE KEY-----"]
         for k in keys {
             let name = String(k.prefix(8))
-            for t in [k, "token: " + k, "https://example.com/?t=" + k, "\n" + k + "\n"] { try expect(LiveRules.looksLikeSecret(t), "\(name) is seen") }
+            for t in [k, "token: " + k, "https://example.com/?t=" + k, "https://example.com/?next=%2Fa%3Ft%3D" + k, "\n" + k + "\n"] { try expect(LiveRules.looksLikeSecret(t), "\(name) is seen") }
         }
-        for t in ["task-management-overview-notes", "sk-short", "eyJ", "risk-" + long, "hello world", "https://example.com/desk-" + long, "", "ghp_"] {
+        for t in ["task-management-overview-notes", "sk-short", "eyJ", "risk-assessment-and-overview", "hello world", "https://example.com/desk-lamps-and-other-things", "task_test_environment", "", "ghp_"] {
             try expect(!LiveRules.looksLikeSecret(t), "\(t.prefix(20)) is not one")
         }
         try expect(!LiveRules.looksLikeSecret(nil), "nothing typed")
+        let words = "-word-word-word-word"
+        try expect(LiveRules.looksLikeSecret("https://example.com/?u=%3Dsk" + words) && !LiveRules.looksLikeSecret("https://example.com/desk" + words), "a short start counts after a %-escape, not inside a word")
+        for k in keys { try expect(LiveRules.looksLikeSecret("abc9" + k), "\(k.prefix(8)) right after a letter or a digit") }
         let rig = Rig()
         let fake = FakeLive()
         rig.grantFree(callerIn(paneA), live: fake)
@@ -536,6 +548,8 @@ extension SelfTest {
         try expect(zh.allowTitle(live: true, free: true, minutes: 120) == "允許 120 分鐘，不逐步問", "another length")
         try expect(zh.allowTitle(live: true, free: false, minutes: 120) == "允許 15 分鐘，逐步問", "asking at each step lasts the plain time")
         try expect(zh.allowTitle(live: false, free: true, minutes: 60) == "允許 15 分鐘", "without Live the second box gives nothing")
+        try expect(zh.allowTitle(live: true, free: true, minutes: 30, namedApps: false) == "允許整台電腦 30 分鐘，不逐步問", "no app named, ticked by the person")
+        try expect(zh.allowTitle(live: true, free: false, minutes: 30, namedApps: false) == "允許 15 分鐘，逐步問", "no app named, as it opens")
         try expect(en.allowTitle(live: true, free: true, minutes: 30) == "Allow for 30 min, without asking each step", "in English")
         try expect(TimeInterval(PanelStrings.plainMinutes * 60) == Limits().sessionTTL, "the plain time is the policy's")
     }
@@ -557,6 +571,29 @@ extension SelfTest {
         let icon = LiveRules.pressed([n("AXImage"), n("AXButton")])
         try expect(icon.role == "AXButton" && icon.title.isEmpty, "an icon button without a name has none")
         try expect(LiveRules.pressed([]).role.isEmpty, "nothing read")
+        try expect(inner.inner.isEmpty && nameless.inner.isEmpty && namelessField.inner.isEmpty && typed.inner.isEmpty, "one name, or a field: nothing under it")
+        // a control's name does not hide a name inside it, nor the other way round
+        for (chain, want) in [([n("AXImage", "Delete"), n("AXLink", "repo")], true), ([n("AXImage", "repo"), n("AXLink", "Delete")], true),
+                              ([n("AXImage"), n("AXGroup", "Delete"), n("AXLink", "repo")], true), ([n("AXStaticText", text: "Delete"), n("AXButton", "repo")], true),
+                              ([n("AXImage", "star"), n("AXLink", "repo")], false)] {
+            let h = LiveRules.pressed(chain)
+            for free in [true, false] {
+                let t = LiveRules.tier(action: .coordinate, category: .general, hit: HitInfo(role: h.role, title: h.title, pid: 1, bundleID: nil, inner: h.inner),
+                                       keys: nil, commit: false, verified: true, free: free)
+                try expect((t == .L3) == want, "\(chain.map { $0.title + $0.text }) free \(free): \(t)")
+            }
+        }
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 505, active: true)
+        for (names, want) in [(["Delete"], "waiting_for_person"), (["star"], "done")] {
+            fake.hit = HitInfo(role: "AXLink", title: "repo", pid: 505, bundleID: "com.google.Chrome", inner: names)
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            let r = rig.broker.handle(line: req("click", ["x": 400, "y": 300, "seq": seq]), caller: callerIn(paneA))
+            try expect(r.status == want, "a click on \(names) in the link repo: \(r.status)")
+            if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+        }
         try expect(freeAsks(.browser, inner.role, inner.title) && freeAsks(.browser, plain.role, plain.title), "both ask")
     }
 

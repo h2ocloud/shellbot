@@ -468,7 +468,7 @@ extension Broker {
             arrival = hit
             bundle = hit?.bundleID
             desc += " (\(Int(number(args["x"]) ?? 0)), \(Int(number(args["y"]) ?? 0)))"
-            if let h = hit, !h.title.isEmpty || !h.role.isEmpty { desc += " \(h.role) \"\(h.title)\"" }
+            if let h = hit, !h.title.isEmpty || !h.role.isEmpty { desc += " \(h.role) \"\(h.names.compactMap { $0 }.joined(separator: " / "))\"" }
         case "type":
             guard let text = args["text"] as? String, !text.isEmpty, text.count <= LiveRules.maxText else {
                 return refuse("bad_args", "\"text\" must be 1 to \(LiveRules.maxText) characters.")
@@ -565,8 +565,10 @@ extension Broker {
         var frontRect: CGRect? = nil
         if case .on(let w) = live.frontWindowState() { frontRect = w }
         let closes = (tool == "click" || tool == "press")
-            && LiveRules.clickCloses(hitRole: hit?.role, hitSubrole: hit?.subrole, hitTitle: hit?.title,
-                                     point: tool == "click" ? target : nil, frontWindow: frontRect)
+            && (hit?.names ?? [nil]).contains {
+                LiveRules.clickCloses(hitRole: hit?.role, hitSubrole: hit?.subrole, hitTitle: $0,
+                                      point: tool == "click" ? target : nil, frontWindow: frontRect)
+            }
         let drops = LiveRules.dropDeletes(title: dropHit?.title)
         // Under the effects' frame or a see-through screen layer, with nothing read underneath: ask (fail closed).
         let unread = hit?.unread == true || dropHit?.unread == true
@@ -579,9 +581,9 @@ extension Broker {
         // "Don't ask each step" was given for the apps the window listed: any other app asks at every step.
         let outside = session.freeRun && !LiveRules.inScope(bundleID: bundle, apps: session.apps)
         let asCommit = commit || closes || drops || unread || byInput || outside
-        let tier = LiveRules.tier(action: action, category: category, role: hit?.role,
-                                  title: hit?.title, keys: keys, commit: asCommit, verified: session.verified, free: session.freeRun)
-        let askedWithoutFree = LiveRules.tier(action: action, category: category, role: hit?.role, title: hit?.title, keys: keys,
+        let tier = LiveRules.tier(action: action, category: category, hit: hit, keys: keys,
+                                  commit: asCommit, verified: session.verified, free: session.freeRun)
+        let askedWithoutFree = LiveRules.tier(action: action, category: category, hit: hit, keys: keys,
                                               commit: asCommit, verified: session.verified) == .L3
         let previousTarget = liveState.lastTarget(session.id)
         if let b = bundle { liveState.setLastTarget(session.id, b) }

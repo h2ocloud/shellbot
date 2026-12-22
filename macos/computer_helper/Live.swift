@@ -55,6 +55,9 @@ struct HitInfo: Equatable {
     var unread: Bool = false
     /// The title is a bare text on the page, not a control's name (LiveRules.pressed): it decides, but is not logged.
     var fromText: Bool = false
+    /// The names under the control's own (LiveRules.pressed): each is judged like the title.
+    var inner: [String] = []
+    var names: [String?] { [title] + inner }
     /// The first characters of the focused field's value, to tell an address that runs code. Never logged or sent.
     var valueHead: String = ""
     /// A "Continue" on another service's sign-in page (LiveRules.isConsentPage): it hands out access.
@@ -984,8 +987,8 @@ final class RealLiveBackend: LiveBackend {
             cur = p as! AXUIElement  // swiftlint:disable:this force_cast
         }
         let h = LiveRules.pressed(chain)
-        return HitInfo(role: h.role, title: h.title, pid: pid, bundleID: bundleID(pid: pid), subrole: h.subrole, fromText: h.fromText,
-                       consent: RealLiveBackend.consents(cur, role: h.role, title: h.title))
+        return HitInfo(role: h.role, title: h.title, pid: pid, bundleID: bundleID(pid: pid), subrole: h.subrole, fromText: h.fromText, inner: h.inner,
+                       consent: ([h.title] + h.inner).contains { RealLiveBackend.consents(cur, role: h.role, title: $0) })
     }
 
     /// The page's address is looked up only for a button that says "Continue" or the like, and only compared, never kept.
