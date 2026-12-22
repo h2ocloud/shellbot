@@ -52,6 +52,7 @@ final class PendingStep {
     /// pointer step; for press and set_text `hit` comes from the listed element, this from the point).
     let arrival: HitInfo?
     let createdAt: TimeInterval
+    var audit: AuditTarget?
     var state: State = .pending
     var result: [String: Any] = [:]
     var error: String?
@@ -406,7 +407,12 @@ extension Broker {
     /// Builds the step, checks its target and tier, and runs it or asks the person.
     private func act(_ tool: String, _ id: Any?, _ caller: CallerInfo, _ pane: PaneIdentity, _ session: Session,
                      _ live: LiveBackend, _ args: [String: Any]) -> Out {
-        func refuse(_ code: String, _ msg: String) -> Out { (Reply.fail(id, code, msg), .L2F, session.id, nil, []) }
+        var audit: AuditTarget?     // what the step acts on, once that is known
+        func refuse(_ code: String, _ msg: String) -> Out {
+            var r = Reply.fail(id, code, msg)
+            r.target = audit
+            return (r, .L2F, session.id, nil, [])
+        }
         let paneLook = liveState.look(pane)
         let commit = (args["commit"] as? Bool) == true
 
@@ -426,7 +432,7 @@ extension Broker {
         var op: LiveOp
         var target: CGPoint?
         var hit: HitInfo?
-        var focus: HitInfo?     // read only for an Enter (or Space) key or a typed line break
+        var focus: HitInfo?     // typing and keys: the field or control they go to
         var arrival: HitInfo?
         var action: Action
         var keys: String?
@@ -470,14 +476,12 @@ extension Broker {
             op = .type(text)
             action = .key
             // A line break types Enter: in a chat that sends.
-            keys = (text.contains("\n") || text.contains("\r")) ? "enter" : nil
+            keys = LiveRules.typesEnter(text) ? "enter" : nil
             typed = text
             bundle = live.frontApp()?.bundleID
-            // A typed line break presses a focused button too, and in a web page it may send (enterMaySend below).
-            if keys != nil {
-                focus = live.focused()
-                if let f = focus, LiveRules.pressable.contains(f.role) { hit = f }
-            }
+            focus = live.focused()
+            // A typed line break presses a focused button too.
+            if keys != nil, let f = focus, LiveRules.pressable.contains(f.role) { hit = f }
             desc = "type \(text.count) characters"
         case "key":
             guard let k = args["keys"] as? String, k.count <= 40, let combo = LiveRules.parseCombo(k) else {
@@ -488,10 +492,8 @@ extension Broker {
             keys = k
             bundle = live.frontApp()?.bundleID
             // Enter or Space on a focused button presses it: its title decides, as a click on it would.
-            if LiveRules.keyPresses(k) {
-                focus = live.focused()
-                if let f = focus, LiveRules.pressable.contains(f.role) { hit = f }
-            }
+            focus = live.focused()
+            if LiveRules.keyPresses(k), let f = focus, LiveRules.pressable.contains(f.role) { hit = f }
             desc = "key \(k)"
         case "press", "set_text":
             if let problem = checkSeq() { return refuse(problem, "Look at the screen again (mac_look) and use that seq.") }
@@ -505,12 +507,14 @@ extension Broker {
             action = .element
             if tool == "press" {
                 op = .press(ref, e.frame)
+                hit?.consent = live.consents(ref)
                 desc = "press \(e.role) \"\(e.title)\""
             } else {
                 guard let text = args["text"] as? String, text.count <= LiveRules.maxText else {
                     return refuse("bad_args", "\"text\" must be at most \(LiveRules.maxText) characters.")
                 }
                 op = .setText(ref, text, e.frame)
+                focus = hit         // it goes to that field, wherever the caret is
                 typed = text
                 desc = "set the text of \(e.role) \"\(e.title)\""
             }
@@ -524,6 +528,7 @@ extension Broker {
             desc = "open \(app)"
         }
 
+        audit = AuditTarget(app: bundle, hit: hit ?? focus)
         if (bundle ?? "").isEmpty {
             return refuse("app_unknown", "Cannot tell which app this step would act on, so it is refused. Look again, or ask the person.")
         }
@@ -565,9 +570,15 @@ extension Broker {
         let drops = LiveRules.dropDeletes(title: dropHit?.title)
         // Under the effects' frame or a see-through screen layer, with nothing read underneath: ask (fail closed).
         let unread = hit?.unread == true || dropHit?.unread == true
-        // Enter in a web page's message box (or in a focus that cannot be read) may send what was typed.
-        let maySend = LiveRules.enterMaySend(category: category, keys: keys, focused: focus)
-        let asCommit = commit || closes || drops || unread || maySend
+        // What the text or the key does where it goes: sends in a web page, fills in a password, runs code from the address bar;
+        // or the text is a key or a token, wherever it goes.
+        let byInput = LiveRules.enterMaySend(category: category, keys: keys, typed: tool == "type" ? typed : nil, focused: focus)
+            || LiveRules.typesPassword(keys: tool == "key" ? keys : nil, typed: typed, focused: focus)
+            || LiveRules.runsScriptURL(category: category, keys: keys, typed: typed, focused: focus)
+            || LiveRules.looksLikeSecret(typed) || hit?.consent == true
+        // "Don't ask each step" was given for the apps the window listed: any other app asks at every step.
+        let outside = session.freeRun && !LiveRules.inScope(bundleID: bundle, apps: session.apps)
+        let asCommit = commit || closes || drops || unread || byInput || outside
         let tier = LiveRules.tier(action: action, category: category, role: hit?.role,
                                   title: hit?.title, keys: keys, commit: asCommit, verified: session.verified, free: session.freeRun)
         let askedWithoutFree = LiveRules.tier(action: action, category: category, role: hit?.role, title: hit?.title, keys: keys,
@@ -599,12 +610,15 @@ extension Broker {
             }
             attachScreenAfter(&result, pane: pane, sessionId: session.id, live: live, spec: AfterSpec(args, listedBefore: !(paneLook?.elements.isEmpty ?? true)), before: before,
                               actionAt: Date().timeIntervalSince1970)
-            return (Reply(id: id, ok: true, status: "done", result: result, error: nil), tier, session.id, nil, [])
+            var reply = Reply(id: id, ok: true, status: "done", result: result, error: nil)
+            reply.target = audit
+            return (reply, tier, session.id, nil, [])
         }
 
         // L3: the person decides on the helper's own facts and picture.
         let stepId = LiveState.stepPrefix + String(UUID().uuidString.prefix(12)).lowercased()
         let step = PendingStep(id: stepId, pane: pane, sessionId: session.id, op: op, point: target, hit: hit, arrival: arrival, createdAt: now())
+        step.audit = audit
         step.after = AfterSpec(args, listedBefore: !(paneLook?.elements.isEmpty ?? true))
         liveState.add(step)
         var sessionName = ""
@@ -631,7 +645,7 @@ extension Broker {
             lines.append(PanelLine(text: s.unreadWarn, warn: true))
         }
         if session.freeRun {
-            lines.append(PanelLine(text: s.freeStillAsks, warn: true))
+            lines.append(PanelLine(text: outside ? s.outsideApps : s.freeStillAsks, warn: true))
         }
         // From the third panel of a session on: where "don't ask each step" is. A hint only, no rule changes.
         if LiveRules.showsFreeHint(panelNumber: liveState.countPanel(session.id), freeRun: session.freeRun, verified: session.verified) {
@@ -655,14 +669,15 @@ extension Broker {
             self?.resolveStep(stepId, result, caller: caller)
         }, onIgnored: { [weak self] why in
             self?.log?.record(caller: caller, tool: "panel", tier: nil, decision: "ignored:" + why,
-                              session: session.id, approval: stepId, apps: [])
+                              session: session.id, approval: stepId, apps: [], target: audit)
         })
         // Asked only because what is under the pointer could not be read: say so to the AI and in the audit log
         // (a fixed word), so it can be counted how often the screen-edge rule asks.
         var waiting: [String: Any] = ["approval_id": stepId]
         if unread { waiting["unread"] = true }
-        return (Reply(id: id, ok: true, status: "waiting_for_person", result: waiting, error: nil),
-                .L3, session.id, stepId, [])
+        var reply = Reply(id: id, ok: true, status: "waiting_for_person", result: waiting, error: nil)
+        reply.target = audit
+        return (reply, .L3, session.id, stepId, [])
     }
 
     /// The person answered a step's panel. Allow runs the step at once, after checking that the target is still the one
@@ -671,7 +686,7 @@ extension Broker {
         guard let step = liveState.step(stepId), step.state == .pending else { return }
         guard case .allow = result else {
             liveState.update(stepId) { $0.state = .denied }
-            log?.record(caller: caller, tool: "panel", tier: "L3", decision: "denied", session: step.sessionId, approval: stepId, apps: [])
+            log?.record(caller: caller, tool: "panel", tier: "L3", decision: "denied", session: step.sessionId, approval: stepId, apps: [], target: step.audit)
             return
         }
         liveState.update(stepId) { $0.state = .running }
@@ -703,7 +718,7 @@ extension Broker {
             // logged before the AI's `wait` can see the result, so the audit line never trails what it reports
             self.log?.record(caller: caller, tool: "panel", tier: "L3",
                              decision: error.map { "approved:failed:" + $0 } ?? ("approved:done" + (via.map { ":via=" + $0 } ?? "")),
-                             session: step.sessionId, approval: stepId, apps: [])
+                             session: step.sessionId, approval: stepId, apps: [], target: step.audit)
             self.liveState.update(stepId) { s in
                 if let e = error {
                     s.state = .failed

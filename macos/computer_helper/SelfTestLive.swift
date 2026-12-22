@@ -62,7 +62,11 @@ final class FakeLive: LiveBackend {
     func hitTest(_ p: CGPoint) -> HitInfo? { hit }
     var focusedHit: HitInfo? = nil
     func focused() -> HitInfo? { focusedHit }
-    func bundleID(pid: Int32) -> String? { "com.apple.TextEdit" }
+    var consentPage = false
+    func consents(_ ref: AnyObject?) -> Bool { consentPage }
+    /// Pids the test names (an element of the front app); any other pid is TextEdit.
+    var bundles: [Int32: String] = [:]
+    func bundleID(pid: Int32) -> String? { bundles[pid] ?? ("com.apple.TextEdit") }
     /// What the real backend finds at the target once the pointer has arrived (nil: the same as `hit`), and whether the person's
     /// mouse moved during the glide. Both go through the same `LiveRules` the real backend uses.
     var hitOnArrival: HitInfo?
@@ -102,9 +106,9 @@ extension Rig {
 
     /// A live session with "don't ask each step" for `minutes`, as the panel would give it.
     @discardableResult
-    func grantFree(_ caller: CallerInfo, live fake: FakeLive, minutes: Int = 30, liveTicked: Bool = true) -> Session? {
+    func grantFree(_ caller: CallerInfo, live fake: FakeLive, minutes: Int = 30, liveTicked: Bool = true, apps: [String] = []) -> Session? {
         broker.live = fake
-        let r = broker.handle(line: req("session_request", ["apps": ["com.apple.TextEdit"], "reason": "test", "live": true]),
+        let r = broker.handle(line: req("session_request", ["apps": apps, "reason": "test", "live": true]),
                               caller: caller)
         guard r.status == "waiting_for_person", let id = (r.result?["approval_id"]) as? String else { return nil }
         services.results[id]?(.allow(foreground: false, live: liveTicked, freeMinutes: minutes))
@@ -137,6 +141,15 @@ extension SelfTest {
         ("test_one_allow_is_enough_for_a_browser_task", testOneAllowForABrowserTask),
         ("test_free_run_enter_in_a_web_message_box_asks", testFreeRunEnterInWebPage),
         ("test_free_run_making_a_key_asks", testFreeRunMakingAKey),
+        ("test_free_run_covers_only_the_listed_apps", testFreeRunScope),
+        ("test_free_run_consent_sharing_and_system_questions_ask", testFreeRunConsentAndSharing),
+        ("test_free_run_password_script_address_and_developer_tools_ask", testFreeRunInputs),
+        ("test_typing_or_putting_in_a_key_asks_anywhere", testSecretsAsk),
+        ("test_continue_on_a_sign_in_page_asks", testConsentPage),
+        ("test_allow_says_what_it_gives", testAllowTitle),
+        ("test_a_click_on_a_buttons_text_reads_the_button", testPressedElement),
+        ("test_the_log_names_app_and_control_never_the_typed_text", testAuditTarget),
+        ("test_a_five_field_form_needs_two_windows", testFiveFieldForm),
         ("test_live_tools_refused_without_a_live_session", testLiveRefusedWithoutLive),
         ("test_live_look_returns_frame_elements_and_ocr", testLiveLook),
         ("test_live_step_needs_a_fresh_look", testLiveStaleSeq),
@@ -302,7 +315,8 @@ extension SelfTest {
         let asks: [(String, HitInfo?)] = [
             ("a multi-line box", field("AXTextArea")), ("a mail body", field("AXTextArea", "Message Body")),
             ("a focus that cannot be read", nil), ("a page with no field focused", field("AXWebArea", "Inbox")), ("a group", field("AXGroup")),
-            ("a one-line message box", field("AXTextField", "Type a message")), ("一行的留言欄", field("AXTextField", "輸入留言")),
+            ("a one-line message box", field("AXTextField", "Type a message")), ("a message box with a search word", field("AXTextField", "Reply to Finder team")),
+            ("a message box with search in it", field("AXTextField", "Message #research")), ("一行的留言欄", field("AXTextField", "輸入留言")),
         ]
         for (label, focus) in asks {
             for keys in ["return", "enter", "cmd+return", "ctrl+enter"] {
@@ -314,13 +328,19 @@ extension SelfTest {
         }
         let runs: [(String, HitInfo)] = [
             ("the address bar", field("AXTextField", "Address and search bar")), ("a search field", field("AXTextField", "Search", "AXSearchField")),
-            ("a search field for messages", field("AXTextField", "Search messages")), ("a combo box", field("AXComboBox", "Search")),
+            ("a combo box", field("AXComboBox", "Search")),
             ("a form's field", field("AXTextField", "Note")), ("a focused link", field("AXLink", "Developer settings")),
         ]
         for (label, focus) in runs {
             try expect(try enter("key", ["keys": "return"], in: focus) == "done", "Enter in \(label) runs")
             try expect(try enter("type", ["text": "github.com\n"], in: focus) == "done", "a typed line break in \(label) runs")
+            try expect(try enter("type", ["text": "github.com\r\n"], in: focus) == "done", "CR LF at the end in \(label) runs")
+            // the rest of the text lands where nobody looked: a Tab, or a break before the end
+            for text in ["a\tb", "a\thello\n", "a\nb", "a\n\n", "a\r\nb", "a\u{2028}b"] {
+                try expect(try enter("type", ["text": text], in: focus) == "waiting_for_person", "\(text.debugDescription) in \(label) asks")
+            }
         }
+        try expect(try enter("type", ["text": "hello\r\n"], in: field("AXTextArea")) == "waiting_for_person", "CR LF is Enter too")
         try expect(try enter("key", ["keys": "cmd+return"], in: field("AXTextField", "Note")) == "waiting_for_person", "cmd+Enter asks everywhere")
         try expect(try enter("type", ["text": "\n"], in: field("AXButton", "Send")) == "waiting_for_person", "a typed line break on a focused Send button asks")
         // the rule is for browsers: TextEdit's own multi-line text does not ask
@@ -344,6 +364,276 @@ extension SelfTest {
         try expect(!LiveRules.titleMakesKey(role: "AXButton", title: nil), "no title: as before, not asked")
         // a button with no readable label stays as it was: a click on it runs
         try expect(LiveRules.tier(action: .coordinate, category: .browser, role: "AXButton", title: "", keys: nil, commit: false, verified: true, free: true) == .L2F, "an unlabelled button runs")
+    }
+
+    /// "Don't ask each step" covers the apps the window listed; none listed is the whole computer, and the window says so.
+    static func testFreeRunScope() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake, apps: ["com.google.Chrome"])
+        func click(_ app: String, _ title: String = "Next", in rig: Rig, _ fake: FakeLive) throws -> Reply {
+            fake.hit = HitInfo(role: "AXButton", title: title, pid: 505, bundleID: app)
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            let r = rig.broker.handle(line: req("click", ["x": 400, "y": 300, "seq": seq]), caller: callerIn(paneA))
+            if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+            return r
+        }
+        try expect(try click("com.google.Chrome", in: rig, fake).status == "done", "the listed app runs")
+        try expect(try click("com.google.chrome", in: rig, fake).status == "done", "whatever the case of its id")
+        for app in ["com.apple.Safari", "com.apple.finder", "com.apple.TextEdit", "com.google.Chrome.helper", "com.apple.dock"] {
+            try expect(try click(app, in: rig, fake).status == "waiting_for_person", "\(app) is not listed: asks")
+            let m = rig.services.presented.last?.model
+            try expect(m?.actionLines.contains { $0.warn && $0.text == m?.strings.outsideApps } == true, "and says why")
+        }
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        try expect(rig.broker.handle(line: req("open", ["app": "com.apple.TextEdit", "seq": seq]), caller: callerIn(paneA)).status == "waiting_for_person", "opening another app asks")
+        // the windows
+        let listed = rig.services.presented[0].model
+        try expect(!listed.factLines.contains { $0.contains(listed.strings.wholeComputer) }, "a listed app: no whole computer line")
+        let all = Rig()
+        let afake = FakeLive()
+        all.grantFree(callerIn(paneA), live: afake)
+        let m = all.services.presented[0].model
+        try expect(m.factEntries.contains { $0.warn && $0.text.contains(m.strings.wholeComputer) }, "none listed: the window says the whole computer, in red")
+        try expect(try click("com.apple.finder", in: all, afake).status == "done", "and every app runs")
+        try expect(PanelStrings.zhHant.wholeComputer == "沒有指定 App：範圍是整台電腦" && !m.factLines.contains { $0.contains("Finder") }, "in Chinese too, and no app is made up")
+        // left out altogether is the same; a request that is not live must name its apps
+        let r3 = Rig()
+        r3.broker.live = FakeLive()
+        try expect(r3.broker.handle(line: req("session_request", ["reason": "x", "live": true]), caller: callerIn(paneA)).status == "waiting_for_person", "live, apps left out")
+        let r4 = Rig()
+        try expect(r4.broker.handle(line: req("session_request", ["reason": "x"]), caller: callerIn(paneA)).status == "bad_args"
+                   && r4.broker.handle(line: req("session_request", ["apps": [], "reason": "x"]), caller: callerIn(paneA)).status == "bad_args"
+                   && r4.broker.handle(line: req("session_request", ["apps": "x", "live": true]), caller: callerIn(paneA)).status == "bad_args", "else bad_args")
+    }
+
+    static func freeAsks(_ category: Category, _ role: String, _ title: String, keys: String? = nil) -> Bool {
+        LiveRules.tier(action: keys == nil ? .coordinate : .key, category: category, role: role, title: title, keys: keys, commit: false,
+                       verified: true, free: true) == .L3
+    }
+
+    static func testFreeRunConsentAndSharing() throws {
+        for t in ["Allow", "Don't Allow", "Grant access", "允許", "同意", "Invite member", "Make public", "Merge pull request", "Deploy", "設為公開", "邀請成員", "合併", "部署"] {
+            try expect(freeAsks(.browser, "AXButton", t), "\(t) button asks")
+            try expect(freeAsks(.general, "AXButton", t), "\(t) button asks in any app")
+        }
+        for t in ["How to allow pop-ups", "Merge requests", "Deploy notes", "同意條款全文"] {
+            try expect(!freeAsks(.browser, "AXLink", t) && !freeAsks(.browser, "AXStaticText", t), "\(t) as a link or text runs")
+        }
+        for t in ["Disallowed list", "Merged", "Deployments", "Next", "Continue", "Create", "確認", "建立", "Save", "儲存"] {
+            try expect(!freeAsks(.browser, "AXButton", t), "\(t) button runs")
+        }
+        // macOS's own questions and the apps that run commands ask whatever the button says
+        for id in ["com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent", "com.apple.CoreServicesUIAgent", "org.jkiss.dbeaver.core.product",
+                   "com.google.android.studio", "com.google.antigravity", "com.neo4j.neo4j-desktop-2", "com.anysphere.sand", "com.meta.endo"] {
+            try expect(freeAsks(LiveRules.category(bundleID: id), "AXButton", "OK"), "\(id) asks at every step")
+        }
+        for k in ["cmd+shift+d", "shift+cmd+D", "command+shift+d", "\u{2318}+shift+d"] { try expect(freeAsks(.communication, "", "", keys: k), "\(k) in Mail sends") }
+        try expect(!freeAsks(.communication, "", "", keys: "cmd+d") && !freeAsks(.browser, "", "", keys: "cmd+shift+d"), "only that one, only there")
+    }
+
+    static func testFreeRunInputs() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 505, active: true)
+        fake.bundles[505] = "com.google.Chrome"
+        func go(_ tool: String, _ args: [String: Any], _ focus: HitInfo?) throws -> String {
+            fake.focusedHit = focus
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            var a = args; a["seq"] = seq
+            let r = rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
+            if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+            return r.status == "done" || r.status == "waiting_for_person" ? r.status : "\(r.status) \(r.error ?? "")"
+        }
+        func field(_ title: String, _ subrole: String = "", value: String = "", role: String = "AXTextField") -> HitInfo {
+            HitInfo(role: role, title: title, pid: 505, bundleID: "com.google.Chrome", subrole: subrole, valueHead: value)
+        }
+        let secret = field("New password", "AXSecureTextField"), bar = field("Address and search bar")
+        try expect(try go("type", ["text": "x"], secret) == "waiting_for_person", "typing a password asks")
+        for k in ["a", "cmd+v", "delete"] { try expect(try go("key", ["keys": k], secret) == "waiting_for_person", "\(k) in a password field asks") }
+        for k in ["tab", "return", "escape"] { try expect(try go("key", ["keys": k], secret) == "done", "\(k) in a password field runs") }
+        fake.elems = [LiveElement(role: "AXTextField", title: "Password", value: "", frame: CGRect(x: 80, y: 30, width: 200, height: 22), pid: 505, ref: NSObject(), subrole: "AXSecureTextField"),
+                      LiveElement(role: "AXTextField", title: "Name", value: "", frame: CGRect(x: 80, y: 60, width: 200, height: 22), pid: 505, ref: NSObject())]
+        try expect(try go("set_text", ["element": 1, "text": "x"], nil) == "waiting_for_person", "putting a password in asks")
+        try expect(try go("set_text", ["element": 2, "text": "x"], secret) == "done", "another field runs, wherever the caret is")
+        let put = try go("set_text", ["element": 2, "text": "javascript:alert(1)"], nil)
+        try expect(put == "waiting_for_person", "a script address put in asks: \(put)")
+        for t in ["javascript:alert(1)", " JavaScript:alert(1)", "java\u{01}script:x", "data:text/html,<b>x</b>"] {
+            try expect(try go("type", ["text": t], bar) == "waiting_for_person", "\(t.debugDescription) in the address bar asks")
+        }
+        try expect(try go("type", ["text": "script:alert(1)"], field("Address and search bar", value: "java")) == "waiting_for_person", "typed in two parts")
+        try expect(try go("key", ["keys": "return"], field("Address and search bar", value: "javascript:alert(1)")) == "waiting_for_person", "Enter on one already there")
+        try expect(try go("type", ["text": "github.com/settings\n"], bar) == "done", "a normal address runs")
+        try expect(try go("type", ["text": "Data: five rows"], field("Notes", role: "AXTextArea")) == "done", "the word in running text is no address")
+        for k in ["cmd+option+i", "cmd+alt+j", "f12", "cmd+shift+c", "option+cmd+k"] { try expect(try go("key", ["keys": k], bar) == "waiting_for_person", "\(k) opens the developer tools") }
+        for k in ["cmd+c", "cmd+t", "cmd+l", "cmd+shift+t", "f5"] { try expect(try go("key", ["keys": k], bar) == "done", "\(k) runs") }
+        try expect(freeAsks(.browser, "AXMenuItem", "Developer Tools") && freeAsks(.browser, "AXMenuItem", "檢查") && !freeAsks(.browser, "AXLink", "檢查報告"), "from the menu too")
+    }
+
+    /// The samples are put together here, so no key-like string stands in the source.
+    static func testSecretsAsk() throws {
+        let long = String(repeating: "A1b2", count: 10)
+        let keys = ["github" + "_pat_" + long, "gh" + "p_" + long, "gh" + "s_" + long, "sk" + "-" + long, "sk" + "-proj-" + long, "xox" + "b-" + long, "AK" + "IA" + "ABCDEFGHIJKLMNOP",
+                    "AI" + "za" + long, "ey" + "J" + long + "." + long, "-----BEGIN " + "RSA PRIVATE KEY-----"]
+        for k in keys {
+            let name = String(k.prefix(8))
+            for t in [k, "token: " + k, "https://example.com/?t=" + k, "\n" + k + "\n"] { try expect(LiveRules.looksLikeSecret(t), "\(name) is seen") }
+        }
+        for t in ["task-management-overview-notes", "sk-short", "eyJ", "risk-" + long, "hello world", "https://example.com/desk-" + long, "", "ghp_"] {
+            try expect(!LiveRules.looksLikeSecret(t), "\(t.prefix(20)) is not one")
+        }
+        try expect(!LiveRules.looksLikeSecret(nil), "nothing typed")
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        fake.elems = [LiveElement(role: "AXTextArea", title: "Notes", value: "", frame: CGRect(x: 80, y: 30, width: 200, height: 22), pid: 505, ref: NSObject())]
+        for (app, role) in [("com.google.Chrome", "AXTextField"), ("com.apple.TextEdit", "AXTextArea"), ("com.tinyspeck.slackmacgap", "AXTextArea")] {
+            fake.front = RunningApp(name: "Front", bundleID: app, pid: 505, active: true)
+            fake.bundles[505] = app
+            fake.focusedHit = HitInfo(role: role, title: "", pid: 505, bundleID: app)
+            for (tool, extra) in [("type", [:]), ("set_text", ["element": 1])] as [(String, [String: Any])] {
+                for (text, want) in [("my key " + keys[1], "waiting_for_person"), ("plain words", "done")] {
+                    guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+                    let r = rig.broker.handle(line: req(tool, extra.merging(["text": text, "seq": seq]) { a, _ in a }), caller: callerIn(paneA))
+                    try expect(r.status == want, "\(tool) in \(app): \(want), got \(r.status)")
+                    if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+                }
+            }
+        }
+    }
+
+    static func testConsentPage() throws {
+        for u in ["https://accounts.google.com/signin/oauth/consent?x=1", "https://github.com/login/oauth/authorize?client_id=1", "https://github.com/login/device",
+                  "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", "https://login.live.com/oauth20_authorize.srf"] {
+            try expect(LiveRules.isConsentPage(u), "\(u) is one")
+        }
+        for u in ["https://github.com/settings/tokens", "https://accounts.google.com.example.com/signin/oauth", "http://accounts.google.com/", "https://example.com/?u=accounts.google.com", "", "about:blank"] {
+            try expect(!LiveRules.isConsentPage(u), "\(u) is not")
+        }
+        for t in ["Continue", "Continue as Alex", "Accept", "繼續", "接受", "继续"] { try expect(LiveRules.continues(role: "AXButton", title: t), "\(t) is looked up") }
+        for t in ["Next", "Discontinued", "取消", ""] { try expect(!LiveRules.continues(role: "AXButton", title: t), "\(t) is not") }
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 505, active: true)
+        fake.elems = [LiveElement(role: "AXButton", title: "Continue", value: "", frame: CGRect(x: 80, y: 30, width: 200, height: 22), pid: 505, ref: NSObject())]
+        for consent in [true, false] {
+            let b = HitInfo(role: "AXButton", title: "Continue", pid: 505, bundleID: "com.google.Chrome", consent: consent)
+            fake.hit = b; fake.focusedHit = b; fake.consentPage = consent
+            for (tool, args) in [("click", ["x": 400, "y": 300]), ("press", ["element": 1]), ("key", ["keys": "return"])] as [(String, [String: Any])] {
+                guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+                let r = rig.broker.handle(line: req(tool, args.merging(["seq": seq]) { a, _ in a }), caller: callerIn(paneA))
+                try expect(r.status == (consent ? "waiting_for_person" : "done"), "\(tool) Continue, sign-in page \(consent): \(r.status)")
+                if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+            }
+        }
+    }
+
+    static func testAllowTitle() throws {
+        let zh = PanelStrings.zhHant, en = PanelStrings.en
+        try expect(zh.allowTitle(live: true, free: true, minutes: 30) == "允許 30 分鐘，不逐步問", "the default")
+        try expect(zh.allowTitle(live: true, free: true, minutes: 120) == "允許 120 分鐘，不逐步問", "another length")
+        try expect(zh.allowTitle(live: true, free: false, minutes: 120) == "允許 15 分鐘，逐步問", "asking at each step lasts the plain time")
+        try expect(zh.allowTitle(live: false, free: true, minutes: 60) == "允許 15 分鐘", "without Live the second box gives nothing")
+        try expect(en.allowTitle(live: true, free: true, minutes: 30) == "Allow for 30 min, without asking each step", "in English")
+        try expect(TimeInterval(PanelStrings.plainMinutes * 60) == Limits().sessionTTL, "the plain time is the policy's")
+    }
+
+    static func testPressedElement() throws {
+        func n(_ role: String, _ title: String = "", text: String = "", sub: String = "") -> AXNodeInfo { AXNodeInfo(role: role, title: title, subrole: sub, text: text) }
+        let inner = LiveRules.pressed([n("AXStaticText", text: "Delete"), n("AXGroup"), n("AXButton", "Delete")])
+        try expect(inner.role == "AXButton" && inner.title == "Delete" && !inner.fromText, "the text in a button is the button: \(inner)")
+        let nameless = LiveRules.pressed([n("AXStaticText", text: " Delete "), n("AXButton")])
+        try expect(nameless.role == "AXButton" && nameless.title == "Delete", "a button that does not say its name takes its text's")
+        let plain = LiveRules.pressed([n("AXStaticText", text: "Delete"), n("AXGroup"), n("AXGroup")])
+        try expect(plain.role == "AXStaticText" && plain.title == "Delete" && plain.fromText, "no button around it: its own short text")
+        let long = LiveRules.pressed([n("AXStaticText", text: String(repeating: "send and delete ", count: 5)), n("AXGroup")])
+        try expect(long.title.isEmpty, "a paragraph is not a label")
+        let typed = LiveRules.pressed([n("AXStaticText", text: "delete it all"), n("AXTextArea", "Message Body")])
+        try expect(typed.role == "AXTextArea" && typed.title == "Message Body", "text in a field is the field, not what was typed there")
+        let namelessField = LiveRules.pressed([n("AXStaticText", text: "my words"), n("AXTextArea")])
+        try expect(namelessField.role == "AXTextArea" && namelessField.title.isEmpty, "a nameless field stays nameless")
+        let icon = LiveRules.pressed([n("AXImage"), n("AXButton")])
+        try expect(icon.role == "AXButton" && icon.title.isEmpty, "an icon button without a name has none")
+        try expect(LiveRules.pressed([]).role.isEmpty, "nothing read")
+        try expect(freeAsks(.browser, inner.role, inner.title) && freeAsks(.browser, plain.role, plain.title), "both ask")
+    }
+
+    static func testAuditTarget() throws {
+        let dir = NSTemporaryDirectory() + "sf-audit-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let rig = Rig(log: AuditLog(dir: dir))
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 505, active: true)
+        func go(_ tool: String, _ args: [String: Any]) throws -> Reply {
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            var a = args; a["seq"] = seq
+            return rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
+        }
+        fake.hit = HitInfo(role: "AXButton", title: "Next " + String(repeating: "long ", count: 20), pid: 505, bundleID: "com.google.Chrome")
+        _ = try go("click", ["x": 400, "y": 300])
+        fake.focusedHit = HitInfo(role: "AXTextField", title: "Note", pid: 505, bundleID: "com.google.Chrome", valueHead: "SEENVALUE")
+        _ = try go("type", ["text": "TYPEDWORDS"])
+        fake.hit = HitInfo(role: "AXStaticText", title: "BARETEXT", pid: 505, bundleID: "com.google.Chrome", fromText: true)
+        _ = try go("click", ["x": 400, "y": 300])
+        fake.hit = HitInfo(role: "AXButton", title: "Delete repository", pid: 505, bundleID: "com.google.Chrome")
+        let r = try go("click", ["x": 400, "y": 300])
+        guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step") }
+        rig.services.results[id]?(.allow(foreground: false))
+        _ = rig.settle(callerIn(paneA), id)
+        let name = try FileManager.default.contentsOfDirectory(atPath: dir).first { $0.hasSuffix(".jsonl") } ?? ""
+        let text = try String(contentsOfFile: dir + "/" + name, encoding: .utf8)
+        let lines = text.split(separator: "\n").map(String.init)
+        let rows = lines.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        let clicks = rows.filter { $0["tool"] as? String == "click" }
+        try expect(clicks.count == 3 && clicks.allSatisfy { $0["app"] as? String == "com.google.Chrome" }, "every step has its app: \(clicks.count)")
+        try expect((clicks[0]["title"] as? String)?.count == AuditTarget.titleLimit && clicks[0]["role"] as? String == "AXButton", "role, and the name cut short")
+        try expect(clicks[1]["role"] as? String == "AXStaticText" && clicks[1]["title"] is NSNull, "a bare text: its role only")
+        try expect(clicks[2]["title"] as? String == "Delete repository", "the step that asked")
+        try expect(rows.contains { $0["tool"] as? String == "panel" && $0["tier"] as? String == "L3" && $0["title"] as? String == "Delete repository" }, "and the person's answer")
+        let typed = rows.first { $0["tool"] as? String == "type" }
+        try expect(typed?["title"] as? String == "Note" && typed?["app"] as? String == "com.google.Chrome", "typing names the field")
+        for word in ["TYPEDWORDS", "SEENVALUE", "BARETEXT"] { try expect(!text.contains(word), "\(word) is never written") }
+        try expect(ChainCheck.firstBreak(lines: lines) == nil, "the chain holds")
+    }
+
+    /// One Allow, five fields and Submit in Chrome: the person sees two windows.
+    static func testFiveFieldForm() throws {
+        for bySetText in [false, true] {
+            let rig = Rig()
+            let fake = FakeLive()
+            rig.grantFree(callerIn(paneA), live: fake, minutes: PanelDefaults.minutes, apps: ["com.google.Chrome"])
+            fake.bundles[505] = "com.google.Chrome"
+            fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 505, active: true)
+            func go(_ tool: String, _ args: [String: Any]) throws -> String {
+                guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+                var a = args; a["seq"] = seq
+                let r = rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
+                return r.status == "done" || r.status == "waiting_for_person" ? r.status : "\(r.status) \(r.error ?? "")"
+            }
+            let names = ["Name", "Email", "Company", "Phone", "Notes"]
+            fake.elems = names.enumerated().map { i, t in
+                LiveElement(role: t == "Notes" ? "AXTextArea" : "AXTextField", title: t, value: "", frame: CGRect(x: 80, y: 30 * (i + 1), width: 200, height: 22), pid: 505, ref: NSObject())
+            }
+            for (i, t) in names.enumerated() {
+                let f = HitInfo(role: t == "Notes" ? "AXTextArea" : "AXTextField", title: t, pid: 505, bundleID: "com.google.Chrome")
+                if bySetText {
+                    let r = try go("set_text", ["element": i + 1, "text": "value \(i)"])
+                    try expect(r == "done", "set \(t): \(r)")
+                } else {
+                    fake.hit = f; fake.focusedHit = f
+                    try expect(try go("click", ["x": 400, "y": 300]) == "done", "click \(t)")
+                    try expect(try go("type", ["text": "value \(i)"]) == "done", "type \(t)")
+                }
+            }
+            try expect(rig.services.presented.count == 1, "so far only the first window: \(rig.services.presented.count)")
+            fake.hit = HitInfo(role: "AXButton", title: "Submit", pid: 505, bundleID: "com.google.Chrome")
+            try expect(try go("click", ["x": 400, "y": 300]) == "waiting_for_person", "Submit asks")
+            try expect(rig.services.presented.count == 2, "two windows in all")
+        }
     }
 
     static func testLiveRefusedWithoutLive() throws {

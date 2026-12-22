@@ -443,8 +443,8 @@ try:
                 chain_ok = all(objs[i]["prev"] == hashlib.sha256(lines[i - 1].encode()).hexdigest() for i in range(1, len(objs)))
                 check("the log is a hash chain", len(objs) >= 4 and objs[0]["prev"] == "0" * 64 and chain_ok, lines[:2])
                 check("the log has the fixed fields and no free text",
-                      all({"time", "caller", "ai", "pane", "tool", "tier", "decision", "session", "approval", "app", "tmux", "prev"} == set(o)
-                          for o in objs))
+                      all({"time", "caller", "ai", "pane", "tool", "tier", "decision", "session", "approval", "app", "role", "title", "tmux", "prev"} == set(o)
+                          for o in objs) and all(o["role"] is None and o["title"] is None for o in objs))   # named by live steps only
 
             # The helper ends with ShellBot: kill the stand-in launcher and the helper follows, exit 0.
             if launcher_pid:

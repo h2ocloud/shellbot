@@ -9,6 +9,8 @@ struct Reply {
     /// Not sent to the caller: what the audit log says instead of the status, and the tmux image it saw.
     var logNote: String?
     var tmux: String?
+    /// Not sent either: the app and control a live step acted on, for the audit log.
+    var target: AuditTarget?
 
     static func fail(_ id: Any?, _ status: String, _ message: String) -> Reply {
         Reply(id: id, ok: false, status: status, result: nil, error: message)
@@ -184,7 +186,7 @@ final class Broker {
         // voice mode reads the state once a second while it listens: a read decides nothing, so it is not an audit line
         if reply.ok, tool == "voice", reply.result?["action"] as? String == "state" { return reply }
         log?.record(caller: caller, tool: logTool, tier: tier?.description, decision: decision,
-                    session: session, approval: approval, apps: apps, tmux: reply.tmux)
+                    session: session, approval: approval, apps: apps, tmux: reply.tmux, target: reply.target)
         return reply
     }
 
@@ -239,7 +241,10 @@ final class Broker {
         if caller.ai == .unknown {
             return refuse("unknown_ai", "The helper could not recognise the AI program in this tab.")
         }
-        guard let rawApps = args["apps"] as? [Any], !rawApps.isEmpty, rawApps.count <= Broker.maxApps else {
+        let wantsLive = (args["live"] as? Bool) == true
+        // A live request may name no app: it is then for the whole computer, and the window says so.
+        guard let rawApps = args["apps"] as? [Any] ?? (wantsLive && args["apps"] == nil ? [] : nil),
+              wantsLive || !rawApps.isEmpty, rawApps.count <= Broker.maxApps else {
             return refuse("bad_args", "\"apps\" must be a list of 1 to \(Broker.maxApps) bundle ids.")
         }
         var apps: [String] = []
@@ -252,7 +257,6 @@ final class Broker {
         if liveState.hasPending() {
             return refuse("busy", "A step is waiting for the person. Try again later.", apps)
         }
-        let wantsLive = (args["live"] as? Bool) == true
         var reason = ""
         if let r = args["reason"] {
             guard let s = r as? String else { return refuse("bad_args", "\"reason\" must be a string.", apps) }

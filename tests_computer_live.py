@@ -185,7 +185,7 @@ if HAVE_UNIX:
     check("a live request carries live: true and the apps, no mode", H.requests[-1]["tool"] == "session_request"
           and H.requests[-1]["args"] == {"apps": ["com.apple.TextEdit"], "live": True}, H.requests[-1])
     u.call("request", {"live": True, "reason": "look around"})
-    check("a live request without apps sends Finder", H.requests[-1]["args"] == {"apps": ["com.apple.finder"], "live": True, "reason": "look around"}, H.requests[-1])
+    check("a live request without apps sends an empty list (the window says the whole computer), never a made-up app", H.requests[-1]["args"] == {"apps": [], "live": True, "reason": "look around"}, H.requests[-1])
     u.call("request", {"apps": ["com.apple.Notes"], "live": "yes"})
     check("live that is not exactly true is dropped", H.requests[-1]["args"] == {"apps": ["com.apple.Notes"]}, H.requests[-1])
     n = len(H.requests)

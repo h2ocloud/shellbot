@@ -53,6 +53,12 @@ struct HitInfo: Equatable {
     /// The helper's own window (the effects' screen-edge frame) or macOS's see-through layer over a whole screen was on
     /// top, and the app underneath could not say what is at the point: the step asks, like a committing one (fail closed).
     var unread: Bool = false
+    /// The title is a bare text on the page, not a control's name (LiveRules.pressed): it decides, but is not logged.
+    var fromText: Bool = false
+    /// The first characters of the focused field's value, to tell an address that runs code. Never logged or sent.
+    var valueHead: String = ""
+    /// A "Continue" on another service's sign-in page (LiveRules.isConsentPage): it hands out access.
+    var consent: Bool = false
 }
 
 /// What a step carries besides its op, from the request side (Broker): where it lands, the hit that was checked (or that the
@@ -235,7 +241,12 @@ enum LiveRules {
                              "com.raycast.macos", "com.runningwithcrayons.alfred", "com.apple.activitymonitor",
                              "com.microsoft.vscode", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.zed",
                              "com.jetbrains.", "com.apple.dt.xcode", "com.openai.chat", "com.openai.codex", "com.anthropic.",
-                             "ai.perplexity.mac"]
+                             "ai.perplexity.mac", "com.google.android.studio", "com.google.antigravity", "com.anysphere.", "com.meta.endo",
+                             // database clients: a line there changes or deletes data
+                             "org.jkiss.dbeaver", "com.neo4j.", "com.tinyapp.tableplus", "com.sequel-ace.", "com.sequelpro.",
+                             "com.oracle.workbench.mysqlworkbench", "com.oracle.sqldeveloper",
+                             // macOS's own questions (a permission, opening a downloaded app): always the person's
+                             "com.apple.usernotificationcenter", "com.apple.coreservices.uiagent", "com.apple.coreservicesuiagent"]
 
     static func category(bundleID: String?) -> Category {
         guard let id = bundleID?.lowercased() else { return .general }
@@ -257,10 +268,10 @@ enum LiveRules {
         if action != .read && !verified { return .L3 }
         if action != .read && menuItemClosesOrDeletes(role: role, title: title) { return .L3 }
         // "Don't ask each step": a step that asked only because of the app's kind (browser, file manager, chat,
-        // terminal) runs. Finance apps never get here (refused before the tier).
-        if free && action != .read && t == .L3
-            && !stillAsksWhenFree(category: category, role: role, title: title, keys: keys, commit: commit) {
-            return action == .coordinate ? .L2F : .L2
+        // terminal) runs, and the irreversible ones ask in every app. Finance apps never get here (refused before the tier).
+        if free && action != .read {
+            if stillAsksWhenFree(category: category, role: role, title: title, keys: keys, commit: commit) { return .L3 }
+            return t == .L3 ? (action == .coordinate ? .L2F : .L2) : t
         }
         return t
     }
@@ -299,67 +310,6 @@ enum LiveRules {
     static func underneath(appElement: HitInfo?, owner: Int32, bundleID: String?) -> HitInfo {
         if let e = appElement, e.pid == owner { return e }
         return HitInfo(role: "", title: "", pid: owner, bundleID: bundleID, unread: true)
-    }
-
-    /// The steps that still ask the person while "don't ask each step" is on: the irreversible ones. A title that
-    /// sends, deletes or pays; a key that commits (cmd+Enter, cmd+delete, cmd+q, Enter in a chat); a key that closes
-    /// (cmd+w, maybe unsaved); Enter in a terminal, script tool or AI app (a command; the AI's tab has its own shell);
-    /// the AI's own commit flag (also set for a window's close button and a drop on the Trash).
-    static func stillAsksWhenFree(category: Category, role: String?, title: String?, keys: String?, commit: Bool) -> Bool {
-        // Terminals, script tools, launchers, editors with a terminal and AI apps: every step still asks. Enter is not
-        // the only way to run something there (ctrl+m, ctrl+j, a pasted line break, a Run button), and the AI's own tab
-        // already has a shell.
-        if category == .powerTool { return true }
-        return commit || CommitRules.titleIsCommit(title) || CommitRules.keysAreCommit(keys, category: category)
-            || closesOrDeletes(keys) || titleCloses(title) || titleGrants(title) || titleMakesKey(role: role, title: title)
-    }
-
-    /// Enter in a web page may send what was typed: a chat or mail page is a browser to the helper, not a chat app. It asks
-    /// unless the focus is known to be a one-line field (search, address bar, a form's field) or a control whose own title
-    /// decides. A one-line field that names itself a message box asks too. A focus that cannot be read asks (fail closed);
-    /// this is about Enter only, never about clicks.
-    static let oneLineFields: Set<String> = ["AXTextField", "AXComboBox", "AXSearchField"]
-    static let messageWords: [String] = ["message", "reply", "comment", "chat", "訊息", "留言", "回覆", "評論", "聊天",
-                                         "消息", "回复", "评论", "メッセージ", "返信", "コメント"]
-    static let searchWords: [String] = ["search", "find", "filter", "address", "搜尋", "搜索", "篩選", "網址", "検索"]
-
-    static func enterMaySend(category: Category, keys: String?, focused: HitInfo?) -> Bool {
-        guard category == .browser, CommitRules.isEnter(keys) else { return false }
-        guard let f = focused else { return true }
-        if pressable.contains(f.role) { return false }
-        guard oneLineFields.contains(f.role) else { return true }
-        let t = f.title.lowercased()
-        return f.subrole != "AXSearchField" && messageWords.contains { t.contains($0) } && !searchWords.contains { t.contains($0) }
-    }
-
-    /// A title that makes a key or a token ("Generate token", "Create key", 「新增權杖」): a word for making and a word for
-    /// the thing. English is matched by whole words ("keyboard" is not a key). A control that only opens a menu makes nothing.
-    static let makingWords: Set<String> = ["generate", "create", "new", "add", "issue", "make", "rotate", "roll", "renew"]
-    static let keyWords: Set<String> = ["token", "tokens", "key", "keys", "apikey", "secret", "secrets", "credential", "credentials", "passkey"]
-    static let makingWordsCJK: [String] = ["產生", "建立", "新增", "生成", "製作", "輪替", "创建", "新建", "添加", "作成", "発行", "追加"]
-    static let keyWordsCJK: [String] = ["權杖", "金鑰", "密鑰", "憑證", "令牌", "密钥", "凭证", "凭据", "トークン", "キー", "シークレット"]
-    static let menuOpeners: Set<String> = ["AXPopUpButton", "AXMenuButton", "AXDisclosureTriangle"]
-
-    static func titleMakesKey(role: String?, title: String?) -> Bool {
-        guard let t = title?.lowercased(), !t.isEmpty, !menuOpeners.contains(role ?? "") else { return false }
-        let words = Set(t.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.map(String.init))
-        let makes = !words.isDisjoint(with: makingWords) || makingWordsCJK.contains { t.contains($0) }
-        let key = !words.isDisjoint(with: keyWords) || keyWordsCJK.contains { t.contains($0) }
-        return makes && key
-    }
-
-    /// Titles that make something public, hand out access or void a key: asked in a free run too, since it is the default.
-    /// Lowercase substrings; a false positive costs one approval.
-    static let grantingWords: [String] = [
-        "publish", "authorize", "authorise", "approve", "revoke", "regenerate",
-        "發布", "發佈", "授權", "核准", "簽核", "撤銷", "重新產生",
-        "发布", "授权", "批准", "撤销", "重新生成",
-        "公開", "承認", "許可", "取り消", "再生成",
-    ]
-
-    static func titleGrants(_ title: String?) -> Bool {
-        guard let t = title?.lowercased(), !t.isEmpty else { return false }
-        return grantingWords.contains { t.contains($0) }
     }
 
     /// A control whose title closes, quits, deletes, clears or empties (a browser tab's Close button, Remove, Clear ...):
@@ -550,6 +500,8 @@ protocol LiveBackend: AnyObject {
     func hitTest(_ p: CGPoint) -> HitInfo?
     /// The front app's focused element (nil when there is none, or it belongs to another app).
     func focused() -> HitInfo?
+    /// Is this listed element a "Continue" on a sign-in page (`HitInfo.consent`)?
+    func consents(_ ref: AnyObject?) -> Bool
     func bundleID(pid: Int32) -> String?
     /// Performs the step: a pointer or element step first glides the pointer to `context.point` and checks the target once more.
     func perform(_ op: LiveOp, context: StepContext) -> String?
@@ -1016,11 +968,46 @@ final class RealLiveBackend: LiveBackend {
         return LiveRules.underneath(appElement: appHit, owner: owner, bundleID: bundleID(pid: owner))
     }
 
+    /// The element at a point, or the control it is part of (LiveRules.pressed): read upwards only until one is found.
     private func info(_ e: AXUIElement, pid: pid_t) -> HitInfo {
-        var label = RealLiveBackend.string(e, kAXTitleAttribute)
-        if label.isEmpty { label = RealLiveBackend.string(e, kAXDescriptionAttribute) }
-        return HitInfo(role: RealLiveBackend.string(e, kAXRoleAttribute), title: String(label.prefix(120)), pid: pid,
-                       bundleID: bundleID(pid: pid), subrole: RealLiveBackend.string(e, kAXSubroleAttribute))
+        var chain: [AXNodeInfo] = []
+        var cur = e
+        while chain.count < LiveRules.climbLimit {
+            let role = RealLiveBackend.string(cur, kAXRoleAttribute)
+            if !chain.isEmpty && LiveRules.climbStops.contains(role) { break }
+            var title = RealLiveBackend.string(cur, kAXTitleAttribute)
+            if title.isEmpty { title = RealLiveBackend.string(cur, kAXDescriptionAttribute) }
+            chain.append(AXNodeInfo(role: role, title: String(title.prefix(120)), subrole: RealLiveBackend.string(cur, kAXSubroleAttribute),
+                                    text: role == "AXStaticText" ? String(RealLiveBackend.string(cur, kAXValueAttribute).prefix(120)) : ""))
+            if LiveRules.pressable.contains(role) || LiveRules.textEntry.contains(role) { break }
+            guard let p = RealLiveBackend.attr(cur, kAXParentAttribute), CFGetTypeID(p) == AXUIElementGetTypeID() else { break }
+            cur = p as! AXUIElement  // swiftlint:disable:this force_cast
+        }
+        let h = LiveRules.pressed(chain)
+        return HitInfo(role: h.role, title: h.title, pid: pid, bundleID: bundleID(pid: pid), subrole: h.subrole, fromText: h.fromText,
+                       consent: RealLiveBackend.consents(cur, role: h.role, title: h.title))
+    }
+
+    /// The page's address is looked up only for a button that says "Continue" or the like, and only compared, never kept.
+    private static func consents(_ el: AXUIElement, role: String, title: String) -> Bool {
+        guard LiveRules.continues(role: role, title: title) else { return false }
+        var cur = el
+        for _ in 0..<80 {
+            guard let p = attr(cur, kAXParentAttribute), CFGetTypeID(p) == AXUIElementGetTypeID() else { return false }
+            cur = p as! AXUIElement  // swiftlint:disable:this force_cast
+            guard string(cur, kAXRoleAttribute) == "AXWebArea" else { continue }
+            let url = attr(cur, "AXURL")
+            return LiveRules.isConsentPage((url as? URL)?.absoluteString ?? (url as? String) ?? "")
+        }
+        return false
+    }
+
+    func consents(_ ref: AnyObject?) -> Bool {
+        guard let r = ref, CFGetTypeID(r) == AXUIElementGetTypeID() else { return false }
+        let el = r as! AXUIElement  // swiftlint:disable:this force_cast
+        var title = RealLiveBackend.string(el, kAXTitleAttribute)
+        if title.isEmpty { title = RealLiveBackend.string(el, kAXDescriptionAttribute) }
+        return RealLiveBackend.consents(el, role: RealLiveBackend.string(el, kAXRoleAttribute), title: title)
     }
 
     /// A ListedWindow for each on-screen window, front to back. The window list gives owners and bounds without any permission.
@@ -1060,15 +1047,20 @@ final class RealLiveBackend: LiveBackend {
         return el
     }
 
-    /// The front app's focused element, when it is one: what Enter or Space would press.
+    /// The front app's focused element, when it is one: what Enter or Space would press, and the field typing goes to. A
+    /// field without a title is named by its placeholder.
     func focused() -> HitInfo? {
         guard let el = RealLiveBackend.focusedElement() else { return nil }
         var pid: pid_t = 0
         guard AXUIElementGetPid(el, &pid) == .success else { return nil }
         var label = RealLiveBackend.string(el, kAXTitleAttribute)
         if label.isEmpty { label = RealLiveBackend.string(el, kAXDescriptionAttribute) }
-        return HitInfo(role: RealLiveBackend.string(el, kAXRoleAttribute), title: String(label.prefix(120)), pid: pid,
-                       bundleID: bundleID(pid: pid), subrole: RealLiveBackend.string(el, kAXSubroleAttribute))
+        if label.isEmpty { label = RealLiveBackend.string(el, "AXPlaceholderValue") }
+        let role = RealLiveBackend.string(el, kAXRoleAttribute), subrole = RealLiveBackend.string(el, kAXSubroleAttribute)
+        let head = LiveRules.oneLineFields.contains(role) && subrole != "AXSecureTextField"
+            ? String(RealLiveBackend.string(el, kAXValueAttribute).prefix(32)) : ""
+        return HitInfo(role: role, title: String(label.prefix(120)), pid: pid, bundleID: bundleID(pid: pid), subrole: subrole, valueHead: head,
+                       consent: RealLiveBackend.consents(el, role: role, title: label))
     }
 
     // MARK: input
