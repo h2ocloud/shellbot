@@ -259,7 +259,7 @@ enum LiveRules {
         // "Don't ask each step": a step that asked only because of the app's kind (browser, file manager, chat,
         // terminal) runs. Finance apps never get here (refused before the tier).
         if free && action != .read && t == .L3
-            && !stillAsksWhenFree(category: category, title: title, keys: keys, commit: commit) {
+            && !stillAsksWhenFree(category: category, role: role, title: title, keys: keys, commit: commit) {
             return action == .coordinate ? .L2F : .L2
         }
         return t
@@ -305,13 +305,47 @@ enum LiveRules {
     /// sends, deletes or pays; a key that commits (cmd+Enter, cmd+delete, cmd+q, Enter in a chat); a key that closes
     /// (cmd+w, maybe unsaved); Enter in a terminal, script tool or AI app (a command; the AI's tab has its own shell);
     /// the AI's own commit flag (also set for a window's close button and a drop on the Trash).
-    static func stillAsksWhenFree(category: Category, title: String?, keys: String?, commit: Bool) -> Bool {
+    static func stillAsksWhenFree(category: Category, role: String?, title: String?, keys: String?, commit: Bool) -> Bool {
         // Terminals, script tools, launchers, editors with a terminal and AI apps: every step still asks. Enter is not
         // the only way to run something there (ctrl+m, ctrl+j, a pasted line break, a Run button), and the AI's own tab
         // already has a shell.
         if category == .powerTool { return true }
         return commit || CommitRules.titleIsCommit(title) || CommitRules.keysAreCommit(keys, category: category)
-            || closesOrDeletes(keys) || titleCloses(title) || titleGrants(title)
+            || closesOrDeletes(keys) || titleCloses(title) || titleGrants(title) || titleMakesKey(role: role, title: title)
+    }
+
+    /// Enter in a web page may send what was typed: a chat or mail page is a browser to the helper, not a chat app. It asks
+    /// unless the focus is known to be a one-line field (search, address bar, a form's field) or a control whose own title
+    /// decides. A one-line field that names itself a message box asks too. A focus that cannot be read asks (fail closed);
+    /// this is about Enter only, never about clicks.
+    static let oneLineFields: Set<String> = ["AXTextField", "AXComboBox", "AXSearchField"]
+    static let messageWords: [String] = ["message", "reply", "comment", "chat", "訊息", "留言", "回覆", "評論", "聊天",
+                                         "消息", "回复", "评论", "メッセージ", "返信", "コメント"]
+    static let searchWords: [String] = ["search", "find", "filter", "address", "搜尋", "搜索", "篩選", "網址", "検索"]
+
+    static func enterMaySend(category: Category, keys: String?, focused: HitInfo?) -> Bool {
+        guard category == .browser, CommitRules.isEnter(keys) else { return false }
+        guard let f = focused else { return true }
+        if pressable.contains(f.role) { return false }
+        guard oneLineFields.contains(f.role) else { return true }
+        let t = f.title.lowercased()
+        return f.subrole != "AXSearchField" && messageWords.contains { t.contains($0) } && !searchWords.contains { t.contains($0) }
+    }
+
+    /// A title that makes a key or a token ("Generate token", "Create key", 「新增權杖」): a word for making and a word for
+    /// the thing. English is matched by whole words ("keyboard" is not a key). A control that only opens a menu makes nothing.
+    static let makingWords: Set<String> = ["generate", "create", "new", "add", "issue", "make", "rotate", "roll", "renew"]
+    static let keyWords: Set<String> = ["token", "tokens", "key", "keys", "apikey", "secret", "secrets", "credential", "credentials", "passkey"]
+    static let makingWordsCJK: [String] = ["產生", "建立", "新增", "生成", "製作", "輪替", "创建", "新建", "添加", "作成", "発行", "追加"]
+    static let keyWordsCJK: [String] = ["權杖", "金鑰", "密鑰", "憑證", "令牌", "密钥", "凭证", "凭据", "トークン", "キー", "シークレット"]
+    static let menuOpeners: Set<String> = ["AXPopUpButton", "AXMenuButton", "AXDisclosureTriangle"]
+
+    static func titleMakesKey(role: String?, title: String?) -> Bool {
+        guard let t = title?.lowercased(), !t.isEmpty, !menuOpeners.contains(role ?? "") else { return false }
+        let words = Set(t.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.map(String.init))
+        let makes = !words.isDisjoint(with: makingWords) || makingWordsCJK.contains { t.contains($0) }
+        let key = !words.isDisjoint(with: keyWords) || keyWordsCJK.contains { t.contains($0) }
+        return makes && key
     }
 
     /// Titles that make something public, hand out access or void a key: asked in a free run too, since it is the default.

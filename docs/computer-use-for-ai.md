@@ -162,7 +162,9 @@ switch on top of the other two and off by default. The person decides per sessio
 whole screen and use the mouse and keyboard (experimental)" and one "Don't ask each step for" with a length (30 minutes unless
 changed). For an AI the helper can verify both start ticked, so one Allow lets it finish the job; clear the second one to be asked at
 every step. For any other AI nothing is ticked. Allow and both boxes take only a real click of the person; an AI cannot press them.
-Steps that send, delete, pay, close, publish or grant access, and every step in terminals and AI apps, still ask.
+Steps the helper can tell will send, delete, pay, close, publish, grant access or make a key or token, and every step in terminals
+and AI apps, still ask. In a web page Enter asks too, unless the focus is known to be a search field, the address bar, a form's
+one-line field or a control whose title decides; a focus that cannot be read asks. A button with no readable label is not asked.
 While a live session exists the helper keeps the newest frame of the screen under the pointer in memory (about 2 a second, never
 written to disk) and shows a thin banner at the top of the screen with the stop key.
 

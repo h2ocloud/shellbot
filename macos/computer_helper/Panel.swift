@@ -77,10 +77,10 @@ struct PanelStrings: Equatable {
         appChangedWarn: "The target changed app: the last step was in %@, this one is in %@",
         freeBox: "Don't ask each step for (experimental):",
         freeNote: "While this is ticked it finishes the job without asking you at each step; clear it to be asked every time. "
-            + "It still asks before anything that sends, deletes, pays, closes, publishes or grants access, and before every step in "
-            + "terminals and AI apps. Finance apps, remote desktop, VPN, passwords and System Settings stay off limits. The stop key ends it at any time; locking the screen ends it. Every step is logged.",
+            + "It still asks before steps it can tell will send, delete, pay, close, publish, grant access or make a key, and before every "
+            + "step in terminals and AI apps; a button with no readable label is not asked. Finance apps, remote desktop, VPN, passwords and System Settings stay off limits. The stop key ends it at any time; locking the screen ends it. Every step is logged.",
         minutes: "%d min",
-        freeStillAsks: "Steps are not asked one by one now, but this one could send, delete, pay, close, publish or grant something, so it waits for you",
+        freeStillAsks: "Steps are not asked one by one now, but this one could send, delete, pay, close, publish, grant something or make a key, so it waits for you",
         closeButtonWarn: "This click closes a window (unsaved work may be lost)",
         trashDropWarn: "This drop puts things in the Trash",
         unreadWarn: "What is under the pointer could not be read (screen edge), so this step waits for you",
@@ -112,10 +112,10 @@ struct PanelStrings: Equatable {
         appChangedWarn: "目標換了 App：上一步在 %@，這一步在 %@",
         freeBox: "這段時間不逐步問（實驗）：",
         freeNote: "勾著的時候它會自己做完，不會每一步都問你；想每一步都確認就取消勾選。"
-            + "會送出、刪除、付款、關閉、發布或授權的步驟，以及終端機和 AI 類 App 裡的每一步，仍會先問你。"
+            + "看得出會送出、刪除、付款、關閉、發布、授權或產生金鑰的步驟，以及終端機和 AI 類 App 裡的每一步，仍會先問你；讀不到文字的按鈕認不出來，不會問。"
             + "金融 App、遠端桌面、VPN、密碼和系統設定一律不碰。停止鍵隨時有效，鎖定螢幕就結束。每一步都記在稽核紀錄。",
         minutes: "%d 分鐘",
-        freeStillAsks: "現在不逐步問，但這一步可能會送出、刪除、付款、關閉、發布或授權，所以等你決定",
+        freeStillAsks: "現在不逐步問，但這一步可能會送出、刪除、付款、關閉、發布、授權或產生金鑰，所以等你決定",
         closeButtonWarn: "這一下會關掉視窗（沒存的內容可能會不見）",
         trashDropWarn: "這樣放下會把東西丟到垃圾桶",
         unreadWarn: "讀不到指標下面是什麼（螢幕邊緣），所以這一步等你決定",

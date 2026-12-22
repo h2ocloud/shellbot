@@ -426,6 +426,7 @@ extension Broker {
         var op: LiveOp
         var target: CGPoint?
         var hit: HitInfo?
+        var focus: HitInfo?     // read only for an Enter (or Space) key or a typed line break
         var arrival: HitInfo?
         var action: Action
         var keys: String?
@@ -472,6 +473,11 @@ extension Broker {
             keys = (text.contains("\n") || text.contains("\r")) ? "enter" : nil
             typed = text
             bundle = live.frontApp()?.bundleID
+            // A typed line break presses a focused button too, and in a web page it may send (enterMaySend below).
+            if keys != nil {
+                focus = live.focused()
+                if let f = focus, LiveRules.pressable.contains(f.role) { hit = f }
+            }
             desc = "type \(text.count) characters"
         case "key":
             guard let k = args["keys"] as? String, k.count <= 40, let combo = LiveRules.parseCombo(k) else {
@@ -482,7 +488,10 @@ extension Broker {
             keys = k
             bundle = live.frontApp()?.bundleID
             // Enter or Space on a focused button presses it: its title decides, as a click on it would.
-            if LiveRules.keyPresses(k), let f = live.focused(), LiveRules.pressable.contains(f.role) { hit = f }
+            if LiveRules.keyPresses(k) {
+                focus = live.focused()
+                if let f = focus, LiveRules.pressable.contains(f.role) { hit = f }
+            }
             desc = "key \(k)"
         case "press", "set_text":
             if let problem = checkSeq() { return refuse(problem, "Look at the screen again (mac_look) and use that seq.") }
@@ -556,7 +565,9 @@ extension Broker {
         let drops = LiveRules.dropDeletes(title: dropHit?.title)
         // Under the effects' frame or a see-through screen layer, with nothing read underneath: ask (fail closed).
         let unread = hit?.unread == true || dropHit?.unread == true
-        let asCommit = commit || closes || drops || unread
+        // Enter in a web page's message box (or in a focus that cannot be read) may send what was typed.
+        let maySend = LiveRules.enterMaySend(category: category, keys: keys, focused: focus)
+        let asCommit = commit || closes || drops || unread || maySend
         let tier = LiveRules.tier(action: action, category: category, role: hit?.role,
                                   title: hit?.title, keys: keys, commit: asCommit, verified: session.verified, free: session.freeRun)
         let askedWithoutFree = LiveRules.tier(action: action, category: category, role: hit?.role, title: hit?.title, keys: keys,

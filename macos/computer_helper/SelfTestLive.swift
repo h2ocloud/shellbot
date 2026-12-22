@@ -135,6 +135,8 @@ extension SelfTest {
         ("test_live_panel_shows_live_box_only_when_asked", testLiveBoxOnlyWhenAsked),
         ("test_live_window_starts_ticked_for_a_verified_ai_only", testLiveWindowStartsTicked),
         ("test_one_allow_is_enough_for_a_browser_task", testOneAllowForABrowserTask),
+        ("test_free_run_enter_in_a_web_message_box_asks", testFreeRunEnterInWebPage),
+        ("test_free_run_making_a_key_asks", testFreeRunMakingAKey),
         ("test_live_tools_refused_without_a_live_session", testLiveRefusedWithoutLive),
         ("test_live_look_returns_frame_elements_and_ocr", testLiveLook),
         ("test_live_step_needs_a_fresh_look", testLiveStaleSeq),
@@ -272,6 +274,76 @@ extension SelfTest {
         fake.hit = HitInfo(role: "AXButton", title: "Regenerate token", pid: 505, bundleID: "com.google.Chrome")
         try expect(try step("click", ["x": 400, "y": 300]).status == "waiting_for_person", "voiding the old key asks")
         try expect(rig.services.presented.count == windows + 1, "with one window")
+    }
+
+    /// Enter in a web page during a free run: asks in a multi-line box, a message box or an unreadable focus; runs in a
+    /// search field, the address bar and a form's one-line field.
+    static func testFreeRunEnterInWebPage() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        func enter(_ tool: String, _ args: [String: Any], in focus: HitInfo?, app: String = "com.google.Chrome") throws -> String {
+            fake.front = RunningApp(name: "Front", bundleID: app, pid: 505, active: true)
+            fake.focusedHit = focus
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            var a = args; a["seq"] = seq
+            let before = fake.performed.count
+            let r = rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
+            if r.status == "waiting_for_person", let id = r.result?["approval_id"] as? String {
+                try expect(fake.performed.count == before, "nothing posted before the answer")
+                rig.services.results[id]?(.deny)
+                _ = rig.settle(callerIn(paneA), id)
+            }
+            return r.status
+        }
+        func field(_ role: String, _ title: String = "", _ subrole: String = "") -> HitInfo {
+            HitInfo(role: role, title: title, pid: 505, bundleID: "com.google.Chrome", subrole: subrole)
+        }
+        let asks: [(String, HitInfo?)] = [
+            ("a multi-line box", field("AXTextArea")), ("a mail body", field("AXTextArea", "Message Body")),
+            ("a focus that cannot be read", nil), ("a page with no field focused", field("AXWebArea", "Inbox")), ("a group", field("AXGroup")),
+            ("a one-line message box", field("AXTextField", "Type a message")), ("一行的留言欄", field("AXTextField", "輸入留言")),
+        ]
+        for (label, focus) in asks {
+            for keys in ["return", "enter", "cmd+return", "ctrl+enter"] {
+                try expect(try enter("key", ["keys": keys], in: focus) == "waiting_for_person", "\(keys) in \(label) asks")
+            }
+            try expect(try enter("type", ["text": "hello\n"], in: focus) == "waiting_for_person", "a typed line break in \(label) asks")
+            try expect(try enter("type", ["text": "hello"], in: focus) == "done", "plain typing in \(label) runs")
+            try expect(try enter("key", ["keys": "tab"], in: focus) == "done", "Tab in \(label) runs")
+        }
+        let runs: [(String, HitInfo)] = [
+            ("the address bar", field("AXTextField", "Address and search bar")), ("a search field", field("AXTextField", "Search", "AXSearchField")),
+            ("a search field for messages", field("AXTextField", "Search messages")), ("a combo box", field("AXComboBox", "Search")),
+            ("a form's field", field("AXTextField", "Note")), ("a focused link", field("AXLink", "Developer settings")),
+        ]
+        for (label, focus) in runs {
+            try expect(try enter("key", ["keys": "return"], in: focus) == "done", "Enter in \(label) runs")
+            try expect(try enter("type", ["text": "github.com\n"], in: focus) == "done", "a typed line break in \(label) runs")
+        }
+        try expect(try enter("key", ["keys": "cmd+return"], in: field("AXTextField", "Note")) == "waiting_for_person", "cmd+Enter asks everywhere")
+        try expect(try enter("type", ["text": "\n"], in: field("AXButton", "Send")) == "waiting_for_person", "a typed line break on a focused Send button asks")
+        // the rule is for browsers: TextEdit's own multi-line text does not ask
+        let doc = HitInfo(role: "AXTextArea", title: "", pid: 505, bundleID: "com.apple.TextEdit")
+        try expect(try enter("type", ["text": "a\nb"], in: doc, app: "com.apple.TextEdit") == "done", "a line break in TextEdit runs")
+    }
+
+    /// Making a key or a token asks during a free run, the first time as well as when it is replaced.
+    static func testFreeRunMakingAKey() throws {
+        for t in ["Generate token", "Create key", "Create new secret key", "New API key", "Add SSH key", "Rotate credentials", "建立金鑰", "新增權杖",
+                  "產生 token", "建立 API key", "新增憑證", "创建密钥", "トークンを生成"] {
+            try expect(LiveRules.titleMakesKey(role: "AXButton", title: t), "\(t) makes a key")
+            try expect(LiveRules.tier(action: .coordinate, category: .browser, role: "AXButton", title: t, keys: nil, commit: false, verified: true, free: true) == .L3,
+                       "\(t) asks in a free run")
+        }
+        for t in ["Tokens", "Keyboard shortcuts", "Create keyboard", "New repository", "Personal access tokens", "權杖", "新增檔案", "Generate report", "", "Note"] {
+            try expect(!LiveRules.titleMakesKey(role: "AXButton", title: t), "\(t) does not")
+        }
+        try expect(!LiveRules.titleMakesKey(role: "AXPopUpButton", title: "Generate new token") && LiveRules.titleMakesKey(role: "AXMenuItem", title: "Generate new token (classic)"),
+                   "opening the menu makes nothing; its item may")
+        try expect(!LiveRules.titleMakesKey(role: "AXButton", title: nil), "no title: as before, not asked")
+        // a button with no readable label stays as it was: a click on it runs
+        try expect(LiveRules.tier(action: .coordinate, category: .browser, role: "AXButton", title: "", keys: nil, commit: false, verified: true, free: true) == .L2F, "an unlabelled button runs")
     }
 
     static func testLiveRefusedWithoutLive() throws {
