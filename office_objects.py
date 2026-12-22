@@ -59,7 +59,7 @@ import threading
 import agent_status
 
 HOOK_TIMEOUT = 3.0
-FURNITURE = ("bookshelf", "cabinet", "noticeboard", "mailbox", "tv", "generic")
+FURNITURE = ("bookshelf", "cabinet", "noticeboard", "mailbox", "tv", "arcade", "generic")
 PLACES = ("lobby:wall", "lobby:near-primary", "button")
 OBJECTS_MAX = 12
 LIST_MAX = 400
