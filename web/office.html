@@ -2431,6 +2431,8 @@ const WALL_OBJ = { board: { get name() { return tr('Task board', '任務看板')
 // Where the lobby's objects may stand on the back wall: behind the secretary at the right, like a file cabinet behind a desk,
 // (reviewed: a piece there crowded the secretary's desk; before that the bookshelf stood inside the counter).
 const OBJ_SLOTS = [[11.6, 12.6]];
+// The skill machine's own place: beside the small counter, left of the ops board.
+const OBJ_OWN = { arcade: [7.24, 8.06] };
 const OBJ_FIXTURES = [{ furniture: 'bookshelf', x0: LOBBY_SHELF.x, x1: LOBBY_SHELF.x + LOBBY_SHELF.w, y0: LOBBY_SHELF.y, y1: LOBBY_SHELF.y + LOBBY_SHELF.h, h: 48, on: 'decor:shelf@' + LOBBY_SHELF.x }];
 const APP_OBJ_ACTIONS = APP_CAPS.editBot === false ? [] : ['edit_duty'];
 const appObjects = O => (!APP || !O ? O : Object.assign({}, O, {
@@ -2438,7 +2440,7 @@ const appObjects = O => (!APP || !O ? O : Object.assign({}, O, {
   async action(id, iid, aid, args) { return APP_OBJ_ACTIONS.includes(aid) ? O.action(id, iid, aid, args) : { success: false, readonly: true, message: tr('Read only on the phone.', '手機上只能看。') }; },
 }));
 const OBJ = OfficeObjects.create({
-  tr, doc: document, kick: () => kick(), slots: OBJ_SLOTS, fixtures: OBJ_FIXTURES,
+  tr, doc: document, kick: () => kick(), slots: OBJ_SLOTS, ownSlots: OBJ_OWN, fixtures: OBJ_FIXTURES, arcadeTime: () => (RM ? 2.8 : T),
   host: HOST ? { objects: appObjects(HOST.objects), md: HOST.md } : OfficeObjects.demoHost(tr),
   beforeOpen() { if (view) closeView(true); if (follow) stopFollow(true); OPS.close(); hoverObj = null; hoverKey = null; cv.classList.remove('pt'); },
   hasTab: key => !!(HOST && HOST.chat && HOST.chat.has(key)),

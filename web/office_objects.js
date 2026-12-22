@@ -7,10 +7,11 @@
     generic: '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="14" height="11" rx="2" fill="#6f7ba6"/><rect x="3" y="5" width="14" height="3" rx="1.5" fill="#8d98c4"/></svg>',
   };
   SVG.noticeboard = SVG.mailbox = SVG.generic;
+  SVG.arcade = '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 1.5h10v5l-1 1v4l2 2v5H4v-5l2-2v-4l-1-1z" fill="#5a4aa0"/><rect x="5.6" y="2.3" width="8.8" height="2.6" rx=".5" fill="#f7768e"/><rect x="7" y="7" width="6" height="4.2" rx=".5" fill="#12141f"/><rect x="8" y="8" width="2" height="2" fill="#9ece6a"/><rect x="5.4" y="12.6" width="9.2" height="1.6" rx=".6" fill="#7dcfff"/></svg>';
   const BOOKS = ['#e0af68', '#7aa2f7', '#f7768e', '#9ece6a', '#bb9af7', '#7dcfff'];
   // The built-in furniture: its footprint on the lobby's back wall (tiles, depth) and its height; an extension picks a kind, never draws.
   const KINDS = { bookshelf: { w: 1.15, d: .75, h: 58 }, cabinet: { w: .95, d: .7, h: 44 }, noticeboard: { w: 1.4, d: .14, h: 50, z0: 14 },
-                  mailbox: { w: .6, d: .5, h: 34 }, generic: { w: .9, d: .7, h: 36 } };
+                  mailbox: { w: .6, d: .5, h: 34 }, arcade: { w: .82, d: .8, h: 66, slot: 'arcade' }, generic: { w: .9, d: .7, h: 36 } };
   const WALL_X0 = 6.25, GAP = .2, WALL_X1 = 13.2;        // the lobby's back wall right of the calendar; the secretary's desk starts at 9.4 in front of it
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -44,6 +45,7 @@
       for (const o of objs) {
         if (o.place === 'button' || o.furniture === 'tv' || out[o.id]) continue;
         const k = KINDS[o.furniture] || KINDS.generic;
+        if (k.slot) { const own = (E.ownSlots || {})[k.slot]; if (own) out[o.id] = { x0: own[0], x1: own[0] + k.w, y0: 0, y1: k.d, k }; continue; }
         const i = SLOTS.findIndex((s, j) => next[j] + k.w <= s[1] + 1e-9);
         if (i < 0) continue;
         out[o.id] = { x0: next[i], x1: next[i] + k.w, y0: 0, y1: k.d, k };
@@ -69,6 +71,43 @@
       g.x.font = `700 ${n > 9 ? 8 : 9.5}px ${g.FONT}`; g.x.fillStyle = '#fff'; g.x.textAlign = 'center'; g.x.textBaseline = 'middle';
       g.x.fillText(n > 9 ? '9+' : String(n), q.x, q.y + .6);
     };
+    // An upright arcade machine: cabinet, control deck with a stick and three buttons, a recessed screen, a lit sign. `E.arcadeTime()`
+    // (seconds) moves the little figure on its screen; without it, or with reduced motion, the screen stands still.
+    const ARC = { body: { t: '#6f5fc0', l: '#4d3f94', r: '#372c70' }, deck: { t: '#2b2f49', l: '#22263b', r: '#1a1d2e' }, side: '#7dcfff', sign: '#f7768e', signLit: '#ffb3c0', glass: '#0f1320' };
+    function drawArcade(x, g, p, k, w) {
+      const a = (g.TH && g.TH.arcade) || ARC, x0 = p.x0, x1 = p.x1, line = 'rgba(192,202,245,.16)';
+      const face = (y, u1, u2, z1, z2) => g.wq(x0, y, x1, y, u1, u2, z1, z2);
+      const flank = pts => pts.map(q => g.P(x1, q[0], q[1]));
+      g.box(x, x0, 0, w, .56, 0, 27, a.body, line);                                     // the lower cabinet
+      g.poly(x, face(.56, .1, .9, 4, 21), 'rgba(0,0,0,.2)');
+      g.poly(x, face(.56, .36, .64, 7, 17), a.glass); g.poly(x, face(.56, .46, .54, 9, 14.5), '#e0af68');   // the coin door
+      g.box(x, x0, 0, w, .4, 27, 27, a.body, line);                                     // the screen part, set back
+      g.box(x, x0, .36, w, .44, 25, 4.5, a.deck, line);                                 // the control deck, in front of it
+      g.poly(x, face(.8, 0, 1, 26.2, 27.4), a.side);
+      const dot = (u, y, rx, c) => { const q = g.P(x0 + w * u, y, 29.8); g.ellipse(x, q.x, q.y, rx, rx * .62, c); };
+      dot(.24, .6, 2.6, 'rgba(0,0,0,.45)');
+      const s0 = g.P(x0 + w * .24, .6, 29.8), s1 = g.P(x0 + w * .24, .6, 36);
+      x.strokeStyle = '#c0caf5'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(s0.x, s0.y); x.lineTo(s1.x, s1.y); x.stroke();
+      g.ellipse(x, s1.x, s1.y, 2.5, 2.5, a.sign);
+      dot(.52, .62, 2, '#9ece6a'); dot(.68, .57, 2, '#e0af68'); dot(.84, .62, 2, '#7dcfff');
+      g.poly(x, face(.4, .07, .93, 33.4, 52), '#05070d');                                // the screen
+      arcadeScreen(x, (u1, u2, v1, v2) => face(.4, .11 + .78 * u1, .11 + .78 * u2, 35 + 15.4 * (1 - v2), 35 + 15.4 * (1 - v1)), g);
+      g.box(x, x0, 0, w, .6, 54, k.h - 54, a.body, line);                               // the sign
+      g.poly(x, face(.6, .05, .95, 55.8, k.h - 1.8), a.sign);
+      g.poly(x, face(.6, .09, .91, 57.4, k.h - 3.4), a.signLit);
+      for (let i = 0; i < 5; i++) g.poly(x, face(.6, .17 + i * .14, .25 + i * .14, 59, 59 + 2.6 + (i % 2) * 1.2), a.sign);
+      g.poly(x, flank([[.56, 0], [.56, 25], [.8, 25], [.8, 27.4], [.56, 27.4], [.4, 31], [.4, 54], [.36, 54], [.36, 29.4], [.52, 25], [.52, 0]]), a.side);   // the trim down its side
+    }
+    // Twelve by eight blocks: a figure walks to a block, the block becomes a finished page (what the skill does, in one picture).
+    function arcadeScreen(x, cell, g) {
+      const W = 12, H = 8, px = (cx, cy, cw, ch, c) => g.poly(x, cell(cx / W, (cx + cw) / W, cy / H, (cy + ch) / H), c);
+      px(0, 0, W, H, '#10162a'); px(0, 7, W, 1, '#2b3a5c');
+      const T = E.arcadeTime ? E.arcadeTime() : 0, f = (T / 4) % 1, at = Math.round(1 + 5 * Math.min(1, f * 1.8)), done = f > .6 || !E.arcadeTime;
+      px(at, 3, 2, 1, '#9ece6a'); px(at, 4, 2, 2, '#c3e88d'); px(at, 6, 1, 1, '#9ece6a');
+      px(9, done ? 2 : 5, 2, done ? 5 : 2, done ? '#f2efe6' : '#7dcfff');
+      if (done) { px(9, 3, 2, 1, '#7aa2f7'); px(9, 5, 1, 1, '#9aa5ce'); px(10, 1, 1, 1, '#e0af68'); }
+    }
+
     function draw(x, g0) {
       const g = Object.assign({ x }, g0), at = place();
       for (const o of objs) {
@@ -103,6 +142,8 @@
           g.box(x, p.x0, 0, w, k.d, z0, k.h, { t: '#a98f6a', l: '#8a7352', r: '#6f5c42' });
           g.poly(x, front(.05, .95, 4, k.h - 4), '#caa979');
           for (let i = 0; i < 5; i++) g.poly(x, front(.12 + i * .17, .24 + i * .17, 10 + (i % 2) * 12, 22 + (i % 2) * 12), BOOKS[i % BOOKS.length]);
+        } else if (o.furniture === 'arcade') {
+          drawArcade(x, g, p, k, w);
         } else {
           g.box(x, p.x0, 0, w, k.d, 0, k.h, { t: '#8d98c4', l: '#6f7ba6', r: '#566086' }, 'rgba(255,255,255,.18)');
           g.poly(x, front(.2, .8, k.h * .55, k.h * .7), 'rgba(20,24,40,.4)');
