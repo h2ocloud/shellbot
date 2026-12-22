@@ -102,8 +102,9 @@ extension Rig {
 
     /// A live session with "don't ask each step" for `minutes`, as the panel would give it.
     @discardableResult
-    func grantFree(_ caller: CallerInfo, live fake: FakeLive, minutes: Int = 30, liveTicked: Bool = true) -> Session? {
+    func grantFree(_ caller: CallerInfo, live fake: FakeLive, minutes: Int = 30, liveTicked: Bool = true, offered: Bool = true) -> Session? {
         broker.live = fake
+        Limits.freeRunOffered = offered         // the runner turns it off again before the next test
         let r = broker.handle(line: req("session_request", ["apps": ["com.apple.TextEdit"], "reason": "test", "live": true]),
                               caller: caller)
         guard r.status == "waiting_for_person", let id = (r.result?["approval_id"]) as? String else { return nil }
@@ -161,6 +162,7 @@ extension SelfTest {
         ("test_live_key_combos_parse", testLiveCombos),
         ("test_live_frame_to_screen_mapping", testLiveMapping),
         ("test_permissions_tool_rate_limit_and_relaunch", testPermissionsTool),
+        ("test_free_run_is_not_offered_and_an_answer_with_minutes_gives_a_plain_session", testFreeRunNotOffered),
         ("test_free_run_needs_live_a_verified_ai_and_a_listed_length", testFreeRunGrant),
         ("test_free_run_steps_asked_only_for_the_app_kind_run", testFreeRunRuns),
         ("test_free_run_irreversible_steps_still_ask", testFreeRunStillAsks),
@@ -857,6 +859,36 @@ extension SelfTest {
 
     // MARK: "don't ask each step" (free run)
 
+    static func testFreeRunNotOffered() throws {
+        try expect(!Limits.freeRunOffered, "off, as in the app people run")
+        let rig = Rig()
+        let fake = FakeLive()
+        guard let s = rig.grantFree(callerIn(paneA), live: fake, minutes: 120, offered: false) else { throw TestFailure(message: "no session") }
+        try expect(s.live && !s.freeRun && s.expiresAt - s.startedAt == 900, "an answer with minutes: a plain live session of 15 minutes")
+        let sess = rig.broker.handle(line: req("status"), caller: callerIn(paneA)).result?["session"] as? [String: Any] ?? [:]
+        try expect(sess["free_run"] as? Bool == false, "status says so: \(sess)")
+        // a browser asks at every step, whatever can be read there, and no panel tells the person to tick a box that is not there
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 505, active: true)
+        for (i, title) in ["", "Next", "", "Delete", ""].enumerated() {
+            fake.hit = HitInfo(role: title.isEmpty ? "AXWebArea" : "AXButton", title: title, pid: 505, bundleID: "com.google.Chrome")
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            let r = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq]), caller: callerIn(paneA))
+            guard r.status == "waiting_for_person", let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "click \(i) did not ask: \(r.status)") }
+            try expect(rig.services.presented.last.map { m in !m.model.actionLines.contains { $0.hint } } == true, "panel \(i + 1): no hint")
+            rig.services.results[id]?(.deny)
+            _ = rig.settle(callerIn(paneA), id)
+        }
+        // elsewhere a step the AI marks asks, also when the button's name cannot be read
+        for (commit, want) in [(true, "waiting_for_person"), (false, "done")] {
+            fake.front = RunningApp(name: "Notes", bundleID: "com.example.notes", pid: 506, active: true)
+            fake.hit = HitInfo(role: "AXGroup", title: "", pid: 506, bundleID: "com.example.notes")
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            let r = rig.broker.handle(line: req("click", ["x": 10, "y": 10, "seq": seq, "commit": commit]), caller: callerIn(paneA))
+            try expect(r.status == want, "another app, unreadable button, commit \(commit): \(r.status)")
+            if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+        }
+    }
+
     static func testFreeRunGrant() throws {
         let rig = Rig()
         let fake = FakeLive()
@@ -1264,6 +1296,7 @@ extension SelfTest {
     }
 
     static func testFreeRunHint() throws {
+        Limits.freeRunOffered = true
         func ask(_ rig: Rig, _ fake: FakeLive, caller: CallerInfo) throws -> PanelModel {
             fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 400, bundleID: "com.apple.Terminal")
             guard let seq = rig.lookSeq(caller) else { throw TestFailure(message: "no seq") }

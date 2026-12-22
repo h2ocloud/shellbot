@@ -86,8 +86,8 @@
     const on = enabled();
     r.flag.querySelector('.sx-label').textContent = t('Voice control (experimental)', '語音控制（實驗性）');
     r.flag.querySelector('.sx-hint').textContent = t(
-      'Press Ctrl+Option+V, speak, press it again: your words are typed into a tab. Speech is turned into text on this Mac only, and the recording is deleted right after. Off by default. macOS only.',
-      '按 Ctrl+Option+V 說話，再按一次：你說的話會打進一個分頁。語音只在這台 Mac 上轉成文字，錄音轉完就刪。預設關閉，只有 macOS 有。');
+      'Press Ctrl+Option+V, speak, press it again: check the words and press Enter to type them into a tab. Speech is turned into text on this Mac only, and the recording is deleted right after. Off by default. macOS only.',
+      '按 Ctrl+Option+V 說話，再按一次，看過文字後按 Enter，就會打進一個分頁。語音只在這台 Mac 上轉成文字，錄音轉完就刪。預設關閉，只有 macOS 有。');
     const sw = r.flag.querySelector('.toggle-switch');
     sw.classList.toggle('on', on);
     sw.setAttribute('aria-checked', String(on));

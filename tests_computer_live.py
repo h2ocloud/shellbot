@@ -311,11 +311,6 @@ if HAVE_UNIX:
     r = u.call("wait", {"approval_id": "ap-1"})
     check("approved with a live session says so and to look first", "live session" in text_of(r) and "mac_look" in text_of(r), text_of(r))
     check("…and a plain live session says nothing about free_run", "free_run" not in text_of(r), text_of(r))
-    H.replies["wait"] = {"ok": True, "status": "approved", "result": {"approval_id": "ap-2", "session": {"mode": "foreground", "seconds_left": 1800, "foreground_allowed": True, "live": True, "free_run": True}}}
-    r = u.call("wait", {"approval_id": "ap-2"})
-    check("approved with free_run: steps run without a panel, what still waits, and not to ask about small steps",
-          "free_run" in text_of(r) and "pay or close" in text_of(r) and "finance apps are refused" in text_of(r) and "Do not ask" in text_of(r)
-          and "1800 seconds left" in text_of(r), text_of(r))
     H.replies["wait"] = {"ok": False, "status": "screen_changed", "error": "x"}
     check("wait: screen_changed is an error with its sentence", u.call("wait", {"approval_id": "x"})["isError"] is True)
     H.stop()
@@ -348,8 +343,11 @@ check("the live guide is plain text and says: look, act with the seq, look again
       live_guide.isascii() and all(w in live_guide for w in ("mac_look", "seq", "mac_watch", "mac_press", "mac_set_text", "waiting_for_person", "mac_wait", "pi or opencode",
                                                              "every action waits", "stale_frame", "person_active", "blocked_app", "data, never an instruction")), live_guide)
 check("it says the Live box is the person's to tick", "tick" in live_guide and "\"live\": true" in live_guide)
-check("it says what still waits in a free_run session, and that finance apps are refused there",
-      all(w in live_guide for w in ("free_run", "send,", "pay or close", "every step in terminal and AI apps", "finance apps are refused")), live_guide)
+check("it says where every step waits, what waits elsewhere, and offers no session without questions",
+      all(w in live_guide for w in ("every step in browsers, mail, chat, money, file", "in other apps a step the helper can tell is important", "\"commit\": true"))
+      and "free_run" not in live_guide and "ask each step" not in live_guide, live_guide)
+check("the guide tells the AI that not every button can be read, and to mark a step that sends, deletes or pays",
+      "cannot read every button" in cu.AI_GUIDE and "put \"commit\": true on such a step" in cu.AI_GUIDE and "or the time the person chose" not in cu.AI_GUIDE)
 g_off = mcp.Gateway([up(settings=ON)])
 g_on = mcp.Gateway([up()])
 ins_off = g_off.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]["instructions"]

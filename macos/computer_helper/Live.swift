@@ -143,7 +143,7 @@ enum LiveRules {
     /// The hint shows on the 3rd step panel of a session and every one after it, never in a free run, and only where the
     /// checkbox it names exists (the session request panel offers it to a verified AI only).
     static func showsFreeHint(panelNumber: Int, freeRun: Bool, verified: Bool) -> Bool {
-        !freeRun && verified && panelNumber >= freeHintFrom
+        Limits.freeRunOffered && !freeRun && verified && panelNumber >= freeHintFrom
     }
 
     /// Apps no live action may touch at all: the places where permissions, passwords and ShellBot's own decisions live.

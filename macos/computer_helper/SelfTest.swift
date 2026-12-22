@@ -299,6 +299,7 @@ enum SelfTest {
         var passed = 0
         var failed = 0
         for (name, body) in tests + liveTests {
+            Limits.freeRunOffered = false       // as in the app; a test of its rules turns it on for itself
             do {
                 try body()
                 print("ok \(name)")

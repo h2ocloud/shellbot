@@ -209,6 +209,14 @@ try:
           and re.search(r"bannerStopAction = \{ broker\.stopFromBanner\(\) \}", sources["main.swift"])
           and re.search(r'func stopFromBanner\(\)\s*\{\s*endAll\(reason: "banner_stop", personDenied: true\)\s*\}', sources["Broker.swift"])
           and "banner_stop" in sources["Broker.swift"].split("Why sessions last ended")[1].split("\n")[0])
+    off = re.search(r"#if SELFTEST\s+static var freeRunOffered = false\s+#else\s+static let freeRunOffered = false\s+#endif", sources["Policy.swift"])
+    check("\"don't ask each step\" is not offered: a constant false outside the self-test, read by the panel's box, the hint and the grant",
+          bool(off) and "model.verified && Limits.freeRunOffered" in sources["Panel.swift"] and "let free = Limits.freeRunOffered && live" in sources["Policy.swift"]
+          and "Limits.freeRunOffered && !freeRun" in sources["Live.swift"]
+          and not [n for n, t in sources.items() if not n.startswith("SelfTest") and re.search(r"freeRunOffered = true", t)])
+    page = (HERE / "web" / "computer_use.js").read_text(encoding="utf-8") + (HERE / "web" / "voice_mode.js").read_text(encoding="utf-8")
+    check("no text on the page promises that every important action asks, or a box that is not there",
+          not re.search(r"Every important action|every important action|You cannot turn that off|沒辦法關掉|不逐步問|ask each step", page))
     check("the free-run hint is a plain panel line (not a warning), counted per live session, and names the real checkbox label",
           "PanelLine(text: s.freeHintText, warn: false, hint: true)" in sources["BrokerLive.swift"]
           and "liveState.countPanel(session.id)" in sources["BrokerLive.swift"] and "panelCounts.removeAll()" in sources["BrokerLive.swift"]
@@ -288,6 +296,7 @@ try:
                      "test_step_banner_phrases_are_fixed_and_never_carry_the_ais_text",
                      "test_step_outline_lands_on_the_target_frame_only_when_it_is_on_a_display",
                      "test_free_run_hint_shows_from_the_third_panel_of_a_session",
+                     "test_free_run_is_not_offered_and_an_answer_with_minutes_gives_a_plain_session",
                      "test_banner_stop_ends_everything_like_the_stop_key_with_a_cooldown",
                      "test_settle_decides_from_frame_times_the_screen_has_stopped_moving",
                      "test_live_actions_carry_the_screen_after_them_and_it_becomes_the_look",

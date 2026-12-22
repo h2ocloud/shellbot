@@ -299,8 +299,8 @@ def run(browser, base, engine):
     check("the Live view switch is in the section, off by default, worded 「即時畫面（實驗性）」, no guide mark of its own (the row exists only "
           "while the section shows; the entry \"computer-use\" describes it)",
           lv and not lv["on"] and lv["aria"] == "false" and lv["label"] == "即時畫面（實驗性）" and not lv["guide"], lv)
-    check("its hint says every session still needs the Live box, important actions still ask, the stop key, off by default",
-          lv and "勾選「即時」" in lv["hint"] and "重要動作照樣會問你" in lv["hint"] and "Ctrl+Option+Esc" in lv["hint"] and "預設關閉" in lv["hint"], lv)
+    check("its hint says every session still needs the Live box, where every step asks, the stop key, off by default",
+          lv and "勾選「即時」" in lv["hint"] and "瀏覽器、郵件、聊天、檔案和終端機裡的每一步都會問你" in lv["hint"] and "Ctrl+Option+Esc" in lv["hint"] and "預設關閉" in lv["hint"], lv)
     before = page.evaluate("JSON.parse(JSON.stringify(window.__cfg.settings))")
     page.click("#setting-computer-use-live")
     page.wait_for_timeout(300)
@@ -431,11 +431,11 @@ def run(browser, base, engine):
         page.close()
     zh, en, ja = texts["zh-TW"][0], texts["en"][0], texts["ja"][0]
     check("six warnings in each language", len(zh) == len(en) == len(ja) == 6, (len(zh), len(en), len(ja)))
-    check("zh: provider named, cannot turn off, hard check vs label, the two gaps, the last line",
-          "Anthropic、OpenAI、xAI" in zh[0] and "沒辦法關掉" in zh[1] and "對 pi 和 opencode 只是標示" in zh[2] and "冒用 ShellBot 識別碼的假 App" in zh[3]
+    check("zh: provider named, where every step asks and what cannot be told, hard check vs label, the two gaps, the last line",
+          "Anthropic、OpenAI、xAI" in zh[0] and "每一步都會在「ShellBot Computer」的視窗問你" in zh[1] and "讀不到名稱的按鈕認不出來" in zh[1] and "沒辦法關掉" not in zh[1] and "對 pi 和 opencode 只是標示" in zh[2] and "冒用 ShellBot 識別碼的假 App" in zh[3]
           and "被改過的安裝檔" in zh[3] and "一般的冒用" in zh[4] and "被誘導、照著攻擊步驟做的 AI 也算在內" in zh[4] and "親手按" in zh[4]
           and "點下去前才移開" in zh[5], zh)
-    check("en: the same six", "Anthropic, OpenAI, xAI" in en[0] and "You cannot turn that off" in en[1] and "For pi and opencode it is only a label" in en[2]
+    check("en: the same six", "Anthropic, OpenAI, xAI" in en[0] and "every step asks you" in en[1] and "it cannot tell when a button's name cannot be read" in en[1] and "For pi and opencode it is only a label" in en[2]
           and "a fake app that uses ShellBot's identifier" in en[3] and "an edited install" in en[3] and "can still use the known gaps" in en[4]
           and "misled into following attack steps counts as one" in en[4] and "by hand" in en[4] and "just before your click" in en[5], en)
     check("ja: translated (no English sentence left, and not the English text)", all(a != b for a, b in zip(ja, en)) and not any(re.search(r"[A-Za-z]{4,} [a-z]{3,} [a-z]{3,}", w.replace("ShellBot Computer", "")) for w in ja)

@@ -58,8 +58,8 @@
   const WARNINGS = () => [
     t('Once you allow an app, its screen and interface text are sent to the AI in that tab, and so to its provider (Anthropic, OpenAI, xAI ...).',
       '你允許某個 App 之後，它的畫面和介面文字會送給那個分頁的 AI，也就會送到它的供應商（Anthropic、OpenAI、xAI……）。'),
-    t('Every important action (send, delete, pay ...) asks you in a ShellBot Computer window. You cannot turn that off.',
-      '每個重要動作（送出、刪除、付款……）都會在「ShellBot Computer」的視窗問你，這一點沒辦法關掉。'),
+    t('In browsers, mail, chat, money and file apps, terminals and AI apps, every step asks you in a ShellBot Computer window. In other apps it asks before a step it can tell is important (send, delete, pay ...); it cannot tell when a button\'s name cannot be read, so watch what it does there.',
+      '在瀏覽器、郵件、聊天、金錢、檔案、終端機和 AI 類 App 裡，每一步都會在「ShellBot Computer」的視窗問你。其他 App 只有認得出是重要步驟（送出、刪除、付款……）時才問；讀不到名稱的按鈕認不出來，請看著它做。'),
     t('Limiting an app to one AI is a hard check for Claude Code, Codex, Grok and Antigravity. For pi and opencode it is only a label.',
       '把某個 App 限制給某一種 AI 用，對 Claude Code、Codex、Grok、Antigravity 是硬性檢查；對 pi 和 opencode 只是標示。'),
     t('Two known gaps until ShellBot is signed with a Team ID: a fake app that uses ShellBot\'s identifier, or an edited install, could pass the tab check.',
@@ -131,13 +131,13 @@
     p.innerHTML =
       '<div class="sfcu-enable"><div class="sx-txt">' +
         `<div class="sx-label">${esc(t('Let AI tabs ask to operate this computer', '讓 AI 分頁可以要求操作這台電腦'))}</div>` +
-        `<div class="sx-hint">${esc(t('This switch only decides whether the AI tools (mac_*) are offered. It is not a lock: the real checks are in ShellBot Computer, and every session and every important action needs your click there.',
-          '這個開關只決定要不要把操作電腦的 AI 工具（mac_*）提供出去。它不是鎖：真正的檢查在「ShellBot Computer」裡，每一次 session 和每個重要動作都要你在那裡按。'))}</div>` +
+        `<div class="sx-hint">${esc(t('This switch only decides whether the AI tools (mac_*) are offered. It is not a lock: the real checks are in ShellBot Computer, and every session, and every step it asks about, needs your click there.',
+          '這個開關只決定要不要把操作電腦的 AI 工具（mac_*）提供出去。它不是鎖：真正的檢查在「ShellBot Computer」裡，每一次 session，還有它問你的每一步，都要你在那裡按。'))}</div>` +
       '</div><button type="button" class="toggle-switch" id="setting-computer-use-enabled" role="switch"></button></div>' +
       '<div class="sfcu-enable sfcu-live"><div class="sx-txt">' +
         `<div class="sx-label">${esc(t('Live view (experimental)', '即時畫面（實驗性）'))}</div>` +
-        `<div class="sx-hint">${esc(t('Lets an AI see the whole screen and use the mouse and keyboard while you watch. Each session still needs you to tick the Live box in the ShellBot Computer window, important actions still ask you, and Ctrl+Option+Esc stops it. Off by default.',
-          '讓 AI 在你看著的時候，看整個畫面、使用滑鼠和鍵盤。每次 session 還是要你在「ShellBot Computer」視窗勾選「即時」，重要動作照樣會問你，按 Ctrl+Option+Esc 就會停止。預設關閉。'))}</div>` +
+        `<div class="sx-hint">${esc(t('Lets an AI see the whole screen and use the mouse and keyboard while you watch. Each session needs you to tick the Live box in the ShellBot Computer window, every step in browsers, mail, chat, files and terminals asks you, and Ctrl+Option+Esc stops it. Off by default.',
+          '讓 AI 在你看著的時候，看整個畫面、使用滑鼠和鍵盤。每次 session 都要你在「ShellBot Computer」視窗勾選「即時」，瀏覽器、郵件、聊天、檔案和終端機裡的每一步都會問你，按 Ctrl+Option+Esc 就會停止。預設關閉。'))}</div>` +
       '</div><button type="button" class="toggle-switch" id="setting-computer-use-live" role="switch"></button></div>' +
       '<div class="sfcu-enable sfcu-fx"><div class="sx-txt">' +
         `<div class="sx-label">${esc(t('Glow around the pointer', '指標光暈'))}</div>` +
@@ -334,8 +334,8 @@
     const on = flagOn();
     row.querySelector('.sx-label').textContent = t('Operate this computer (experimental)', '操作這台電腦（實驗性）');
     row.querySelector('.sx-hint').textContent = t(
-      'Lets AI tabs ask to operate apps on this Mac. You allow each session in a ShellBot Computer window, and important actions ask you again. Off by default. macOS only.',
-      '讓 AI 分頁可以要求操作這台 Mac 上的 App。每次 session 都由你在「ShellBot Computer」視窗允許，重要動作還會再問你一次。預設關閉，只有 macOS 有。');
+      'Lets AI tabs ask to operate apps on this Mac. You allow each session in a ShellBot Computer window, and every step in browsers, mail, chat, files and terminals asks you again. Off by default. macOS only.',
+      '讓 AI 分頁可以要求操作這台 Mac 上的 App。每次 session 都由你在「ShellBot Computer」視窗允許，瀏覽器、郵件、聊天、檔案和終端機裡的每一步還會再問你。預設關閉，只有 macOS 有。');
     const sw = row.querySelector('.toggle-switch');
     sw.classList.toggle('on', on);
     sw.setAttribute('aria-checked', String(on));
