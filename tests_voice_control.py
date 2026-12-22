@@ -212,13 +212,27 @@ check("switched on again: registered again", api._VC_HOTKEY.registered == 2)
 api._voice_control_shutdown()
 check("app closing: unregistered", api._VC_HOTKEY.unregistered == 2)
 
-# quitting while it records: the recording goes, and nothing waits on the closing window (no evaluate_js)
+# quitting while it records: the recording goes, and nothing waits on the closing window (no evaluate_js).
+# The engine is a fake here too: without this line the press depends on the engine installed on the computer that runs the tests.
+install_engine(Engine())
 api = new_api()
 made = fake_recorder(api)
 api._voice_control_run()
 api._window.js.clear()
 api._voice_control_shutdown()
 check("app closing mid-recording: recording deleted, no page call", not made[0].exists() and api._window.js == [], str(api._window.js))
+
+# the same press on a computer without the engine: nothing is recorded, the person is told, and quitting has nothing to clean up
+install_engine(Engine(), ready=False)
+api = new_api()
+made = fake_recorder(api)
+reset_notices()
+api._voice_control_run()
+said = notices()
+api._voice_control_shutdown()
+check("no engine installed: a press records nothing and says so; quitting after it is quiet",
+      made == [] and len(said) == 1 and "not installed" in said[0] and api._vc()["phase"] == "idle" and api._window.js == [], str((made, said, api._window.js)))
+install_engine(Engine())
 
 api = new_api()
 api._VC_HOTKEY = FakeHotkey(ok=False)
