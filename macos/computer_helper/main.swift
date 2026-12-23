@@ -41,11 +41,13 @@ func runHelper() -> Never {
     // Live mode (experimental): nothing streams until the person ticks the live box in a session panel.
     let live = RealLiveBackend()
     live.pages.recover()
+    live.source.recover()
     broker.live = live
     broker.onRelaunch = {
         // The person's "Recheck" after granting a permission: macOS applies it to a new process only.
         log.record(caller: nil, tool: "helper", tier: nil, decision: "relaunch_for_permissions", session: nil, approval: nil, apps: [])
         live.pages.end(tries: 0)
+        live.source.putBack()
         server.stop()
         exit(0)
     }

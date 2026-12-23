@@ -15,6 +15,13 @@ final class FakeHands: TypingHands {
     var movesAfter: Int?, stopsAfter: Int?
     /// The app swallows key events too.
     var deaf = false
+    var busy = false
+    /// Switching to plain keys does not work; getting back does not.
+    var staysOn = false, staysOff = false
+    private(set) var switched = false
+    /// What was done, in order, and when the input method was back.
+    private(set) var steps: [String] = []
+    private(set) var backAt: TimeInterval?
     private(set) var posts: [String] = []
     private(set) var inserts = 0
     private var time: TimeInterval = 100
@@ -41,7 +48,9 @@ final class FakeHands: TypingHands {
     func post(_ chunk: [UInt16]) {
         let text = String(decoding: chunk, as: UTF16.self)
         posts.append(text)
-        if !deaf { content += text }
+        steps.append("keys")
+        // an input method makes its own letters of it
+        if !deaf { content += plainLayout || switched ? text : "ㄨ" }
         if let n = stopsAfter, posts.count >= n { stopped = true }
     }
     func pause(_ seconds: TimeInterval) {
@@ -50,6 +59,19 @@ final class FakeHands: TypingHands {
         coming.removeAll { $0.at <= time }
     }
     func clock() -> TimeInterval { time }
+    func toPlain() -> Bool {
+        guard !staysOn else { return false }
+        steps.append("plain")
+        switched = true
+        return true
+    }
+    func putBack() -> Bool {
+        steps.append("back")
+        backAt = time
+        guard !staysOff else { return false }
+        switched = false
+        return true
+    }
 }
 
 extension SelfTest {
@@ -58,12 +80,17 @@ extension SelfTest {
         ("test_typing_stops_when_the_focus_moves_or_the_session_ends", testTypingStops),
         ("test_what_a_password_field_tells_is_one_word", testTypingIntoAPassword),
         ("test_a_step_that_typed_nothing_never_says_done", testTypingInReplyAndLog),
+        ("test_past_an_input_method_a_page_gets_plain_keys_and_the_input_method_comes_back", testTypingSwitched),
+        ("test_the_input_method_comes_back_on_every_way_out", testTypingAlwaysSwitchesBack),
+        ("test_text_is_never_typed_a_second_time_unless_the_first_is_known_to_be_lost", testTypingNeverTwice),
+        ("test_the_input_source_is_put_back_after_a_crash_and_the_persons_own_choice_stays", testPlainKeys),
+        ("test_a_line_break_past_an_input_method_asks_as_ever", testTypingLineBreakAsks),
     ]
 
-    private static func type(_ text: String, _ set: (FakeHands) -> Void) -> (TypingResult, FakeHands) {
+    private static func type(_ text: String, web: Bool = false, _ set: (FakeHands) -> Void) -> (TypingResult, FakeHands) {
         let h = FakeHands()
         set(h)
-        return (Typing.run(text, hands: h), h)
+        return (Typing.run(text, web: web, hands: h), h)
     }
 
     static func testTypingIsReadBack() throws {
@@ -72,8 +99,8 @@ extension SelfTest {
         }
         try want("an input method, a field that takes it", type("value 1") { $0.plainLayout = false }.0, nil, "insert", .inField)
         // Chrome 159: no error, and nothing in the field (measured 12/23; "done" was wrong)
-        try want("an input method, a page's field that drops it", type("value 1") { $0.plainLayout = false; $0.kind = .chrome }.0, "input_method", "insert", .notInField)
-        try want("a field that refuses it", type("value 1") { $0.plainLayout = false; $0.kind = .refuses }.0, "input_method", "insert", .notInField)
+        try want("the same, and plain keys cannot be had", type("value 1") { $0.plainLayout = false; $0.kind = .chrome; $0.staysOn = true }.0, "input_method", "switched", .notInField)
+        try want("a field that refuses it, no plain keys", type("value 1") { $0.plainLayout = false; $0.kind = .refuses; $0.staysOn = true }.0, "input_method", "switched", .notInField)
         try want("no focus to be read", type("value 1") { $0.plainLayout = false; $0.hasFocus = false }.0, "input_method", "insert", .notInField)
         try want("the text comes 0.5 s later", type("value 1") { $0.plainLayout = false; $0.kind = .late(0.5) }.0, nil, "insert", .inField)
         try want("a field that cannot be read", type("value 1") { $0.plainLayout = false; $0.readable = false }.0, "typing_unsure", "insert", .unsure)
@@ -104,10 +131,10 @@ extension SelfTest {
     }
 
     static func testTypingIntoAPassword() throws {
-        let (taken, _) = type("pass word") { $0.secure = true; $0.plainLayout = false }
-        try expect(taken == TypingResult(error: nil, via: "insert", typed: .inField), "more dots: \(taken)")
-        let (dropped, _) = type("pass word") { $0.secure = true; $0.plainLayout = false; $0.kind = .chrome }
-        try expect(dropped == TypingResult(error: "typing_unsure", via: "insert", typed: .unsure), "no more dots: \(dropped)")
+        let (taken, h) = type("pass word") { $0.secure = true; $0.plainLayout = false }
+        try expect(taken == TypingResult(error: nil, via: "switched", typed: .inField) && h.inserts == 0 && !h.switched, "more dots, one way in only: \(taken)")
+        let (dropped, h2) = type("pass word") { $0.secure = true; $0.plainLayout = false; $0.deaf = true }
+        try expect(dropped == TypingResult(error: "typing_unsure", via: "switched", typed: .unsure) && h2.posts.count == 1, "no more dots: \(dropped)")
         try expect(Set(taken.facts.keys) == ["via", "typed"], "nothing else is told")
     }
 
@@ -124,16 +151,17 @@ extension SelfTest {
         _ = rig.lookSeq(callerIn(paneA))
         fake.keysOK = false
         fake.hands.kind = .chrome
+        fake.hands.staysOn = true
         let r = rig.broker.handle(line: req("type", ["text": "zebra 1"]), caller: callerIn(paneA))
         try expect(!r.ok && r.status == "input_method" && r.result?["typed"] as? String == "not_in_field", "dropped: \(r.status) \(String(describing: r.result))")
-        try expect(log().contains("refused:input_method:via=insert:typed=not_in_field"), "the log: \(log().suffix(300))")
+        try expect(log().contains("refused:input_method:via=switched:typed=not_in_field"), "the log: \(log().suffix(300))")
         fake.hands.secure = true
-        fake.hands.kind = .native
+        fake.hands.staysOn = false
         let s = rig.broker.handle(line: req("type", ["text": "zebra 1"]), caller: callerIn(paneA))
         try expect(s.status == "done" && s.result?["typed"] as? String == "in_field", "into a password field: \(s.status)")
         // a step the person allowed
         fake.hands.secure = false
-        fake.hands.kind = .chrome
+        fake.hands.staysOn = true
         fake.hands.content = ""
         let pi = callerIn(paneB, ai: .pi)
         rig.grantLive(pi, live: fake)
@@ -143,7 +171,117 @@ extension SelfTest {
         rig.services.results[id]?(.allow(foreground: false))
         let w = rig.settle(pi, id)
         try expect(!w.ok && w.status == "input_method", "allowed, and nothing arrived: \(w.status)")
-        try expect(log().contains("approved:failed:input_method:via=insert:typed=not_in_field"), "the panel's line: \(log().suffix(300))")
+        try expect(log().contains("approved:failed:input_method:via=switched:typed=not_in_field"), "the panel's line: \(log().suffix(300))")
         try expect(!log().contains("zebra") && !log().contains("•"), "never the text, never the dots")
+    }
+
+    static func testTypingSwitched() throws {
+        let text = "value 1 中文字，再長一點才會分成好幾段。"
+        let (page, h) = type(text, web: true) { $0.plainLayout = false; $0.kind = .chrome; $0.content = "old " }
+        try expect(page == TypingResult(error: nil, via: "switched", typed: .inField) && h.content == "old " + text, "a page: \(page) \(h.content)")
+        try expect(h.inserts == 0 && h.steps == ["plain"] + h.posts.map { _ in "keys" } + ["back"] && !h.switched, "in this order: \(h.steps)")
+        let (native, h2) = type(text) { $0.plainLayout = false; $0.kind = .refuses }
+        try expect(native.error == nil && native.via == "switched" && h2.content == text && !h2.switched, "an app's field that takes nothing put in: \(native)")
+        let (plain, h3) = type(text, web: true) { _ in }
+        try expect(plain.via == "keys" && h3.steps.allSatisfy { $0 == "keys" }, "no input method: nothing is switched")
+        // what cannot be read keeps plain keys long enough for the app to have read them
+        let (blind, h4) = type("abc", web: true) { $0.plainLayout = false; $0.readable = false }
+        try expect(blind.error == "typing_unsure" && !h4.switched && (h4.backAt ?? 0) >= 100 + Typing.unreadWait, "not readable: \(blind)")
+    }
+
+    static func testTypingAlwaysSwitchesBack() throws {
+        let long = String(repeating: "abcdefgh", count: 8)
+        func out(_ what: String, _ error: String, posts: Int, _ set: @escaping (FakeHands) -> Void) throws {
+            let (r, h) = type(long, web: true) { $0.plainLayout = false; set($0) }
+            try expect(r.error == error && h.posts.count == posts && !h.switched && h.steps.last == "back", "\(what): \(r) \(h.steps)")
+        }
+        try out("the focus moved", "typing_stopped", posts: 2) { $0.movesAfter = 2 }
+        try out("stopped, or the session ended, or the person chose another input source", "typing_stopped", posts: 1) { $0.stopsAfter = 1 }
+        try out("the app swallows it", "not_typed", posts: 4) { $0.deaf = true }
+        let (busy, h) = type(long, web: true) { $0.plainLayout = false; $0.busy = true }
+        try expect(busy.error == "person_active" && h.steps.isEmpty, "the person is typing: nothing is touched: \(busy) \(h.steps)")
+        let (left, _) = type("abc", web: true) { $0.plainLayout = false; $0.staysOff = true }
+        try expect(left.error == nil && left.facts["input_source"] as? String == "not_put_back", "it says when it did not get back: \(left.facts)")
+    }
+
+    static func testTypingNeverTwice() throws {
+        // known to be lost: once more, with keys
+        let (lost, h) = type("value 1") { $0.plainLayout = false; $0.kind = .chrome }
+        try expect(lost.error == nil && h.content == "value 1" && h.inserts == 1 && h.posts.count == 1, "lost for certain: \(lost) \(h.content)")
+        for (what, set) in [("taken and gone again", { $0.kind = .cleared }), ("the same text was there", { $0.kind = .chrome; $0.content = "value 1" }), ("not readable", { $0.readable = false })] as [(String, (FakeHands) -> Void)] {
+            let (r, h) = type("value 1") { $0.plainLayout = false; set($0) }
+            try expect(r.error == "typing_unsure" && h.posts.isEmpty && h.steps.isEmpty, "\(what): \(r) \(h.posts)")
+        }
+    }
+
+    private final class FakeSources: SourceControl {
+        var on: String? = "zhuyin"
+        var layout: String? = "abc"
+        var stuck = false
+        var asked: [String] = []
+        func current() -> String? { on }
+        func plain() -> String? { layout }
+        func select(_ id: String) { asked.append(id); if !stuck { on = id } }
+    }
+
+    static func testPlainKeys() throws {
+        let dir = testDir("source"), file = dir + "/input-source"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        func note() -> Bool { FileManager.default.fileExists(atPath: file) }
+        var time: TimeInterval = 1000
+        func keeper(_ c: FakeSources) -> PlainKeys { PlainKeys(control: c, file: file, now: { time }, pause: { _ in }) }
+        let c = FakeSources()
+        let k = keeper(c)
+        try expect(k.begin() && c.on == "abc" && k.ours && note(), "plain keys, and a note of what was on")
+        let mode = (try? FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? Int) ?? 0
+        try expect(mode == 0o600, "the note is private: \(mode)")
+        try expect(k.putBack() && c.on == "zhuyin" && !note() && !k.ours, "back, and no note")
+        // the person chose one meanwhile: theirs
+        try expect(k.begin(), "again")
+        c.on = "kana"
+        try expect(!k.ours && k.putBack() && c.on == "kana" && !note(), "the person's choice stays: \(c.on ?? "-")")
+        // a crash: the next helper puts it back
+        c.on = "zhuyin"
+        try expect(keeper(c).begin() && c.on == "abc" && note(), "a helper that is gone a moment later")
+        time += 70
+        keeper(c).recover()
+        try expect(c.on == "zhuyin" && !note(), "the next one puts it back: \(c.on ?? "-")")
+        // a crash long ago: abc may be what the person wants now
+        try expect(keeper(c).begin(), "again")
+        time += PlainKeys.noteLasts + 1
+        c.asked = []
+        keeper(c).recover()
+        try expect(c.on == "abc" && c.asked.isEmpty && !note(), "an old note changes nothing")
+        FileManager.default.createFile(atPath: file, contents: Data("no json".utf8))
+        keeper(c).recover()
+        try expect(c.asked.isEmpty && !note(), "nor does a broken one")
+        // nothing to switch to, or it does not switch
+        c.on = "abc"
+        try expect(!k.begin() && !note(), "plain already")
+        c.on = "zhuyin"; c.stuck = true
+        try expect(!k.begin() && !note() && c.on == "zhuyin", "it does not switch: no note stays")
+        c.stuck = false
+        try expect(k.begin(), "again")
+        c.stuck = true
+        try expect(!k.putBack() && note(), "it does not get back: said so, and the note stays")
+        c.stuck = false
+        try expect(k.putBack() && c.on == "zhuyin" && !note(), "the end of the session tries again")
+    }
+
+    static func testTypingLineBreakAsks() throws {
+        for ime in [false, true] {
+            let rig = Rig()
+            let fake = FakeLive()
+            fake.front = RunningApp(name: "Chrome", bundleID: "com.google.Chrome", pid: 321, active: true)
+            fake.focusedHit = HitInfo(role: "AXTextArea", title: "Comment", pid: 321, bundleID: "com.google.Chrome")
+            fake.keysOK = !ime
+            rig.grantFree(callerIn(paneA), live: fake, apps: ["com.google.Chrome"])
+            _ = rig.lookSeq(callerIn(paneA))
+            let one = rig.broker.handle(line: req("type", ["text": "one line"]), caller: callerIn(paneA))
+            try expect(one.status == "done", "one line runs (input method \(ime)): \(one.status)")
+            let two = rig.broker.handle(line: req("type", ["text": "one\ntwo"]), caller: callerIn(paneA))
+            try expect(two.status == "waiting_for_person" && fake.hands.content == "one line", "a line break asks first (input method \(ime)): \(two.status)")
+        }
     }
 }

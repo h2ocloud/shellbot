@@ -23,9 +23,15 @@ struct TypingResult: Equatable {
     var error: String?
     var via: String
     var typed: Typed = .unsure
+    /// The input source could not be put back: the person has to be told.
+    var sourceLeft = false
 
     /// For the reply and the audit log.
-    var facts: [String: Any] { ["via": via, "typed": typed.rawValue] }
+    var facts: [String: Any] {
+        var f: [String: Any] = ["via": via, "typed": typed.rawValue]
+        if sourceLeft { f["input_source"] = "not_put_back" }
+        return f
+    }
 }
 
 /// Carries the result from the backend to the broker, for this one step.
@@ -48,6 +54,11 @@ protocol TypingHands: AnyObject {
     var stopped: Bool { get }
     /// Puts the text in at the caret without key events. False: the field does not take it, nothing was done.
     func insert(_ text: String) -> Bool
+    /// The person is typing or moving the mouse right now.
+    var busy: Bool { get }
+    /// Plain keys instead of the input method, and back again. False: it did not work.
+    func toPlain() -> Bool
+    func putBack() -> Bool
     /// One pair of key events.
     func post(_ chunk: [UInt16])
     func pause(_ seconds: TimeInterval)
@@ -61,6 +72,8 @@ enum Typing {
     static let gap: TimeInterval = 0.04
     static let longest = 200_000
     static let chunkGap: TimeInterval = 0.012
+    /// What cannot be read gets this long for its events before the input method is back.
+    static let unreadWait: TimeInterval = 0.4
 
     /// The same text as fields give it back: a page's editor has no-break spaces, line breaks come in three kinds.
     static func plain(_ s: String) -> String {
@@ -110,7 +123,7 @@ enum Typing {
         return out
     }
 
-    /// Key events, as long as the session runs and the focus stays where it was when the step began.
+    /// Key events, as long as the session runs and the focus stays where it was when the step began. The check comes before each pair.
     static func keys(_ text: String, hands: TypingHands) -> String? {
         for (n, chunk) in chunks(text).enumerated() {
             guard !hands.stopped, hands.sameFocus() else { return n == 0 ? "screen_changed" : "typing_stopped" }
@@ -120,7 +133,8 @@ enum Typing {
         return nil
     }
 
-    static func run(_ text: String, hands: TypingHands) -> TypingResult {
+    /// `web`: a page takes nothing put in directly, and its scripts listen to keys only (an editor, a chat box).
+    static func run(_ text: String, web: Bool, hands: TypingHands) -> TypingResult {
         let before = hands.field()
         if hands.plainLayout {
             if let e = keys(text, hands: hands) { return TypingResult(error: e, via: "keys") }
@@ -128,10 +142,153 @@ enum Typing {
             return TypingResult(error: typed == .notInField ? "not_typed" : nil, via: "keys", typed: typed)
         }
         // 12/17: with Zhuyin on, every chunk became Zhuyin letters and nothing reached the document.
-        guard hands.hasFocus, hands.insert(text) else { return TypingResult(error: "input_method", via: "insert", typed: .notInField) }
-        let typed = settle(before: before, typed: text, hands: hands)
-        let error: [Typed: String] = [.notInField: "input_method", .unsure: "typing_unsure"]
-        return TypingResult(error: error[typed], via: "insert", typed: typed)
+        guard hands.hasFocus else { return TypingResult(error: "input_method", via: "insert", typed: .notInField) }
+        // One way in only, where a second try could not tell whether the first one worked: pages, and password fields.
+        if !web, before?.secure != true, hands.insert(text) {
+            switch settle(before: before, typed: text, hands: hands) {
+            case .inField: return TypingResult(error: nil, via: "insert", typed: .inField)
+            case .unsure: return TypingResult(error: "typing_unsure", via: "insert", typed: .unsure)
+            case .notInField: break
+            }
+        }
+        return switched(text, before: before, hands: hands)
+    }
+
+    /// The input method is put aside for this one text: key events then carry it as it is, in every kind of field.
+    private static func switched(_ text: String, before: FieldText?, hands: TypingHands) -> TypingResult {
+        var r = TypingResult(error: nil, via: "switched", typed: .notInField)
+        if hands.busy || hands.stopped || !hands.sameFocus() {
+            r.error = hands.busy ? "person_active" : "screen_changed"
+            return r
+        }
+        guard hands.toPlain() else { r.error = "input_method"; return r }
+        r.error = keys(text, hands: hands)
+        // The app reads the events in its own time: back only once the text is there, or the wait is over.
+        if r.error != "screen_changed" {
+            let typed = settle(before: before, typed: text, hands: hands)
+            if before == nil { hands.pause(unreadWait) }
+            r.typed = r.error == nil ? typed : .unsure
+        }
+        r.sourceLeft = !hands.putBack()
+        if r.error == nil { r.error = [.inField: nil, .notInField: "not_typed", .unsure: "typing_unsure"][r.typed] ?? nil }
+        return r
+    }
+}
+
+/// The computer's input source. A test fakes it.
+protocol SourceControl {
+    func current() -> String?
+    /// The keyboard layout macOS itself falls back to.
+    func plain() -> String?
+    func select(_ id: String)
+}
+
+final class SystemSources: SourceControl {
+    /// HIToolbox wants the main thread. When that is busy for a second the answer is nil, and a change that is late does not happen.
+    private func onMain<T>(_ body: @escaping () -> T?) -> T? {
+        if Thread.isMainThread { return body() }
+        let lock = NSLock(), done = DispatchSemaphore(value: 0)
+        var out: T?, late = false
+        DispatchQueue.main.async {
+            lock.lock()
+            if !late { out = body() }
+            lock.unlock()
+            done.signal()
+        }
+        if done.wait(timeout: .now() + 1) == .timedOut { lock.lock(); late = true; lock.unlock() }
+        return out
+    }
+
+    private static func id(_ s: TISInputSource?) -> String? {
+        guard let s = s, let raw = TISGetInputSourceProperty(s, kTISPropertyInputSourceID) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+    }
+
+    func current() -> String? { onMain { SystemSources.id(TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()) } }
+    func plain() -> String? { onMain { SystemSources.id(TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue()) } }
+
+    func select(_ id: String) {
+        _ = onMain { () -> Bool? in
+            let found = TISCreateInputSourceList([kTISPropertyInputSourceID as String: id] as CFDictionary, false)?.takeRetainedValue() as? [TISInputSource]
+            return found?.first.map { TISSelectInputSource($0) == noErr }
+        }
+    }
+}
+
+/// Plain keys for the time of one text, then the person's input source again. What was on is written to a file first (two names and the
+/// time): after a crash the next helper puts it back, and ShellBot starts one for that. A source the person chose meanwhile stays.
+final class PlainKeys {
+    struct Held: Codable, Equatable {
+        let was: String
+        let plain: String
+        let at: TimeInterval
+    }
+
+    /// A note older than this says nothing about what the person wants now.
+    static let noteLasts: TimeInterval = 600
+
+    private let control: SourceControl
+    private let file: String
+    private let now: () -> TimeInterval
+    private let pause: (TimeInterval) -> Void
+    private let lock = NSLock()
+    private var held: Held?
+
+    init(control: SourceControl = SystemSources(), file: String = Paths.inputSource, now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 },
+         pause: @escaping (TimeInterval) -> Void = { usleep(UInt32($0 * 1_000_000)) }) {
+        self.control = control
+        self.file = file
+        self.now = now
+        self.pause = pause
+    }
+
+    func begin() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard back(), let was = control.current(), let plain = control.plain(), was != plain else { return false }
+        held = Held(was: was, plain: plain, at: now())
+        guard save() else { held = nil; return false }
+        control.select(plain)
+        if control.current() == plain { return true }
+        _ = back()
+        return false
+    }
+
+    /// Still what the helper chose: false once the person changed it.
+    var ours: Bool { lock.lock(); defer { lock.unlock() }; return held != nil && control.current() == held?.plain }
+
+    /// True when the person's input source is on again (or nothing was switched).
+    @discardableResult
+    func putBack() -> Bool { lock.lock(); defer { lock.unlock() }; return back() }
+
+    /// At start-up: what a helper that crashed left switched.
+    func recover() {
+        lock.lock(); defer { lock.unlock() }
+        guard let data = FileManager.default.contents(atPath: file) else { return }
+        held = (try? JSONDecoder().decode(Held.self, from: data)).flatMap { abs(now() - $0.at) <= PlainKeys.noteLasts ? $0 : nil }
+        if held == nil { save() } else { _ = back() }
+    }
+
+    private func back() -> Bool {
+        guard let h = held else { return true }
+        for _ in 0..<3 {
+            guard let on = control.current() else { pause(0.05); continue }
+            if on != h.plain {
+                held = nil
+                save()
+                return true
+            }
+            control.select(h.was)
+            // Right after the change the first key still goes past the input method (measured: gone after 50 ms).
+            pause(0.06)
+        }
+        if control.current() != h.plain { held = nil; save(); return true }
+        return false
+    }
+
+    @discardableResult
+    private func save() -> Bool {
+        guard let h = held, let data = try? JSONEncoder().encode(h) else { unlink(file); return true }
+        return FileManager.default.createFile(atPath: file, contents: data, attributes: [.posixPermissions: 0o600])
     }
 }
 
@@ -145,10 +302,13 @@ final class RealTypingHands: TypingHands {
     private let readable: Bool
     private let send: (CGEvent?) -> Void
     private let running: () -> Bool
+    private let person: () -> Bool
+    private let keeper: PlainKeys
+    private var switchedNow = false
     private let source = CGEventSource(stateID: .combinedSessionState)
 
     /// `readable`: not in a terminal, whose text area holds the whole window's text and shows no password that is typed.
-    init(readable: Bool, send: @escaping (CGEvent?) -> Void, running: @escaping () -> Bool) {
+    init(readable: Bool, source keeper: PlainKeys, send: @escaping (CGEvent?) -> Void, running: @escaping () -> Bool, busy: @escaping () -> Bool) {
         let el = RealLiveBackend.focusedElement()
         element = el
         pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -158,11 +318,25 @@ final class RealTypingHands: TypingHands {
         self.readable = readable
         self.send = send
         self.running = running
+        self.keeper = keeper
+        person = busy
     }
 
     var plainLayout: Bool { LiveRules.keysTypeAsIs(inputSourceType: RealLiveBackend.inputSourceType()) }
     var hasFocus: Bool { element != nil }
-    var stopped: Bool { !running() }
+    var busy: Bool { person() }
+    /// While the input method is put aside: also when the person chose another one meanwhile.
+    var stopped: Bool { !running() || (switchedNow && !keeper.ours) }
+
+    func toPlain() -> Bool {
+        switchedNow = keeper.begin()
+        return switchedNow
+    }
+
+    func putBack() -> Bool {
+        switchedNow = false
+        return keeper.putBack()
+    }
 
     func field() -> FieldText? {
         guard readable, Typing.fields.contains(role), let el = element, let s = RealLiveBackend.attr(el, kAXValueAttribute) as? String else { return nil }

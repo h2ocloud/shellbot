@@ -507,6 +507,10 @@ if HAVE_UNIX:
     (Path(H.path).parent / "page-names").write_text("[]")
     check("a helper that runs keeps its note: nothing is started", _close(H.path) is False and _started == [], _started)
     (Path(H.path).parent / "page-names").unlink()
+    (_p / "page-names").unlink(missing_ok=True)
+    (_p / "input-source").write_text("{}")
+    _started.clear()
+    check("…and for the input source a crashed helper had switched from", _close(_p / "helper.sock") is True and len(_started) == 1, _started)
     H.stop()
     shutil.rmtree(_p)
 

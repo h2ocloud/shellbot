@@ -547,6 +547,7 @@ final class RealLiveBackend: LiveBackend {
     private let fx = FxOverlay()
     private let queue = DispatchQueue(label: "shellbot.computer.live")
     let pages = PageNames()
+    let source = PlainKeys()
 
     var accessibility: Bool { AXIsProcessTrusted() }
     var screenRecording: Bool { CGPreflightScreenCaptureAccess() }
@@ -1166,8 +1167,11 @@ final class RealLiveBackend: LiveBackend {
             post(e)
         case .type(let text):
             let front = bundleID(pid: NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
-            let hands = RealTypingHands(readable: LiveRules.category(bundleID: front) != .powerTool, send: { [unowned self] in self.post($0) }, running: { [unowned self] in self.streaming })
-            let r = Typing.run(text, hands: hands)
+            let category = LiveRules.category(bundleID: front)
+            let hands = RealTypingHands(readable: category != .powerTool, source: source, send: { [unowned self] in self.post($0) },
+                                        running: { [unowned self] in self.streaming },
+                                        busy: { [unowned self] in LiveRules.personActive(secondsSinceInput: self.secondsSinceInput(), secondsSinceOwnPost: self.secondsSinceOwnPost()) })
+            let r = Typing.run(text, web: category == .browser || isWebApp(front), hands: hands)
             context.typing.result = r
             return r.error
         case .key(let flags, let code):
@@ -1343,6 +1347,7 @@ final class RealLiveBackend: LiveBackend {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.openPageNames(wait: false) }
         } else {
             pages.end()
+            source.putBack()
         }
         DispatchQueue.main.async { [banner = self.banner] in
             banner.hide()

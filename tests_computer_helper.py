@@ -364,6 +364,8 @@ try:
             time.sleep(0.3)
         # The note of a helper that crashed: this number belongs to another process now, so nothing is touched and it is dropped.
         (sm_base / "page-names").write_text(json.dumps([{"pid": launcher_pid, "started": 1}]), encoding="utf-8")
+        # The same for the input source: "plain" names none that exists, so it cannot be the one that is on, and nothing is switched.
+        (sm_base / "input-source").write_text(json.dumps({"was": "test.none", "plain": "test.other", "at": time.time()}), encoding="utf-8")
         proc = subprocess.Popen([exe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         sock_path = sm_base / "helper.sock"
         for _ in range(100):
@@ -374,6 +376,7 @@ try:
             time.sleep(0.1)
         check("helper started and made its socket", sock_path.exists(), f"exit={proc.poll()}")
         check("and settled the note a crashed helper left", not (sm_base / "page-names").exists())
+        check("…and the one about the input source", not (sm_base / "input-source").exists())
         if sock_path.exists():
             check("socket is 0600", (sock_path.stat().st_mode & 0o777) == 0o600, oct(sock_path.stat().st_mode))
             check("lock file and log folder are private",

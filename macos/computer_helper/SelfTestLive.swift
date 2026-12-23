@@ -106,7 +106,7 @@ final class FakeLive: LiveBackend {
         }
         _performed.append(op.kindName)
         if case .type(let text) = op {
-            let r = Typing.run(text, hands: hands)
+            let r = Typing.run(text, web: LiveRules.category(bundleID: front?.bundleID) == .browser || isWebApp(front?.bundleID), hands: hands)
             context.typing.result = r
             return r.error
         }

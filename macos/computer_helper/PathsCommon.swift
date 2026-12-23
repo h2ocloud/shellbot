@@ -7,6 +7,8 @@ extension Paths {
     static var logDir: String { base + "/log" }
     /// Browsers the helper opened for reading (LiveWeb.swift), so a crash does not leave them so.
     static var pageNames: String { base + "/page-names" }
+    /// The input source that was on before the helper switched to plain keys for one piece of text (LiveTyping.swift).
+    static var inputSource: String { base + "/input-source" }
 
     /// Creates the base folder and the log folder with mode 0700 (and fixes the mode of existing ones).
     static func prepare() -> Bool {

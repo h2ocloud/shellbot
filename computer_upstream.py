@@ -139,7 +139,7 @@ SENTENCES = {
     "person_active": "The person is using the mouse or keyboard right now, so nothing was done. Wait a few seconds and try again; do not retry in a loop.",
     "blocked_app": "That app is on the block list (System Settings, password and keychain apps, the login and security agents, remote desktop and VPN clients, ShellBot itself). Stop, tell the person, and do not try another way.",
     "not_visible": "Nothing was typed: you have not looked yet, or the front app's window is not on the screen you looked at, or it has no window on screen. Look again: the picture follows the front window. With no window, use the app's menu bar. If it stays, tell the person.",
-    "input_method": "The keyboard is set to an input method (Zhuyin, Pinyin, Kana ...) and this field does not take text put in directly, so nothing was typed. Tell the person: switch the input source to ABC, or type it.",
+    "input_method": "The keyboard is set to an input method (Zhuyin, Pinyin, Kana ...) this field does not take text put in directly, and switching to plain keys for a moment did not work, so nothing was typed. Tell the person: switch the input source to ABC, or type it.",
     "not_typed": "The keys were sent, but the field is unchanged, so the text did not get in. Click the field, look, and try once more; if it stays, tell the person.",
     "typing_unsure": "The text was sent, but the helper cannot confirm that the field has it. Look at the field first. Do not type it again before you have seen that it is missing: it could be in there twice.",
     "typing_stopped": "The focus moved to another field or app, or the session ended, while typing: only the beginning of the text went in. Look at the field, then decide.",
@@ -322,10 +322,10 @@ def default_opener(app_path) -> None:
 
 
 def close_left_pages(socket_path=None, app_path=None, opener=None) -> bool:
-    """A helper that crashed in a live session leaves its note of the browsers it had opened for reading (LiveWeb.swift). Start one:
-    it closes them at once and quits by itself when idle. Nothing without the note, or while a helper runs. True when one was started."""
+    """A helper that crashed in a live session leaves its note of the browsers it had opened for reading (LiveWeb.swift), or of the
+    input source it had switched from while typing (LiveTyping.swift). Start one: it puts them back at once and quits by itself when idle. Nothing without the note, or while a helper runs. True when one was started."""
     path = Path(socket_path) if socket_path is not None else default_socket()
-    if not (path.parent / "page-names").is_file() or not hasattr(socket, "AF_UNIX"):
+    if not any((path.parent / n).is_file() for n in ("page-names", "input-source")) or not hasattr(socket, "AF_UNIX"):
         return False
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(2)
