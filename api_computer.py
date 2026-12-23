@@ -37,11 +37,12 @@ class ComputerApiMixin:
         return _json(computer_permissions.grant)
 
     def _computer_shots_start(self) -> None:
-        """App start: the screen pictures `sfctl computer look` wrote are cleaned up without anyone calling (computer_shots)."""
+        """App start: the screen pictures `sfctl computer look` wrote are cleaned up without anyone calling
+        (computer_shots), and browsers a crashed helper left open for reading are closed (computer_upstream.close_left_pages)."""
         try:
             import computer_shots
             import computer_upstream
-            computer_shots.start_sweeper(lambda: computer_upstream.MacUpstream().enabled())
+            computer_shots.start_sweeper(lambda: computer_upstream.MacUpstream().enabled(), also=computer_upstream.close_left_pages)
         except Exception:
             _swallow("computer:shots_sweeper")
 

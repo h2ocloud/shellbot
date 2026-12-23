@@ -174,6 +174,7 @@ final class Broker {
         if reply.ok, reply.result?["auto"] as? Bool == true { decision = "auto:" + decision }
         // asked because the target under the pointer could not be read (screen edge): a fixed word
         if reply.ok, reply.result?["unread"] as? Bool == true { decision += ":unread" }
+        if reply.ok, reply.result?["no_name"] as? Bool == true { decision += ":no_name" }
         if reply.ok, tool == "voice", let action = reply.result?["action"] as? String { decision = "voice:" + action }   // a fixed word
         // "switched" adds the session id (matched to a pattern) and the score (a number): never the tab's name, which is free text
         if reply.ok, tool == "voice", reply.result?["action"] as? String == "switched" {

@@ -59,7 +59,17 @@ final class FakeLive: LiveBackend {
     func displays() -> [CGRect] { [CGRect(x: 0, y: 0, width: 1600, height: 1000), CGRect(x: 1600, y: 0, width: 1080, height: 1920)] }
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement]) { ("Untitled", elems) }
     func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)] { [("hello", CGRect(x: 160, y: 100, width: 160, height: 20))] }
-    func hitTest(_ p: CGPoint) -> HitInfo? { hit }
+    func hitTest(_ p: CGPoint) -> HitInfo? { hits[Int(p.x)] ?? hit }
+    /// What is at a point with this x, when it is not `hit` (a drag's end).
+    var hits: [Int: HitInfo] = [:]
+    var opened: [Bool] = []
+    func openPageNames(wait: Bool) { opened.append(wait) }
+    var webAppIDs: Set<String> = []
+    func isWebApp(_ bundleID: String?) -> Bool { webAppIDs.contains(bundleID ?? "") }
+    /// What a listed element says now, when it changed since; `gone`: nothing any more.
+    var changedTo: LiveElement?
+    var gone = false
+    func reread(_ e: LiveElement) -> LiveElement? { gone ? nil : (changedTo ?? e) }
     var focusedHit: HitInfo? = nil
     func focused() -> HitInfo? { focusedHit }
     var consentPage = false
@@ -339,8 +349,10 @@ extension SelfTest {
                 try expect(try enter("key", ["keys": keys], in: focus) == "waiting_for_person", "\(keys) in \(label) asks")
             }
             try expect(try enter("type", ["text": "hello\n"], in: focus) == "waiting_for_person", "a typed line break in \(label) asks")
-            try expect(try enter("type", ["text": "hello"], in: focus) == "done", "plain typing in \(label) runs")
-            try expect(try enter("key", ["keys": "tab"], in: focus) == "done", "Tab in \(label) runs")
+            // a field that is read takes text and a Tab; where the focus is not known, both ask (LiveRules.cannotRead)
+            let known = LiveRules.textEntry.contains(focus?.role ?? "") ? "done" : "waiting_for_person"
+            try expect(try enter("type", ["text": "hello"], in: focus) == known, "plain typing in \(label): \(known)")
+            try expect(try enter("key", ["keys": "tab"], in: focus) == known, "Tab in \(label): \(known)")
         }
         let runs: [(String, HitInfo)] = [
             ("the address bar", field("AXTextField", "Address and search bar")), ("a search field", field("AXTextField", "Search", "AXSearchField")),
@@ -378,8 +390,8 @@ extension SelfTest {
         try expect(!LiveRules.titleMakesKey(role: "AXPopUpButton", title: "Generate new token") && LiveRules.titleMakesKey(role: "AXMenuItem", title: "Generate new token (classic)"),
                    "opening the menu makes nothing; its item may")
         try expect(!LiveRules.titleMakesKey(role: "AXButton", title: nil), "no title: as before, not asked")
-        // a button with no readable label stays as it was: a click on it runs
-        try expect(LiveRules.tier(action: .coordinate, category: .browser, role: "AXButton", title: "", keys: nil, commit: false, verified: true, free: true) == .L2F, "an unlabelled button runs")
+        // the tier goes by names only; a page's button without one asks through LiveRules.cannotRead
+        try expect(LiveRules.tier(action: .coordinate, category: .browser, role: "AXButton", title: "", keys: nil, commit: false, verified: true, free: true) == .L2F, "no name, no tier of its own")
     }
 
     /// "Don't ask each step" covers the apps the window listed; none listed is the whole computer, and the window says so.

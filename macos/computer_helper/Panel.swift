@@ -58,6 +58,10 @@ struct PanelStrings: Equatable {
     let closeButtonWarn: String
     let trashDropWarn: String
     let unreadWarn: String
+    /// LiveRules.cannotRead: no name, no known focus, an app that is a web page inside.
+    let noNameWarn: String
+    let noFocusWarn: String
+    let webAppWarn: String
     /// A plain hint on a step panel (never a warning); %@ = the free-run checkbox's label as the session request panel shows it.
     let freeHint: String
 
@@ -101,6 +105,9 @@ struct PanelStrings: Equatable {
         closeButtonWarn: "This click closes a window (unsaved work may be lost)",
         trashDropWarn: "This drop puts things in the Trash",
         unreadWarn: "What is under the pointer could not be read (screen edge), so this step waits for you",
+        noNameWarn: "The name of this button could not be read, so this step waits for you",
+        noFocusWarn: "It could not be read which field or button this goes to, so this step waits for you",
+        webAppWarn: "This app does not let ShellBot read its buttons reliably, so its steps wait for you",
         freeHint: "Asked at every step? Next time you allow, leave \u{201C}%@\u{201D} ticked (sending, deleting, paying and terminals still ask)")
 
     static let zhHant = PanelStrings(
@@ -142,6 +149,9 @@ struct PanelStrings: Equatable {
         closeButtonWarn: "這一下會關掉視窗（沒存的內容可能會不見）",
         trashDropWarn: "這樣放下會把東西丟到垃圾桶",
         unreadWarn: "讀不到指標下面是什麼（螢幕邊緣），所以這一步等你決定",
+        noNameWarn: "讀不到這個按鈕的名稱，所以這一步等你決定",
+        noFocusWarn: "讀不到這會送到哪個欄位或按鈕，所以這一步等你決定",
+        webAppWarn: "這個 App 的按鈕名稱讀不準，所以每一步都等你決定",
         freeHint: "每一步都要問？下次允許時讓「%@」保持勾選（傳送、刪除、付款、終端機仍會問）")
 
     /// The free-run checkbox's label as the panel shows it, without the colon that leads into the lengths beside it.

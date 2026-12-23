@@ -39,7 +39,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/sf-computer-build.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 # Fixed order; main.swift last.
-FILES=(PathsCommon Log Policy CodeCheck Caller Tab Lifetime Panel Services Fx Live LiveAsk LiveAfter Broker BrokerLive Server)
+FILES=(PathsCommon Log Policy CodeCheck Caller Tab Lifetime Panel Services Fx Live LiveAsk LiveWeb LiveAfter Broker BrokerLive Server)
 SWIFT_FILES=()
 FLAGS=(-O -swift-version 5)
 
@@ -68,7 +68,7 @@ else
   SWIFT_FILES+=("$SRC/Paths.swift")
 fi
 for f in "${FILES[@]}"; do SWIFT_FILES+=("$SRC/$f.swift"); done
-[ -n "$TEST_BASE" ] && [ "$SELFTEST" = 1 ] && SWIFT_FILES+=("$SRC/SelfTest.swift" "$SRC/SelfTestLive.swift")
+[ -n "$TEST_BASE" ] && [ "$SELFTEST" = 1 ] && SWIFT_FILES+=("$SRC/SelfTest.swift" "$SRC/SelfTestLive.swift" "$SRC/SelfTestWeb.swift")
 SWIFT_FILES+=("$SRC/main.swift")
 
 rm -rf "$APP"

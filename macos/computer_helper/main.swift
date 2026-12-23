@@ -39,10 +39,13 @@ func runHelper() -> Never {
     let broker = Broker(policy: policy, services: services, log: log, tabs: tabs, trust: TmuxTrustStore(path: Paths.base + "/tmux-trust"))
     let server = SocketServer(path: Paths.socket, broker: broker, table: table)
     // Live mode (experimental): nothing streams until the person ticks the live box in a session panel.
-    broker.live = RealLiveBackend()
+    let live = RealLiveBackend()
+    live.pages.recover()
+    broker.live = live
     broker.onRelaunch = {
         // The person's "Recheck" after granting a permission: macOS applies it to a new process only.
         log.record(caller: nil, tool: "helper", tier: nil, decision: "relaunch_for_permissions", session: nil, approval: nil, apps: [])
+        live.pages.end(tries: 0)
         server.stop()
         exit(0)
     }
@@ -53,6 +56,16 @@ func runHelper() -> Never {
     services.stopKeyOK = registerStopKey()
     stopKeyAction = { broker.endAll(reason: "stop_key", personDenied: true) }
     bannerStopAction = { broker.stopFromBanner() }
+
+    // Told to quit (an update, a kill): sessions end first, so nothing the helper set stays behind.
+    signal(SIGTERM) { _ in }        // a handler, not SIG_IGN: the programs it starts get the default back
+    let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    term.setEventHandler {
+        broker.endAll(reason: "terminated", personDenied: false)
+        server.stop()
+        exit(0)
+    }
+    term.resume()
 
     // Sleep, display sleep, fast user switch and screen lock end every session.
     let ws = NSWorkspace.shared.notificationCenter

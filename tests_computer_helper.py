@@ -357,6 +357,8 @@ try:
             started = subprocess.run(["/bin/sh", "-c", f'"{fake_exe}" >/dev/null 2>&1 & echo $!'], capture_output=True, text=True, timeout=30)
             launcher_pid = int(started.stdout.strip() or 0)
             time.sleep(0.3)
+        # The note of a helper that crashed: this number belongs to another process now, so nothing is touched and it is dropped.
+        (sm_base / "page-names").write_text(json.dumps([{"pid": launcher_pid, "started": 1}]), encoding="utf-8")
         proc = subprocess.Popen([exe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         sock_path = sm_base / "helper.sock"
         for _ in range(100):
@@ -366,6 +368,7 @@ try:
                 break
             time.sleep(0.1)
         check("helper started and made its socket", sock_path.exists(), f"exit={proc.poll()}")
+        check("and settled the note a crashed helper left", not (sm_base / "page-names").exists())
         if sock_path.exists():
             check("socket is 0600", (sock_path.stat().st_mode & 0o777) == 0o600, oct(sock_path.stat().st_mode))
             check("lock file and log folder are private",
@@ -454,6 +457,20 @@ try:
                 check("the log has the fixed fields and no free text",
                       all({"time", "caller", "ai", "pane", "tool", "tier", "decision", "session", "approval", "app", "role", "title", "tmux", "prev"} == set(o)
                           for o in objs) and all(o["role"] is None and o["title"] is None for o in objs))   # named by live steps only
+
+            # Told to quit: everything ends first, then exit 0 (a signal's default would skip it).
+            proc.terminate()
+            try:
+                term_code = proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                term_code = None
+            check("told to quit, it ends every session first and exits 0", term_code == 0 and not sock_path.exists() and any(
+                "terminated:sessions=" in p.read_text(encoding="utf-8") for p in (sm_base / "log").glob("*.jsonl")), term_code)
+            proc = subprocess.Popen([exe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for _ in range(100):
+                if sock_path.exists() or proc.poll() is not None:
+                    break
+                time.sleep(0.1)
 
             # The helper ends with ShellBot: kill the stand-in launcher and the helper follows, exit 0.
             if launcher_pid:

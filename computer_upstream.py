@@ -79,7 +79,7 @@ Live view (the person turned it on; experimental)
 13. An important step waits for the person: waiting_for_person and an approval_id; call mac_wait. On approved it is done:
    do not send it again, look. pi or opencode: every action waits. Else every step in browsers, mail, chat, file,
    terminal and AI apps waits, unless free_run ("don't ask each step"): then steps that send, delete, pay or close, share, grant,
-   type a password or key or paste in a browser (use mac_type), every step in terminal and AI apps or apps you did not name, and "unread": true (target at a screen edge) wait; finance apps are refused.
+   type a password or key or paste in a browser (use mac_type), every step in terminal and AI apps or apps you did not name, "unread": true (target at a screen edge) and "no_name": true (a page's button, focus or a web-based app whose names cannot be read) wait; finance apps are refused.
 14. person_active: the person is using the computer, wait a few seconds. screen_changed: the target moved, look again.
    blocked_app (System Settings, password apps, remote desktop, VPN, ShellBot): stop and tell the person.
    app_unknown (the target app cannot be told): look again or ask the person. mac_stop ends the session."""
@@ -316,6 +316,28 @@ def default_opener(app_path) -> None:
         raise RuntimeError("the default opener refuses while tests run")
     subprocess.run(["open", "-g", "-a", str(app_path)], check=False, timeout=15,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def close_left_pages(socket_path=None, app_path=None, opener=None) -> bool:
+    """A helper that crashed in a live session leaves its note of the browsers it had opened for reading (LiveWeb.swift). Start one:
+    it closes them at once and quits by itself when idle. Nothing without the note, or while a helper runs. True when one was started."""
+    path = Path(socket_path) if socket_path is not None else default_socket()
+    if not (path.parent / "page-names").is_file() or not hasattr(socket, "AF_UNIX"):
+        return False
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(2)
+        try:
+            s.connect(str(path))
+            return False
+        except (FileNotFoundError, ConnectionRefusedError):
+            pass
+        except OSError:
+            return False
+    app = Path(app_path) if app_path is not None else DEFAULT_APP
+    if not app.exists():
+        return False
+    (opener or default_opener)(app)
+    return True
 
 
 class _Failure(Exception):

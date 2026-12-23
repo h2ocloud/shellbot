@@ -225,8 +225,8 @@ extension LiveRules {
 
     /// Enter in a web page may send what was typed: a chat or mail page is a browser to the helper, not a chat app. It asks
     /// unless the focus is known to be a one-line field (search, address bar, a form's field) or a control whose own title
-    /// decides. A one-line field that names itself a message box asks too. A focus that cannot be read asks (fail closed);
-    /// this is about Enter only, never about clicks.
+    /// decides. A one-line field that names itself a message box asks too. A focus that cannot be read asks (fail closed).
+    /// This is about Enter only; LiveRules.cannotRead covers the other keys, typing and clicks.
     static let oneLineFields: Set<String> = ["AXTextField", "AXComboBox", "AXSearchField"]
     static let messageWords: [String] = ["message", "reply", "comment", "chat", "訊息", "留言", "回覆", "評論", "聊天",
                                          "消息", "回复", "评论", "メッセージ", "返信", "コメント"]

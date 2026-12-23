@@ -503,6 +503,13 @@ protocol LiveBackend: AnyObject {
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement])
     func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)]
     func hitTest(_ p: CGPoint) -> HitInfo?
+    /// During a live session: when a browser that keeps its pages' elements closed is in front, have it open them. `wait`: the
+    /// first time, give it up to `RealLiveBackend.pageWait` until a page can be read.
+    func openPageNames(wait: Bool)
+    /// An app that is a web page inside (LiveRules.isWebApp).
+    func isWebApp(_ bundleID: String?) -> Bool
+    /// A listed element's role and name as they are now (nil: it is gone).
+    func reread(_ e: LiveElement) -> LiveElement?
     /// The front app's focused element (nil when there is none, or it belongs to another app).
     func focused() -> HitInfo?
     /// Is this listed element a "Continue" on a sign-in page (`HitInfo.consent`)?
@@ -537,6 +544,7 @@ final class RealLiveBackend: LiveBackend {
     /// The AI's cursor, the field outline and the screen frame: the person sees whose pointer it is (Fx.swift).
     private let fx = FxOverlay()
     private let queue = DispatchQueue(label: "shellbot.computer.live")
+    let pages = PageNames()
 
     var accessibility: Bool { AXIsProcessTrusted() }
     var screenRecording: Bool { CGPreflightScreenCaptureAccess() }
@@ -867,9 +875,7 @@ final class RealLiveBackend: LiveBackend {
             let role = RealLiveBackend.string(el, kAXRoleAttribute)
             if RealLiveBackend.actionable.contains(role), let f = RealLiveBackend.frame(el), f.width >= 2, f.height >= 2,
                display.intersects(f) {
-                var label = RealLiveBackend.string(el, kAXTitleAttribute)
-                if label.isEmpty { label = RealLiveBackend.string(el, kAXDescriptionAttribute) }
-                if label.isEmpty { label = RealLiveBackend.string(el, "AXPlaceholderValue") }
+                let label = RealLiveBackend.label(el)
                 var value = ""
                 if role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox" || role == "AXSearchField"
                     || role == "AXCheckBox" || role == "AXSlider" {
@@ -935,7 +941,68 @@ final class RealLiveBackend: LiveBackend {
         return out
     }
 
+    /// How long a browser may take to open its pages (measured: 2.3 s).
+    static let pageWait: TimeInterval = 5
+
+    func openPageNames(wait: Bool) {
+        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication, LiveRules.opensOnRequest(bundleID: app.bundleIdentifier) else { return }
+        guard pages.open(app.processIdentifier), wait else { return }
+        let deadline = Date().addingTimeInterval(RealLiveBackend.pageWait)
+        while Date() < deadline && pages.active && !RealLiveBackend.showsPage(app.processIdentifier) { usleep(150_000) }
+    }
+
+    /// The front window has a page with something in it that can be read.
+    private static func showsPage(_ pid: pid_t) -> Bool {
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, 0.4)
+        guard let w = attr(root, kAXFocusedWindowAttribute) ?? attr(root, kAXMainWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() else { return false }
+        var queue = [w as! AXUIElement]  // swiftlint:disable:this force_cast
+        var visited = 0
+        while !queue.isEmpty && visited < 400 {
+            let el = queue.removeFirst()
+            visited += 1
+            let kids = attr(el, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            if string(el, kAXRoleAttribute) == "AXWebArea" && !kids.isEmpty { return true }
+            queue.append(contentsOf: kids.prefix(100))
+        }
+        return false
+    }
+
+    func isWebApp(_ bundleID: String?) -> Bool {
+        guard let id = bundleID, !id.isEmpty else { return false }
+        let at = NSRunningApplication.runningApplications(withBundleIdentifier: id).compactMap { $0.bundleURL }
+        return LiveRules.isWebApp(bundleID: id, frameworks: at.flatMap {
+            (try? FileManager.default.contentsOfDirectory(atPath: $0.path + "/Contents/Frameworks")) ?? []
+        })
+    }
+
+    func reread(_ e: LiveElement) -> LiveElement? {
+        guard let r = e.ref, CFGetTypeID(r) == AXUIElementGetTypeID() else { return nil }
+        let el = r as! AXUIElement  // swiftlint:disable:this force_cast
+        let role = RealLiveBackend.string(el, kAXRoleAttribute)
+        guard !role.isEmpty else { return nil }
+        return LiveElement(role: role, title: String(RealLiveBackend.label(el).prefix(80)), value: "", frame: e.frame, pid: e.pid, ref: r,
+                           subrole: RealLiveBackend.string(el, kAXSubroleAttribute))
+    }
+
+    private static func label(_ el: AXUIElement) -> String {
+        for name in [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue"] {
+            let s = string(el, name)
+            if !s.isEmpty { return s }
+        }
+        return ""
+    }
+
     func hitTest(_ p: CGPoint) -> HitInfo? {
+        let first = hitOnce(p)
+        guard LiveRules.category(bundleID: first?.bundleID) == .browser || isWebApp(first?.bundleID) else { return first }
+        return LiveRules.settled(first) {
+            usleep(LiveRules.settleGap)
+            return hitOnce(p)
+        }
+    }
+
+    private func hitOnce(_ p: CGPoint) -> HitInfo? {
         guard AXIsProcessTrusted() else { return nil }
         fx.hideOutlineNow()     // a field outline still fading from the last step must not be what the lookup finds
         let sys = AXUIElementCreateSystemWide()
@@ -1058,9 +1125,7 @@ final class RealLiveBackend: LiveBackend {
         guard let el = RealLiveBackend.focusedElement() else { return nil }
         var pid: pid_t = 0
         guard AXUIElementGetPid(el, &pid) == .success else { return nil }
-        var label = RealLiveBackend.string(el, kAXTitleAttribute)
-        if label.isEmpty { label = RealLiveBackend.string(el, kAXDescriptionAttribute) }
-        if label.isEmpty { label = RealLiveBackend.string(el, "AXPlaceholderValue") }
+        let label = RealLiveBackend.label(el)
         let role = RealLiveBackend.string(el, kAXRoleAttribute), subrole = RealLiveBackend.string(el, kAXSubroleAttribute)
         let head = LiveRules.oneLineFields.contains(role) && subrole != "AXSecureTextField"
             ? String(RealLiveBackend.string(el, kAXValueAttribute).prefix(32)) : ""
@@ -1214,8 +1279,9 @@ final class RealLiveBackend: LiveBackend {
             if wait > 0 { usleep(UInt32(wait * 1_000_000)) }
         }
         if personMoved() { return "person_active" }
-        // the glide took time: what is at the target now must be what was checked
-        return LiveRules.arrivalProblem(expected: context.expected, now: context.expected == nil ? nil : hitTest(target))
+        // the glide took time: what is at the target now must be what was checked. In a browser reading that takes a moment too.
+        let problem = LiveRules.arrivalProblem(expected: context.expected, now: context.expected == nil ? nil : hitTest(target))
+        return personMoved() ? "person_active" : problem
     }
 
     // MARK: what a step shows
@@ -1299,6 +1365,13 @@ final class RealLiveBackend: LiveBackend {
 
     func setBanner(_ on: Bool) {
         fx.setActive(on)
+        // Synchronous when it ends: the helper may exit right after.
+        if on {
+            pages.begin()
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.openPageNames(wait: false) }
+        } else {
+            pages.end()
+        }
         DispatchQueue.main.async { [banner = self.banner] in
             banner.hide()
             if on { banner.show() }

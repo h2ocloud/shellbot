@@ -20,6 +20,7 @@ import io
 import json
 import os
 import re
+import shutil
 import socket
 import socketserver
 import stat
@@ -486,6 +487,28 @@ time.sleep(0.3)
 check("with the feature off: every picture goes", not _new.exists() and (_d / "keep-me.txt").exists())
 check("the sweeper is a daemon thread", _t is not None and _t.daemon)
 (_d / "keep-me.txt").unlink()
+_calls = []
+_cs.start_sweeper(lambda: False, interval=0.05, force=True, also=lambda: (_calls.append(1), 1 / 0))
+time.sleep(0.3)
+check("what it also does runs every time, with the feature off and after an error too", len(_calls) >= 2, len(_calls))
+
+print("── a helper that crashed with a browser open for reading")
+if HAVE_UNIX:
+    _p = Path(tempfile.mkdtemp(prefix="sfpn"))
+    _started = []
+    def _close(sock, app=TMP):
+        return cu.close_left_pages(socket_path=sock, app_path=app, opener=_started.append)
+    check("no note: no helper is started", _close(_p / "helper.sock") is False and _started == [])
+    (_p / "page-names").write_text("[]")
+    check("the helper app is not installed: nothing", _close(_p / "helper.sock", _p / "no.app") is False and _started == [])
+    check("a note and no helper: one is started, which closes them", _close(_p / "helper.sock") is True and _started == [Path(TMP)], _started)
+    _started.clear()
+    H = FakeHelper()
+    (Path(H.path).parent / "page-names").write_text("[]")
+    check("a helper that runs keeps its note: nothing is started", _close(H.path) is False and _started == [], _started)
+    (Path(H.path).parent / "page-names").unlink()
+    H.stop()
+    shutil.rmtree(_p)
 
 print("── flag off")
 OFF_SETTINGS = [("both switches off", {"enabled": False}), ("section switch off, live on", {"enabled": False, "live": True}), ("not a boolean", {"enabled": "true", "live": "true"})]

@@ -320,6 +320,7 @@ extension Broker {
         let maxEdge = Int(min(1600, max(512, number(args["max_edge"]) ?? 1280)))
         let prev = liveState.look(pane)
         if !live.streaming { syncStream() }
+        live.openPageNames(wait: (args["elements"] as? Bool) != false)
         var frame = live.latest() ?? live.waitForChange(than: nil, timeout: 2.0)
         var status = "ok"
         if tool == "watch" {
@@ -390,6 +391,7 @@ extension Broker {
                            spec: AfterSpec, before: LiveFrame?, actionAt: TimeInterval) {
         liveState.setAction(pane, live.latest())
         guard spec.enabled else { return }
+        live.openPageNames(wait: spec.elements)
         guard policy.session(for: pane)?.id == sessionId, live.screenRecording,
               let f = live.settledFrame(after: actionAt, before: before?.thumb),
               policy.session(for: pane)?.id == sessionId,
@@ -442,6 +444,8 @@ extension Broker {
         var bundle: String?
         var typed: String?
         var dropHit: HitInfo?
+        // Judged by what can be read now, not when the session began: the browser may have come to the front or restarted since.
+        live.openPageNames(wait: true)
 
         switch tool {
         case "click", "drag", "scroll":
@@ -482,8 +486,8 @@ extension Broker {
             typed = text
             bundle = live.frontApp()?.bundleID
             focus = live.focused()
-            // A typed line break presses a focused button too.
-            if keys != nil, let f = focus, LiveRules.pressable.contains(f.role) { hit = f }
+            // A typed line break or space presses a focused button too.
+            if keys != nil || text.contains(" "), let f = focus, LiveRules.pressable.contains(f.role) { hit = f }
             desc = "type \(text.count) characters"
         case "key":
             guard let k = args["keys"] as? String, k.count <= 40, let combo = LiveRules.parseCombo(k) else {
@@ -501,8 +505,14 @@ extension Broker {
             if let problem = checkSeq() { return refuse(problem, "Look at the screen again (mac_look) and use that seq.") }
             guard let e = element(), let ref = e.ref else { return refuse("bad_args", "\"element\" must be an id from your last look.") }
             target = CGPoint(x: e.frame.midX, y: e.frame.midY)
-            hit = HitInfo(role: e.role, title: e.title, pid: e.pid, bundleID: live.bundleID(pid: e.pid), subrole: e.subrole)
-            bundle = hit?.bundleID
+            bundle = live.bundleID(pid: e.pid)
+            hit = HitInfo(role: e.role, title: e.title, pid: e.pid, bundleID: bundle, subrole: e.subrole)
+            if LiveRules.category(bundleID: bundle) == .browser || live.isWebApp(bundle) {
+                // A page may have turned the element into something else since it was listed: both names count, no name now is none.
+                let e2 = live.reread(e)
+                hit = HitInfo(role: e2?.role ?? "", title: e2?.title ?? "", pid: e.pid, bundleID: bundle, subrole: e2?.subrole ?? "")
+                if let t = e2?.title, LiveRules.isName(t), t != e.title { hit?.inner = [e.title] }
+            }
             // what is at the element's centre, read now: the pointer's arrival there is compared with it (the element's own
             // record above is what the tiers read)
             arrival = target.flatMap { live.hitTest($0) }
@@ -574,6 +584,12 @@ extension Broker {
         let drops = LiveRules.dropDeletes(title: dropHit?.title)
         // Under the effects' frame or a see-through screen layer, with nothing read underneath: ask (fail closed).
         let unread = hit?.unread == true || dropHit?.unread == true
+        // In a web page or a web app: nothing to tell what this step acts on, so no rule about names can catch it. Ask.
+        let dropApp = dropHit?.bundleID
+        let webApp = live.isWebApp(bundle)
+        let cannotRead = LiveRules.cannotRead(tool: tool, category: category, webApp: webApp, hit: hit, drop: dropHit,
+                                              dropInPage: tool == "drag" && (LiveRules.category(bundleID: dropApp) == .browser || live.isWebApp(dropApp)),
+                                              keys: keys, focused: focus)
         // What the text or the key does where it goes: sends in a web page, fills in a password, runs code from the address bar;
         // or the text is a key or a token, wherever it goes.
         let byInput = LiveRules.enterMaySend(category: category, keys: keys, typed: tool == "type" ? typed : nil, focused: focus)
@@ -582,7 +598,7 @@ extension Broker {
             || LiveRules.looksLikeSecret(typed) || hit?.consent == true
         // "Don't ask each step" was given for the apps the window listed: any other app asks at every step.
         let outside = session.freeRun && !LiveRules.inScope(bundleID: bundle, apps: session.apps)
-        let asCommit = commit || closes || drops || unread || byInput || outside
+        let asCommit = commit || closes || drops || unread || byInput || outside || cannotRead != nil
         let tier = LiveRules.tier(action: action, category: category, hit: hit, keys: keys,
                                   commit: asCommit, verified: session.verified, free: session.freeRun)
         let askedWithoutFree = LiveRules.tier(action: action, category: category, hit: hit, keys: keys,
@@ -647,8 +663,11 @@ extension Broker {
         if drops {
             lines.append(PanelLine(text: s.trashDropWarn, warn: true))
         }
-        if unread {
+        if unread && cannotRead == nil {
             lines.append(PanelLine(text: s.unreadWarn, warn: true))
+        }
+        if let why = cannotRead {
+            lines.append(PanelLine(text: why == .app ? s.webAppWarn : (why == .focus ? s.noFocusWarn : s.noNameWarn), warn: true))
         }
         if session.freeRun {
             lines.append(PanelLine(text: outside ? s.outsideApps : s.freeStillAsks, warn: true))
@@ -680,7 +699,8 @@ extension Broker {
         // Asked only because what is under the pointer could not be read: say so to the AI and in the audit log
         // (a fixed word), so it can be counted how often the screen-edge rule asks.
         var waiting: [String: Any] = ["approval_id": stepId]
-        if unread { waiting["unread"] = true }
+        if unread && cannotRead == nil { waiting["unread"] = true }
+        if cannotRead != nil { waiting["no_name"] = true }
         var reply = Reply(id: id, ok: true, status: "waiting_for_person", result: waiting, error: nil)
         reply.target = audit
         return (reply, .L3, session.id, stepId, [])
