@@ -273,22 +273,27 @@ def run(browser, base, engine):
           held and fr.evaluate(next_step) == "等你回一句", (held, fr.evaluate(next_step)))
     t = fr.locator("#vOver .wt").bounding_box()      # drag off 送出回覆 and let go over the title: that is no click
     page.mouse.move(t["x"] + 8, t["y"] + t["height"] / 2, steps=4)
+    page.wait_for_timeout(600)
+    dragged = fr.evaluate("() => document.querySelector('#vOver .wcard') === window.__card0")   # moving with the button down keeps the hold
     page.mouse.up()
     try:
         fr.wait_for_function(f"() => ({next_step})() === '示範改過的下一步 1'", timeout=4000)
         late = True
     except Exception:
         late = False
-    check("…let go off the button: nothing is sent, and the held redraw comes right after (the new next step), the text kept",
-          late and args_of(page, "task_user_act") == [] and fr.evaluate("document.querySelector('#vOver textarea').value") == "示範：加班，週五前交",
-          (late, fr.evaluate(next_step), args_of(page, "task_user_act")))
+    check("…dragged off the button, still held; let go: nothing is sent, and the held redraw comes right after (the new next step), the text kept",
+          dragged and late and args_of(page, "task_user_act") == [] and fr.evaluate("document.querySelector('#vOver textarea').value") == "示範：加班，週五前交",
+          (dragged, late, fr.evaluate(next_step), args_of(page, "task_user_act")))
     fr.evaluate("() => { window.__btn0 = document.querySelector('#vOver .wform .ok'); }")
     press("#vOver .wform .ok")
     store_change(2)
+    b = fr.locator("#vOver .wform .ok").bounding_box()   # a hand moves a little inside the button before letting go
+    page.mouse.move(b["x"] + b["width"] / 2 + 3, b["y"] + b["height"] / 2 + 2, steps=2)
+    page.wait_for_timeout(600)
     same = fr.evaluate("() => document.querySelector('#vOver .wform .ok') === window.__btn0")
     page.mouse.up()
     try:
-        page.wait_for_function("SFBoard.count() === 2", timeout=5000)
+        page.wait_for_function("window.__args.some(a => a[0] === 'task_user_act')", timeout=5000)
         sent = True
     except Exception:
         sent = False
@@ -298,7 +303,7 @@ def run(browser, base, engine):
           {"sent": sent, "same button under the mouse": same, "task_user_act": args_of(page, "task_user_act"), "text in the box": box})
     if not sent:                                     # the lost click: a second, plain click sends it; the checks below go on from there
         fr.click("#vOver .wform .ok")
-        page.wait_for_function("SFBoard.count() === 2", timeout=6000)
+    page.wait_for_function("SFBoard.count() === 2", timeout=6000)
     check("task_user_act(32, done, the text) was called", args_of(page, "task_user_act") == [["32", "done", "示範：加班，週五前交"]], args_of(page, "task_user_act"))
     try:   # the line to the bot goes out after the store's answer: wait for it rather than look at once
         page.wait_for_function("window.__args.some(a => a[0] === 'chat_send')", timeout=4000)
