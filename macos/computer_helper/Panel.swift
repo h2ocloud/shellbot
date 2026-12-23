@@ -63,6 +63,7 @@ struct PanelStrings: Equatable {
     /// LiveRules.cannotRead: no name, no known focus, an app that is a web page inside.
     let noNameWarn: String
     let noFocusWarn: String
+    let pageKeyWarn: String
     let webAppWarn: String
     /// A plain hint on a step panel (never a warning); %@ = the free-run checkbox's label as the session request panel shows it.
     let freeHint: String
@@ -102,7 +103,9 @@ struct PanelStrings: Equatable {
         freeNote: "While this is ticked it finishes the job without asking you at each step; clear it to be asked every time. "
             + "It still asks before steps it can tell will send, delete, pay, close, publish, share, grant access, make a key, fill in a password or paste in a browser, "
             + "and before every step in terminals and AI apps. In Chrome it reads the page's buttons during the session and asks when a button's name cannot be read; "
-            + "in other browsers, and in apps that show a web page inside, every step asks. Elsewhere a button with no readable label is not recognised and is not asked. Finance apps, remote desktop, VPN, passwords and System Settings stay off limits. The stop key ends it at any time; locking the screen ends it. Every step is logged (app and button, not what is typed).",
+            + "a key pressed on a page where no text field has the focus asks too. In other browsers, and in Electron-type apps (a web page inside), every step asks. "
+            + "Elsewhere, including apps that show their pages with the system's web view, a button with no readable label is not recognised and is not asked. "
+            + "A drag is judged where it starts and where it lands. Finance apps, remote desktop, VPN, passwords and System Settings stay off limits. The stop key ends it at any time; locking the screen ends it. Every step is logged (app and button, not what is typed).",
         minutes: "%d min",
         freeStillAsks: "Steps are not asked one by one now, but this one could send, delete, pay, close, publish, share, grant something, make a key, type a password, paste or run code, so it waits for you",
         browserEveryStep: "Steps are not asked one by one now, but reading this browser's page buttons has not been checked (only Chrome's has), so every step in it waits for you",
@@ -111,6 +114,7 @@ struct PanelStrings: Equatable {
         unreadWarn: "What is under the pointer could not be read (screen edge), so this step waits for you",
         noNameWarn: "The name of this button could not be read, so this step waits for you",
         noFocusWarn: "It could not be read which field or button this goes to, so this step waits for you",
+        pageKeyWarn: "This key goes to something in a web page that is not a text field, where a page can give a key any meaning, so this step waits for you",
         webAppWarn: "This app does not let ShellBot read its buttons reliably, so its steps wait for you",
         freeHint: "Asked at every step? Next time you allow, leave \u{201C}%@\u{201D} ticked (sending, deleting, paying and terminals still ask)")
 
@@ -147,7 +151,8 @@ struct PanelStrings: Equatable {
         freeBox: "這段時間不逐步問（實驗）：",
         freeNote: "勾著的時候它會自己做完，不會每一步都問你；想每一步都確認就取消勾選。"
             + "看得出會送出、刪除、付款、關閉、發布、分享、授權、產生金鑰、打密碼或在瀏覽器貼上的步驟，以及終端機和 AI 類 App 裡的每一步，仍會先問你。在 Chrome 裡，操作期間讀得到網頁按鈕，讀不到名稱的就問；"
-            + "其他瀏覽器和內建網頁的 App 每一步都問。其他 App 裡讀不到文字的按鈕認不出來，不會問。"
+            + "網頁上焦點不在輸入欄時按鍵也會問。其他瀏覽器和 Electron 類 App（裡面是網頁）每一步都問。"
+            + "其他 App（包括用系統網頁元件顯示頁面的 App）裡讀不到文字的按鈕認不出來，不會問。拖曳的起點和放下的地方都會檢查。"
             + "金融 App、遠端桌面、VPN、密碼和系統設定一律不碰。停止鍵隨時有效，鎖定螢幕就結束。每一步都記在稽核紀錄（App 和按鈕，不記打的字）。",
         minutes: "%d 分鐘",
         freeStillAsks: "現在不逐步問，但這一步可能會送出、刪除、付款、關閉、發布、分享、授權、產生金鑰、打密碼、貼上或執行程式碼，所以等你決定",
@@ -157,6 +162,7 @@ struct PanelStrings: Equatable {
         unreadWarn: "讀不到指標下面是什麼（螢幕邊緣），所以這一步等你決定",
         noNameWarn: "讀不到這個按鈕的名稱，所以這一步等你決定",
         noFocusWarn: "讀不到這會送到哪個欄位或按鈕，所以這一步等你決定",
+        pageKeyWarn: "這個按鍵會送到網頁裡不是輸入欄的地方，網頁可以讓按鍵做任何事，所以這一步等你決定",
         webAppWarn: "這個 App 的按鈕名稱讀不準，所以每一步都等你決定",
         freeHint: "每一步都要問？下次允許時讓「%@」保持勾選（傳送、刪除、付款、終端機仍會問）")
 

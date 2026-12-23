@@ -136,8 +136,8 @@
       '</div><button type="button" class="toggle-switch" id="setting-computer-use-enabled" role="switch"></button></div>' +
       '<div class="sfcu-enable sfcu-live"><div class="sx-txt">' +
         `<div class="sx-label">${esc(t('Live view (experimental)', '即時畫面（實驗性）'))}</div>` +
-        `<div class="sx-hint">${esc(t('Lets an AI see the whole screen and use the mouse and keyboard while you watch. You allow each session once in the ShellBot Computer window; then it works without asking at each step, except for important actions (send, delete, pay, close). In Chrome it reads a page\'s buttons and asks when a name cannot be read; in other browsers and in apps that show a web page inside, every step asks. Ctrl+Option+Esc stops it. Off by default.',
-          '讓 AI 在你看著的時候，看整個畫面、使用滑鼠和鍵盤。每次在「ShellBot Computer」視窗按一次允許，它就會自己做完；送出、刪除、付款、關閉這類重要動作照樣會問你。在 Chrome 裡它讀得到網頁按鈕，讀不到名稱的就問；其他瀏覽器和內建網頁的 App 每一步都問。按 Ctrl+Option+Esc 就會停止。預設關閉。'))}</div>` +
+        `<div class="sx-hint">${esc(t('Lets an AI see the whole screen and use the mouse and keyboard while you watch. You allow each session once in the ShellBot Computer window; then it works without asking at each step, except for important actions (send, delete, pay, close). In Chrome it reads a page\'s buttons and asks when a name cannot be read; in other browsers and in Electron-type apps (a web page inside), every step asks. Ctrl+Option+Esc stops it. Off by default.',
+          '讓 AI 在你看著的時候，看整個畫面、使用滑鼠和鍵盤。每次在「ShellBot Computer」視窗按一次允許，它就會自己做完；送出、刪除、付款、關閉這類重要動作照樣會問你。在 Chrome 裡它讀得到網頁按鈕，讀不到名稱的就問；其他瀏覽器和 Electron 類 App（裡面是網頁）每一步都問。按 Ctrl+Option+Esc 就會停止。預設關閉。'))}</div>` +
       '</div><button type="button" class="toggle-switch" id="setting-computer-use-live" role="switch"></button></div>' +
       '<div class="sfcu-enable sfcu-fx"><div class="sx-txt">' +
         `<div class="sx-label">${esc(t('Glow around the pointer', '指標光暈'))}</div>` +

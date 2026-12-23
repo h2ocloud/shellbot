@@ -32,6 +32,9 @@ extension SelfTest {
         ("test_a_web_app_asks_at_every_step_that_acts", testWebApp),
         ("test_an_element_that_changed_since_it_was_listed_is_judged_by_both_names", testChangedElement),
         ("test_every_session_end_closes_the_pages_and_every_step_looks_again", testPagesFollowTheSession),
+        ("test_a_drag_is_judged_at_both_ends_refusals_questions_and_the_sessions_apps", testDropEnd),
+        ("test_a_browser_no_list_names_or_one_that_opens_https_links_asks_like_any_browser", testUnlistedBrowsers),
+        ("test_in_a_page_a_key_or_text_on_something_that_is_not_a_text_field_asks", testPageKeys),
     ]
 
     private static func pageFile(_ name: String) -> String { testDir(name) + "/page-names" }
@@ -204,7 +207,8 @@ extension SelfTest {
         try expect(asked(rig, r) && r.result?["no_name"] == nil, "a Delete button asks for its own name")
         fake.focusedHit = inPage("AXButton", "Delete")
         try expect(asked(rig, try step("type", ["text": "a b"])), "a typed space presses the focused button: its name asks")
-        try runs("type", ["text": "ab"], "typing without one")
+        let letters = try step("type", ["text": "ab"])
+        try expect(letters.result?["page_key"] as? Bool == true && asked(rig, letters), "letters on a button can be the page's shortcuts: asks")
         // Outside a page nothing changes: an app's button without a name runs as before.
         fake.hit = HitInfo(role: "AXButton", title: "", pid: 321, bundleID: "com.apple.TextEdit")
         try runs("click", at, "an unnamed button in TextEdit")
@@ -323,5 +327,165 @@ extension SelfTest {
             end(rig)
             try expect(!fake.banner, "\(label): off, before the call returns")
         }
+    }
+
+    // MARK: 12/24 review: a drag's drop end, browsers no list names, keys on a page
+
+    private static func stepper(_ rig: Rig, _ fake: FakeLive) -> (String, [String: Any]) throws -> (Reply, Int) {
+        { tool, args in
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            var a = args; a["seq"] = seq
+            let before = fake.performed.count
+            return (rig.broker.handle(line: req(tool, a), caller: callerIn(paneA)), before)
+        }
+    }
+
+    /// Asks with that line in the window and nothing done; answered no.
+    private static func asksWith(_ rig: Rig, _ fake: FakeLive, _ r: (Reply, Int), _ label: String, _ line: ((PanelStrings) -> String)?) throws {
+        guard r.0.status == "waiting_for_person", let id = r.0.result?["approval_id"] as? String else {
+            throw TestFailure(message: "\(label) did not ask: \(r.0.status) \(r.0.error ?? "")")
+        }
+        try expect(fake.performed.count == r.1, "\(label): nothing done before the answer")
+        if let line = line, let m = rig.services.presented.last?.model {
+            try expect(m.actionLines.contains { $0.warn && $0.text == line(m.strings) }, "\(label): the window says why \(m.actionLines.map { $0.text })")
+        }
+        rig.services.results[id]?(.deny)
+        _ = rig.settle(callerIn(paneA), id)
+    }
+
+    static func testDropEnd() throws {
+        let start = HitInfo(role: "AXStaticText", title: "Notes for Monday", pid: 321, bundleID: "com.apple.TextEdit")
+        func at(_ id: String?, _ role: String = "AXGroup", _ title: String = "Upload here") -> HitInfo {
+            HitInfo(role: role, title: title, pid: 610, bundleID: id)
+        }
+        let drag: [String: Any] = ["x": 400, "y": 300, "x2": 800, "y2": 500]
+        let scope = ["com.apple.TextEdit", "com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox", "com.apple.Terminal", "com.figma.Desktop"]
+        let rig = Rig()
+        let fake = FakeLive()
+        fake.front = RunningApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 321, active: true)
+        fake.webAppIDs = ["com.figma.Desktop"]
+        guard rig.grantFree(callerIn(paneA), live: fake, apps: scope)?.freeRun == true else { throw TestFailure(message: "no free run") }
+        let step = stepper(rig, fake)
+        fake.hit = start
+        for (id, label, line) in [("com.apple.Safari", "into Safari", { (s: PanelStrings) in s.browserEveryStep }),
+                                  ("org.mozilla.firefox", "into Firefox", { (s: PanelStrings) in s.browserEveryStep }),
+                                  ("com.apple.Notes", "into Notes, an app the session did not list", { (s: PanelStrings) in s.outsideApps }),
+                                  ("com.apple.Terminal", "into Terminal", { (s: PanelStrings) in s.freeStillAsks }),
+                                  ("com.figma.Desktop", "into a web app", { (s: PanelStrings) in s.webAppWarn })] {
+            fake.hits = [1000: at(id)]
+            try asksWith(rig, fake, try step("drag", drag), "a drag from TextEdit \(label)", line)
+            let m = rig.services.presented.last?.model
+            try expect(m?.actionLines.contains { $0.warn && $0.text.contains("→") && $0.text.contains(id) } == true, "\(label): the window names the app it lands in")
+        }
+        for (id, label) in [("com.apple.systempreferences", "System Settings"), ("com.1password.1password", "1Password"),
+                            ("com.apple.keychainaccess", "Keychain Access"), ("com.apple.stocks", "a finance app (free run)")] {
+            fake.hits = [1000: at(id)]
+            let (r, before) = try step("drag", drag)
+            try expect(r.status == "blocked_app" && fake.performed.count == before, "a drop into \(label) is refused: \(r.status)")
+        }
+        fake.hits = [1000: at(nil)]
+        let (unknown, b0) = try step("drag", drag)
+        try expect(unknown.status == "app_unknown" && fake.performed.count == b0, "a drop whose app cannot be told is refused: \(unknown.status)")
+        for (id, label) in [("com.google.Chrome", "a named area in Chrome"), ("com.apple.TextEdit", "a named area in TextEdit")] {
+            fake.hits = [1000: at(id)]
+            let (r, before) = try step("drag", drag)
+            try expect(r.status == "done" && fake.performed.count == before + 1, "a drop on \(label) runs as before: \(r.status)")
+        }
+        // Without "don't ask each step": the same refusals; the drop's app kind asks as a step there would.
+        let plain = Rig()
+        let f2 = FakeLive()
+        f2.front = RunningApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 321, active: true)
+        plain.grantLive(callerIn(paneA), live: f2)
+        let step2 = stepper(plain, f2)
+        f2.hit = start
+        for id in ["com.apple.Safari", "com.apple.stocks", "com.apple.Terminal", "com.apple.mail"] {
+            f2.hits = [1000: at(id)]
+            try asksWith(plain, f2, try step2("drag", drag), "plain session: a drop into \(id)", nil)
+        }
+        for id in ["com.apple.systempreferences", "com.bitwarden.desktop"] {
+            f2.hits = [1000: at(id)]
+            let (r, before) = try step2("drag", drag)
+            try expect(r.status == "blocked_app" && f2.performed.count == before, "plain session: a drop into \(id) is refused: \(r.status)")
+        }
+        f2.hits = [1000: at("com.apple.Notes")]
+        let (notes, b1) = try step2("drag", drag)
+        try expect(notes.status == "done" && f2.performed.count == b1 + 1, "plain session: a drop on a named area in Notes runs, as a click there would: \(notes.status)")
+    }
+
+    static func testUnlistedBrowsers() throws {
+        defer { WebOpeners.shared.set(nil) }
+        let listed = ["org.chromium.Chromium", "company.thebrowser.dia", "com.kagi.kagimacOS", "app.zen-browser.zen",
+                      "com.duckduckgo.macos.browser", "org.mozilla.nightly", "org.torproject.torbrowser"]
+        for id in listed { try expect(LiveRules.category(bundleID: id) == .browser, "\(id) is a browser") }
+        for id in ["org.chromium.Chromium", "company.thebrowser.dia", "net.imput.helium"] {
+            try expect(LiveRules.opensOnRequest(bundleID: id), "\(id) keeps its page names closed until asked")
+        }
+        for id in ["org.mozilla.nightly", "org.torproject.torbrowser", "com.kagi.kagimacOS", "com.duckduckgo.macos.browser"] {
+            try expect(!LiveRules.opensOnRequest(bundleID: id), "\(id) shows its pages without being asked")
+        }
+        WebOpeners.shared.set(["com.example.NewBrowser", "com.apple.stocks", "com.apple.Terminal", "com.apple.mail"])
+        WebOpeners.shared.refreshIfStale(now: 1e12)
+        try expect(LiveRules.category(bundleID: "com.example.NewBrowser") == .browser, "an app that opens https links is a browser")
+        try expect(!LiveRules.opensOnRequest(bundleID: "com.example.NewBrowser"), "...but its page names are not opened")
+        try expect(LiveRules.category(bundleID: "com.apple.stocks") == .finance && LiveRules.category(bundleID: "com.apple.Terminal") == .powerTool
+                   && LiveRules.category(bundleID: "com.apple.mail") == .communication, "a listed kind stays: the https list only adds")
+        try expect(LiveRules.category(bundleID: "com.apple.TextEdit") == .general, "an app on neither list stays general")
+        let rig = Rig()
+        let fake = FakeLive()
+        guard rig.grantFree(callerIn(paneA), live: fake)?.freeRun == true else { throw TestFailure(message: "no free run") }
+        let step = stepper(rig, fake)
+        for id in ["org.chromium.Chromium", "company.thebrowser.dia", "com.example.NewBrowser"] {
+            fake.front = RunningApp(name: id, bundleID: id, pid: 520, active: true)
+            fake.bundles[520] = id
+            for title in ["Next", ""] {
+                fake.hit = HitInfo(role: "AXButton", title: title, pid: 520, bundleID: id)
+                try asksWith(rig, fake, try step("click", ["x": 400, "y": 300]), "a \(title.isEmpty ? "nameless" : "named") button in \(id)",
+                             { $0.browserEveryStep })
+            }
+        }
+        let plain = Rig()
+        let f2 = FakeLive()
+        plain.grantLive(callerIn(paneA), live: f2)
+        f2.hit = HitInfo(role: "AXButton", title: "Next", pid: 520, bundleID: "org.chromium.Chromium")
+        try asksWith(plain, f2, try stepper(plain, f2)("click", ["x": 400, "y": 300]), "plain session: a named button in Chromium", nil)
+    }
+
+    static func testPageKeys() throws {
+        let dir = testDir("pagekey")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let (rig, fake, step) = try pageRig(AuditLog(dir: dir))
+        var asked = 0
+        func asks(_ tool: String, _ args: [String: Any], _ label: String) throws {
+            let before = fake.performed.count
+            let r = try step(tool, args)
+            try expect(r.result?["page_key"] as? Bool == true, "\(label): says why: \(r.status) \(r.result ?? [:])")
+            try asksWith(rig, fake, (r, before), label, { $0.pageKeyWarn })
+            asked += 1
+        }
+        func runs(_ tool: String, _ args: [String: Any], _ label: String) throws {
+            let r = try step(tool, args)
+            try expect(r.status == "done", "\(label) runs: \(r.status) \(r.error ?? "")")
+        }
+        fake.focusedHit = inPage("AXRow", "Message from a friend")
+        for k in ["e", "shift+3", "delete", "j", "return", "cmd+shift+e"] { try asks("key", ["keys": k], "\(k) on a named row") }
+        for t in ["#", "e", "a b"] { try asks("type", ["text": t], "typing \(t) on a named row") }
+        fake.focusedHit = inPage("AXLink", "Archive")
+        try asks("key", ["keys": "e"], "e on a named link")
+        for k in ["tab", "shift+tab", "down", "escape"] { try runs("key", ["keys": k], "\(k) on a named row or link") }
+        fake.focusedHit = inPage("AXLink", "Next page")
+        try runs("key", ["keys": "return"], "Enter on a link named Next page")
+        fake.focusedHit = inPage("AXButton", "Next")
+        try runs("key", ["keys": "space"], "Space on a button named Next")
+        fake.focusedHit = inPage("AXTextField", "Search")
+        try runs("type", ["text": "#e"], "typing into a field")
+        try runs("key", ["keys": "e"], "a letter key in a field")
+        // Outside a page nothing changes.
+        try expect(LiveRules.cannotRead(tool: "key", category: .general, webApp: false, hit: nil, drop: nil, dropInPage: false, keys: "e",
+                                        focused: HitInfo(role: "AXRow", title: "Row", pid: 1, bundleID: "com.apple.TextEdit")) == nil,
+                   "a key on a row in an app that is not a browser is judged as before")
+        let lines = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }.flatMap {
+            ((try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8)) ?? "").split(separator: "\n")
+        }
+        try expect(lines.filter { $0.contains("waiting_for_person:page_key") }.count == asked, "each is counted in the log: \(asked)")
     }
 }

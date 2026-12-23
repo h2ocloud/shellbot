@@ -380,7 +380,7 @@ extension SelfTest {
         let runs: [(String, HitInfo)] = [
             ("the address bar", field("AXTextField", "Address and search bar")), ("a search field", field("AXTextField", "Search", "AXSearchField")),
             ("a combo box", field("AXComboBox", "Search")),
-            ("a form's field", field("AXTextField", "Note")), ("a focused link", field("AXLink", "Developer settings")),
+            ("a form's field", field("AXTextField", "Note")),
         ]
         for (label, focus) in runs {
             try expect(try enter("key", ["keys": "return"], in: focus) == "done", "Enter in \(label) runs")
@@ -390,6 +390,12 @@ extension SelfTest {
             for text in ["a\tb", "a\thello\n", "a\nb", "a\n\n", "a\r\nb", "a\u{2028}b"] {
                 try expect(try enter("type", ["text": text], in: focus) == "waiting_for_person", "\(text.debugDescription) in \(label) asks")
             }
+        }
+        // A focused link: Enter presses it and its name decides; typed text on it asks, letters can be the page's shortcuts (12/24 review).
+        let link = field("AXLink", "Developer settings")
+        try expect(try enter("key", ["keys": "return"], in: link) == "done", "Enter on a focused link runs")
+        for text in ["github.com\n", "\n", "e"] {
+            try expect(try enter("type", ["text": text], in: link) == "waiting_for_person", "typing \(text.debugDescription) on a focused link asks")
         }
         try expect(try enter("type", ["text": "hello\r\n"], in: field("AXTextArea")) == "waiting_for_person", "CR LF is Enter too")
         try expect(try enter("key", ["keys": "cmd+return"], in: field("AXTextField", "Note")) == "waiting_for_person", "cmd+Enter asks everywhere")

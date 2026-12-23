@@ -18,11 +18,48 @@ enum Unreadable: Equatable {
     case focus
     /// An app that shows its window with a built-in Chromium: none of its names can be relied on.
     case app
+    /// A key, or typed text, on something in a page that is not a text field (a row, a link): a page can give any key a meaning
+    /// of its own (# archives, e deletes), which no name tells.
+    case key
+}
+
+/// Apps that say they open https links, from Launch Services: a browser that no list names (a new Chromium, a fork) is still
+/// one, so its steps ask like any browser's. Counts only for an app no list gives a kind; an extra one only asks more.
+final class WebOpeners {
+    static let shared = WebOpeners()
+    static let refreshSeconds: TimeInterval = 60
+    private let lock = NSLock()
+    private var ids: Set<String> = []
+    private var at: TimeInterval = -.infinity
+
+    func contains(_ id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return ids.contains(id.lowercased())
+    }
+
+    /// A test sets the list (and nothing refreshes it until `set(nil)`).
+    func set(_ list: Set<String>?) {
+        lock.lock(); defer { lock.unlock() }
+        ids = Set((list ?? []).map { $0.lowercased() })
+        at = list == nil ? -.infinity : .infinity
+    }
+
+    func refreshIfStale(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        lock.lock()
+        let stale = now - at > WebOpeners.refreshSeconds
+        lock.unlock()
+        guard stale, let url = URL(string: "https://example.com") else { return }
+        let found = Set(NSWorkspace.shared.urlsForApplications(toOpen: url).compactMap { Bundle(url: $0)?.bundleIdentifier?.lowercased() })
+        lock.lock()
+        if at != .infinity { ids = found; at = now }
+        lock.unlock()
+    }
 }
 
 extension LiveRules {
-    /// Browsers whose pages are readable without asking.
-    static let openBrowsers = ["com.apple.safari", "org.mozilla.firefox"]
+    /// Browsers whose pages are readable without asking (WebKit and Gecko ones).
+    static let openBrowsers = ["com.apple.safari", "org.mozilla.", "org.torproject.", "com.kagi.kagimacos", "com.duckduckgo.",
+                               "io.gitlab.librewolf", "net.waterfox", "one.ablaze.floorp"]
 
     /// The one browser whose page buttons were read on a real Mac (12/23, Chrome 159). "Don't ask each step" goes by the names in
     /// a web page only there; in any other browser (Safari, Firefox, Edge, Brave, Arc, Chrome's own Beta and Canary) every step asks.
@@ -33,13 +70,15 @@ extension LiveRules {
         return measuredBrowsers.contains(id)
     }
 
-    /// A browser that opens its pages' elements only when asked.
+    /// A browser that opens its pages' elements only when asked. Only a listed one: the setting is not put on an app that is a
+    /// browser only because it opens https links.
     static func opensOnRequest(bundleID: String?) -> Bool {
-        guard let id = bundleID?.lowercased(), category(bundleID: id) == .browser else { return false }
+        guard let id = bundleID?.lowercased(), listedBrowser(id) else { return false }
         return !openBrowsers.contains { id.hasPrefix($0) }
     }
 
-    /// Apps that are a web page inside (Electron and the like), by a framework they carry, so a new one needs no list.
+    /// Apps that are a web page inside (Electron, CEF, NW.js), by a framework they carry, so a new one needs no list. An app that
+    /// shows its pages with the system's WebKit (Tauri and the like) carries none and is not told apart: it is judged as any app.
     static let webFrameworks = ["electron framework.framework", "chromium embedded framework.framework", "nwjs framework.framework"]
     static let webApps = ["com.microsoft.teams2"]
 
@@ -87,9 +126,21 @@ extension LiveRules {
         if tool == "drag" && dropInPage && nameless(drop) { return .name }
         guard category == .browser else { return nil }
         switch tool {
-        case "type", "key": return nameless(focused) ? .focus : nil
+        case "type", "key":
+            if nameless(focused) { return .focus }
+            // A text field takes the keys as text. Enter or Space on a button or a link presses it: its name decides. Tab moves on.
+            // Anything else on a row, a link or a button can be the page's own shortcut (12/24 review).
+            guard let f = focused, !textEntry.contains(f.role) else { return nil }
+            if tool == "key", keyPresses(keys) && pressable.contains(f.role) || movesFocus(keys) { return nil }
+            return .key
         default: return nameless(hit) ? .name : nil
         }
+    }
+
+    /// Tab and Shift+Tab: the focus moves to the next control, nothing is done.
+    static func movesFocus(_ keys: String?) -> Bool {
+        guard let k = keys, let (all, code) = parseCombo(k), Int(code) == kVK_Tab else { return false }
+        return all.intersection([.maskCommand, .maskShift, .maskControl, .maskAlternate]).isSubset(of: [.maskShift])
     }
 
     /// Chromium answers "what is at this point" from what it last knew there and looks it up only afterwards (measured on

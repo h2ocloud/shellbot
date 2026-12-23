@@ -237,7 +237,12 @@ enum LiveRules {
                                 "com.microsoft.outlook", "us.zoom.xos", "com.google.chat", "com.readdle.smartemail"]
     static let browsers = ["com.apple.safari", "com.google.chrome", "org.mozilla.firefox", "com.microsoft.edgemac",
                            "company.thebrowser.browser", "com.brave.browser", "com.operasoftware.opera", "com.vivaldi.vivaldi",
-                           "com.openai.atlas", "ai.perplexity.comet"]
+                           "com.openai.atlas", "ai.perplexity.comet",
+                           // and ones no list had (12/24); any other app that opens https links counts too (WebOpeners)
+                           "org.chromium.chromium", "company.thebrowser.dia", "com.kagi.kagimacos", "app.zen-browser.zen",
+                           "com.duckduckgo.macos.browser", "org.mozilla.nightly", "org.torproject.torbrowser", "net.imput.helium",
+                           "com.sigmaos.sigmaos.macos", "io.gitlab.librewolf-community", "net.waterfox.waterfox", "one.ablaze.floorp",
+                           "ru.yandex.desktop.yandex-browser"]
     static let fileManagers = ["com.apple.finder", "com.binarynights.forklift", "com.cocoatech.pathfinder"]
     static let finance = ["com.apple.wallet", "com.apple.stocks", "com.paypal", "com.intuit"]
     /// Apps that run commands or other agents: terminals and SSH clients, script and automation tools, launchers,
@@ -265,7 +270,12 @@ enum LiveRules {
         if has(fileManagers) { return .fileManager }
         if has(finance) { return .finance }
         if has(powerTools) { return .powerTool }
+        if WebOpeners.shared.contains(id) { return .browser }
         return .general
+    }
+
+    static func listedBrowser(_ id: String) -> Bool {
+        browsers.contains { id == $0 || id.hasPrefix($0 + ".") || id.hasPrefix($0) }
     }
 
     /// The tier of a live action: the existing Tiering, and an unverified AI (pi, opencode: nothing to check its
@@ -936,6 +946,7 @@ final class RealLiveBackend: LiveBackend {
     static let pageWait: TimeInterval = 5
 
     func openPageNames(wait: Bool) {
+        WebOpeners.shared.refreshIfStale()
         guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication, LiveRules.opensOnRequest(bundleID: app.bundleIdentifier) else { return }
         guard pages.open(app.processIdentifier), wait else { return }
         let deadline = Date().addingTimeInterval(RealLiveBackend.pageWait)

@@ -547,6 +547,17 @@ extension Broker {
         if LiveRules.isBlocked(bundleID: bundle) {
             return refuse("blocked_app", blockedAppMessage(bundle))
         }
+        // A drag's other end is a step in the app it lands in: the same refusals and questions as where it starts (12/24 review).
+        let dropApp = dropHit?.bundleID
+        if tool == "drag" {
+            if (dropApp ?? "").isEmpty {
+                return refuse("app_unknown", "Cannot tell which app the drag would end in, so it is refused. Look again, or ask the person.")
+            }
+            if LiveRules.isBlocked(bundleID: dropApp) {
+                return refuse("blocked_app", blockedAppMessage(dropApp))
+            }
+        }
+        let dropCategory: Category? = tool == "drag" ? LiveRules.category(bundleID: dropApp) : nil
         if tool == "type" || tool == "key" {
             // Keys go to the front app's window: it must be on the screen this tab last looked at. Cannot see it,
             // cannot type into it (12/17: three displays, the picture showed one, the window was on another).
@@ -570,7 +581,7 @@ extension Broker {
             return refuse("person_active", "The person is using the mouse or keyboard. Wait a few seconds, then look again.")
         }
         let category = LiveRules.category(bundleID: bundle)
-        if session.freeRun && category == .finance {
+        if session.freeRun && (category == .finance || dropCategory == .finance) {
             return refuse("blocked_app", "While steps are not asked one by one, finance apps are not touched at all. Stop and tell the person.")
         }
         // A window's close button (maybe unsaved work) and a drop on the Trash ask like a committing step, in every mode.
@@ -585,8 +596,7 @@ extension Broker {
         // Under the effects' frame or a see-through screen layer, with nothing read underneath: ask (fail closed).
         let unread = hit?.unread == true || dropHit?.unread == true
         // In a web page or a web app: nothing to tell what this step acts on, so no rule about names can catch it. Ask.
-        let dropApp = dropHit?.bundleID
-        let webApp = live.isWebApp(bundle)
+        let webApp = live.isWebApp(bundle) || (tool == "drag" && live.isWebApp(dropApp))
         let cannotRead = LiveRules.cannotRead(tool: tool, category: category, webApp: webApp, hit: hit, drop: dropHit,
                                               dropInPage: tool == "drag" && (LiveRules.category(bundleID: dropApp) == .browser || live.isWebApp(dropApp)),
                                               keys: keys, focused: focus)
@@ -597,14 +607,23 @@ extension Broker {
             || LiveRules.runsScriptURL(category: category, keys: keys, typed: typed, focused: focus)
             || LiveRules.looksLikeSecret(typed) || hit?.consent == true
         // "Don't ask each step" was given for the apps the window listed: any other app asks at every step.
-        let outside = session.freeRun && !LiveRules.inScope(bundleID: bundle, apps: session.apps)
+        // Both ends of a drag count.
+        let outside = session.freeRun && (!LiveRules.inScope(bundleID: bundle, apps: session.apps)
+                                          || (tool == "drag" && !LiveRules.inScope(bundleID: dropApp, apps: session.apps)))
         // ... and by the names in a web page only in the browser measured on a real Mac: in any other browser every step asks.
-        let browserUnmeasured = session.freeRun && category == .browser && !LiveRules.pageNamesMeasured(bundleID: bundle)
+        let browserUnmeasured = session.freeRun && ((category == .browser && !LiveRules.pageNamesMeasured(bundleID: bundle))
+                                                    || (dropCategory == .browser && !LiveRules.pageNamesMeasured(bundleID: dropApp)))
         let asCommit = commit || closes || drops || unread || byInput || outside || browserUnmeasured || cannotRead != nil
-        let tier = LiveRules.tier(action: action, category: category, hit: hit, keys: keys,
-                                  commit: asCommit, verified: session.verified, free: session.freeRun)
-        let askedWithoutFree = LiveRules.tier(action: action, category: category, hit: hit, keys: keys,
-                                              commit: asCommit, verified: session.verified) == .L3
+        // The drop end is judged as a step in its own app (its kind, the name where it lands); the stricter end counts.
+        func tierOf(free: Bool) -> Tier {
+            let start = LiveRules.tier(action: action, category: category, hit: hit, keys: keys,
+                                       commit: asCommit, verified: session.verified, free: free)
+            guard let dc = dropCategory else { return start }
+            return max(start, LiveRules.tier(action: action, category: dc, hit: dropHit, keys: nil,
+                                             commit: asCommit, verified: session.verified, free: free))
+        }
+        let tier = tierOf(free: session.freeRun)
+        let askedWithoutFree = tierOf(free: false) == .L3
         let intent = StepNote.intent(args["intent"] as? String, typed: typed)
         let previousTarget = liveState.lastTarget(session.id)
         if let b = bundle { liveState.setLastTarget(session.id, b) }
@@ -653,8 +672,15 @@ extension Broker {
                                     apps: [], reason: "", languages: services.languages(), kind: .action)
         let s = model.strings
         let appName = bundle.flatMap { services.lookupApps(bundleIDs: [$0]).first?.name } ?? (bundle ?? "?")
+        var targetText = "\(s.targetLabel): \(appName)" + (bundle.map { " (\($0))" } ?? "")
+        var dropsElsewhere = false
+        if let d = dropApp, tool == "drag", d.lowercased() != (bundle ?? "").lowercased() {
+            let dropName = services.lookupApps(bundleIDs: [d]).first?.name ?? d
+            targetText += " → \(dropName) (\(d))"
+            dropsElsewhere = true
+        }
         var lines = [PanelLine(text: "\(s.actionLabel): \(PanelModel.sanitize(desc, limit: 200))", warn: false),
-                     PanelLine(text: "\(s.targetLabel): \(appName)" + (bundle.map { " (\($0))" } ?? ""), warn: false)]
+                     PanelLine(text: targetText, warn: dropsElsewhere)]
         if let text = typed {
             lines.append(PanelLine(text: "\(s.typedLabel): \(PanelModel.sanitize(text, limit: LiveRules.maxText))", warn: true))
         }
@@ -671,7 +697,14 @@ extension Broker {
             lines.append(PanelLine(text: s.unreadWarn, warn: true))
         }
         if let why = cannotRead {
-            lines.append(PanelLine(text: why == .app ? s.webAppWarn : (why == .focus ? s.noFocusWarn : s.noNameWarn), warn: true))
+            let text: String
+            switch why {
+            case .app: text = s.webAppWarn
+            case .focus: text = s.noFocusWarn
+            case .key: text = s.pageKeyWarn
+            case .name: text = s.noNameWarn
+            }
+            lines.append(PanelLine(text: text, warn: true))
         }
         if session.freeRun {
             lines.append(PanelLine(text: outside ? s.outsideApps : (browserUnmeasured ? s.browserEveryStep : s.freeStillAsks), warn: true))
@@ -704,7 +737,7 @@ extension Broker {
         // (a fixed word), so it can be counted how often the screen-edge rule asks.
         var waiting: [String: Any] = ["approval_id": stepId]
         if unread && cannotRead == nil { waiting["unread"] = true }
-        if cannotRead != nil { waiting["no_name"] = true }
+        if let why = cannotRead { waiting[why == .key ? "page_key" : "no_name"] = true }
         var reply = Reply(id: id, ok: true, status: "waiting_for_person", result: waiting, error: nil)
         reply.target = audit
         return (reply, .L3, session.id, stepId, [])
