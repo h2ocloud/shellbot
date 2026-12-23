@@ -434,19 +434,24 @@
 
   const escHtml = s => String(s == null ? '' : s).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Code and links are held aside as `\0n\0` while the other marks are read. A link can hold code, so each link
+  // fills its own placeholders before it is held: the words get the drawn code, the address the text as written.
   function inline(src) {
-    const keep = [];
-    const hold = html => `\u0000${keep.push(html) - 1}\u0000`;
-    let s = escHtml(src);
-    s = s.replace(/`([^`\n]+)`/g, (_, c) => hold(`<code>${c}</code>`));
-    s = s.replace(/\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]+)\)/g,
-      (_, label, url) => hold(`<a class="cm-link" href="#" data-url="${url}">${label}</a>`));
-    s = s.replace(/(^|[\s(（])(https?:\/\/[^\s<()（）]+[^\s<()（）.,;:!?。，；：！？'"])/g,
-      (_, pre, url) => pre + hold(`<a class="cm-link" href="#" data-url="${url}">${url}</a>`));
+    const keep = [], typed = [];
+    const hold = (html, raw) => { typed.push(raw); return `\u0000${keep.push(html) - 1}\u0000`; };
+    const fill = (t, from) => t.replace(/\u0000(\d+)\u0000/g, (_, i) => from[+i]);
+    let s = escHtml(src).replace(/\u0000/g, '\ufffd');        // a typed NUL cannot forge a placeholder
+    s = s.replace(/`([^`\n]+)`/g, (m, c) => hold(`<code>${c}</code>`, m));
+    s = s.replace(/\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]+)\)/g, (m, label, held) => {
+      const url = fill(held, typed);
+      return /[\s)]/.test(url) ? m : hold(`<a class="cm-link" href="#" data-url="${url}">${fill(label, keep)}</a>`, m);
+    });
+    s = s.replace(/(^|[\s(（])(https?:\/\/[^\s<()（）\u0000]+[^\s<()（）.,;:!?。，；：！？'"\u0000])/g,
+      (_, pre, url) => pre + hold(`<a class="cm-link" href="#" data-url="${url}">${url}</a>`, url));
     s = s.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?![\w*])/g, '$1<em>$2</em>');
     s = s.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
-    return s.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[+i]);
+    return fill(s, keep);
   }
   // An outside bot's link whose words are not its address ([https://a.example](https://b.example), [log in](…)) shows
   // where it really goes: the real host after the words, the whole address on hover. md() makes every link the same
