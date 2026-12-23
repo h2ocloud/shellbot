@@ -503,6 +503,8 @@ protocol LiveBackend: AnyObject {
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement])
     func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)]
     func hitTest(_ p: CGPoint) -> HitInfo?
+    /// Waits until the approval window that was just answered is off the screen (HelperWindows.gone); false when it stays.
+    func approvalWindowGone() -> Bool
     /// During a live session: when a browser that keeps its pages' elements closed is in front, have it open them. `wait`: the
     /// first time, give it up to `RealLiveBackend.pageWait` until a page can be read.
     func openPageNames(wait: Bool)
@@ -992,6 +994,8 @@ final class RealLiveBackend: LiveBackend {
         }
         return ""
     }
+
+    func approvalWindowGone() -> Bool { HelperWindows.gone() }
 
     func hitTest(_ p: CGPoint) -> HitInfo? {
         let first = hitOnce(p)

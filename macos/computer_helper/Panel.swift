@@ -506,6 +506,30 @@ enum HelperWindows {
     static var onChange: (() -> Void)?
     static func opened() { open += 1; onChange?() }
     static func closed() { open = max(0, open - 1); onChange?() }
+
+    /// The window closed last. It takes about 0.2 s to fade; until the window server drops it, a lookup at a point under it
+    /// reaches this app, which has nothing there any more, and the target underneath reads as gone.
+    private static let lock = NSLock()
+    private static var closing: Int?
+    static func closes(_ number: Int) { lock.lock(); closing = number; lock.unlock() }
+
+    /// Waits until that window is off the screen; false when it still is not after `limit`. Not on the main thread: the fade needs it.
+    static func gone(within limit: TimeInterval = 1) -> Bool {
+        lock.lock(); let number = closing; lock.unlock()
+        guard let n = number else { return true }
+        let end = ProcessInfo.processInfo.systemUptime + limit
+        while listed(n) {
+            if ProcessInfo.processInfo.systemUptime >= end { return false }
+            usleep(10_000)
+        }
+        return true
+    }
+
+    /// A list that cannot be read says nothing: the window counts as still there.
+    private static func listed(_ number: Int) -> Bool {
+        guard let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return true }
+        return all.contains { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue == number }
+    }
 }
 
 final class ApprovalPanelController: NSObject, NSWindowDelegate {
@@ -916,6 +940,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         sampler?.invalidate()
         sampler = nil
         panel?.delegate = nil
+        if let p = panel { HelperWindows.closes(p.windowNumber) }
         panel?.orderOut(nil)
         panel?.close()
         if panel != nil { HelperWindows.closed() }

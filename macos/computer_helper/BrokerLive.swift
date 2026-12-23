@@ -716,23 +716,32 @@ extension Broker {
             return
         }
         liveState.update(stepId) { $0.state = .running }
+        let answered = ProcessInfo.processInfo.systemUptime
         liveState.queue.async { [weak self] in
             guard let self = self else { return }
             var error: String?
             var via: String?
             var screen: [String: Any] = [:]
+            var found: (at: String, hit: HitInfo?)?        // what was at the target instead, for the log
             if let live = self.live {
+                // The answered window fades over the target: look only once it is gone. The comparison stays as strict as it was.
+                let windowGone = live.approvalWindowGone()
                 let session = self.policy.session(for: step.pane)
                 if session?.id != step.sessionId {
                     error = "session_expired"
+                } else if step.point != nil && !windowGone {
+                    error = "screen_changed"
+                    found = ("own_window", nil)
                 } else if let p = step.point, let before = step.hit, case .click = step.op,
                           let now = live.hitTest(p), now.role != before.role || now.title != before.title || now.bundleID != before.bundleID {
                     error = "screen_changed"
+                    found = ("before", now)
                 } else {
                     if case .type = step.op { via = live.typesWithKeys() ? "keys" : "insert" }
                     self.stepStarting(live)
                     let before = live.latest()
                     error = live.perform(step.op, context: step.context)
+                    if error == "screen_changed", let p = step.point { found = ("arrival", live.hitTest(p)) }
                     if error == nil {
                         self.attachScreenAfter(&screen, pane: step.pane, sessionId: step.sessionId, live: live, spec: step.after,
                                                before: before, actionAt: Date().timeIntervalSince1970)
@@ -745,6 +754,11 @@ extension Broker {
             self.log?.record(caller: caller, tool: "panel", tier: "L3",
                              decision: error.map { "approved:failed:" + $0 } ?? ("approved:done" + (via.map { ":via=" + $0 } ?? "")),
                              session: step.sessionId, approval: stepId, apps: [], target: step.audit)
+            if let f = found {
+                let ms = Int((ProcessInfo.processInfo.systemUptime - answered) * 1000)
+                self.log?.record(caller: caller, tool: "panel", tier: nil, decision: "found_instead:\(f.at):\(ms)ms", session: step.sessionId, approval: stepId,
+                                 apps: [], target: AuditTarget(app: f.hit?.bundleID, hit: f.hit))
+            }
             self.liveState.update(stepId) { s in
                 if let e = error {
                     s.state = .failed

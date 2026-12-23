@@ -59,7 +59,21 @@ final class FakeLive: LiveBackend {
     func displays() -> [CGRect] { [CGRect(x: 0, y: 0, width: 1600, height: 1000), CGRect(x: 1600, y: 0, width: 1080, height: 1920)] }
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement]) { ("Untitled", elems) }
     func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)] { [("hello", CGRect(x: 160, y: 100, width: 160, height: 20))] }
-    func hitTest(_ p: CGPoint) -> HitInfo? { hits[Int(p.x)] ?? hit }
+    func hitTest(_ p: CGPoint) -> HitInfo? {
+        lookups += 1
+        // our own window still lies over the point: it has nothing to say about it any more, and no other app is asked (hitOnce)
+        if windowOver { return HitInfo(role: "", title: "", pid: 321, bundleID: hit?.bundleID) }
+        return hits[Int(p.x)] ?? hit
+    }
+    var lookups = 0
+    /// The approval window fades out after the answer: it is over the target until someone waits for it (`never`: it does not go).
+    var windowOver = false, windowNeverGoes = false
+    var waitedForWindow = 0
+    func approvalWindowGone() -> Bool {
+        waitedForWindow += 1
+        if !windowNeverGoes { windowOver = false }
+        return !windowOver
+    }
     /// What is at a point with this x, when it is not `hit` (a drag's end).
     var hits: [Int: HitInfo] = [:]
     var opened: [Bool] = []
@@ -206,6 +220,7 @@ extension SelfTest {
         ("test_overlay_window_never_contains_the_arrow_tip", testOverlayFrame),
         ("test_field_outline_frame_comes_from_the_focused_fields_frame", testOutlineFrame),
         ("test_arrival_recheck_acts_on_the_same_hit_and_refuses_a_changed_one", testArrivalRecheck),
+        ("test_an_approved_step_waits_for_its_own_window_to_be_gone", testApprovedWhileTheWindowFades),
         ("test_person_moving_during_the_glide_stops_the_step", testPersonMovesInGlide),
         ("test_banner_app_name_comes_from_the_steps_context", testBannerNameFromContext),
         ("test_fx_switches_reach_the_backend_and_change_nothing_else", testFxRequestFlags),
@@ -2136,6 +2151,48 @@ extension SelfTest {
         rig.services.results[id2]?(.allow(foreground: false))
         let w2 = rig.settle(pi, id2)
         try expect(w2.status != "approved" && fake2.performed == ["click"], "queued and changed on arrival: not done: \(w2.status) \(w2.error ?? "")")
+    }
+
+    /// The person's Allow closes the window, which takes about 0.2 s to fade. On the first real run the target was looked at within
+    /// that time, "nothing" was read there, and the approved click was dropped as `screen_changed`.
+    static func testApprovedWhileTheWindowFades() throws {
+        let dir = testDir("fade")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        func notes() -> [[String: Any]] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }.flatMap { f in
+                ((try? String(contentsOfFile: dir + "/" + f, encoding: .utf8)) ?? "").split(separator: "\n").compactMap {
+                    try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+                }
+            }.filter { ($0["decision"] as? String ?? "").hasPrefix("found_instead:") }
+        }
+        func approved(_ tool: String, _ args: [String: Any], _ then: (FakeLive) -> Void) throws -> (Reply, FakeLive) {
+            let rig = Rig(log: AuditLog(dir: dir)), fake = FakeLive(), a = callerIn(paneB, ai: .pi)
+            fake.elems = [LiveElement(role: "AXButton", title: "OK", value: "", frame: CGRect(x: 800, y: 500, width: 100, height: 40), pid: 321, ref: NSObject())]
+            rig.grantLive(a, live: fake)
+            guard let seq = rig.lookSeq(a) else { throw TestFailure(message: "no seq") }
+            let asked = rig.broker.handle(line: req(tool, args.merging(["seq": seq]) { x, _ in x }), caller: a)
+            guard asked.status == "waiting_for_person", let id = asked.result?["approval_id"] as? String else { throw TestFailure(message: "not asked: \(asked.status)") }
+            fake.waitedForWindow = 0
+            fake.windowOver = true
+            then(fake)
+            rig.services.results[id]?(.allow(foreground: false))
+            return (rig.settle(a, id), fake)
+        }
+        let other = HitInfo(role: "AXButton", title: "Delete all", pid: 321, bundleID: "com.apple.TextEdit")
+        for (tool, args) in [("click", ["x": 100, "y": 100]), ("press", ["element": 1])] as [(String, [String: Any])] {
+            let (w, fake) = try approved(tool, args) { _ in }
+            try expect(w.status == "approved" && fake.performed == [tool], "\(tool): the window was still fading, the approved step is done: \(w.status) \(fake.performed)")
+            try expect(notes().filter { $0["title"] as? String == "OK" }.isEmpty, "\(tool): done, so nothing to explain in the log")
+            // what was approved is really gone: still no step, whatever was waited for
+            let (c, changed) = try approved(tool, args) { $0.hit = other }
+            try expect(c.status == "screen_changed" && changed.performed.isEmpty, "\(tool): another button is there after the window: not done: \(c.status) \(changed.performed)")
+            try expect(notes().last?["title"] as? String == "Delete all" && notes().last?["role"] as? String == "AXButton", "\(tool): the log says what was there instead: \(notes())")
+            try expect((notes().last?["decision"] as? String ?? "").hasPrefix("found_instead:\(tool == "click" ? "before" : "arrival"):"), "\(tool): seen at the first look (a press: on arrival): \(notes())")
+            // the window does not go away: nothing is clicked into it
+            let (n, stuck) = try approved(tool, args) { $0.windowNeverGoes = true }
+            try expect(n.status == "screen_changed" && stuck.performed.isEmpty, "\(tool): the window stays: not done: \(n.status) \(stuck.performed)")
+            try expect((notes().last?["decision"] as? String ?? "").hasPrefix("found_instead:own_window:"), "\(tool): and says so: \(notes())")
+        }
     }
 
     static func testPersonMovesInGlide() throws {
