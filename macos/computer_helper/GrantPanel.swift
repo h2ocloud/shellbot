@@ -98,7 +98,7 @@ struct GrantStrings: Equatable {
         backgroundBox: "在背景做：不動滑鼠、不按鍵、不把視窗拉到前面，只碰指定 App 自己的視窗",
         backgroundNote: "AI 讀那些視窗的按鈕和欄位，原地按或填，視窗在哪裡、有沒有被蓋住都一樣。它看不到你的螢幕畫面。"
             + "該問的步驟照樣問。它在做的 App 跳到前面時，session 就停。",
-        backgroundNoPicture: "背景模式：不附畫面（視窗可能被蓋住）。請看上面的 App 和名稱。")
+        backgroundNoPicture: "背景模式不附畫面（視窗可能被蓋住），請看上面的 App 和名稱。")
 
     static func choose(languages: [String]) -> GrantStrings {
         PanelStrings.choose(languages: languages) == .zhHant ? .zhHant : .en

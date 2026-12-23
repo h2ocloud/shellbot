@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 
@@ -28,6 +29,7 @@ extension SelfTest {
         ("test_grant_ends_with_stop_lock_and_time_and_its_sessions_end_with_it", testEnds),
         ("test_grant_summary_counts_each_kind_per_app_and_stays_open", testSummary),
         ("test_grant_select_all_ticks_the_grant_and_its_three_kinds_not_the_sites", testSelectAll),
+        ("test_grant_window_shows_the_internal_sites_box_only_when_there_is_a_list", testSitesBoxShown),
         ("test_background_only_when_asked_and_ticked_reads_a_named_apps_own_window_without_a_picture", testBackgroundMade),
         ("test_background_steps_by_element_only_re_read_no_pointer_and_stop_when_the_app_comes_forward", testBackgroundSteps),
     ]
@@ -583,6 +585,8 @@ extension SelfTest {
         let m = rig.services.presented.last?.model
         let noPicture = GrantStrings.choose(languages: rig.services.languages()).backgroundNoPicture
         try expect(m?.actionImage == nil && m?.actionLines.contains { $0.text == noPicture } == true, "the step window has no picture and says so")
+        try expect(GrantStrings.zhHant.backgroundNoPicture.hasPrefix("背景模式不附畫面") && GrantStrings.en.backgroundNoPicture.hasPrefix("Background mode: no picture"),
+                   "in the words decided for it")
         try expect(fake.performed.count == before, "nothing before the answer")
         rig.services.results[sid]?(.allow(foreground: false))
         let done = rig.settle(bound(), sid)
@@ -616,5 +620,25 @@ extension SelfTest {
         fake2.front = RunningApp(name: "Mail", bundleID: mail, pid: 700, active: true)
         let lookFront = rig2.broker.handle(line: req("look", ["app": mail]), caller: bound())
         try expect(lookFront.status == "background_target_front" && rig2.policy.session(for: paneA) == nil, "a look at an app in front ends it too")
+    }
+
+    /// The window's grant part, built as the panel builds it: with no list there is no sites box to tick (the first list is
+    /// empty, 12/24), only the line that browsers still ask; with a list, one box naming every host, unticked.
+    static func testSitesBoxShown() throws {
+        func views(_ sites: [SiteRule]) -> (GrantSection, [NSView]) {
+            let section = GrantSection(strings: .zhHant, accepts: { _, _ in true }, pressBegan: {}, onChange: {})
+            let v = section.build(sites: sites, ignored: 0, label: { text, _ in NSTextField(labelWithString: text) })
+            return (section, v)
+        }
+        func texts(_ v: [NSView]) -> [String] { v.compactMap { ($0 as? NSButton)?.title ?? ($0 as? NSTextField)?.stringValue } }
+        let boxPrefix = String(GrantStrings.zhHant.sitesBox.prefix(8))
+        let (empty, ev) = views([])
+        try expect(!texts(ev).contains { $0.hasPrefix(boxPrefix) } && texts(ev).contains(GrantStrings.zhHant.noSites),
+                   "no list: no sites box, only the line that browsers still ask: \(texts(ev))")
+        try expect(empty.choice?.sites != true, "no list: Allow never carries the sites")
+        let (one, ov) = views([SiteRule(host: site, excluded: ["/static/"])])
+        let box = ov.compactMap { $0 as? NSButton }.first { $0.title.hasPrefix(boxPrefix) }
+        try expect(box?.title.contains(site) == true && box?.state == .off && one.choice?.sites != true,
+                   "a list: one box naming the host, unticked")
     }
 }
