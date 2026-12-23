@@ -316,6 +316,8 @@ enum PanelDefaults {
     static func freeTicked(liveAsked: Bool, verified: Bool, namedApps: Bool) -> Bool {
         ticked(liveAsked: liveAsked, verified: verified) && namedApps
     }
+    /// An unverified AI gets no "Select all": one click would show it the whole screen, a box it opens without on purpose.
+    static func offersSelectAll(liveAsked: Bool, verified: Bool) -> Bool { liveAsked && verified }
 }
 
 /// The boxes of the session request panel as one value (nil: this panel has no such box). Pure, for the tests.
@@ -328,7 +330,7 @@ struct PanelBoxes: Equatable {
 
     var foregroundShown: Bool { foreground || live == true }
     var foregroundIsChoice: Bool { live != true }
-    /// Every box this panel has, ticked. It adds no box: an unverified AI has no "don't ask" one to tick.
+    /// Every box this panel has, ticked. It adds no box.
     var selectingAll: PanelBoxes { PanelBoxes(foreground: true, live: live.map { _ in true }, free: free.map { _ in true }) }
     var allShown: Bool { foregroundShown && live != false && free != false }
 }
@@ -610,7 +612,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
             foregroundBox = fg
             // room between what the AI wrote and the first control
             if model.kind == .approval, let last = stack.arrangedSubviews.last { stack.setCustomSpacing(14, after: last) }
-            if model.kind == .approval && model.liveAsked {
+            if model.kind == .approval && PanelDefaults.offersSelectAll(liveAsked: model.liveAsked, verified: model.verified) {
                 let all = FirstClickButton(title: s.selectAll, target: self, action: #selector(selectAllClicked))
                 all.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
                 all.keyEquivalent = ""

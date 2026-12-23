@@ -263,6 +263,8 @@ extension SelfTest {
         try expect(!background.foregroundShown && background.foregroundIsChoice && !background.allShown, "Live unticked: the foreground box is a choice again, and off")
         let stranger = PanelBoxes(foreground: false, live: false, free: nil)
         try expect(stranger.selectingAll == PanelBoxes(foreground: true, live: true, free: nil), "an unverified AI gets no \"don't ask\" from it")
+        try expect(PanelDefaults.offersSelectAll(liveAsked: true, verified: true) && !PanelDefaults.offersSelectAll(liveAsked: true, verified: false)
+                   && !PanelDefaults.offersSelectAll(liveAsked: false, verified: true), "Select all: only for a live request of a verified AI")
         for s in [PanelStrings.en, PanelStrings.zhHant] {
             try expect(!s.liveNote.contains(s.everyStepNote), "\"every step asks\" is not said beside a ticked \"don't ask each step\"")
         }
