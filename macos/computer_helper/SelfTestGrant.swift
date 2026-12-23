@@ -740,6 +740,12 @@ extension SelfTest {
         let strings = GrantStrings.choose(languages: rig.services.languages())
         try expect(rig.policy.grant(for: paneA) != nil && rig.services.badge == strings.badgeText(kinds: [.delete], minutesLeft: 60, tabs: 1),
                    "a running grant: the badge is on (\(rig.services.badge ?? "none"))")
+        for (s, all) in [(GrantStrings.en, "send, delete, publish"), (GrantStrings.zhHant, "送出、刪除、發布")] {
+            let line = s.badgeText(kinds: Set(GrantKind.allCases), minutesLeft: 58, tabs: 2)
+            let tw = (line as NSString).size(withAttributes: [.font: GrantBadge.font]).width
+            try expect(line.contains(all) && GrantBadge.width(text: line, stopTitle: s.badgeStop) > tw + 60,
+                       "the badge lists the kinds in the language's own way and is wide enough for its whole line (\(line))")
+        }
         try expect(GrantJournal.read(running).map { $0.reason } == ["running"], "the running grant is on disk")
         _ = rig.broker.handle(line: req("stop"), caller: bound())
         rig.broker.tick()

@@ -33,10 +33,11 @@ struct GrantStrings: Equatable {
     let badgeTabs: String
     let badgeStop: String
     let shortKinds: [String]
+    let listJoin: String
 
     /// The badge's one line: the kinds every running grant together covers, the minutes left of the longest, the tabs.
     func badgeText(kinds: Set<GrantKind>, minutesLeft: Int, tabs: Int) -> String {
-        let names = kinds.sorted().map { shortKinds[GrantKind.allCases.firstIndex(of: $0) ?? 0] }.joined(separator: "、")
+        let names = kinds.sorted().map { shortKinds[GrantKind.allCases.firstIndex(of: $0) ?? 0] }.joined(separator: listJoin)
         return String(format: badge, names.isEmpty ? "—" : names, minutesLeft) + (tabs > 1 ? String(format: badgeTabs, tabs) : "")
     }
 
@@ -89,7 +90,7 @@ struct GrantStrings: Equatable {
         backgroundSite: "Site: %@",
         backgroundSiteUnread: "Site: could not be read",
         badge: "Hand-over on: %@ · %d min left", badgeTabs: " (%d tabs)", badgeStop: "Stop hand-over",
-        shortKinds: ["send", "delete", "publish"])
+        shortKinds: ["send", "delete", "publish"], listJoin: ", ")
 
     static let zhHant = GrantStrings(
         box: "交辦：之後這個分頁的這個 AI 程式要求這些 App，就不再跳這個視窗，期限",
@@ -124,7 +125,7 @@ struct GrantStrings: Equatable {
         backgroundSite: "網站：%@",
         backgroundSiteUnread: "網站：讀不到",
         badge: "交辦中：%@ · 剩 %d 分", badgeTabs: "（%d 個分頁）", badgeStop: "停止交辦",
-        shortKinds: ["送出", "刪除", "發布"])
+        shortKinds: ["送出", "刪除", "發布"], listJoin: "、")
 
     static func choose(languages: [String]) -> GrantStrings {
         PanelStrings.choose(languages: languages) == .zhHant ? .zhHant : .en
@@ -359,52 +360,89 @@ final class GrantBadge: NSObject {
     private var labels: [NSTextField] = []
     private var shownStop = ""
 
+    private var shownWidth: CGFloat = 0
+
     func set(text: String?, stopTitle: String) {
         guard let text = text else {
             panels.forEach { $0.orderOut(nil) }
-            panels = []; labels = []
+            panels = []; labels = []; shownWidth = 0
             return
         }
-        if panels.isEmpty || stopTitle != shownStop { build(stopTitle: stopTitle) }
+        // Built again only when the line no longer fits or is much shorter: the minutes counting down do not make it flicker.
+        let need = GrantBadge.width(text: text, stopTitle: stopTitle)
+        if panels.isEmpty || stopTitle != shownStop || need > shownWidth || need < shownWidth - 60 {
+            build(stopTitle: stopTitle, width: need)
+        }
         labels.forEach { $0.stringValue = text }
     }
 
-    private func build(stopTitle: String) {
+    static let height: CGFloat = 30
+    static let font = NSFont.boldSystemFont(ofSize: 12)
+
+    private static func stopButton(_ title: String, target: AnyObject?, action: Selector?) -> NSButton {
+        let button = FirstClickButton(title: title, target: target, action: action)
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.keyEquivalent = ""
+        return button
+    }
+
+    /// The badge's width for this line: the whole line and Stop, at most 620 points (a longer line ends in "…").
+    static func width(text: String, stopTitle: String) -> CGFloat {
+        let tw = (text as NSString).size(withAttributes: [.font: font]).width
+        let bw = stopButton(stopTitle, target: nil, action: nil).fittingSize.width + 8
+        return min(620, ceil(10 + tw + 12 + bw + 6 + 4))
+    }
+
+    private func build(stopTitle: String, width: CGFloat) {
         panels.forEach { $0.orderOut(nil) }
         panels = []; labels = []
         shownStop = stopTitle
-        let h: CGFloat = 30, w: CGFloat = 330
+        shownWidth = width
+        let size = NSSize(width: width, height: GrantBadge.height)
         for screen in NSScreen.screens {
-            let p = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
+            let p = FloatingPanel(contentRect: NSRect(origin: .zero, size: size),
                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             p.isOpaque = false
-            p.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.92)
+            p.backgroundColor = .clear
             p.level = .statusBar
             p.hasShadow = true
             p.hidesOnDeactivate = false
             p.isReleasedWhenClosed = false
             p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-            let button = FirstClickButton(title: stopTitle, target: self, action: #selector(stopClicked))
-            button.bezelStyle = .rounded
-            button.controlSize = .small
-            button.keyEquivalent = ""
-            let bw = button.fittingSize.width + 8
-            button.frame = NSRect(x: w - bw - 6, y: (h - 22) / 2, width: bw, height: 22)
-            let label = NSTextField(labelWithString: "")
-            label.font = .boldSystemFont(ofSize: 12)
-            label.textColor = .black
-            label.lineBreakMode = .byTruncatingTail
-            label.frame = NSRect(x: 10, y: (h - 16) / 2, width: w - bw - 22, height: 16)
-            p.contentView?.wantsLayer = true
-            p.contentView?.layer?.cornerRadius = 8
-            p.contentView?.addSubview(label)
-            p.contentView?.addSubview(button)
+            let (view, label) = GrantBadge.content(stopTitle: stopTitle, width: width, target: self, action: #selector(stopClicked))
+            p.contentView = view
             let v = screen.visibleFrame
-            p.setFrameOrigin(NSPoint(x: v.maxX - w - 12, y: v.maxY - h - 8))
+            p.setFrameOrigin(NSPoint(x: v.maxX - width - 12, y: v.maxY - GrantBadge.height - 8))
             p.orderFrontRegardless()
             panels.append(p)
             labels.append(label)
         }
+    }
+
+    /// The orange rounded ground, drawn (not a layer colour), so the panel's clear corners show and a picture of it is true.
+    private final class Ground: NSView {
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor.systemOrange.withAlphaComponent(0.92).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+        }
+    }
+
+    /// What the badge shows: an orange rounded bar, its line, and Stop at the right.
+    static func content(stopTitle: String, width w: CGFloat, target: AnyObject?, action: Selector?) -> (NSView, NSTextField) {
+        let h = height
+        let view = Ground(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        let button = stopButton(stopTitle, target: target, action: action)
+        let bw = button.fittingSize.width + 8
+        button.frame = NSRect(x: w - bw - 6, y: (h - 22) / 2, width: bw, height: 22)
+        let label = NSTextField(labelWithString: "")
+        label.font = font
+        label.textColor = .black
+        label.lineBreakMode = .byTruncatingTail
+        label.frame = NSRect(x: 10, y: (h - 16) / 2, width: w - bw - 22, height: 16)
+        view.addSubview(label)
+        view.addSubview(button)
+        return (view, label)
     }
 
     @objc private func stopClicked() { grantStopAction?() }
