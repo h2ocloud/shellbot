@@ -92,7 +92,7 @@ extension LiveRules {
         // already has a shell.
         if category == .powerTool { return true }
         return commit || CommitRules.titleIsCommit(title) || CommitRules.keysAreCommit(keys, category: category)
-            || closesOrDeletes(keys) || titleCloses(title) || titleGrants(role: role, title: title)
+            || closesOrDeletes(keys) || titleCloses(title) || titleGrants(role: role, title: title) || CommitRules.endsAccount(title)
             || titleShares(role: role, title: title) || titleMakesKey(role: role, title: title)
             || sendsMail(keys, category: category) || opensDevTools(keys: keys, title: title, category: category)
             || pastesInBrowser(keys: keys, role: role, title: title, category: category)
@@ -114,6 +114,10 @@ extension LiveRules {
         "發布", "發佈", "授權", "核准", "簽核", "撤銷", "重新產生",
         "发布", "授权", "批准", "撤销", "重新生成",
         "公開", "承認", "許可", "取り消", "再生成",
+        // Letting people in gives access (12/24 review, second round): no grant covers it, whatever the role of the control.
+        "invite", "add collaborator", "add people", "add member", "add user", "add team member",
+        "邀請", "新增成員", "新增協作者", "加入成員", "新增使用者", "邀请", "添加成员", "添加协作者", "添加用户",
+        "招待", "メンバーを追加", "ユーザーを追加",
     ]
     /// Consent words, on a button only (in running text they are everywhere): an OAuth page, a permission question.
     static let consentWords: Set<String> = ["grant", "allow"]
@@ -125,8 +129,8 @@ extension LiveRules {
     }
 
     /// Who can see it, who is let in, and what goes live: a button or a menu item (a link or a tab only opens a page).
-    static let sharingWords: Set<String> = ["invite", "merge", "deploy"]
-    static let sharingPhrases: [String] = ["make public", "change visibility", "設為公開", "变为公开", "设为公开", "邀請", "邀请", "招待",
+    static let sharingWords: Set<String> = ["merge", "deploy"]
+    static let sharingPhrases: [String] = ["make public", "change visibility", "設為公開", "变为公开", "设为公开",
                                            "合併", "合并", "マージ", "部署", "デプロイ"]
 
     static func titleShares(role: String?, title: String?) -> Bool {

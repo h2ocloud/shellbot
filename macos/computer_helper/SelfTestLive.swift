@@ -1532,7 +1532,8 @@ extension SelfTest {
                       // the second round of the review
                       "續訂", "续订", "續費", "升級", "立即升級", "Upgrade", "Renew", "提領", "提款", "Withdraw", "申購", "贖回", "Redeem",
                       "認購", "扣款", "刷卡", "Book now", "預訂", "訂房", "Start free trial", "Rent", "出價", "Bid", "Place bid",
-                      "Send money", "Place a bid", "Rent now", "アップグレード"] {
+                      "Send money", "Place a bid", "Rent now", "アップグレード",
+                      "免費試用", "開始免費試用", "免費體驗", "免费试用", "免费体验", "無料体験", "無料トライアル"] {
             fake.hit = HitInfo(role: "AXButton", title: title, pid: 505, bundleID: "com.google.Chrome")
             try asks("click", ["x": 400, "y": 300], "a \(title) button in Chrome", line: { $0.freeStillAsks })
             fake.hit = HitInfo(role: "AXLink", title: "Next", pid: 505, bundleID: "com.google.Chrome", inner: [title])
@@ -1540,6 +1541,25 @@ extension SelfTest {
         }
         for title in ["Next", "Orders", "Order history", "Continue reading", "Current", "Parent folder", "Forbidden", "Torrent", "Rented"] {
             try expect(!CommitRules.titleIsCommit(title), "\(title) is no money word")
+        }
+        // Letting people in, and ending an account, a subscription or a repository (12/24 review, second round): asked in
+        // every app kind and on every control while steps are not asked one by one.
+        for title in ["Invite", "Invite people", "Add collaborator", "Add people", "Add member", "Add user", "Add team member",
+                      "邀請成員", "新增成員", "新增協作者", "加入成員", "新增使用者", "邀请", "添加成员", "添加协作者", "添加用户",
+                      "招待する", "メンバーを追加", "ユーザーを追加",
+                      "Deactivate account", "Close account", "Close my account", "Delete repository", "Delete this repository",
+                      "Cancel subscription", "停用帳號", "關閉帳戶", "刪除儲存庫", "取消訂閱", "停用账号", "删除仓库", "取消订阅",
+                      "アカウントを停止", "リポジトリを削除", "解約する"] {
+            for category in [Category.general, .communication, .browser, .fileManager] {
+                for role in ["AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXStaticText"] {
+                    try expect(LiveRules.stillAsksWhenFree(category: category, role: role, title: title, keys: nil, commit: false),
+                               "\(title) (\(role), \(category)) asks while steps are not asked one by one")
+                }
+            }
+            fake.hit = HitInfo(role: "AXButton", title: title, pid: 505, bundleID: "com.google.Chrome")
+            try asks("click", ["x": 400, "y": 300], "a \(title) button in Chrome", line: { $0.freeStillAsks })
+            fake.hit = HitInfo(role: "AXLink", title: "Next", pid: 505, bundleID: "com.google.Chrome", inner: [title])
+            try asks("click", ["x": 400, "y": 300], "a link with \(title) inside", line: { $0.freeStillAsks })
         }
     }
     static func underFrameWindows(own: Int32, under: ListedWindow) -> [ListedWindow] {

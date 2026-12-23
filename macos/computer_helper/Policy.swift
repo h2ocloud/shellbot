@@ -72,6 +72,8 @@ enum CommitRules {
         "續訂", "續費", "升級", "提領", "提款", "提現", "申購", "贖回", "認購", "扣款", "刷卡", "預訂", "訂房", "出價",
         "续订", "续费", "升级", "提现", "申购", "赎回", "认购", "预订", "订房", "出价",
         "アップグレード", "今すぐ予約", "予約する", "入札", "引き出",
+        // A free trial in Chinese and Japanese, as "free trial" in English: it turns into a charge.
+        "免費試用", "免費體驗", "免费试用", "免费体验", "無料体験", "無料トライアル",
     ]
     /// Short money words matched as whole words only: as substrings they are in "current", "parent" and "forbidden".
     static let wholeWords: Set<String> = ["rent", "bid"]
@@ -85,6 +87,19 @@ enum CommitRules {
     static func hasWholeWord(_ title: String?) -> Bool {
         guard let t = title?.lowercased(), !t.isEmpty else { return false }
         return t.split(whereSeparator: { !$0.isLetter }).contains { wholeWords.contains(String($0)) }
+    }
+
+    /// Ending an account, a subscription or a repository (12/24 review, second round): asks in every app, on every
+    /// control, while steps are not asked one by one.
+    static let accountWords = ["deactivate account", "deactivate my account", "close account", "close my account",
+                               "delete repository", "delete this repository", "cancel subscription", "cancel my subscription",
+                               "停用帳號", "停用帳戶", "關閉帳號", "關閉帳戶", "刪除儲存庫", "取消訂閱",
+                               "停用账号", "停用账户", "关闭账号", "关闭账户", "删除仓库", "删除存储库", "取消订阅",
+                               "アカウントを停止", "アカウントを閉じる", "リポジトリを削除", "解約"]
+
+    static func endsAccount(_ title: String?) -> Bool {
+        guard let t = title?.lowercased(), !t.isEmpty else { return false }
+        return accountWords.contains { t.contains($0) }
     }
 
     private static let cmdNames: Set<String> = ["cmd", "command", "meta", "super", "win"]
