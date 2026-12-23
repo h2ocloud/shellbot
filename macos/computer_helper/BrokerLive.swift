@@ -927,6 +927,9 @@ extension Broker {
                 let session = self.policy.session(for: step.pane)
                 if session?.id != step.sessionId {
                     error = "session_expired"
+                } else if step.background && live.frontApp()?.pid == step.hit?.pid {
+                    // the person switched to the app while the window was open (it shows no picture): they are in it now
+                    error = "background_target_front"
                 } else if step.point != nil && !windowGone {
                     error = "screen_changed"
                     found = ("own_window", nil)
@@ -959,6 +962,9 @@ extension Broker {
                 self.log?.record(caller: caller, tool: "panel", tier: nil, decision: "found_instead:\(f.at):\(ms)ms", session: step.sessionId, approval: stepId,
                                  apps: [], target: AuditTarget(app: f.hit?.bundleID, hit: f.hit))
             }
+            // ended before the step's result is visible: whoever reads it sees the session gone too (the step is running, so
+            // ending the pane does not cancel it)
+            if error == "background_target_front", self.endPane(step.pane) { self.noteEnd("background_target_front") }
             self.liveState.update(stepId) { s in
                 if let e = error {
                     s.state = .failed

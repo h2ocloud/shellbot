@@ -216,7 +216,9 @@ check("a background step's reply: no image, the listing after it, and JSON witho
 appr = {"ok": True, "status": "approved", "result": {"approval_id": "ap-1", "session": {"mode": "foreground", "seconds_left": 900, "live": True, "background": True}}}
 said = up()._sentence("wait", appr)
 check("an approved background session: look with app, press and set text, no picture, ends when the app comes forward",
-      "background session" in said and "\"app\"" in said and "mac_set_text" in said and "front" in said, said)
+      "in the background" in said and "\"app\"" in said and "mac_set_text" in said and "comes to the front" in said, said)
+check("…and it is not told that foreground mode or the mouse and keyboard are allowed",
+      "Foreground mode is" not in said and "mouse and keyboard" not in said, said)
 check("the new refusals have sentences", all(k in cu.SENTENCES for k in ("background_only", "background_target_front")))
 
 print("── where the switch is read from")

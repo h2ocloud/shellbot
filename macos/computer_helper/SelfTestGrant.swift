@@ -529,6 +529,19 @@ extension SelfTest {
         try expect(fake.performed.isEmpty, "a look does nothing")
         fake.pids[mail] = nil
         try expect(rig.broker.handle(line: req("look", ["app": mail]), caller: bound()).status == "app_not_found", "an app that is not running")
+        // a grant's later sessions are background ones only when its window's background box was shown and ticked
+        for (askedFirst, ticked, want, label) in [(true, true, true, "the box ticked"), (true, false, false, "the box cleared"),
+                                                  (false, true, false, "the box never shown")] {
+            let rg = Rig()
+            rg.broker.live = mailFake()
+            let r = rg.broker.handle(line: req("session_request", ["apps": [mail], "reason": "x", "live": true, "background": askedFirst]), caller: bound())
+            guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no window") }
+            rg.services.results[id]?(.allow(foreground: false, live: true, freeMinutes: 30,
+                                            grant: GrantChoice(hours: 1, kinds: [.send], sites: false), background: ticked))
+            let again = rg.broker.handle(line: req("session_request", ["apps": [mail], "reason": "y", "live": true, "background": true]), caller: bound())
+            try expect(again.status == "approved" && rg.policy.session(for: paneA)?.background == want,
+                       "\(label): the grant's next session asked for background is \(want ? "" : "not ")one (\(again.status))")
+        }
     }
 
     static func testBackgroundSteps() throws {
@@ -575,6 +588,21 @@ extension SelfTest {
         let done = rig.settle(bound(), sid)
         try expect(fake.performed.count == before + 1 && fake.contexts.last?.background == true && fake.contexts.last?.point == nil,
                    "allowed: done in the background too: \(done.status)")
+        // the person switched to the app while the window was open (it has no picture), then allowed: nothing done, the session ends
+        do {
+            let rf = Rig()
+            let ff = mailFake()
+            _ = askBackground(rf, ff)
+            guard let sq = (rf.broker.handle(line: req("look", ["app": mail]), caller: bound()).result?["frame"] as? [String: Any])?["seq"] as? Int
+            else { throw TestFailure(message: "no look") }
+            let ask = rf.broker.handle(line: req("press", ["element": 3, "seq": sq, "intent": "send"]), caller: bound())
+            guard let aid = ask.result?["approval_id"] as? String else { throw TestFailure(message: "Send did not ask: \(ask.status)") }
+            ff.front = RunningApp(name: "Mail", bundleID: mail, pid: 700, active: true)
+            rf.services.results[aid]?(.allow(foreground: false))
+            let w = rf.settle(bound(), aid)
+            try expect(ff.performed.isEmpty && w.status == "background_target_front" && rf.policy.session(for: paneA) == nil,
+                       "allowed after switching to the app: nothing done, the session ended (\(w.status))")
+        }
         // an element of another app, or after the app came to the front: refused, and the front case ends the session
         guard let seq4 = look() else { throw TestFailure(message: "no look") }
         fake.front = RunningApp(name: "Mail", bundleID: mail, pid: 700, active: true)

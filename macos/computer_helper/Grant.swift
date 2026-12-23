@@ -68,6 +68,8 @@ struct Grant {
     let createdAt: TimeInterval
     let endsAt: TimeInterval
     var stats = GrantStats()
+    /// The window's background box was shown and ticked: only then may the grant's sessions be background ones.
+    var background = false
 }
 
 /// How one step of a grant's session went, for its count.

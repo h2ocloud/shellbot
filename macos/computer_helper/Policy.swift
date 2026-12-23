@@ -337,7 +337,7 @@ final class PolicyEngine {
             let session = Session(id: newID("s"), pane: pane, ai: ai, verified: verified, apps: apps, mode: .foreground,
                                   foregroundAllowed: true, startedAt: t,
                                   expiresAt: min(t + TimeInterval(GrantRules.sessionMinutes * 60), g.endsAt),
-                                  live: true, freeRun: true, grantId: g.id, byGrant: true, background: background)
+                                  live: true, freeRun: true, grantId: g.id, byGrant: true, background: background && g.background)
             sessions[pane] = session
             g.stats.sessions += 1
             grants[pane] = g
@@ -432,6 +432,7 @@ final class PolicyEngine {
                               apps: approval.apps, kinds: choice.kinds, sites: choice.sites ? approval.sites : [],
                               createdAt: t, endsAt: t + TimeInterval(choice.hours * 3600))
                 g.stats.sessions = 1
+                g.background = session.background
                 grants[approval.pane] = g
                 session.grantId = g.id
             }

@@ -212,12 +212,12 @@ try:
           and re.search(r"context = step\.context\n\s*context\.answeredAt = answered\n\s*error = live\.perform\(step\.op, context: context\)", re.sub(r"//.*", "", sources["BrokerLive.swift"]))
           and "StepContext(point: session.background ? nil : target, expected: arrival" in sources["BrokerLive.swift"]
           and ": target.flatMap { live.hitTest($0) }" in sources["BrokerLive.swift"])
-    check("a background step has no point and is compared with its listed element, not with what covers it on screen; it never glides, "
-          "and the backend re-reads the element's role and label before AXPress or setting its value",
+    check("a background step has no point and is compared with its listed element, not with what covers it on screen; it never glides "
+          "(only the banner's text line, no pulse), and the backend re-reads the element's role and label before AXPress or setting its value",
           "arrival = session.background ? HitInfo(role: e.role, title: e.title" in sources["BrokerLive.swift"]
           and "context.background = session.background" in sources["BrokerLive.swift"]
-          and "if context.background { return performInBackground(op, context: context) }" in sources["Live.swift"]
-          and sources["Live.swift"].index("if context.background { return performInBackground(") < sources["Live.swift"].index("announce(op, context: context)")
+          and "if context.background { noteOnBanner(op, context: context); return performInBackground(op, context: context) }" in sources["Live.swift"]
+          and sources["Live.swift"].index("if context.background { noteOnBanner(") < sources["Live.swift"].index("announce(op, context: context)  ")
           and "e.title == String(RealLiveBackend.label(el).prefix(80))" in sources["Live.swift"])
     check("the cursor target of a pressed or filled element comes from the frame from the last look: announce never sends the element a message or changes its timeout (the step's own press or set-value call keeps the default)",
           "AXUIElementSetMessagingTimeout" not in announce_src and "RealLiveBackend.frame(el)" not in announce_src

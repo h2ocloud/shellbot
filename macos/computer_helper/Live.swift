@@ -1227,7 +1227,7 @@ final class RealLiveBackend: LiveBackend {
 
     func perform(_ op: LiveOp, context: StepContext) -> String? {
         guard AXIsProcessTrusted() else { return "no_accessibility" }
-        if context.background { return performInBackground(op, context: context) }
+        if context.background { noteOnBanner(op, context: context); return performInBackground(op, context: context) }
         announce(op, context: context)      // visible effects only: nothing here waits, and nothing here decides
         if let target = RealLiveBackend.glideTarget(op, context), let problem = approach(target, context: context) { return problem }
         switch op {
@@ -1393,11 +1393,7 @@ final class RealLiveBackend: LiveBackend {
     /// for any of it.
     private func announce(_ op: LiveOp, context: StepContext) {
         fx.pulse()
-        let zh = StepNote.isChinese(Locale.preferredLanguages)
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
-            let phrase = StepNote.phrase(op.noteKind, app: stepAppName(op, context: context), zh: zh)
-            DispatchQueue.main.async { [banner = self.banner] in banner.note(phrase, intent: context.intent) }
-        }
+        noteOnBanner(op, context: context)
         switch op {
         case .type, .key:
             DispatchQueue.global(qos: .utility).async { [self] in
@@ -1420,6 +1416,15 @@ final class RealLiveBackend: LiveBackend {
         default:
             return context.appName(pidName: { NSRunningApplication(processIdentifier: $0)?.localizedName },
                                    bundleName: { RealLiveBackend.appName(bundleID: $0) })
+        }
+    }
+
+    /// The banner's line for a step (what and in which app, with the AI's intent). Text only: no pointer, no pulse.
+    private func noteOnBanner(_ op: LiveOp, context: StepContext) {
+        let zh = StepNote.isChinese(Locale.preferredLanguages)
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            let phrase = StepNote.phrase(op.noteKind, app: stepAppName(op, context: context), zh: zh)
+            DispatchQueue.main.async { [banner = self.banner] in banner.note(phrase, intent: context.intent) }
         }
     }
 
