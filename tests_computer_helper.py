@@ -93,6 +93,10 @@ try:
     live_src = re.sub(r"//.*", "", sources.get("Live.swift", ""))
     body = live_src.split("func requestPermissions()", 1)[1] if "func requestPermissions()" in live_src else ""
     before = live_src.split("func requestPermissions()", 1)[0]
+    glide = live_src[live_src.find("private func approach("):]
+    glide = glide[:glide.find("\n    }\n")]
+    check("the target is read again before every pointer step, also when nothing glides (no way out returns a bare nil)",
+          "func changed()" in glide and glide.count("return changed()") == 2 and "let problem = changed()" in glide and "return nil" not in glide, glide[-300:])
     check("inside Live.swift they are only in requestPermissions()", bool(body) and re.search(prompting, body) is not None
           and not re.search(prompting, before))
     callers = [n for n, t in sources.items() if n not in ("SelfTest.swift", "SelfTestLive.swift", "Live.swift")

@@ -1249,12 +1249,17 @@ final class RealLiveBackend: LiveBackend {
     }
 
     /// Moves the real pointer from where it is to `target` in about 60 Hz steps, then checks that the same thing is still there.
-    /// Only with the cursor effect on. A warp makes no mouse-moved event, so nothing under the path is hovered; the pointer is
+    /// The glide only with the cursor effect on, the check always. A warp makes no mouse-moved event, so nothing under the path is hovered; the pointer is
     /// handed back to the person's mouse after every warp. With reduced motion it jumps, the overlay still shown.
     /// Returns an error code (nothing is done then): "person_active" when the person's own mouse or keyboard was used during
     /// the glide, "screen_changed" when the target is no longer what was checked.
     private func approach(_ target: CGPoint, context: StepContext) -> String? {
-        guard fx.cursorEnabled, RealLiveBackend.screenFrames().contains(where: { $0.contains(target) }) else { return nil }
+        /// What is at the target now must be what was checked: the glide took time, and so did the person's answer to a window.
+        /// Also without a glide (effect off, or the pointer is there already): a dialog may have opened right under it.
+        func changed() -> String? {
+            LiveRules.arrivalProblem(expected: context.expected, now: context.expected == nil ? nil : hitTest(target))
+        }
+        guard fx.cursorEnabled, RealLiveBackend.screenFrames().contains(where: { $0.contains(target) }) else { return changed() }
         let from = CGEvent(source: nil)?.location ?? target
         let duration = fx.reducedMotion() ? 0 : FxRules.glideDuration(distance: hypot(target.x - from.x, target.y - from.y))
         let steps = FxRules.glideSteps(duration: duration)
@@ -1270,7 +1275,7 @@ final class RealLiveBackend: LiveBackend {
         }
         guard steps > 0 else {
             warp(target)       // already there, or reduced motion: no travel, the overlay is shown
-            return nil
+            return changed()
         }
         for i in 1...steps {
             if personMoved() { return "person_active" }
@@ -1279,8 +1284,7 @@ final class RealLiveBackend: LiveBackend {
             if wait > 0 { usleep(UInt32(wait * 1_000_000)) }
         }
         if personMoved() { return "person_active" }
-        // the glide took time: what is at the target now must be what was checked. In a browser reading that takes a moment too.
-        let problem = LiveRules.arrivalProblem(expected: context.expected, now: context.expected == nil ? nil : hitTest(target))
+        let problem = changed()        // in a browser reading it takes a moment, so the person's own mouse is asked about after it
         return personMoved() ? "person_active" : problem
     }
 
