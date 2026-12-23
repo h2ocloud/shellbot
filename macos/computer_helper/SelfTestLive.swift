@@ -106,6 +106,8 @@ final class FakeLive: LiveBackend {
         }
         _performed.append(op.kindName)
         if case .type(let text) = op {
+            hands.sinceAnswer = context.answeredAt.map { ProcessInfo.processInfo.systemUptime - $0 }
+            hands.sinceOwnPost = ownPost
             let r = Typing.run(text, web: LiveRules.category(bundleID: front?.bundleID) == .browser || isWebApp(front?.bundleID), hands: hands)
             context.typing.result = r
             return r.error

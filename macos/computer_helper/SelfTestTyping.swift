@@ -15,9 +15,13 @@ final class FakeHands: TypingHands {
     var movesAfter: Int?, stopsAfter: Int?
     /// The app swallows key events too.
     var deaf = false
-    var busy = false
+    /// The last key the person pressed, the helper's own last event, the answer to this step: the real rule decides.
+    var sinceKey: TimeInterval = 1e9, sinceOwnPost: TimeInterval = 1e9, sinceAnswer: TimeInterval?
+    var busy: Bool { LiveRules.personTyping(secondsSinceKey: sinceKey, secondsSinceOwnPost: sinceOwnPost, secondsSinceAnswer: sinceAnswer) }
     /// Switching to plain keys does not work; getting back does not.
     var staysOn = false, staysOff = false
+    /// It switches, but what is on cannot be read afterwards.
+    var unsureOfPlain = false
     private(set) var switched = false
     /// What was done, in order, and when the input method was back.
     private(set) var steps: [String] = []
@@ -61,6 +65,7 @@ final class FakeHands: TypingHands {
     func clock() -> TimeInterval { time }
     func toPlain() -> Bool {
         guard !staysOn else { return false }
+        if unsureOfPlain { switched = true; return false }
         steps.append("plain")
         switched = true
         return true
@@ -85,6 +90,7 @@ extension SelfTest {
         ("test_text_is_never_typed_a_second_time_unless_the_first_is_known_to_be_lost", testTypingNeverTwice),
         ("test_the_input_source_is_put_back_after_a_crash_and_the_persons_own_choice_stays", testPlainKeys),
         ("test_a_line_break_past_an_input_method_asks_as_ever", testTypingLineBreakAsks),
+        ("test_text_the_person_just_allowed_is_typed_although_the_mouse_was_used_a_moment_ago", testTypingRightAfterAllow),
     ]
 
     private static func type(_ text: String, web: Bool = false, _ set: (FakeHands) -> Void) -> (TypingResult, FakeHands) {
@@ -100,6 +106,10 @@ extension SelfTest {
         try want("an input method, a field that takes it", type("value 1") { $0.plainLayout = false }.0, nil, "insert", .inField)
         // Chrome 159: no error, and nothing in the field (measured 12/23; "done" was wrong)
         try want("the same, and plain keys cannot be had", type("value 1") { $0.plainLayout = false; $0.kind = .chrome; $0.staysOn = true }.0, "input_method", "switched", .notInField)
+        for back in [true, false] {
+            let (r, h) = type("value 1") { $0.plainLayout = false; $0.kind = .chrome; $0.unsureOfPlain = true; $0.staysOff = !back }
+            try expect(r.error == "input_method" && h.posts.isEmpty && r.sourceLeft == !back, "it switched but could not tell, back \(back): \(r)")
+        }
         try want("a field that refuses it, no plain keys", type("value 1") { $0.plainLayout = false; $0.kind = .refuses; $0.staysOn = true }.0, "input_method", "switched", .notInField)
         try want("no focus to be read", type("value 1") { $0.plainLayout = false; $0.hasFocus = false }.0, "input_method", "insert", .notInField)
         try want("the text comes 0.5 s later", type("value 1") { $0.plainLayout = false; $0.kind = .late(0.5) }.0, nil, "insert", .inField)
@@ -198,7 +208,7 @@ extension SelfTest {
         try out("the focus moved", "typing_stopped", posts: 2) { $0.movesAfter = 2 }
         try out("stopped, or the session ended, or the person chose another input source", "typing_stopped", posts: 1) { $0.stopsAfter = 1 }
         try out("the app swallows it", "not_typed", posts: 4) { $0.deaf = true }
-        let (busy, h) = type(long, web: true) { $0.plainLayout = false; $0.busy = true }
+        let (busy, h) = type(long, web: true) { $0.plainLayout = false; $0.sinceKey = 0.3 }
         try expect(busy.error == "person_active" && h.steps.isEmpty, "the person is typing: nothing is touched: \(busy) \(h.steps)")
         let (left, _) = type("abc", web: true) { $0.plainLayout = false; $0.staysOff = true }
         try expect(left.error == nil && left.facts["input_source"] as? String == "not_put_back", "it says when it did not get back: \(left.facts)")
@@ -216,12 +226,14 @@ extension SelfTest {
 
     private final class FakeSources: SourceControl {
         var on: String? = "zhuyin"
+        /// The main thread is busy: no answer (from now on, or from the next change on).
+        var silent = false, goesSilent = false
         var layout: String? = "abc"
         var stuck = false
         var asked: [String] = []
-        func current() -> String? { on }
+        func current() -> String? { silent ? nil : on }
         func plain() -> String? { layout }
-        func select(_ id: String) { asked.append(id); if !stuck { on = id } }
+        func select(_ id: String) { asked.append(id); if !stuck { on = id }; if goesSilent { silent = true } }
     }
 
     static func testPlainKeys() throws {
@@ -267,6 +279,17 @@ extension SelfTest {
         try expect(!k.putBack() && note(), "it does not get back: said so, and the note stays")
         c.stuck = false
         try expect(k.putBack() && c.on == "zhuyin" && !note(), "the end of the session tries again")
+        // it switches and then gives no answer: not begun, and not forgotten either
+        c.goesSilent = true
+        try expect(!k.begin() && !k.putBack() && note() && c.on == "abc", "plain keys are on, but it cannot tell")
+        c.goesSilent = false; c.silent = false
+        try expect(k.putBack() && c.on == "zhuyin" && !note(), "and later they are off")
+        // no answer is not "it is back"
+        try expect(k.begin(), "again")
+        c.silent = true
+        try expect(!k.putBack() && note() && c.on == "abc", "it cannot be read: not back, and the note stays")
+        c.silent = false
+        try expect(k.putBack() && c.on == "zhuyin" && !note(), "later it goes back")
     }
 
     static func testTypingLineBreakAsks() throws {
@@ -283,5 +306,50 @@ extension SelfTest {
             let two = rig.broker.handle(line: req("type", ["text": "one\ntwo"]), caller: callerIn(paneA))
             try expect(two.status == "waiting_for_person" && fake.hands.content == "one line", "a line break asks first (input method \(ime)): \(two.status)")
         }
+    }
+
+    /// Allow is a click, and the hand still moves: 0.2 s later the step runs. Every rule here is the real one.
+    static func testTypingRightAfterAllow() throws {
+        for (what, key, own, answer, want) in [("the person's key just now", 0.3, 1e9, nil, true), ("the helper's own key, then its own click", 0.8, 0.4, nil, false),
+                                               ("the helper's own key", 0.3, 0.3, nil, false), ("the person's key after the helper's click", 0.1, 0.6, nil, true),
+                                               ("the key that pressed Allow", 0.3, 1e9, 0.2, false), ("a key after the answer", 0.1, 1e9, 0.2, true),
+                                               ("a key long ago", 5, 1e9, nil, false)] as [(String, Double, Double, Double?, Bool)] {
+            try expect(LiveRules.personTyping(secondsSinceKey: key, secondsSinceOwnPost: own, secondsSinceAnswer: answer) == want, "\(what): want \(want)")
+        }
+        let dir = testDir("allowed")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        for (what, key, want) in [("a click on Allow", 1e9, "approved"), ("the Return key pressed Allow", 0.5, "approved"), ("a key after the answer", 0, "person_active")] {
+            let rig = Rig(log: AuditLog(dir: dir))
+            let fake = FakeLive()
+            fake.front = RunningApp(name: "Chrome", bundleID: "com.google.Chrome", pid: 321, active: true)
+            fake.focusedHit = HitInfo(role: "AXTextField", title: "Password", pid: 321, bundleID: "com.google.Chrome", subrole: "AXSecureTextField")
+            fake.keysOK = false
+            fake.hands.secure = true
+            rig.grantFree(callerIn(paneA), live: fake, apps: ["com.google.Chrome"])
+            _ = rig.lookSeq(callerIn(paneA))
+            let p = rig.broker.handle(line: req("type", ["text": "zebra 1"]), caller: callerIn(paneA))
+            guard let id = p.result?["approval_id"] as? String else { throw TestFailure(message: "a password asks: \(p.status)") }
+            fake.input = 0.1                    // the mouse, just now
+            fake.hands.sinceKey = key
+            rig.services.results[id]?(.allow(foreground: false))
+            let w = rig.settle(callerIn(paneA), id)
+            try expect(w.status == want && (fake.hands.content == "zebra 1") == (want == "approved"), "\(what): \(w.status) \(String(describing: w.result))")
+        }
+        // switched, typed, and it did not get back: the log and the reply to a step that failed both say so
+        let rig = Rig(log: AuditLog(dir: dir))
+        let fake = FakeLive()
+        fake.keysOK = false
+        fake.hands.kind = .refuses
+        fake.hands.deaf = true
+        fake.hands.staysOff = true
+        let pi = callerIn(paneB, ai: .pi)
+        rig.grantLive(pi, live: fake)
+        _ = rig.lookSeq(pi)
+        guard let id = rig.broker.handle(line: req("type", ["text": "zebra 1"]), caller: pi).result?["approval_id"] as? String else { throw TestFailure(message: "no step") }
+        rig.services.results[id]?(.allow(foreground: false))
+        let w = rig.settle(pi, id)
+        try expect(w.status == "not_typed" && (w.result?["action"] as? [String: Any])?["input_source"] as? String == "not_put_back", "the reply: \(w.status) \(String(describing: w.result))")
+        let log = (((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }.first).flatMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) } ?? ""
+        try expect(log.contains("approved:failed:not_typed:via=switched:typed=not_in_field:input_source=not_put_back"), "the log: \(log.suffix(400))")
     }
 }

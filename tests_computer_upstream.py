@@ -168,6 +168,17 @@ check("tmux_changed says to restart ShellBot, in the gateway and in the helper's
 check("locked_out has its own sentence", "locked" in cu.SENTENCES["locked_out"])
 check("the tab-only sentence says not to start your own tmux", all("own tmux" in cu.SENTENCES[c] for c in ("not_in_tab", "not_shellbot_tmux", "not_shellbot_tab")))
 
+print("── the keyboard was left on the plain layout")
+facts = {"done": True, "step": "type", "via": "switched", "typed": "in_field"}
+left = {**facts, "input_source": "not_put_back"}
+for label, tool, reply, then in (
+        ("a step that was done", "type", {"ok": True, "status": "done", "result": left}, ""),
+        ("an allowed step that failed", "wait", {"ok": False, "status": "not_typed", "result": {"approval_id": "s1", "action": left}}, cu.SENTENCES["not_typed"]),
+        ("an allowed step that was done", "wait", {"ok": True, "status": "approved", "result": {"approval_id": "s1", "action": left}}, "")):
+    said = up()._sentence(tool, reply)
+    plain = up()._sentence(tool, {**reply, "result": {**reply["result"], "action": facts} if "action" in reply["result"] else facts})
+    check(f"{label}: the AI is told to say it first, then the usual sentence", said == cu.SOURCE_LEFT + plain and then in said and cu.SOURCE_LEFT not in plain, said)
+
 print("── where the switch is read from")
 _orig_config = mcp._config
 for label, cfg, want in (

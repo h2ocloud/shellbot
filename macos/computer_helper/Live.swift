@@ -76,6 +76,8 @@ struct StepContext: Equatable {
     var appBundleID: String? = nil
     /// What the AI says this step is for, already cleaned (StepNote.intent). Shown in the banner under "AI says"; decides nothing.
     var intent: String? = nil
+    /// When the person allowed this step (system uptime); nil when it was not asked.
+    var answeredAt: TimeInterval? = nil
     /// How typed text went in and whether it arrived: filled in by `perform` (LiveTyping.swift).
     var typing = TypingNote()
 
@@ -398,6 +400,12 @@ enum LiveRules {
     static let quiet: TimeInterval = 1.0
     static func personActive(secondsSinceInput: TimeInterval, secondsSinceOwnPost: TimeInterval) -> Bool {
         secondsSinceInput < quiet && secondsSinceOwnPost > secondsSinceInput + 0.25
+    }
+
+    /// The person is typing right now, so the input source is not touched. The mouse does not count, and in a step the person allowed
+    /// nothing before the answer does: a click on Allow, or the key that pressed it, comes a moment before the step runs.
+    static func personTyping(secondsSinceKey: TimeInterval, secondsSinceOwnPost: TimeInterval, secondsSinceAnswer: TimeInterval?) -> Bool {
+        personActive(secondsSinceInput: secondsSinceKey, secondsSinceOwnPost: secondsSinceOwnPost) && secondsSinceKey < (secondsSinceAnswer ?? .infinity)
     }
 
     /// After the pointer has arrived: nil when the step may go on, "screen_changed" when what is at the target is no longer what
@@ -1170,7 +1178,11 @@ final class RealLiveBackend: LiveBackend {
             let category = LiveRules.category(bundleID: front)
             let hands = RealTypingHands(readable: category != .powerTool, source: source, send: { [unowned self] in self.post($0) },
                                         running: { [unowned self] in self.streaming },
-                                        busy: { [unowned self] in LiveRules.personActive(secondsSinceInput: self.secondsSinceInput(), secondsSinceOwnPost: self.secondsSinceOwnPost()) })
+                                        busy: { [unowned self] in
+                LiveRules.personTyping(secondsSinceKey: CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown),
+                                       secondsSinceOwnPost: self.secondsSinceOwnPost(),
+                                       secondsSinceAnswer: context.answeredAt.map { ProcessInfo.processInfo.systemUptime - $0 })
+            })
             let r = Typing.run(text, web: category == .browser || isWebApp(front), hands: hands)
             context.typing.result = r
             return r.error

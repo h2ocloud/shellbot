@@ -116,6 +116,9 @@ CLI_NOTE = (
 _TAB_ONLY = ("This only works from a ShellBot tab the person can see. Do not start your own tmux or session "
              "to try again.")
 
+SOURCE_LEFT = ("Tell the person first: the keyboard is still on the plain layout (ABC), the helper could not switch it back to their "
+               "input method. ")
+
 # One sentence per status the helper returns. Unknown codes are passed through.
 SENTENCES = {
     "ai_mismatch": "The AI program in this tab is not the one the session was given to. Stop and tell the person.",
@@ -542,6 +545,10 @@ class MacUpstream(Upstream):
     def _sentence(self, tool: str, reply: dict) -> str:
         status = str(reply.get("status") or "")
         res = reply.get("result") if isinstance(reply.get("result"), dict) else {}
+        step = res.get("action") if isinstance(res.get("action"), dict) else res
+        if step.get("input_source") == "not_put_back":
+            rest = {k: v for k, v in step.items() if k != "input_source"}
+            return SOURCE_LEFT + self._sentence(tool, {**reply, "result": {**res, "action": rest} if step is not res else rest})
         if reply.get("ok") is not True and status not in NOT_ERRORS:
             return SENTENCES.get(status) or f"The helper refused with status \"{status}\"."
         if status == "waiting_for_person" and res.get("handoff_id"):

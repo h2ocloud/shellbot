@@ -32,6 +32,11 @@ struct TypingResult: Equatable {
         if sourceLeft { f["input_source"] = "not_put_back" }
         return f
     }
+
+    /// The same facts at the end of a log line, from a reply's result.
+    static func logged(_ facts: [String: Any]?) -> String {
+        ["via", "typed", "input_source"].compactMap { k in (facts?[k] as? String).map { ":\(k)=\($0)" } }.joined()
+    }
 }
 
 /// Carries the result from the backend to the broker, for this one step.
@@ -54,7 +59,7 @@ protocol TypingHands: AnyObject {
     var stopped: Bool { get }
     /// Puts the text in at the caret without key events. False: the field does not take it, nothing was done.
     func insert(_ text: String) -> Bool
-    /// The person is typing or moving the mouse right now.
+    /// The person is typing right now (LiveRules.personTyping).
     var busy: Bool { get }
     /// Plain keys instead of the input method, and back again. False: it did not work.
     func toPlain() -> Bool
@@ -161,7 +166,12 @@ enum Typing {
             r.error = hands.busy ? "person_active" : "screen_changed"
             return r
         }
-        guard hands.toPlain() else { r.error = "input_method"; return r }
+        guard hands.toPlain() else {
+            // It may have switched and could not tell: then this is where it is said that the person's own is not back.
+            r.error = "input_method"
+            r.sourceLeft = !hands.putBack()
+            return r
+        }
         r.error = keys(text, hands: hands)
         // The app reads the events in its own time: back only once the text is there, or the wait is over.
         if r.error != "screen_changed" {
@@ -281,8 +291,11 @@ final class PlainKeys {
             // Right after the change the first key still goes past the input method (measured: gone after 50 ms).
             pause(0.06)
         }
-        if control.current() != h.plain { held = nil; save(); return true }
-        return false
+        // An answer that does not come is not "it is back": the note stays, and the end of the session or the next helper tries again.
+        guard let on = control.current(), on != h.plain else { return false }
+        held = nil
+        save()
+        return true
     }
 
     @discardableResult

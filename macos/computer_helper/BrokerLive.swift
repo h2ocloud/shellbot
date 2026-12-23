@@ -740,7 +740,9 @@ extension Broker {
                     found = ("before", now)
                 } else {
                     self.stepStarting(live)
-                    let before = live.latest(), context = step.context
+                    let before = live.latest()
+                    var context = step.context
+                    context.answeredAt = answered
                     error = live.perform(step.op, context: context)
                     typed = context.typing.result
                     if error == "screen_changed", let p = step.point { found = ("arrival", live.hitTest(p)) }
@@ -754,7 +756,7 @@ extension Broker {
             }
             // logged before the AI's `wait` can see the result, so the audit line never trails what it reports
             self.log?.record(caller: caller, tool: "panel", tier: "L3",
-                             decision: (error.map { "approved:failed:" + $0 } ?? "approved:done") + (typed.map { ":via=\($0.via):typed=\($0.typed.rawValue)" } ?? ""),
+                             decision: (error.map { "approved:failed:" + $0 } ?? "approved:done") + TypingResult.logged(typed?.facts),
                              session: step.sessionId, approval: stepId, apps: [], target: step.audit)
             if let f = found {
                 let ms = Int((ProcessInfo.processInfo.systemUptime - answered) * 1000)
@@ -765,6 +767,7 @@ extension Broker {
                 if let e = error {
                     s.state = .failed
                     s.error = e
+                    s.result = typed?.facts ?? [:]
                 } else {
                     s.state = .done
                     s.result = ["done": true, "step": s.op.kindName]
@@ -802,8 +805,9 @@ extension Broker {
         case .expired:
             return (Reply.fail(id, "expired", "Nobody answered in time. The step is void."), .L3, step.sessionId, stepId, [])
         case .failed:
-            return (Reply.fail(id, err ?? "failed", "The person allowed it, but the step could not be done: \(err ?? "?"). Look again."),
-                    .L3, step.sessionId, stepId, [])
+            var no = Reply.fail(id, err ?? "failed", "The person allowed it, but the step could not be done: \(err ?? "?"). Look again.")
+            if !res.isEmpty { no.result = ["approval_id": stepId, "action": res] }
+            return (no, .L3, step.sessionId, stepId, [])
         }
     }
 }

@@ -170,8 +170,7 @@ final class Broker {
         if let note = reply.logNote { refusal = note }
         var decision = reply.ok ? reply.status : "refused:" + refusal
         // typed text: how it went in and whether it arrived, one word each, for a step that failed too
-        if let via = reply.result?["via"] as? String { decision += ":via=" + via }
-        if let typed = reply.result?["typed"] as? String { decision += ":typed=" + typed }
+        decision += TypingResult.logged(reply.result)
         // a step that ran without a panel only because the person chose "don't ask each step"
         if reply.ok, reply.result?["auto"] as? Bool == true { decision = "auto:" + decision }
         // asked because the target under the pointer could not be read (screen edge): a fixed word
