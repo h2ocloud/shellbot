@@ -196,6 +196,11 @@ check("a grant without internal sites says that in a browser they still wait",
       "in a browser they still wait" in up()._sentence("request", no_sites))
 plain = {**handed, "result": {k: v for k, v in handed["result"].items() if k != "grant"}}
 check("an approval without a grant keeps the usual sentence", "standing grant" not in up()._sentence("request", plain))
+bg_grant = {**handed, "result": {**handed["result"], "session": {**handed["result"]["session"], "background": True}}}
+said = up()._sentence("request", bg_grant)
+check("a grant session in the background says so: its app's own window by id, no pointer, background_only",
+      "standing grant" in said and "background session" in said and "background_only" in said and "no pointer" in said, said)
+check("…and an ordinary grant session does not", "background_only" not in up()._sentence("request", handed))
 check("grant_other_program says a script it runs gets no grant", "no grant" in cu.SENTENCES["grant_other_program"])
 
 print("── background mode: a listing without a picture")

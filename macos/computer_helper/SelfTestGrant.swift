@@ -30,6 +30,7 @@ extension SelfTest {
         ("test_grant_summary_counts_each_kind_per_app_and_stays_open", testSummary),
         ("test_grant_select_all_ticks_the_grant_and_its_three_kinds_not_the_sites", testSelectAll),
         ("test_grant_window_shows_the_internal_sites_box_only_when_there_is_a_list", testSitesBoxShown),
+        ("test_a_delete_only_background_grant_closes_a_window_by_its_close_button_without_asking", testDeleteGrantClosesInBackground),
         ("test_background_only_when_asked_and_ticked_reads_a_named_apps_own_window_without_a_picture", testBackgroundMade),
         ("test_background_steps_by_element_only_re_read_no_pointer_and_stop_when_the_app_comes_forward", testBackgroundSteps),
     ]
@@ -540,9 +541,16 @@ extension SelfTest {
             guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no window") }
             rg.services.results[id]?(.allow(foreground: false, live: true, freeMinutes: 30,
                                             grant: GrantChoice(hours: 1, kinds: [.send], sites: false), background: ticked))
-            let again = rg.broker.handle(line: req("session_request", ["apps": [mail], "reason": "y", "live": true, "background": true]), caller: bound())
+            // the grant covers a later request only in the mode its window gave: the same mode needs no window ...
+            let again = rg.broker.handle(line: req("session_request", ["apps": [mail], "reason": "y", "live": true, "background": want]), caller: bound())
             try expect(again.status == "approved" && rg.policy.session(for: paneA)?.background == want,
-                       "\(label): the grant's next session asked for background is \(want ? "" : "not ")one (\(again.status))")
+                       "\(label): a later request in the grant's mode needs no window and is \(want ? "" : "not ")background (\(again.status))")
+            // ... the other mode asks in the window: a background grant never starts a session with the pointer and the
+            // whole screen, and an ordinary one is not quietly turned into background either
+            let other = rg.broker.handle(line: req("session_request", ["apps": [mail], "reason": "z", "live": true, "background": !want]), caller: bound())
+            try expect(other.status == "waiting_for_person" && rg.policy.session(for: paneA)?.byGrant == true
+                       && rg.policy.session(for: paneA)?.background == want,
+                       "\(label): a later request in the other mode asks the person, the running session unchanged (\(other.status))")
         }
     }
 
@@ -640,5 +648,37 @@ extension SelfTest {
         let box = ov.compactMap { $0 as? NSButton }.first { $0.title.hasPrefix(boxPrefix) }
         try expect(box?.title.contains(site) == true && box?.state == .off && one.choice?.sites != true,
                    "a list: one box naming the host, unticked")
+    }
+
+    /// The visit's step 6 on the fake: the window allows with a 1-hour grant for delete only, background box ticked; the
+    /// AI closes an empty document window of an app it named by the window's close button (no title), in the background:
+    /// done without a panel, the reply names "delete", the grant counts it; a step of another kind still asks.
+    static func testDeleteGrantClosesInBackground() throws {
+        let rig = Rig(), fake = FakeLive(), edit = "com.apple.TextEdit"
+        fake.pids[edit] = 710
+        fake.bundles[710] = edit
+        fake.appElems[710] = [
+            LiveElement(role: "AXButton", title: "", value: "", frame: CGRect(x: 2000, y: 10, width: 14, height: 14), pid: 710, ref: NSObject(),
+                        subrole: "AXCloseButton"),
+            LiveElement(role: "AXButton", title: "Publish", value: "", frame: CGRect(x: 2100, y: 10, width: 40, height: 20), pid: 710, ref: NSObject()),
+        ]
+        rig.broker.live = fake
+        let r = rig.broker.handle(line: req("session_request", ["apps": [edit], "reason": "x", "live": true, "background": true]), caller: bound())
+        guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no window: \(r.status)") }
+        rig.services.results[id]?(.allow(foreground: false, live: true, freeMinutes: 30,
+                                        grant: GrantChoice(hours: 1, kinds: [.delete], sites: false), background: true))
+        try expect(rig.policy.session(for: paneA)?.background == true && rig.policy.grant(for: paneA)?.kinds == [.delete],
+                   "a background session and a delete-only grant")
+        guard let seq = (rig.broker.handle(line: req("look", ["app": edit]), caller: bound()).result?["frame"] as? [String: Any])?["seq"] as? Int else {
+            throw TestFailure(message: "no background look")
+        }
+        let close = rig.broker.handle(line: req("press", ["element": 1, "seq": seq, "intent": "close the empty window"]), caller: bound())
+        try expect(close.status == "done" && fake.performed == ["press"] && fake.contexts.last?.background == true,
+                   "the close button is pressed in the background without a panel: \(close.status) \(close.error ?? "")")
+        try expect(close.result?["granted"] as? [String] == ["delete"], "the reply names the kind: \(String(describing: close.result?["granted"]))")
+        try expect(rig.policy.grant(for: paneA)?.stats.covered[.delete]?[edit] == 1, "the grant's summary counts it for the app")
+        guard let seq2 = (close.result?["frame"] as? [String: Any])?["seq"] as? Int else { throw TestFailure(message: "no seq after") }
+        let share = rig.broker.handle(line: req("press", ["element": 2, "seq": seq2, "intent": "publish"]), caller: bound())
+        try expect(share.status == "waiting_for_person" && fake.performed.count == 1, "a publish step, not ticked, still asks: \(share.status)")
     }
 }

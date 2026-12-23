@@ -129,8 +129,11 @@ enum GrantRules {
     /// A later request is covered: the same tab (the helper's own lookup), tmux session, AI kind, AI program and connecting
     /// program, a live request, apps that are all in the grant, and the grant still running.
     static func covers(_ g: Grant, pane: PaneIdentity, tmuxSession: String?, ai: AIKind, verified: Bool, binding: CallerBinding?,
-                       live: Bool, apps: [String], at t: TimeInterval) -> Bool {
+                       live: Bool, apps: [String], background: Bool = false, at t: TimeInterval) -> Bool {
         guard t < g.endsAt, g.pane == pane, verified, live, ai == g.ai, binding == g.binding, !apps.isEmpty else { return false }
+        // the mode the window gave: a grant made for the background never starts a session with the pointer and the whole
+        // screen, and one made without it is not silently turned into background either; either way the window asks
+        if background != g.background { return false }
         if g.tmuxSession != tmuxSession { return false }
         let granted = Set(g.apps.map { $0.lowercased() })
         return apps.allSatisfy { granted.contains($0.lowercased()) }

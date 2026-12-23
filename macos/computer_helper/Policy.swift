@@ -333,11 +333,11 @@ final class PolicyEngine {
         }
         // A running grant for this very program, these apps: no window (it counts toward no hourly limit, it asks nobody).
         if var g = grants[pane], GrantRules.covers(g, pane: pane, tmuxSession: tmuxSession, ai: ai, verified: verified,
-                                                   binding: binding, live: live, apps: apps, at: t) {
+                                                   binding: binding, live: live, apps: apps, background: background, at: t) {
             let session = Session(id: newID("s"), pane: pane, ai: ai, verified: verified, apps: apps, mode: .foreground,
                                   foregroundAllowed: true, startedAt: t,
                                   expiresAt: min(t + TimeInterval(GrantRules.sessionMinutes * 60), g.endsAt),
-                                  live: true, freeRun: true, grantId: g.id, byGrant: true, background: background && g.background)
+                                  live: true, freeRun: true, grantId: g.id, byGrant: true, background: g.background)
             sessions[pane] = session
             g.stats.sessions += 1
             grants[pane] = g
