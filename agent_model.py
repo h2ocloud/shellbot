@@ -375,12 +375,17 @@ def flag_for(cmd: str) -> str:
     return (PROVIDERS.get(provider_of(cmd)) or ("", []))[0]
 
 
+# A flag's value as a shell reads it: quoted whole (`--model 'Opus 5.5'`, the way `apply` writes a value with a
+# space), else one word. Read as `\S+` it was `'Opus`, and replacing it left `5.5'` behind: a quote never closed.
+_VALUE = r"""(?:'[^']*'|"[^"]*"|\S+)"""
+
+
 def current_model(cmd: str) -> str:
     """The model already pinned in a command, if any."""
     flag = flag_for(cmd)
     if not flag:
         return ""
-    m = re.search(re.escape(flag) + r"[= ]+(\S+)", cmd or "")
+    m = re.search(re.escape(flag) + r"[= ]+(" + _VALUE + ")", cmd or "")
     return m.group(1).strip("'\"") if m else ""
 
 
@@ -403,7 +408,7 @@ def apply(cmd: str, model: str) -> str:
     flag = flag_for(cmd)
     if not flag:
         return cmd
-    stripped = re.sub(re.escape(flag) + r"[= ]+\S+\s*", "", cmd).strip()
+    stripped = re.sub(re.escape(flag) + r"[= ]+" + _VALUE + r"\s*", "", cmd).strip()
     if not model:
         return stripped
     if provider_of(cmd) == "pi" and any(c[2] for c in _pi_allowed(cmd, model)):
@@ -561,3 +566,103 @@ def pinned(cmd: str, model: str, account_ref=None) -> dict:
     res = check(cmd, model, account_ref=account_ref)
     model = picker_key(cmd, model)
     return dict(res, model=model, label=label_of(res["provider"], model, account_ref=account_ref) if model else "")
+
+
+def _words(s) -> str:
+    return " ".join(str(s or "").split()).lower()
+
+
+def model_for_name(cmd: str, name: str, account_ref=None) -> str:
+    """The model key a display name stands for on *cmd*'s CLI ("Opus 5.5" → `claude-opus-5-5`), "" when nothing
+    maps it exactly. Only the mappings already here, read backwards, never a guess at the nearest:
+      - the name a person reads for a key (`label_of`): the table's labels, Codex's own list, pi's rows
+        ("model-b · local" → `local/model-b`); "Opus" → `opus`
+      - a Claude model with a version, the way the model chip and the badge name it (agent_status._pretty_model:
+        `claude-opus-5-5` → "Opus 5.5"): taken only when that id names back to the same words and `check` knows it.
+        Not the family alias (`opus`), which means the newest Opus, not 5.5
+    Case and spacing do not count; anything else in the name (a suffix, a third number) maps to nothing."""
+    provider = provider_of(cmd)
+    want = _words(name)
+    if not provider or not want:
+        return ""
+    keys = [k for k, _ in (_TABLE.get(provider) or {}).get("models", [])]
+    if provider == "codex":
+        keys += [m["key"] for m in codex_models(account_ref=account_ref)]
+    elif provider == "pi":
+        keys += [pi_key(p, i) for p, i in pi_models()]
+    hit = next((k for k in keys if _words(label_of(provider, k, account_ref=account_ref)) == want), "")
+    if hit or provider != "claude":
+        return hit
+    m = re.fullmatch(r"([a-z]+) (\d+)(?:\.(\d+))?", want)
+    if not m:
+        return ""
+    import agent_status          # the badge's id → name rule; here, not at the top: it fixes its folders when imported
+    cand = f"claude-{m.group(1)}-{m.group(2)}" + (f"-{m.group(3)}" if m.group(3) else "")
+    return cand if _words(agent_status._pretty_model(cand)) == want and check(cmd, cand)["ok"] else ""
+
+
+def _rewritable(cmd: str) -> bool:
+    """Whether a flag `apply` puts at the end of *cmd* reaches its CLI: one simple command after an optional
+    `cd … &&` / env prefix. Not a CLI started by a shell's script (`zsh -lc '…'`: words after the script never
+    reach it), nor a command with `;`, `&&`, `||`, a pipe, `&`, a redirect, a subshell or a comment, where the
+    end is another program's (launch_cmd.claude_resume refuses those too)."""
+    rest = launch_cmd.split_prefix(cmd or "")[1].replace("\\", "/")
+    if not rest or launch_cmd.runs_in_shell(rest) or "\n" in rest or "`" in rest:
+        return False
+    try:
+        lex = shlex.shlex(rest, posix=True, punctuation_chars=True)
+        lex.whitespace_split, lex.commenters = True, ""
+        tokens = list(lex)
+    except ValueError:
+        return False
+    return bool(tokens) and not any(t.startswith("#") or all(c in "();<>|&" for c in t) for t in tokens)
+
+
+def fix_name(cmd: str):
+    """(cmd, note): *cmd* with a model pinned as its display name (`--model 'Opus 5.5'`) put back as the key it stands
+    for (`model_for_name`), so a tab started again on it can start. A model the check knows, a name nothing maps,
+    a command `apply` cannot extend safely (`_rewritable`): unchanged (the note says when a name was left)."""
+    if not cmd or not _rewritable(cmd):
+        return cmd, ""
+    have = current_model(cmd)
+    if not have or check(cmd, have)["ok"]:
+        return cmd, ""
+    key = model_for_name(cmd, have)
+    if not key:
+        return cmd, f"model {have!r} is not one this CLI takes, and no model is named so; left as it is"
+    return apply(cmd, key), f"model {have!r} is the name of {key}: started on {key}"
+
+
+def roster_pin(cmd: str, roster_cmd: str, roster_model, started_on=None):
+    """(cmd, note): a bot's tab started again (a relaunch, a restore after a restart) on the model its roster entry pins
+    now, as a wake does (`Api._agent_roster_config`): the entry's `model`, else the one in its own command, a display
+    name taken as the key it stands for. Before this, only a wake read the roster: a tab started again came back on the
+    model it had been woken with, whatever the bot's settings said since.
+      - the tab runs another CLI than the entry (switched for its next wake), the entry pins no model, the model is not
+        one the check knows for this command, the command is one `apply` cannot extend safely (`_rewritable`): unchanged
+      - *started_on*: the model the tab's conversation started on, when the caller knows it better than the command
+        does (pi: its session file's first model; a relaunch has put the model it was switched to since on the command,
+        agent_pi.keep_model), as one name or the names it goes by (pi: its id and its `provider/id`: a bare-id pin on
+        a provider models.json does not define has no `provider/id` row to compare with). The same as the roster's:
+        unchanged, so that switch stays until the roster names another model. None: the model pinned on the command."""
+    if not cmd or not _rewritable(cmd):
+        return cmd, ""
+    provider = provider_of(cmd)
+    roster_cmd = roster_cmd or "claude"
+    if not provider or provider != provider_of(roster_cmd):
+        return cmd, ""
+    want = ("" if roster_model is None else str(roster_model)).strip() or current_model(roster_cmd)
+    if not want:
+        return cmd, ""
+    if not check(cmd, want)["ok"]:
+        key = model_for_name(cmd, want)
+        if not key:
+            return cmd, f"the roster's model {want!r} is not one this command takes; left as it is"
+        want = key
+    if started_on is None:
+        started_on = current_model(cmd)
+    haves = [str(h).strip() for h in (started_on if isinstance(started_on, (list, tuple)) else [started_on]) if h]
+    key = picker_key(cmd, want)
+    if any(h == want or picker_key(cmd, h) == key for h in haves):
+        return cmd, ""
+    return apply(cmd, want), f"started on the roster's model {want} (was {haves[0] if haves else 'the CLI default'})"

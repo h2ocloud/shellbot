@@ -28,7 +28,7 @@
 - Another CLI or model (`bots_switch`, `sfctl bots-set`, the editor's "Save and switch
   now", `/link/bots/settings` with `cli`): the command becomes this computer's preset
   for that CLI; the name, face, job and memory stay, the conversation does not move.
-  Next wake, or now (an awake bot writes its memory and closes first). Pi and
+  Next wake (a new model also at its tab's next relaunch), or now (an awake bot writes its memory and closes first). Pi and
   Antigravity pick their model inside them, so no model is pinned for them.
   The model is chosen from a list, see [The model](#the-model).
 - A bot or a tab is addressed by name everywhere (`bot_names.py`); `/N` is unchanged.
@@ -120,11 +120,25 @@ the bot runs on:
   accepted (pi takes the one that has credentials) but not shown as a row: pick the row to be exact.
   The list can be kept current from the provider gateways with `sfctl pi-sync` (docs/ai-skill.md), and
   `models.overlay.json` next to `models.json` renames or hides rows (`hidden: true`).
-- **pi and a conversation taken back up:** a pin is what a new conversation starts on. A pi tab relaunched on
-  its conversation stays on the model that conversation was last switched to with `/model`
-  (`agent_pi.keep_model`), even when the bot's pin is another; never switched, it stays on the pin it started
-  on. Claude Code differs: a relaunch with `--resume` runs on the pin. To move a pi bot to its new pin now, use
-  "Save and switch now", which starts a new conversation.
+- **A tab started again** (a relaunch: `sfctl relaunch`, the restart-CLI button, an account switch; a restore
+  after the computer restarted, or Reconnect) runs on the bot's pin **as it is now**, not the one it was woken
+  with (`agent_model.roster_pin`, from `_bots_tab_launch_cmd`, the one step both take): a model changed in the
+  editor, `sfctl bots-set` or the model chip's "keep it for the bot" reaches the tab at its next relaunch, still
+  on the same conversation (`--resume`). Left alone: a bot switched to another CLI for its next wake (the tab
+  keeps its CLI and model), a bot with no pin (the tab keeps its own flag), a pin the check does not know, a
+  command wrapped in a shell. ShellBot reattaching to tmux after the app restarts starts no CLI again, so it
+  changes no model.
+- **pi and a conversation taken back up:** a pi tab relaunched on its conversation stays on the model that
+  conversation was last switched to with `/model` (`agent_pi.keep_model`) while the bot's pin is still the one
+  that conversation started on (the first model in its session file); once the pin names another model, the pin
+  wins, and from then on every relaunch of that conversation starts on the pin (a later `/model` in it is not
+  kept: the conversation still started on the old one). A restore (no session file named, only its id) compares
+  with the model on the saved command.
+- **A model saved as its display name** (`--model 'Opus 5.5'`: the name the chip shows, quoted, in a tab's saved
+  command or a bot's stored model) is read back as the id it names when the tab is started again
+  (`agent_model.model_for_name`, on any tab): the picker's labels backwards ("Opus" → `opus`), and for a Claude
+  model with a version the badge's name rule backwards ("Opus 5.5" → `claude-opus-5-5`, not the alias `opus`,
+  which is the newest Opus). A name nothing maps exactly is left as it was, with a line in the debug log.
 - A custom key is checked on the spot against the table and the shapes of the ids its families come in
   (`claude-opus-4-8`, `gpt-5.1-codex-max`, OpenCode's `provider/model`). **"Unknown model" is shown, and it is
   never saved**: not by the editor, `sfctl bots-set`/`bots-save` or a phone. The check starts no CLI. It also offers
@@ -331,7 +345,7 @@ per sender, 4000 chars, audit log). A message to a sleeping bot wakes it.
 
 **A hand-off with no tab behind it** (sfctl run over ssh, from cron or a terminal outside
 ShellBot, so no `SF_SID`) comes from the terminal: the receiver's header names
-"終端機（沒有分頁）" / "terminal (no tab)", the record's origin is `cli`, and its
+"未具名（分頁外）" / "unnamed sender (no tab)", the record's origin is `cli`, and its
 `a2a-result` succeeds into the log with a reply that says the sender has no tab and there is
 nothing more to report. A record from before this (origin empty) is answered the same way.
 It used to fail with `missing origin` every time, and a bot on a small local model ran that
@@ -340,6 +354,11 @@ already reported, the other side's to report) keeps its reason in `details.reaso
 `details.final`, and its message says that retrying will not help. A hand-off is not typed
 into a tab that is writing its memory to close: the sender is told to send it again once it
 has closed. The sfctl watcher itself stops a command that keeps failing (`sfctl_repeat.py`).
+
+Who sent is only what the caller says (`from_sid`, or `--as`). The app's own `SF_SID`, inherited
+from the tab it was started from, is dropped as it starts and never stands in for a blank sender. A
+job outside any tab sends with `env -u SF_SID sfctl a2a-send <role> "…"` and should say in the text
+which job it is.
 
 ## Finding a tab: search, idle, newest first
 

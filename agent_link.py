@@ -795,7 +795,7 @@ def _ok(message: str, details: dict) -> dict:
 
 def terminal_label(lang: str = None) -> str:
     """Who a hand-off is from when no tab sent it: never an empty name in the receiver's header."""
-    return sf_lang.pick("terminal (no tab)", "終端機（沒有分頁）", lang)
+    return sf_lang.pick("unnamed sender (no tab)", "未具名（分頁外）", lang)
 
 
 def _origin(origin_sid: str, from_sid: str) -> str:

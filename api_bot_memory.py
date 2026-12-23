@@ -17,9 +17,12 @@ import sys
 import threading
 import time
 
+import agent_model
+import agent_pi
 import bot_memory
 import bot_skills
 import bots
+import launch_cmd
 import sf_lang
 from api_host import main
 from sf_log import _dlog, _swallow
@@ -141,14 +144,42 @@ class BotMemoryApiMixin:
 
     def _bots_tab_launch_cmd(self, sid: str, cmd: str) -> str:
         """The command an existing tab's CLI is started again with (a relaunch, a restore after the
-        computer restarted): a bot's tab gets its persona, as a bot woken now does; anything else as it was."""
+        computer restarted): a bot's tab on the model its bot settings pin now and with its persona, as a bot
+        woken now is (`_bots_tab_model`); on any tab a model saved as its display name (`--model 'Opus 5.5'`)
+        as the id it stands for (agent_model.fix_name); anything else as it was."""
         try:
             role = self._bots_role_of(sid)
             entry = (main.load_config().get("agent_roster") or {}).get(role) if role else None
-            return self._bots_launch_cmd(role, entry, cmd) if entry else cmd
+            if entry:
+                try:
+                    cmd = self._bots_tab_model(sid, cmd, entry)
+                except Exception:
+                    _swallow("bots:tab-model")
+                cmd = self._bots_launch_cmd(role, entry, cmd)
         except Exception:
             _swallow("bots:tab-persona")
-            return cmd
+        try:
+            cmd, note = agent_model.fix_name(cmd)
+            if note:
+                _dlog("bots", f"start again {sid}: {note}")
+        except Exception:
+            _swallow("bots:tab-model-name")
+        return cmd
+
+    @staticmethod
+    def _bots_tab_model(sid: str, cmd: str, entry: dict) -> str:
+        """A bot's tab started again on its roster's model (agent_model.roster_pin). pi: compared with the model its
+        conversation started on (the session file a relaunch names), so a /model switch inside it, which the relaunch
+        has kept (agent_pi.keep_model), stays until the roster names another model."""
+        started = None
+        if agent_model.provider_of(cmd) == "pi":
+            first, _last = agent_pi.session_models(launch_cmd.pi_session_of(cmd))
+            if first:
+                started = (first["model"],) + ((agent_model.pi_key(first["provider"], first["model"]),) if first["provider"] else ())
+        new, note = agent_model.roster_pin(cmd, str(entry.get("cmd") or ""), entry.get("model"), started)
+        if note:
+            _dlog("bots", f"start again {sid}: {note}")
+        return new
 
     def _bots_launch_cmd(self, role: str, entry: dict, cmd: str = "") -> str:
         """The command a bot's tab starts with: its persona file added to the CLI's system prompt where the

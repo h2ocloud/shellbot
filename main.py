@@ -2277,6 +2277,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 try:
                     import agent_model
                     clean["cmd"] = agent_model.apply(clean["cmd"], clean["model"])
+                    clean["cmd"] = agent_model.fix_name(clean["cmd"])[0]     # a model stored as its display name: its id
                 except Exception:
                     _swallow("Api._agent_roster_config:model")
             clean["agent_code"] = str(clean.get("agent_code") or "").strip()
@@ -5550,6 +5551,7 @@ def _win_app_identity() -> dict:
 
 def main():
     sf_trail.start(_dlog, TMP_DIR)
+    os.environ.pop("SF_SID", None)      # inherited from the tab that started the app: the app is no tab
     sf_config.mark_app_process()
     _self_heal_venv()
     _ensure_mic_usage_plist()
