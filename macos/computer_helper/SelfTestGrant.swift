@@ -172,6 +172,11 @@ extension SelfTest {
         guard let g = rig.policy.grant(for: paneA), let s = rig.policy.session(for: paneA) else { throw TestFailure(message: "no grant") }
         try expect(s.grantId == g.id && !s.byGrant && g.kinds == [.send] && g.binding == binding1 && g.endsAt - g.createdAt == 7200,
                    "the window's session is covered by the grant, for 2 hours, for these programs")
+        // the rule itself: the same pane and programs in another tmux session (a restarted server reusing the pane's ids) is not it
+        try expect(GrantRules.covers(g, pane: paneA, tmuxSession: g.tmuxSession, ai: .claude, verified: true, binding: binding1, live: true,
+                                     apps: [mail], at: rig.clock.t), "the grant's own tmux session matches")
+        try expect(!GrantRules.covers(g, pane: paneA, tmuxSession: (g.tmuxSession ?? "") + "-other", ai: .claude, verified: true, binding: binding1,
+                                      live: true, apps: [mail], at: rig.clock.t), "another tmux session does not")
         let shown = rig.services.presented.count
         // the same programs, apps within the grant: no window
         rig.clock.t += 600
