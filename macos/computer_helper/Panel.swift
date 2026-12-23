@@ -489,6 +489,15 @@ final class FirstClickButton: NSButton {
     }
 }
 
+/// How many of the helper's windows (approvals and hand-overs) are open. The banner takes the AI's words off the screen before
+/// one appears and shows none until all are closed. Main thread only.
+enum HelperWindows {
+    private(set) static var open = 0
+    static var onChange: (() -> Void)?
+    static func opened() { open += 1; onChange?() }
+    static func closed() { open = max(0, open - 1); onChange?() }
+}
+
 final class ApprovalPanelController: NSObject, NSWindowDelegate {
     static let allowDelay: TimeInterval = 1.0
 
@@ -708,6 +717,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         p.setContentSize(NSSize(width: width, height: height))
         p.isReleasedWhenClosed = false
         center(p)
+        HelperWindows.opened()               // before the window is seen: the banner drops the AI's words
         p.orderFrontRegardless()
         panel = p
         gate = CoverGate(shownAt: ApprovalPanelController.uptime)
@@ -898,6 +908,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         panel?.delegate = nil
         panel?.orderOut(nil)
         panel?.close()
+        if panel != nil { HelperWindows.closed() }
         panel = nil
         onResult(result)
     }

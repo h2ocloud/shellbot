@@ -190,11 +190,12 @@ enum FxRules {
     }
 }
 
-/// What the red banner says when a step is performed. Two lines with two speakers, never mixed:
+/// What the red banner says when a step is performed. Two lines with two speakers, never mixed, the helper's first and bolder:
 ///   - what the helper did, in fixed phrases plus the app's name, which the helper read itself: never any text the AI sent
 ///     (typed text, keys, reasons) and never an element's title (page or app content);
 ///   - what the AI says the step is for (`intent`), always under the helper's own label "AI says", so it cannot pass for a
-///     message of ShellBot. It decides nothing, is not written to the log, and what the step types is taken out of it.
+///     message of ShellBot, and never while a window of the helper is open (HelperWindows): the AI must not be able to tell the
+///     person what to press there. It decides nothing, is not written to the log, and what the step types is taken out of it.
 enum StepNote {
     enum Kind: CaseIterable { case open, type, key, press, click, scroll, drag }
 
@@ -204,6 +205,8 @@ enum StepNote {
     static let intentSeconds: TimeInterval = 20
     static let maxName = 24
     static let maxIntent = 40
+    static let maxRaw = 400
+    static let maxMarks = 3
 
     /// Traditional Chinese when the first preferred language is Chinese, English otherwise.
     static func isChinese(_ languages: [String]) -> Bool { languages.first?.lowercased().hasPrefix("zh") == true }
@@ -219,19 +222,35 @@ enum StepNote {
         return name.isEmpty ? nil : name
     }
 
-    /// The AI's words for one line of the banner: plain characters only, at most `maxIntent`; `typed` (what the step types or
-    /// sets) is replaced by dots. nil: nothing usable was given, or it looks like a key or a password.
-    static func intent(_ raw: String?, typed: String? = nil) -> String? {
-        guard var text = raw, !LiveRules.looksLikeSecret(text) else { return nil }
-        if let t = typed?.trimmingCharacters(in: .whitespacesAndNewlines), t.count >= 3 {
-            text = text.replacingOccurrences(of: t, with: "\u{2026}", options: .caseInsensitive)
+    /// Text as plain characters on one line: no control, format (zero width, soft hyphen, bidi), private or line characters, and
+    /// no more marks on one letter than a real script puts there (a pile of them would be drawn over the line above).
+    static func plain(_ raw: String) -> String {
+        var out = String.UnicodeScalarView(), marks = 0
+        for s in raw.unicodeScalars.prefix(maxRaw) {
+            // invisible ones first: the system counts U+200B as a space, and a space would cut a key in two
+            if s.properties.generalCategory == .format || s.properties.isDefaultIgnorableCodePoint { continue }
+            if CharacterSet.whitespacesAndNewlines.contains(s) { out.append(" "); marks = 0; continue }
+            switch s.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator, .unassigned, .privateUse, .surrogate, .enclosingMark: continue
+            case .nonspacingMark, .spacingMark:
+                marks += 1
+                if marks > maxMarks || out.isEmpty { continue }
+            default: marks = 0
+            }
+            out.append(s)
         }
-        let kept = String(String.UnicodeScalarView(text.unicodeScalars.map { s -> Unicode.Scalar in
-            CharacterSet.whitespacesAndNewlines.contains(s) ? " " : s
-        }.filter {
-            ![.control, .format, .lineSeparator, .paragraphSeparator, .unassigned, .privateUse, .surrogate].contains($0.properties.generalCategory)
-        }))
-        let line = kept.split(separator: " ").joined(separator: " ")
+        return String(out).split(separator: " ").joined(separator: " ")
+    }
+
+    /// The AI's words for one line of the banner: plain characters only, at most `maxIntent`; `typed` (what the step types or
+    /// sets) is replaced by dots. nil: nothing usable was given, or it looks like a key or a password. The text is made plain
+    /// first and looked at after that, so an invisible character in the middle hides nothing from the two checks.
+    static func intent(_ raw: String?, typed: String? = nil) -> String? {
+        guard let raw = raw else { return nil }
+        var line = plain(raw)
+        guard !LiveRules.looksLikeSecret(line) else { return nil }
+        let t = plain(typed ?? "")
+        if t.count >= 3 { line = line.replacingOccurrences(of: t, with: "\u{2026}", options: .caseInsensitive) }
         guard line.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
         return line.count <= maxIntent ? line : String(line.prefix(maxIntent - 1)) + "\u{2026}"
     }
@@ -269,20 +288,15 @@ enum StepNote {
         return "AI: " + what + (app.map { " in \($0)" } ?? "")
     }
 
-    /// The banner's normal text, the stop keys (always on its second line) and its Stop button.
+    /// The banner's normal text, the stop keys (always beside the helper's line) and its Stop button.
     static func normalText(zh: Bool) -> String {
         zh ? "ShellBot：AI 正在看這個畫面並操作" : "ShellBot: an AI is watching this screen and acting"
     }
 
     static func stopKeys(zh: Bool) -> String { zh ? "Control+Option+Esc 停止" : "Control+Option+Esc stops it" }
 
-    /// The banner's two lines. The AI's words are only ever on the first, after the helper's label.
-    static func lines(fact: String?, intent: String?, zh: Bool) -> (String, String) {
-        let keys = stopKeys(zh: zh)
-        guard let fact = fact else { return (normalText(zh: zh), keys) }
-        guard let said = intent else { return (fact, keys) }
-        return (speaker(zh: zh) + (zh ? "\u{FF1A}" : ": ") + said, fact + " \u{00B7} " + keys)
-    }
+    /// The AI's line, after the helper's label.
+    static func said(_ intent: String, zh: Bool) -> String { speaker(zh: zh) + (zh ? "\u{FF1A}" : ": ") + intent }
 
     static func stopLabel(zh: Bool) -> String { zh ? "停止" : "Stop" }
 }

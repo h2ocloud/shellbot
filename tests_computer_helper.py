@@ -176,6 +176,13 @@ try:
           and not re.search(r"\.type\(let|\.setText\(let \w+, let|\.key\(let|\.title|\.value", announce_src)
           and sources["BrokerLive.swift"].count('args["intent"]') == 1 and 'StepNote.intent(args["intent"] as? String, typed: typed)' in sources["BrokerLive.swift"]
           and not re.search(r"intent", re.sub(r"//.*", "", sources["Log.swift"] + sources["Policy.swift"])))
+    panel_code = re.sub(r"//.*", "", sources["Panel.swift"])
+    check("the AI's words leave the banner before any window of the helper is seen: the one place that shows a window says so first, "
+          "every close says so once, and the banner has one place that writes them",
+          panel_code.count("HelperWindows.opened()") == 1 and panel_code.count("HelperWindows.closed()") == 1
+          and 0 < panel_code.index("HelperWindows.opened()") < panel_code.index("p.orderFrontRegardless()") and panel_code.count("orderFrontRegardless()") == 1
+          and "FloatingPanel(contentRect" not in re.sub(r"//.*", "", sources["Services.swift"] + sources["Broker.swift"] + sources["BrokerLive.swift"])
+          and banner_src.count("said.stringValue = ") == 1 and "HelperWindows.open == 0 ? intent : nil" in banner_src)
     check("typing and keys outline the focused field's frame (the old round glow is gone); a press or set_text and the pointer steps show the AI's cursor through the glide and the pointer posts",
           "case .type, .key:" in announce_src and "focusedElement()" in announce_src and "fx.outline(around: f)" in live_code
           and "FxRules.glowCentre(" in live_code and "glowFrontWindow" not in live_code and "showRing" not in live_code and "fx.glow(" not in live_code)

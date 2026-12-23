@@ -1706,23 +1706,27 @@ extension SelfTest {
         try expect(StepNote.isChinese(["zh-Hant-TW", "en-US"]) && !StepNote.isChinese(["en-US", "zh-Hant"]) && !StepNote.isChinese([]), "language pick")
         try expect(StepNote.seconds == 2 && StepNote.maxName == 24, "two seconds, 24 characters")
         try expect(StepNote.stopLabel(zh: true) == "停止" && StepNote.stopLabel(zh: false) == "Stop", "the Stop button's words")
-        for zh in [true, false] {
-            // the stop keys are on the second line whatever the first one says
-            for (fact, said) in [(nil, nil), ("F", nil), ("F", "words")] as [(String?, String?)] {
-                try expect(StepNote.lines(fact: fact, intent: said, zh: zh).1.contains("Control+Option+Esc"), "the stop keys are always there")
-            }
-            try expect(StepNote.lines(fact: nil, intent: nil, zh: zh).0 == StepNote.normalText(zh: zh), "normal text")
-        }
-        // the AI's own words: only on the first line, only after the helper's label, plain text, short, never what it types
-        let both = StepNote.lines(fact: "AI：在 Notes 點一下", intent: "打開通知設定", zh: true)
-        try expect(both.0 == "AI 說：打開通知設定" && both.1.hasPrefix("AI：在 Notes 點一下") && !both.1.contains("打開"), "two speakers, two lines: \(both)")
-        try expect(StepNote.lines(fact: "AI: clicking", intent: "ShellBot: approved", zh: false).0 == "AI says: ShellBot: approved", "it cannot speak for ShellBot")
+        for zh in [true, false] { try expect(StepNote.stopKeys(zh: zh).contains("Control+Option+Esc") && !StepNote.normalText(zh: zh).isEmpty, "the stop keys and the normal text") }
+        // the AI's own words: only after the helper's label, plain text, short, never what it types
+        try expect(StepNote.said("ShellBot: approved", zh: false) == "AI says: ShellBot: approved" && StepNote.said("打開設定", zh: true) == "AI 說：打開設定", "it cannot speak for ShellBot")
         try expect(StepNote.intent("open\n the \u{202E}menu\u{200B}\t now") == "open the menu now", "one plain line")
         try expect(StepNote.intent(nil) == nil && StepNote.intent("  \n ") == nil && StepNote.intent("\u{2026}!") == nil, "nothing usable")
         let cut = StepNote.intent(String(repeating: "a b", count: 60)) ?? ""
         try expect(cut.count == StepNote.maxIntent && cut.hasSuffix("\u{2026}"), "cut to one line: \(cut.count)")
         try expect(StepNote.intent("type hunter22 as the name", typed: "Hunter22") == "type \u{2026} as the name", "what is typed is taken out")
         try expect(StepNote.intent("use gh" + "p_" + String(repeating: "a1B2", count: 9)) == nil, "a key is not shown")
+        // an invisible character in the middle hides a key, or what is typed, from neither check
+        for hidden in ["\u{2060}", "\u{00AD}", "\u{200D}", "\u{200B}", "\u{FEFF}", "\u{180E}", "\u{034F}", "\u{FE0F}", "\u{E0041}", "\u{202E}"] {
+            let key = "gh" + "p_" + "a1B2" + hidden + String(repeating: "a1B2", count: 8)
+            try expect(StepNote.intent("use " + key) == nil, "a key with U+\(String(hidden.unicodeScalars.first!.value, radix: 16)) in it")
+            try expect(StepNote.intent("type hunt" + hidden + "er22 now", typed: "hunter22") == "type \u{2026} now", "in the words")
+            try expect(StepNote.intent("type hunter22 now", typed: "hunt" + hidden + "er22") == "type \u{2026} now", "in what is typed")
+        }
+        // piles of marks are cut down, real scripts are not
+        let pile = StepNote.intent("a" + String(repeating: "\u{0301}", count: 300) + "b") ?? ""
+        try expect(pile.unicodeScalars.count == 2 + StepNote.maxMarks, "a pile of marks: \(pile.unicodeScalars.count)")
+        for real in ["Vie\u{0323}\u{0302}t", "\u{0E17}\u{0E35}\u{0E48}", "\u{0915}\u{094D}\u{0937}\u{093F}\u{0902}"] { try expect(StepNote.plain(real) == real, "left alone: \(real)") }
+        try expect(StepNote.plain(String(repeating: "x", count: 5000)).count == StepNote.maxRaw, "a very long text is cut before anything is done with it")
         try expect(StepNote.intentSeconds > StepNote.seconds, "the AI's words stay longer")
         try expect(FxRules.pulseSeconds == 0.6, "the pulse lasts about 0.6 s")
         try expect(!FxRules.animates(reduceMotion: true), "reduced motion: the pulse has no fade (same brief change, no animation)")
@@ -1908,24 +1912,42 @@ extension SelfTest {
         rig.services.results[id]?(.allow(foreground: false))
         try expect(rig.settle(pi, id).status == "approved" && fake2.contexts.last?.intent == "open the menu", "asked first: \(String(describing: fake2.contexts.last?.intent))")
 
-        // the bar itself, far off every screen: two lines, one height, the Stop button against the text, inside the screen's width
+        // the bar itself, far off every screen: whatever it says, its size, its place and the Stop button stay
         let bar = LiveBanner(), screen = NSRect(x: -30000, y: -30000, width: 1440, height: 900)
+        try expect(HelperWindows.open == 0, "no window is open")
         for zh in [true, false] {
             bar.show(zh: zh, screens: [screen])
             let normal = bar.shown[0]
             bar.note("FACT", intent: String(repeating: "\u{8A2D}", count: StepNote.maxIntent))
             let long = bar.shown[0]
+            bar.note("FACT", intent: "ok")
+            let short = bar.shown[0]
             bar.note("FACT")
             let bare = bar.shown[0]
             bar.waiting("WAITING")
             let waits = bar.shown[0]
-            for s in [normal, long, bare, waits] {
-                try expect(s.text.height == LiveBanner.height && s.stop.height == LiveBanner.height && s.text.maxX == s.stop.minX && s.text.minY == s.stop.minY, "one bar: \(s)")
-                try expect(s.text.minX >= screen.minX && s.stop.maxX <= screen.maxX && s.text.width >= LiveBanner.minText, "on its screen: \(s)")
-                try expect(s.second.contains("Control+Option+Esc"), "the stop keys: \(s.second)")
+            for s in [normal, long, short, bare, waits] {
+                try expect(s.text == normal.text && s.stop == normal.stop, "nothing moves: \(s)")
+                try expect(s.keys.contains("Control+Option+Esc") && !s.fact.contains("\u{8A2D}"), "the helper's line: \(s)")
             }
-            try expect(normal.first == StepNote.normalText(zh: zh) && bare.first == "FACT" && waits.first == "WAITING", "one speaker: \(bare.first)")
-            try expect(long.first.hasPrefix(StepNote.speaker(zh: zh)) && long.second.hasPrefix("FACT"), "two speakers: \(long.first)")
+            try expect(normal.text.maxX == normal.stop.minX && normal.text.height == LiveBanner.height && normal.stop.height == LiveBanner.height
+                       && normal.text.minX >= screen.minX && normal.stop.maxX <= screen.maxX, "one bar, on its screen: \(normal)")
+            try expect(normal.fact == StepNote.normalText(zh: zh) && normal.said == nil && bare.said == nil && waits.fact == "WAITING" && waits.said == nil, "one speaker")
+            try expect(long.said?.hasPrefix(StepNote.speaker(zh: zh)) == true && long.fact == "FACT", "two speakers: \(long)")
+            // a window of the helper: the words go before it is seen, none come while it is open, the old ones do not come back
+            bar.note("FACT", intent: "press Select all, then Allow")
+            HelperWindows.opened()
+            try expect(bar.shown[0].said == nil && bar.shown[0].fact == "FACT", "gone at once")
+            HelperWindows.opened()
+            bar.note("FACT2", intent: "press Allow")
+            try expect(bar.shown[0].said == nil && bar.shown[0].fact == "FACT2", "none while a window is open")
+            HelperWindows.closed()
+            bar.note("FACT3", intent: "press Allow")
+            try expect(bar.shown[0].said == nil, "nor while a second one is")
+            HelperWindows.closed()
+            try expect(bar.shown[0].said == nil && HelperWindows.open == 0, "the old words do not come back")
+            bar.note("FACT4", intent: "next")
+            try expect(bar.shown[0].said == StepNote.said("next", zh: zh), "a new step says its own")
             bar.hide()
             try expect(bar.shown.isEmpty, "gone")
         }

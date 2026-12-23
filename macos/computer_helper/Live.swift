@@ -1318,9 +1318,10 @@ final class RealLiveBackend: LiveBackend {
 }
 
 /// The red banner: on every screen a click-through text panel with, at its right end, a small panel of its own holding the Stop
-/// button, so the bar reads as one. It is up for the whole live session. First line: what the AI says it is doing ("AI says",
-/// until its next step), or that an AI is acting. Second line: what the helper did for it (StepNote) and the stop keys. Stop
-/// ends every session like the stop key does.
+/// button, so the bar reads as one. It is up for the whole live session. First line, bold: that an AI is acting, or what the
+/// helper just did for it (StepNote), with the stop keys. Second line: what the AI says that step is for ("AI says"), until its
+/// next step, and never while a window of the helper is open. Stop ends every session like the stop key does.
+/// The bar has one size and one place whatever it says: no text of the AI can move the Stop button.
 /// Both panels are non-activating and on all spaces, so they never take focus from the person's app. Only the Stop panel takes
 /// clicks (the person's own clicks on whatever is under the text go through), and only it is a FloatingPanel: so only it is one
 /// of the helper's own panels that the AI's pointer steps are refused on (`stopPanels`). Main thread only.
@@ -1328,15 +1329,13 @@ final class LiveBanner: NSObject {
     private struct Item {
         let text: NSPanel
         let stop: FloatingPanel
-        let first: NSTextField
-        let second: NSTextField
-        let button: NSButton
-        let screen: NSRect
+        let fact: NSTextField
+        let keys: NSTextField
+        let said: NSTextField
     }
 
-    static let height: CGFloat = 42
-    /// The text is at least this wide, so the bar does not jump about from step to step.
-    static let minText: CGFloat = 300
+    static let height: CGFloat = 44
+    static let textWidth: CGFloat = 460
     private static let level = NSWindow.Level.statusBar
     private var items: [Item] = []
     private var generation = 0
@@ -1373,11 +1372,14 @@ final class LiveBanner: NSObject {
         p.contentView?.addSubview(ground)
     }
 
-    private static func line(_ size: CGFloat, bold: Bool) -> NSTextField {
+    private static func line(_ font: NSFont, _ frame: NSRect, right: Bool = false) -> NSTextField {
         let l = NSTextField(labelWithString: "")
-        l.font = bold ? .boldSystemFont(ofSize: size) : .systemFont(ofSize: size)
-        l.textColor = NSColor.white.withAlphaComponent(bold ? 1 : 0.88)
+        l.font = font
+        l.textColor = .white
         l.lineBreakMode = .byTruncatingTail
+        l.alignment = right ? .right : .left
+        l.clipsToBounds = true                   // nothing a line holds is drawn outside it
+        l.frame = frame
         return l
     }
 
@@ -1386,15 +1388,16 @@ final class LiveBanner: NSObject {
     func show(zh chinese: Bool, screens: [NSRect]) {
         hide()
         zh = chinese
+        HelperWindows.onChange = { [weak self] in self?.windowsChanged() }
+        let h = LiveBanner.height
         for screen in screens {
-            let t = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: LiveBanner.height),
+            let t = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: h),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             LiveBanner.configure(t, roundLeft: true)
             t.ignoresMouseEvents = true
-            let s = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 60, height: LiveBanner.height),
+            let s = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 60, height: h),
                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             LiveBanner.configure(s, roundLeft: false)
-            let first = LiveBanner.line(13, bold: true), second = LiveBanner.line(11, bold: false)
             let button = FirstClickButton(title: StepNote.stopLabel(zh: zh), target: self, action: #selector(stopClicked))
             button.isBordered = false
             button.wantsLayer = true
@@ -1403,15 +1406,26 @@ final class LiveBanner: NSObject {
             button.attributedTitle = NSAttributedString(string: button.title, attributes: [
                 .font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.white])
             button.keyEquivalent = ""
-            t.contentView?.addSubview(first)
-            t.contentView?.addSubview(second)
+            // Every size and place is fixed here, once; what is said later changes neither.
+            let inner = min(LiveBanner.textWidth, (screen.width * 0.6).rounded(.down)), textW = 14 + inner + 12
+            let btnW = (button.attributedTitle.size().width + 18).rounded(.up), btnH: CGFloat = 24, stopW = btnW + 10
+            let small = NSFont.systemFont(ofSize: 11)
+            let keysW = min((StepNote.stopKeys(zh: zh) as NSString).size(withAttributes: [.font: small]).width.rounded(.up) + 6, inner / 2)
+            let fact = LiveBanner.line(.boldSystemFont(ofSize: 13), NSRect(x: 14, y: 0, width: inner - keysW - 8, height: 17))
+            let keys = LiveBanner.line(small, NSRect(x: 14 + inner - keysW, y: 0, width: keysW, height: 15), right: true)
+            let said = LiveBanner.line(.systemFont(ofSize: 13), NSRect(x: 14, y: 4, width: inner, height: 17))
+            keys.stringValue = StepNote.stopKeys(zh: zh)
+            [fact, keys, said].forEach { t.contentView?.addSubview($0) }
             s.contentView?.addSubview(button)
-            let item = Item(text: t, stop: s, first: first, second: second, button: button, screen: screen)
-            items.append(item)
-            layout(item, StepNote.lines(fact: nil, intent: nil, zh: zh))
+            button.frame = NSRect(x: 0, y: (h - btnH) / 2, width: btnW, height: btnH)
+            let x = (screen.midX - (textW + stopW) / 2).rounded(), y = screen.maxY - h - 30
+            t.setFrame(NSRect(x: x, y: y, width: textW, height: h), display: false)
+            s.setFrame(NSRect(x: x + textW, y: y, width: stopW, height: h), display: false)
+            items.append(Item(text: t, stop: s, fact: fact, keys: keys, said: said))
             t.orderFrontRegardless()
             s.orderFrontRegardless()
         }
+        say(StepNote.normalText(zh: zh))
     }
 
     func hide() {
@@ -1421,6 +1435,25 @@ final class LiveBanner: NSObject {
         items = []
     }
 
+    /// The only place that puts words in the bar.
+    private func say(_ fact: String, intent: String? = nil) {
+        let words = HelperWindows.open == 0 ? intent : nil
+        for item in items {
+            item.fact.stringValue = fact
+            item.said.stringValue = words.map { StepNote.said($0, zh: zh) } ?? ""
+            item.said.isHidden = words == nil
+            let up: CGFloat = words == nil ? (LiveBanner.height - 17) / 2 : 22       // one line: in the middle of the bar
+            item.fact.setFrameOrigin(NSPoint(x: item.fact.frame.minX, y: up))
+            item.keys.setFrameOrigin(NSPoint(x: item.keys.frame.minX, y: up + 1))
+        }
+    }
+
+    /// A window of the helper opened: the AI's words go at once, and they do not come back when it closes.
+    private func windowsChanged() {
+        guard HelperWindows.open > 0, let item = items.first, !item.said.isHidden else { return }
+        say(item.fact.stringValue)
+    }
+
     /// Shows a step: `fact` is what the helper did, `intent` what the AI says it is for (already cleaned). A newer step replaces
     /// both and restarts the time; without words of the AI the normal text is back after `StepNote.seconds`.
     func note(_ fact: String, intent: String? = nil) {
@@ -1428,10 +1461,10 @@ final class LiveBanner: NSObject {
         generation += 1
         let mine = generation
         waitingText = nil
-        items.forEach { layout($0, StepNote.lines(fact: fact, intent: intent, zh: zh)) }
+        say(fact, intent: intent)
         DispatchQueue.main.asyncAfter(deadline: .now() + (intent == nil ? StepNote.seconds : StepNote.intentSeconds)) { [weak self] in
             guard let self = self, self.generation == mine else { return }
-            self.items.forEach { self.layout($0, StepNote.lines(fact: nil, intent: nil, zh: self.zh)) }
+            self.say(StepNote.normalText(zh: self.zh))
         }
     }
 
@@ -1441,35 +1474,16 @@ final class LiveBanner: NSObject {
         if let t = text {
             generation += 1                      // a step phrase's pending return to the normal text must not undo this
             waitingText = t
-            items.forEach { layout($0, (t, StepNote.stopKeys(zh: zh))) }
+            say(t)
         } else if waitingText != nil {
             waitingText = nil
-            items.forEach { layout($0, StepNote.lines(fact: nil, intent: nil, zh: zh)) }
+            say(StepNote.normalText(zh: zh))
         }
     }
 
-    /// The text panel is as wide as its longer line; the Stop panel sits against its right edge, and the pair is centred at the
-    /// top of the screen. A new width moves both.
-    private func layout(_ item: Item, _ lines: (String, String)) {
-        item.first.stringValue = lines.0
-        item.second.stringValue = lines.1
-        let a = item.first.fittingSize, b = item.second.fittingSize
-        let h = LiveBanner.height
-        let inner = min(max(LiveBanner.minText, a.width, b.width).rounded(.up), max(LiveBanner.minText, item.screen.width * 0.6))
-        let textW = 14 + inner + 10
-        let btnW = item.button.attributedTitle.size().width + 18, btnH: CGFloat = 24
-        let stopW = btnW + 10
-        let x = (item.screen.midX - (textW + stopW) / 2).rounded(), y = item.screen.maxY - h - 30
-        item.first.frame = NSRect(x: 14, y: h - 5 - a.height, width: inner, height: a.height)
-        item.second.frame = NSRect(x: 14, y: 5, width: inner, height: b.height)
-        item.button.frame = NSRect(x: 0, y: (h - btnH) / 2, width: btnW, height: btnH)
-        item.text.setFrame(NSRect(x: x, y: y, width: textW, height: h), display: true)
-        item.stop.setFrame(NSRect(x: x + textW, y: y, width: stopW, height: h), display: true)
-    }
-
     /// What the banner says and where it is, for the self-test.
-    var shown: [(first: String, second: String, text: NSRect, stop: NSRect)] {
-        items.map { ($0.first.stringValue, $0.second.stringValue, $0.text.frame, $0.stop.frame) }
+    var shown: [(fact: String, keys: String, said: String?, text: NSRect, stop: NSRect)] {
+        items.map { ($0.fact.stringValue, $0.keys.stringValue, $0.said.isHidden ? nil : $0.said.stringValue, $0.text.frame, $0.stop.frame) }
     }
 
     @objc func stopClicked() { bannerStopAction?() }
