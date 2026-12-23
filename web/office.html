@@ -2826,7 +2826,7 @@ function cardHtml(t, r, now) {
   const mineRows = !mine ? '' : (urg ? `<dt>${tr('How urgent', '急不急')}</dt><dd>${esc(urg)}</dd>` : '') + (hasBud(t) ? `<dt>${tr('Budget', '預算')}</dt><dd class="${t.budget_over ? 'bover' : ''}">${esc(budText(t, true))}</dd>` : '')
     + (t.done_when ? `<dt>${tr('Done when', '怎樣算做完')}</dt><dd>${esc(t.done_when)}</dd>` : '')
     + (t.has_detail ? `<dt>${tr('Details', '細節')}</dt><dd class="tdet">${hist && hist.ok ? esc(hist.detail || '') : esc(tr('Loading…', '讀取中…'))}</dd>` : '');
-  return `<div class="wcard nt p${r.p}${overCls(t)}" role="dialog" aria-modal="true" aria-label="${esc(tr(`Task #${t.id}`, `任務 #${t.id}`))}">` +
+  return `<div class="wcard nt p${r.p}${overCls(t)}" role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(tr(`Task #${t.id}`, `任務 #${t.id}`))}">` +
     `<div class="nh"><span class="nid">#${t.id}</span><span class="why">${esc(whyText(r.why))}</span>${ownTag(t)}<span class="st">${ST_EN[t.status] ? tr(ST_EN[t.status], ST_ZH[t.status]) : esc(t.status)}</span><button type="button" class="wx" data-act="dclose" title="${esc(tr('Close (Esc)', '收起來（Esc）'))}" aria-label="${esc(tr('Close', '收起來'))}">${SFIcons.html('close')}</button></div>` +
     `<h4 class="wt">${esc(t.title || tr('(No title)', '（沒有標題）'))}</h4>` +
     `<dl class="tm"><dt>${tr('Owner', '負責')}</dt><dd>${whoBtn(t.owner_key, t.owner)}</dd><dt>${tr('Assigned by', '交辦自')}</dt><dd>${whoBtn(t.requester_key, t.requester)}</dd><dt>${tr('Waiting for', '在等')}</dt><dd>${t.waiting_on ? whoBtn(t.waiting_key, t.waiting_on) : dash}</dd>` +
@@ -2933,8 +2933,15 @@ const newBar = () => (BN && view === 'board' && !vscope ? BN.btnHtml() : '');
 // A press inside the open card holds the redraws the data asks for until the mouse is let go: a card replaced between the mouse going
 // down and coming up loses that click (the button under it is a new one, so 送出回覆 did nothing and the text stayed). The person's
 // own steps (renderDetail(true)) never wait. Letting go only clears the hold: the click comes after pointerup, the next frame draws.
+// A press on the list behind it (#vBody) holds the list's redraws the same way (renderView), so a sticky note opens on the first click.
 const PRESS_MAX = 30000;
-let pressAt = 0;
+let pressAt = 0, pressList = 0;
+// The control the keyboard is on, found again in the redrawn card by its kind (tag, type, data-act, data-key, the 也告訴 box) and its
+// place among the card's controls of that kind. A redraw never moves the focus to ✕ (Enter there closed the card and the typed text
+// went): a control that is gone or disabled hands it to the card itself.
+const CTL_SEL = 'button, input, textarea, select, a[href]';
+const ctlKind = el => [el.tagName, el.type || '', el.dataset.act || '', el.dataset.key || '', el.hasAttribute('data-tell') ? 'tell' : ''].join('|');
+const ctlAll = (root, k) => [...root.querySelectorAll(CTL_SEL)].filter(x => ctlKind(x) === k);
 function renderDetail(force) {
   if (!force && pressAt && performance.now() - pressAt < PRESS_MAX) return;
   const ov = $('#vOver'), id = [...vstate.open][0], t = id != null ? findTask(id) : null;
@@ -2943,12 +2950,14 @@ function renderDetail(force) {
   const now = nowS(), r = notePriority(t, now), a = vstate.act, sig = [t.id, vscope || '', viewVer(), vstate.ver, r.why, dueOf(t) && dueOf(t) < now, peopleSig(), a ? [a.id, a.mode, a.busy, a.msg, a.tell].join(':') : ''].join('#');
   if (!force && sig === vstate.dsig) return; vstate.dsig = sig;
   const fresh = ov.hidden || ov.dataset.id !== String(id), h = ov.querySelector('.thist'), top = h ? h.scrollTop : 0, held = ov.contains(document.activeElement), ta0 = ov.querySelector('textarea'), inTa = !!ta0 && document.activeElement === ta0, sel = inTa ? [ta0.selectionStart, ta0.selectionEnd] : null;
+  const ck = held && !inTa ? ctlKind(document.activeElement) : '', ci = ck ? ctlAll(ov, ck).indexOf(document.activeElement) : -1;
   ov.innerHTML = cardHtml(t, r, now); ov.hidden = false; ov.dataset.id = String(id);
   const card = ov.firstElementChild, nt = $(`#vBody .nt[data-id="${id}"]`), o = ov.getBoundingClientRect(), n = nt && nt.getBoundingClientRect();
   if (n && fresh) { card.style.setProperty('--ox', (n.left + n.width / 2 - o.left) + 'px'); card.style.setProperty('--oy', (n.top + n.height / 2 - o.top) + 'px'); }
   card.classList.toggle('lift', fresh); const nh = card.querySelector('.thist'); if (nh) nh.scrollTop = top;
   if (inTa && card.querySelector('textarea:not([disabled])')) { const ta = card.querySelector('textarea'); try { ta.focus({ preventScroll: true }); ta.setSelectionRange(sel[0], sel[1]); } catch (e) {} }
-  else if (fresh || held) { try { card.querySelector('.wx').focus({ preventScroll: true }); } catch (e) {} }
+  else if (fresh) { try { card.querySelector('.wx').focus({ preventScroll: true }); } catch (e) {} }
+  else if (held) { const el = ci >= 0 ? ctlAll(card, ck)[ci] : null; try { if (el) el.focus({ preventScroll: true }); if (document.activeElement !== el) card.focus({ preventScroll: true }); } catch (e) {} }
 }
 function openDetail(id) {
   vstate.act = null; vstate.open.clear(); vstate.open.add(id); const t = findTask(id); if (t && !viewPeer()) loadDetail(id, t.updated_at);
@@ -3353,6 +3362,7 @@ function renderView(force) {
   if (view === 'board') renderDetail(force);
   if (!force && sig === vstate.sig) return;
   if (tbl && !force && BT.hold()) return;
+  if (!force && view === 'board' && pressList && performance.now() - pressList < PRESS_MAX) return;   // a press on the list: see PRESS_MAX
   vstate.sig = sig;
   $('#vIcon').innerHTML = VIEW_ICON[view]; $('#vTitle').textContent = viewTitle(); $('#vSub').textContent = viewSub(); syncNote();
   const body = $('#vBody'), top = body.scrollTop, keep = tbl ? BT.focusInfo(body) : null;
@@ -3444,9 +3454,10 @@ $('#vOver').addEventListener('input', ev => { if (vstate.act && ev.target.tagNam
 $('#vOver').addEventListener('change', ev => { if (vstate.act && ev.target.matches('[data-tell]')) vstate.act.tell = ev.target.checked; });
 $('#vOver').addEventListener('submit', ev => { ev.preventDefault(); submitAct(); });
 $('#vOver').addEventListener('pointerdown', () => { pressAt = performance.now(); }, true);
-const pressEnd = () => { if (!pressAt) return; pressAt = 0; kick(); };   // never a redraw here: the click is still to come
+$('#vBody').addEventListener('pointerdown', () => { pressList = performance.now(); }, true);
+const pressEnd = () => { if (!pressAt && !pressList) return; pressAt = pressList = 0; kick(); };   // never a redraw here: the click is still to come
 addEventListener('pointerup', pressEnd, true); addEventListener('pointercancel', pressEnd, true); addEventListener('blur', pressEnd);
-addEventListener('pointermove', ev => { if (pressAt && !ev.buttons) pressEnd(); }, true);   // a let-go this page never heard
+addEventListener('pointermove', ev => { if ((pressAt || pressList) && !ev.buttons) pressEnd(); }, true);   // a let-go this page never heard
 $('#vOver').addEventListener('keydown', ev => {
   if (!vstate.act || !ev.target.closest('.wform')) return;
   if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelAct(); }

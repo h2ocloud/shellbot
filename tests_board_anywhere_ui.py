@@ -14,6 +14,9 @@ the chat view alike, instead of digging through long conversations.
     that asked: 「（看板）#N「標題」我的回覆：…」 (unchecked 「也告訴」: nothing); any other card keeps 我做好了 / 留言
   - a snapshot that changes the card while the mouse is down on it: the card is not redrawn until the button is let go,
     so a press on 送出回覆 sends on the first click; dragged off and let go elsewhere, nothing is sent and the redraw follows
+  - a redraw while the keyboard is on a control in the card (也告訴 ticked with Space, a new snapshot) leaves the focus on
+    that control, or on the card itself when the control is gone, never on ✕: Enter on 送出回覆 sends, it does not close the card
+  - the same for the list: a snapshot while the mouse is down on a sticky note waits until it is let go, so the note opens
   - paired computers: 這台 / 隔壁：<電腦> at the top of the sheet shows that computer's board, read only
   - with the office switch on, the office and its lobby whiteboard behave as before; the button toggles the board
 Demo data only. Headless Chromium, and WebKit when playwright has it. Screenshots (Chromium): qa-shots/board-anywhere-*.png.
@@ -246,6 +249,60 @@ def run(browser, base, engine):
     page.wait_for_timeout(500)
     msg = fr.evaluate("(document.querySelector('#vOver .wmsg') || {}).innerText || ''")
     check("an empty reply is refused in words, and nothing is called", "要先寫" in msg and args_of(page, "task_user_act") == [] and args_of(page, "chat_send") == [], (msg, args_of(page, "task_user_act")))
+    print(f"[{engine}] a redraw while the keyboard focus is on a control in the card")
+    # Reported with #456: a redraw put the focus on ✕ from any control but the text box; Enter there closed the card and the
+    # text was gone. Two redraws: 也告訴 ticked from the keyboard (the box is part of what the card draws), and a new snapshot
+    # from the store (the list behind the card shows it: #15's title). The focus is put there with .focus() (WebKit's Tab skips buttons).
+    focus_js = """() => { const a = document.activeElement, c = document.querySelector('#vOver .wcard'), m = s => !!(a && a.matches && a.matches(s));
+        return {redrawn: c !== window.__card0, tell: m('#vOver [data-tell]'), submit: m('#vOver .wform .ok'), wx: m('#vOver .wx'), card: !!c && a === c,
+                act: a && a.dataset ? a.dataset.act || '' : '', checked: (document.querySelector('#vOver .wtell input') || {}).checked}; }"""
+
+    def mark_card():
+        fr.evaluate("() => { window.__card0 = document.querySelector('#vOver .wcard'); }")
+
+    def redrawn():
+        fr.wait_for_function("() => document.querySelector('#vOver .wcard') !== window.__card0", timeout=4000)
+        page.wait_for_timeout(300)
+        return fr.evaluate(focus_js)
+
+    def list_title(s):                               # the store changes #15's title; the overlay's own poll brings it in
+        page.evaluate("(s) => { for (const k of ['decisions', 'stuck', 'open']) for (const t of window.__tasks[k]) if (t.id === 15) t.title = s; }", s)
+        fr.wait_for_function("""(s) => { const e = document.querySelector('#vBody .nt[data-id="15"] .tt'); return !!e && e.textContent === s; }""", arg=s, timeout=25000)
+
+    fr.fill("#vOver textarea", "示範：加班，週五前交")
+    mark_card()
+    fr.focus("#vOver .wtell input")
+    page.keyboard.press("Space")
+    f1 = redrawn()
+    check("Space on 也告訴 unticks it and the card is redrawn for it; the focus stays on the box, not on ✕",
+          f1["redrawn"] and f1["checked"] is False and f1["tell"] and not f1["wx"], f1)
+    mark_card()
+    fr.focus("#vOver .wtell input")
+    page.keyboard.press("Space")
+    f2 = redrawn()
+    check("…Space again ticks it back, the focus still on the box", f2["redrawn"] and f2["checked"] is True and f2["tell"], f2)
+    mark_card()
+    fr.focus("#vOver .wform .ok")
+    list_title("示範改過的標題 k")
+    f3 = redrawn()
+    check("the focus on 送出回覆 and a new snapshot redraws the card: the focus is on the new 送出回覆, not on ✕", f3["redrawn"] and f3["submit"] and not f3["wx"], f3)
+    page.evaluate("window.__args.length = 0; window.__actReply = {success: false, code: 'busy', message: '示範：這次沒存進去。'}")
+    page.keyboard.press("Enter")                     # the store refuses this one, so the card stays for the checks below
+    try:
+        page.wait_for_function("window.__args.some(a => a[0] === 'task_user_act')", timeout=4000)
+    except Exception:
+        pass
+    page.wait_for_timeout(400)
+    st = fr.evaluate("() => ({open: !document.getElementById('vOver').hidden, text: (document.querySelector('#vOver textarea') || {}).value || null})")
+    check("…Enter there sends the reply with its text (task_user_act), it does not close the card",
+          args_of(page, "task_user_act") == [["32", "done", "示範：加班，週五前交"]] and st == {"open": True, "text": "示範：加班，週五前交"}, (args_of(page, "task_user_act"), st))
+    page.evaluate("window.__actReply = null; window.__args.length = 0")
+    if st != {"open": True, "text": "示範：加班，週五前交"}:   # ✕ closed it and the text went with it: open the form again for the checks below
+        if not st["open"]:
+            fr.click('#vBody .nb[data-id="32"]')
+            fr.wait_for_selector("#vOver .wcard", timeout=5000)
+        if not fr.evaluate("!!document.querySelector('#vOver textarea')"):
+            fr.click('#vOver [data-act="areply"]')
     print(f"[{engine}] a redraw while the mouse is down on the card")
     # Reported: a click on 送出回覆 just as the card was redrawn did nothing; the text stayed in the box and a second click
     # sent it. The redraw comes the real way: the store changes and the overlay's own poll brings it in (the tasks every
@@ -316,6 +373,43 @@ def run(browser, base, engine):
     check("the board no longer has #32 and its card closed", fr.evaluate("document.getElementById('vOver').hidden") and 32 not in lane_of(fr), lane_of(fr))
     check("the badge is 2 (the same refresh fed it)", badge(page) == {"text": "2", "shown": True}, badge(page))
 
+    print(f"[{engine}] a redraw of the list while the mouse is down on a sticky note")
+    # Reported with #456: the list behind the card (#vBody) is redrawn whole too, so a press on a note as it was redrawn opened
+    # nothing. The redraw comes the real way: #15's title in the store, kept the same length so no note moves. The list is what
+    # is held, so the sign the snapshot is in is the page's data (__office.board()), not the list.
+    def data_title(s):
+        page.evaluate("(s) => { for (const k of ['decisions', 'stuck', 'open']) for (const t of window.__tasks[k]) if (t.id === 15) t.title = s; }", s)
+        fr.wait_for_function("(s) => { const b = __office.board(); return !!b && (b.all || []).some(t => t.id === 15 && t.title === s); }", arg=s, timeout=25000)
+        page.wait_for_timeout(600)                   # a few more of the board's frames, the mouse still down
+
+    title15 = """() => (document.querySelector('#vBody .nt[data-id="15"] .tt') || {}).textContent || ''"""
+    fr.evaluate("""() => { window.__nb0 = document.querySelector('#vBody .nb[data-id="33"]'); }""")
+    press('#vBody .nb[data-id="33"]')
+    data_title("示範改過的標題 3")
+    b = fr.locator('#vBody .nb[data-id="33"]').bounding_box()   # a hand moves a little inside the note before letting go
+    page.mouse.move(b["x"] + b["width"] / 2 + 3, b["y"] + b["height"] / 2 + 2, steps=2)
+    page.wait_for_timeout(300)
+    kept = fr.evaluate("""() => document.querySelector('#vBody .nb[data-id="33"]') === window.__nb0""")
+    shown = fr.evaluate(title15)
+    check("while the mouse is down on a note the list is not redrawn, though the new snapshot is in",
+          kept and shown == "示範改過的標題 2", {"same note under the mouse": kept, "#15 in the list": shown})
+    page.mouse.up()
+    try:
+        fr.wait_for_function("() => { const c = document.querySelector('#vOver .wcard'); return !!c && c.querySelector('.nid').textContent === '#33'; }", timeout=3000)
+        opened = True
+    except Exception:
+        opened = False
+    check("a press on a note with that redraw arriving while the mouse is down opens its card on the first click", opened,
+          {"opened": opened, "same note under the mouse": kept})
+    try:
+        fr.wait_for_function(f"() => ({title15})() === '示範改過的標題 3'", timeout=4000)
+        late = True
+    except Exception:
+        late = False
+    check("…and the held redraw of the list comes right after it (the new title)", late, fr.evaluate(title15))
+    if opened:
+        fr.click('#vOver [data-act="dclose"]')
+
     print(f"[{engine}] 回覆 with 也告訴 unchecked, and for a requester with no tab")
     fr.click('#vBody .nb[data-id="33"]')
     fr.wait_for_selector("#vOver .wcard", timeout=5000)
@@ -355,6 +449,22 @@ def run(browser, base, engine):
     fr.wait_for_selector("#vOver .wcard", timeout=5000)
     b14 = fr.evaluate("[...document.querySelectorAll('#vOver .wb-actions > button')].map(b => b.textContent)")
     check("a task waiting on you: 我做好了 and 留言; someone else's task: only 留言", b15 == ["我做好了", "留言"] and b14 == ["留言"], (b15, b14))
+    fr.click('#vOver [data-act="dclose"]')
+    fr.click('#vBody .nb[data-id="15"]')             # the focused control goes away in the redraw: #15 stops waiting on you
+    fr.wait_for_selector('#vOver [data-act="adone"]', timeout=5000)
+    mark_card()
+    fr.focus('#vOver [data-act="adone"]')
+    page.evaluate("() => { for (const k of ['decisions', 'stuck', 'open']) for (const t of window.__tasks[k]) if (t.id === 15) t.waiting_on = ''; }")
+    fr.wait_for_function("""() => !!document.querySelector('#vOver .wcard') && !document.querySelector('#vOver [data-act="adone"]')""", timeout=25000)
+    f4 = redrawn()
+    check("the focus on 我做好了 and a snapshot takes that button away: the focus is on the card itself, not on ✕", f4["redrawn"] and f4["card"] and not f4["wx"], f4)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(400)
+    still = fr.evaluate("() => !document.getElementById('vOver').hidden")
+    check("…Enter there does nothing (the card stays open)", still)
+    if not still:
+        fr.click('#vBody .nb[data-id="15"]')
+        fr.wait_for_selector("#vOver .wcard", timeout=5000)
     page.keyboard.press("Escape")
     page.keyboard.press("Escape")
     overlay_gone(page)
