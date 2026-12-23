@@ -16,6 +16,7 @@ struct PanelStrings: Equatable {
     let notInstalled: String
     let aiSaysLabel: String
     let foregroundBox: String
+    let selectAll: String
     let allow: String
     let deny: String
     let durationNote: String
@@ -65,7 +66,7 @@ struct PanelStrings: Equatable {
         aiLabel: "AI", programLabel: "Program", teamLabel: "Signed by team",
         unsigned: "(not signed by a team)", commandLabel: "Tab command", folderLabel: "Tab folder",
         appsLabel: "Apps", notInstalled: "not found on this Mac", aiSaysLabel: "AI says:",
-        foregroundBox: "Allow foreground mode (moves the pointer)", allow: "Allow", deny: "Deny",
+        foregroundBox: "Allow foreground mode (moves the pointer)", selectAll: "Select all", allow: "Allow", deny: "Deny",
         durationNote: "If you allow it, this lasts 15 minutes.",
         durationFreeNote: "If you allow it, this lasts 15 minutes, or the time chosen above when that box is ticked.",
         unverified: "unverified (any program could claim to be this)",
@@ -107,7 +108,7 @@ struct PanelStrings: Equatable {
         aiLabel: "AI", programLabel: "程式", teamLabel: "簽章團隊",
         unsigned: "（沒有團隊簽章）", commandLabel: "分頁指令", folderLabel: "分頁資料夾",
         appsLabel: "App", notInstalled: "這台 Mac 上找不到", aiSaysLabel: "AI 自述：",
-        foregroundBox: "允許前景模式（會移動滑鼠指標）", allow: "允許", deny: "拒絕",
+        foregroundBox: "允許前景模式（會移動滑鼠指標）", selectAll: "全選", allow: "允許", deny: "拒絕",
         durationNote: "允許後有效 15 分鐘。",
         durationFreeNote: "允許後有效 15 分鐘；勾了上面的「不逐步問」就是選的時間。",
         unverified: "未驗證（任何程式都可以冒充）",
@@ -317,6 +318,21 @@ enum PanelDefaults {
     }
 }
 
+/// The boxes of the session request panel as one value (nil: this panel has no such box). Pure, for the tests.
+/// Live includes the foreground mode (Policy.settle), so while it is ticked the foreground box shows as ticked and
+/// is not a choice of its own; unticking Live gives the box back as the person left it.
+struct PanelBoxes: Equatable {
+    var foreground: Bool
+    var live: Bool?
+    var free: Bool?
+
+    var foregroundShown: Bool { foreground || live == true }
+    var foregroundIsChoice: Bool { live != true }
+    /// Every box this panel has, ticked. It adds no box: an unverified AI has no "don't ask" one to tick.
+    var selectingAll: PanelBoxes { PanelBoxes(foreground: true, live: live.map { _ in true }, free: free.map { _ in true }) }
+    var allShown: Bool { foregroundShown && live != false && free != false }
+}
+
 /// Does a click land inside a control? Both arguments are in window coordinates.
 enum PanelHit {
     static func contains(locationInWindow: CGPoint, controlFrameInWindow: CGRect) -> Bool {
@@ -481,6 +497,9 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     private var allowButton: FirstClickButton?
     private var denyButton: FirstClickButton?
     private var foregroundBox: FirstClickButton?
+    private var selectAllButton: FirstClickButton?
+    /// The person's own choice in the foreground box, kept while Live covers it.
+    private var foregroundChosen = false
     private var liveBox: FirstClickButton?
     private var freeBox: FirstClickButton?
     private var minuteButtons: [FirstClickButton] = []
@@ -589,6 +608,16 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
             fg.state = .off
             fg.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
             foregroundBox = fg
+            // room between what the AI wrote and the first control
+            if model.kind == .approval, let last = stack.arrangedSubviews.last { stack.setCustomSpacing(14, after: last) }
+            if model.kind == .approval && model.liveAsked {
+                let all = FirstClickButton(title: s.selectAll, target: self, action: #selector(selectAllClicked))
+                all.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
+                all.keyEquivalent = ""
+                all.bezelStyle = .rounded
+                selectAllButton = all
+                stack.addArrangedSubview(all)
+            }
             if model.kind == .approval { stack.addArrangedSubview(fg) }
             if model.kind == .approval && model.liveAsked {
                 // The live box is a control like the foreground box: a hardware click on a clean panel, or it is undone.
@@ -652,7 +681,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
             allow.isEnabled = false
             allowButton = allow
             denyButton = deny
-            updateAllowTitle()
+            boxesChanged()
             row = NSStackView(views: [deny, allow])
         }
         row.orientation = .horizontal
@@ -762,9 +791,34 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     /// logged, so only the person can tick it.
     @objc private func foregroundToggled() {
         guard !finished, let box = foregroundBox else { return }
-        if !accepts(box, "foreground") {
-            box.state = (box.state == .on) ? .off : .on
+        if accepts(box, "foreground") {
+            foregroundChosen = box.state == .on
         }
+        boxesChanged()
+    }
+
+    private var boxes: PanelBoxes {
+        PanelBoxes(foreground: foregroundChosen, live: liveBox.map { $0.state == .on }, free: freeBox.map { $0.state == .on })
+    }
+
+    /// "Select all": ticks every box of this panel. A control like the others (a hardware click on a clean panel, or
+    /// nothing happens), and it allows nothing by itself: Allow is still the person's own click.
+    @objc private func selectAllClicked() {
+        guard !finished, accepts(selectAllButton, "select_all") else { return }
+        let all = boxes.selectingAll
+        foregroundChosen = all.foreground
+        liveBox?.state = all.live == true ? .on : .off
+        freeBox?.state = all.free == true ? .on : .off
+        boxesChanged()
+    }
+
+    /// After any change of a box: the foreground box follows Live, "Select all" rests when nothing is left to tick, Allow says what it gives.
+    private func boxesChanged() {
+        let b = boxes
+        foregroundBox?.state = b.foregroundShown ? .on : .off
+        foregroundBox?.isEnabled = b.foregroundIsChoice
+        selectAllButton?.isEnabled = !b.allShown
+        updateAllowTitle()
     }
 
     /// Allow says what it gives. It is the last control of its row, so a longer label moves nothing else.
@@ -779,7 +833,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         if !accepts(box, "live") {
             box.state = (box.state == .on) ? .off : .on
         }
-        updateAllowTitle()
+        boxesChanged()
     }
 
     @objc private func freeToggled() {
@@ -787,7 +841,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         if !accepts(box, "free") {
             box.state = (box.state == .on) ? .off : .on
         }
-        updateAllowTitle()
+        boxesChanged()
     }
 
     /// A length is chosen only by an accepted click; otherwise the radio buttons go back to the last accepted one.
@@ -806,7 +860,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         } else {
             let live = liveBox?.state == .on
             let free = live && freeBox?.state == .on ? chosenMinutes : 0
-            finish(.allow(foreground: foregroundBox?.state == .on, live: live, freeMinutes: free))
+            finish(.allow(foreground: foregroundChosen, live: live, freeMinutes: free))
         }
     }
 

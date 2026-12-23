@@ -254,6 +254,15 @@ extension SelfTest {
         try expect(!PanelDefaults.freeTicked(liveAsked: true, verified: false, namedApps: true)
                    && !PanelDefaults.freeTicked(liveAsked: false, verified: true, namedApps: true), "nor for an unverified AI, nor without live")
         try expect(Limits.freeRunMinutes.contains(PanelDefaults.minutes), "the default length is one the policy accepts")
+        // the boxes together: Live covers the foreground box, "Select all" ticks what is there and adds nothing
+        let opened = PanelBoxes(foreground: false, live: true, free: true)
+        try expect(opened.foregroundShown && !opened.foregroundIsChoice && opened.allShown, "apps named: it opens with everything ticked, nothing left to select")
+        let whole = PanelBoxes(foreground: false, live: true, free: false)
+        try expect(!whole.allShown && whole.selectingAll == PanelBoxes(foreground: true, live: true, free: true), "no app named: one click ticks the rest")
+        let background = PanelBoxes(foreground: false, live: false, free: true)
+        try expect(!background.foregroundShown && background.foregroundIsChoice && !background.allShown, "Live unticked: the foreground box is a choice again, and off")
+        let stranger = PanelBoxes(foreground: false, live: false, free: nil)
+        try expect(stranger.selectingAll == PanelBoxes(foreground: true, live: true, free: nil), "an unverified AI gets no \"don't ask\" from it")
         for s in [PanelStrings.en, PanelStrings.zhHant] {
             try expect(!s.liveNote.contains(s.everyStepNote), "\"every step asks\" is not said beside a ticked \"don't ask each step\"")
         }
