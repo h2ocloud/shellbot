@@ -233,6 +233,16 @@ try:
           and re.search(r"bannerStopAction = \{ broker\.stopFromBanner\(\) \}", sources["main.swift"])
           and re.search(r'func stopFromBanner\(\)\s*\{\s*endAll\(reason: "banner_stop", personDenied: true\)\s*\}', sources["Broker.swift"])
           and "banner_stop" in sources["Broker.swift"].split("Why sessions last ended")[1].split("\n")[0])
+    grant_src = sources["GrantPanel.swift"]
+    check("a running grant is wired in main.swift: the badge's Stop ends everything, the grant journal has its paths, grants end with their AI program, and left-over grants are recovered at start",
+          re.search(r'grantStopAction = \{ broker\.endAll\(reason: "grant_stop", personDenied: true\) \}', sources["main.swift"])
+          and "broker.journalRunning = Paths.grantsRunning" in sources["main.swift"]
+          and "broker.journalSummaries = Paths.grantSummaries" in sources["main.swift"]
+          and "broker.processAlive = { pid, start in table.isAlive(pid, start: start) }" in sources["main.swift"]
+          and "broker.recoverGrants()" in re.sub(r"//.*", "", sources["main.swift"])
+          and "@objc func stopClicked() { grantStopAction?() }" in grant_src
+          and "FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: GrantBadge.height)" in grant_src
+          and "isBusy" in sources["Broker.swift"] and "policy.hasGrant" in sources["Broker.swift"])
     check("the free-run hint is a plain panel line (not a warning), counted per live session, and names the real checkbox label",
           "PanelLine(text: s.freeHintText, warn: false, hint: true)" in sources["BrokerLive.swift"]
           and "liveState.countPanel(session.id)" in sources["BrokerLive.swift"] and "panelCounts.removeAll()" in sources["BrokerLive.swift"]

@@ -100,6 +100,11 @@ struct UnixSocket: Equatable {
     let path: String
 }
 
+extension ProcessTable {
+    /// The same process still runs: its pid is there and started at `start` (a reused pid has another start).
+    func isAlive(_ pid: Int32, start: Int64) -> Bool { info(pid)?.start == start }
+}
+
 protocol ProcessTable {
     func info(_ pid: Int32) -> ProcInfo?
     func signing(_ pid: Int32) -> Signing

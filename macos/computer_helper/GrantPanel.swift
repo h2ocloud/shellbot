@@ -35,10 +35,11 @@ struct GrantStrings: Equatable {
     let shortKinds: [String]
     let listJoin: String
 
-    /// The badge's one line: the kinds every running grant together covers, the minutes left of the longest, the tabs.
+    /// The badge's two lines: the minutes left of the longest running grant; the kinds every running grant together
+    /// covers and the tabs.
     func badgeText(kinds: Set<GrantKind>, minutesLeft: Int, tabs: Int) -> String {
         let names = kinds.sorted().map { shortKinds[GrantKind.allCases.firstIndex(of: $0) ?? 0] }.joined(separator: listJoin)
-        return String(format: badge, names.isEmpty ? "—" : names, minutesLeft) + (tabs > 1 ? String(format: badgeTabs, tabs) : "")
+        return String(format: badge, minutesLeft) + "\n" + (names.isEmpty ? "—" : names) + (tabs > 1 ? String(format: badgeTabs, tabs) : "")
     }
 
     func name(_ k: GrantKind) -> String {
@@ -89,7 +90,7 @@ struct GrantStrings: Equatable {
         backgroundWindow: "Window: \u{201C}%@\u{201D}",
         backgroundSite: "Site: %@",
         backgroundSiteUnread: "Site: could not be read",
-        badge: "Hand-over on: %@ · %d min left", badgeTabs: " (%d tabs)", badgeStop: "Stop hand-over",
+        badge: "Hand-over on · %d min left", badgeTabs: " · %d tabs", badgeStop: "Stop",
         shortKinds: ["send", "delete", "publish"], listJoin: ", ")
 
     static let zhHant = GrantStrings(
@@ -124,7 +125,7 @@ struct GrantStrings: Equatable {
         backgroundWindow: "視窗：「%@」",
         backgroundSite: "網站：%@",
         backgroundSiteUnread: "網站：讀不到",
-        badge: "交辦中：%@ · 剩 %d 分", badgeTabs: "（%d 個分頁）", badgeStop: "停止交辦",
+        badge: "交辦中 · 剩 %d 分", badgeTabs: " · %d 個分頁", badgeStop: "停止",
         shortKinds: ["送出", "刪除", "發布"], listJoin: "、")
 
     static func choose(languages: [String]) -> GrantStrings {
@@ -333,7 +334,8 @@ final class GrantSummaryWindow: NSObject, NSWindowDelegate {
         p.contentView = stack
         p.delegate = self
         if let frame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
-            p.setFrameOrigin(NSPoint(x: frame.maxX - width - 20, y: frame.maxY - height - 20))
+            // under the grant badge (top right), which stays while another grant runs
+            p.setFrameOrigin(NSPoint(x: frame.maxX - width - 20, y: frame.maxY - height - 20 - GrantBadge.height - 8))
         }
         HelperWindows.opened()
         p.orderFrontRegardless()
@@ -357,9 +359,8 @@ final class GrantSummaryWindow: NSObject, NSWindowDelegate {
 final class GrantBadge: NSObject {
     static let shared = GrantBadge()
     private var panels: [FloatingPanel] = []
-    private var labels: [NSTextField] = []
+    private var labels: [(NSTextField, NSTextField)] = []
     private var shownStop = ""
-
     private var shownWidth: CGFloat = 0
 
     func set(text: String?, stopTitle: String) {
@@ -368,16 +369,24 @@ final class GrantBadge: NSObject {
             panels = []; labels = []; shownWidth = 0
             return
         }
-        // Built again only when the line no longer fits or is much shorter: the minutes counting down do not make it flicker.
+        // Built again only when the lines no longer fit or are much shorter: the minutes counting down do not make it flicker.
         let need = GrantBadge.width(text: text, stopTitle: stopTitle)
-        if panels.isEmpty || stopTitle != shownStop || need > shownWidth || need < shownWidth - 60 {
+        if panels.isEmpty || stopTitle != shownStop || need > shownWidth || need < shownWidth - 40 {
             build(stopTitle: stopTitle, width: need)
         }
-        labels.forEach { $0.stringValue = text }
+        let (head, rest) = GrantBadge.lines(text)
+        labels.forEach { $0.0.stringValue = head; $0.1.stringValue = rest }
     }
 
-    static let height: CGFloat = 30
-    static let font = NSFont.boldSystemFont(ofSize: 12)
+    static let height: CGFloat = 40
+    static let maxWidth: CGFloat = 320
+    static let headFont = NSFont.boldSystemFont(ofSize: 12)
+    static let restFont = NSFont.systemFont(ofSize: 11)
+
+    static func lines(_ text: String) -> (String, String) {
+        let parts = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        return (parts.first ?? "", parts.count > 1 ? parts[1] : "")
+    }
 
     private static func stopButton(_ title: String, target: AnyObject?, action: Selector?) -> NSButton {
         let button = FirstClickButton(title: title, target: target, action: action)
@@ -387,11 +396,19 @@ final class GrantBadge: NSObject {
         return button
     }
 
-    /// The badge's width for this line: the whole line and Stop, at most 620 points (a longer line ends in "…").
+    /// The badge's width for these lines: both lines and Stop, at most `maxWidth` (a longer line ends in "…").
     static func width(text: String, stopTitle: String) -> CGFloat {
-        let tw = (text as NSString).size(withAttributes: [.font: font]).width
+        let (head, rest) = lines(text)
+        let tw = max((head as NSString).size(withAttributes: [.font: headFont]).width,
+                     (rest as NSString).size(withAttributes: [.font: restFont]).width)
         let bw = stopButton(stopTitle, target: nil, action: nil).fittingSize.width + 8
-        return min(620, ceil(10 + tw + 12 + bw + 6 + 4))
+        return min(maxWidth, ceil(10 + tw + 12 + bw + 6 + 4))
+    }
+
+    /// Room at the top right of a screen that the red banner (centred at the top, Live.swift) never reaches.
+    static func room(on screen: NSRect, visible: NSRect) -> CGFloat {
+        let banner = 14 + min(LiveBanner.textWidth, (screen.width * 0.6).rounded(.down)) + 12 + 110
+        return visible.maxX - 12 - (screen.midX + banner / 2 + 8)
     }
 
     private func build(stopTitle: String, width: CGFloat) {
@@ -399,9 +416,10 @@ final class GrantBadge: NSObject {
         panels = []; labels = []
         shownStop = stopTitle
         shownWidth = width
-        let size = NSSize(width: width, height: GrantBadge.height)
         for screen in NSScreen.screens {
-            let p = FloatingPanel(contentRect: NSRect(origin: .zero, size: size),
+            let v = screen.visibleFrame
+            let w = max(180, min(width, GrantBadge.room(on: screen.frame, visible: v)))
+            let p = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: GrantBadge.height),
                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             p.isOpaque = false
             p.backgroundColor = .clear
@@ -410,13 +428,12 @@ final class GrantBadge: NSObject {
             p.hidesOnDeactivate = false
             p.isReleasedWhenClosed = false
             p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-            let (view, label) = GrantBadge.content(stopTitle: stopTitle, width: width, target: self, action: #selector(stopClicked))
+            let (view, head, rest) = GrantBadge.content(stopTitle: stopTitle, width: w, target: self, action: #selector(stopClicked))
             p.contentView = view
-            let v = screen.visibleFrame
-            p.setFrameOrigin(NSPoint(x: v.maxX - width - 12, y: v.maxY - GrantBadge.height - 8))
+            p.setFrameOrigin(NSPoint(x: v.maxX - w - 12, y: v.maxY - GrantBadge.height - 8))
             p.orderFrontRegardless()
             panels.append(p)
-            labels.append(label)
+            labels.append((head, rest))
         }
     }
 
@@ -428,22 +445,26 @@ final class GrantBadge: NSObject {
         }
     }
 
-    /// What the badge shows: an orange rounded bar, its line, and Stop at the right.
-    static func content(stopTitle: String, width w: CGFloat, target: AnyObject?, action: Selector?) -> (NSView, NSTextField) {
+    /// What the badge shows: an orange rounded bar, its two lines, and Stop at the right.
+    static func content(stopTitle: String, width w: CGFloat, target: AnyObject?, action: Selector?) -> (NSView, NSTextField, NSTextField) {
         let h = height
         let view = Ground(frame: NSRect(x: 0, y: 0, width: w, height: h))
         let button = stopButton(stopTitle, target: target, action: action)
         let bw = button.fittingSize.width + 8
         button.frame = NSRect(x: w - bw - 6, y: (h - 22) / 2, width: bw, height: 22)
-        let label = NSTextField(labelWithString: "")
-        label.font = font
-        label.textColor = .black
-        label.lineBreakMode = .byTruncatingTail
-        label.frame = NSRect(x: 10, y: (h - 16) / 2, width: w - bw - 22, height: 16)
-        view.addSubview(label)
+        func label(_ font: NSFont, y: CGFloat) -> NSTextField {
+            let l = NSTextField(labelWithString: "")
+            l.font = font
+            l.textColor = .black
+            l.lineBreakMode = .byTruncatingTail
+            l.frame = NSRect(x: 10, y: y, width: w - bw - 22, height: 16)
+            view.addSubview(l)
+            return l
+        }
+        let head = label(headFont, y: h / 2 - 1), rest = label(restFont, y: h / 2 - 16)
         view.addSubview(button)
-        return (view, label)
+        return (view, head, rest)
     }
 
-    @objc private func stopClicked() { grantStopAction?() }
+    @objc func stopClicked() { grantStopAction?() }
 }

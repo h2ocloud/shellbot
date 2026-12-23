@@ -63,7 +63,7 @@ func runHelper() -> Never {
     // Grants: the running ones and the summaries not closed yet are kept on disk; a grant ends when its AI program does.
     broker.journalRunning = Paths.grantsRunning
     broker.journalSummaries = Paths.grantSummaries
-    broker.processAlive = { pid, start in table.info(pid)?.start == start }
+    broker.processAlive = { pid, start in table.isAlive(pid, start: start) }
 
     // Told to quit (an update, a kill): sessions end first, so nothing the helper set stays behind.
     signal(SIGTERM) { _ in }        // a handler, not SIG_IGN: the programs it starts get the default back

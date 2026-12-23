@@ -741,11 +741,33 @@ extension SelfTest {
         try expect(rig.policy.grant(for: paneA) != nil && rig.services.badge == strings.badgeText(kinds: [.delete], minutesLeft: 60, tabs: 1),
                    "a running grant: the badge is on (\(rig.services.badge ?? "none"))")
         for (s, all) in [(GrantStrings.en, "send, delete, publish"), (GrantStrings.zhHant, "送出、刪除、發布")] {
-            let line = s.badgeText(kinds: Set(GrantKind.allCases), minutesLeft: 58, tabs: 2)
-            let tw = (line as NSString).size(withAttributes: [.font: GrantBadge.font]).width
-            try expect(line.contains(all) && GrantBadge.width(text: line, stopTitle: s.badgeStop) > tw + 60,
-                       "the badge lists the kinds in the language's own way and is wide enough for its whole line (\(line))")
+            let text = s.badgeText(kinds: Set(GrantKind.allCases), minutesLeft: 58, tabs: 2)
+            let (head, rest) = GrantBadge.lines(text)
+            let tw = max((head as NSString).size(withAttributes: [.font: GrantBadge.headFont]).width,
+                         (rest as NSString).size(withAttributes: [.font: GrantBadge.restFont]).width)
+            let w = GrantBadge.width(text: text, stopTitle: s.badgeStop)
+            try expect(head.contains("58") && rest.contains(all) && rest.contains("2") && w > tw + 60 && w < GrantBadge.maxWidth,
+                       "the badge's two lines (minutes; the kinds in the language's own way and the tabs) fit whole (\(text), \(w))")
         }
+        // Next to the red banner on a 1280-point screen there is room for it; the banner and the badge never overlap.
+        let screen = NSRect(x: 0, y: 0, width: 1280, height: 800), visible = NSRect(x: 0, y: 0, width: 1280, height: 775)
+        try expect(GrantBadge.room(on: screen, visible: visible) >= GrantBadge.width(text: GrantStrings.en.badgeText(
+            kinds: Set(GrantKind.allCases), minutesLeft: 58, tabs: 2), stopTitle: GrantStrings.en.badgeStop),
+                   "a 1280-point screen has room for the badge beside the banner")
+        // The badge's Stop is the grant's stop (main.swift sets grantStopAction to endAll(grant_stop)).
+        let keptStop = grantStopAction
+        var stopped = false
+        grantStopAction = { stopped = true }
+        let (view, _, _) = GrantBadge.content(stopTitle: "Stop", width: 300, target: GrantBadge.shared, action: #selector(GrantBadge.stopClicked))
+        (view.subviews.compactMap { $0 as? NSButton }.first)?.performClick(nil)
+        grantStopAction = keptStop
+        try expect(stopped, "the badge's Stop button calls grantStopAction")
+        // The real process check: this process is alive with its own start, not with another start or as a pid that is gone.
+        let sys = SystemProcessTable(), me = getpid()
+        if let start = sys.info(me)?.start {
+            try expect(sys.isAlive(me, start: start) && !sys.isAlive(me, start: start + 1) && !sys.isAlive(99_999_999, start: start),
+                       "the real process check: alive with its own start only")
+        } else { try expect(false, "the real process table reads this process") }
         try expect(GrantJournal.read(running).map { $0.reason } == ["running"], "the running grant is on disk")
         _ = rig.broker.handle(line: req("stop"), caller: bound())
         rig.broker.tick()
