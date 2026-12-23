@@ -11,11 +11,14 @@
      候選），各用各的 token
   3. 「目前 SESSION」：沒綁帳號顯示實際在用的全域帳號（標「全域」）；真的沒登入才是 None
   4. 重新登入：auth 失敗的冷卻在憑證換掉後清除一次；429／網路失敗不清；沒換就不清
+  6. 帳號紀錄是 None、行程卻跑在別的 CLAUDE_CONFIG_DIR：膠囊讀那個目錄的帳號，不讀全域登入；
+     共用快取不會拿到別的目錄的讀數，一般分頁的查詢次數不變
 
 全部離線：urlopen、鑰匙圈、設定檔都是假的，不打真 API、不讀真鑰匙圈。
 跑法：.venv/bin/python tests_usage_sync.py
 """
 import json
+import os
 import sys
 import tempfile
 import types
@@ -61,7 +64,7 @@ class World:
 
     def __init__(self, email=DEMO, org="Demo Org", plan="team", token="tok-global",
                  tier_ok=True, signed_in=True):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get("SHELLFRAME_TEST_ROOT") or None)
         self.home = Path(self.tmp.name)
         self.email, self.org, self.plan = email, org, plan
         self.token, self.expires = token, 1
@@ -115,6 +118,14 @@ class Host(AccountsApiMixin):
     def _install_info(self, provider):
         return {}
 
+    @staticmethod
+    def _live_config_dir(s, provider):
+        """Stand-in for main.Api._live_config_dir: the folder the tab's CLI really runs in."""
+        live = getattr(s, "live_dir", "") if provider == "claude" else ""
+        if live == "boom":
+            raise RuntimeError("tmux down")
+        return live
+
 
 saved_fakes = {}
 
@@ -127,7 +138,10 @@ def make(world, clock, net):
     # 不碰真的鑰匙圈與 ~/.claude.json：profile 鑰匙圈與全域帳號標籤都換成假的
     saved_fakes.update(kc=AM.read_claude_profile_keychain, acct=U._claude_account)
     AM.read_claude_profile_keychain = lambda d: {"claudeAiOauth": world.oauth({"CLAUDE_CONFIG_DIR": str(d)})}
-    U._claude_account = lambda: f"{world.email} · Team"
+    # 帶 config_dir 時交給真的函式（它只讀那個假目錄的 .claude.json 與假的 _claude_oauth）
+    real_acct = saved_fakes["acct"]
+    U._claude_account = lambda config_dir=None: (
+        real_acct(config_dir) if config_dir else f"{world.email} · Team")
     U.PROVIDERS = ("claude",)
     ns = {
         "ACCOUNT_MANAGER": world.am, "account_manager": AM, "usage_probe": U,
@@ -457,6 +471,174 @@ try:
     clock.now += 10
     msg2 = brief(host).get("error_message") or ""
     check("冷卻期內再查，原因照樣說", msg2 == msg, msg2)
+finally:
+    done(ctx, world)
+
+# ── 6. 帳號紀錄是 None，行程卻跑在另一個 CLAUDE_CONFIG_DIR ────────────────────
+# reattach 後 account_refs 由 tmux marker 還原，marker 不在就是 None；行程仍帶著
+# CLAUDE_CONFIG_DIR=<帳號 B 的 profile>。膠囊不可以讀全域登入（另一個帳號）的用量，
+# 共用快取也不可以拿到 B 的讀數。
+B_PROFILE = {"id": "claude-b", "email": "b@example.test", "organization": "B Org",
+             "plan": "pro", "label": "b@example.test"}
+
+
+def pct(d):
+    return (d.get("five_hr") or {}).get("pct"), (d.get("week") or {}).get("pct")
+
+
+def add_profile_b(world, host, token="tok-b"):
+    cfg = host._account_config()
+    cfg.setdefault("accounts", {}).setdefault("profiles", {}).setdefault("claude", []).append(dict(B_PROFILE))
+    d = world.am._profile_dir("claude", "claude-b")
+    d.mkdir(parents=True, exist_ok=True)
+    world.profile_tokens[str(d)] = token
+    return str(d)
+
+
+def live_tab(host, live_dir, sid="s2"):
+    host.sessions[sid] = types.SimpleNamespace(cmd="claude", account_refs={"claude": None},
+                                               live_dir=live_dir)
+    return sid
+
+
+print("6. 帳號紀錄 None、行程跑在帳號 B 的目錄 → 膠囊讀 B（全域登入對得到 profile，會走共用快取那條）")
+world = World()
+clock = FakeClock()
+net = TokenAwareUrlopen({"tok-global": NEW_PAYLOAD, "tok-b": GOOD_API_PAYLOAD})
+host, ctx = make(world, clock, net)
+try:
+    g_ref = host._global_login("claude", host._account_config())[0]
+    check("起點：全域登入對到已登記的 profile", bool(g_ref), g_ref)
+    live_tab(host, add_profile_b(world, host))
+    g = brief(host, "s1")
+    check("一般分頁：全域讀數 4% / 92%", pct(g) == (4, 92), g)
+    b = brief(host, "s2")
+    check("B 目錄的分頁：B 的讀數 18% / 20%，不是全域的 4% / 92%", pct(b) == (18, 20), b)
+    check("帳號標成 B", "b@example.test" in (b.get("account") or "")
+          and DEMO not in (b.get("account") or ""), b.get("account"))
+    check("account_ref 是 B（面板只會更新 B 那一列）", b.get("account_ref") == "claude-b", b.get("account_ref"))
+    check("用 B 的 token 查了一次", net.calls.count("tok-b") == 1, net.calls)
+    g2 = brief(host, "s1")
+    check("一般分頁沒被 B 的讀數蓋掉", pct(g2) == (4, 92) and g2.get("account_ref") == g_ref, g2)
+    check("一般分頁的查詢次數不變（45 秒內只查過一次全域）", net.calls.count("tok-global") == 1, net.calls)
+    check("共用快取仍是全域登入的讀數", (U._claude_cache or {}).get("data", {}).get("5hr", [None])[0] == 4,
+          U._claude_cache)
+    row = json.loads(host.account_usage_all(False))["providers"]["claude"][g_ref]
+    check("面板：全域登入那一列仍是 4%（沒被 B 污染）", row["five_hr"]["pct"] == 4, row)
+finally:
+    done(ctx, world)
+
+print("6b. 反過來：B 目錄的分頁先查 → 一般分頁照樣是全域讀數")
+world = World()
+clock = FakeClock()
+net = TokenAwareUrlopen({"tok-global": NEW_PAYLOAD, "tok-b": GOOD_API_PAYLOAD})
+host, ctx = make(world, clock, net)
+try:
+    g_ref = host._global_login("claude", host._account_config())[0]
+    live_tab(host, add_profile_b(world, host))
+    b = brief(host, "s2")
+    check("B 目錄的分頁先查：18% / 20%", pct(b) == (18, 20), b)
+    g = brief(host, "s1")
+    check("一般分頁接著查：4% / 92%（沒拿到 B 的讀數）", pct(g) == (4, 92) and g.get("account_ref") == g_ref, g)
+    check("各查一次：B、全域", sorted(net.calls) == ["tok-b", "tok-global"], net.calls)
+finally:
+    done(ctx, world)
+
+print("6c. 全域登入對不到任何 profile（走 probe_data 那條）：B 目錄的分頁一樣讀 B")
+world = World(tier_ok=False)
+clock = FakeClock()
+net = TokenAwareUrlopen({"tok-global": NEW_PAYLOAD, "tok-b": GOOD_API_PAYLOAD})
+host, ctx = make(world, clock, net)
+try:
+    check("起點：全域登入對不到 profile", host._global_login("claude", host._account_config())[0] is None)
+    live_tab(host, add_profile_b(world, host))
+    b = brief(host, "s2")
+    check("B 目錄的分頁：18% / 20%", pct(b) == (18, 20), b)
+    check("帳號標成 B、account_ref 是 B", "b@example.test" in (b.get("account") or "")
+          and b.get("account_ref") == "claude-b", b)
+    g = brief(host, "s1")
+    check("一般分頁：全域 4% / 92%，沒有 account_ref", pct(g) == (4, 92) and not g.get("account_ref"), g)
+finally:
+    done(ctx, world)
+
+print("6d. 行程跑在全域登入自己那個帳號的 profile → 照樣共用全域讀數（同 1c，不另打 profile token）")
+world = World()
+clock = FakeClock()
+net = TokenAwareUrlopen({"tok-global": NEW_PAYLOAD, "tok-profile": GOOD_API_PAYLOAD})
+host, ctx = make(world, clock, net)
+try:
+    g_ref = host._global_login("claude", host._account_config())[0]
+    g_dir = world.am._profile_dir("claude", g_ref)
+    g_dir.mkdir(parents=True, exist_ok=True)
+    world.profile_tokens[str(g_dir)] = "tok-profile"
+    live_tab(host, str(g_dir))
+    b = brief(host, "s2")
+    check("共用讀數 4% / 92%，account_ref 是全域那個帳號", pct(b) == (4, 92) and b.get("account_ref") == g_ref, b)
+    check("沒有用 profile token 另打", "tok-profile" not in net.calls, net.calls)
+finally:
+    done(ctx, world)
+
+print("6e. 行程的 CLAUDE_CONFIG_DIR 就是預設的 ~/.claude → 當成全域登入（跟一般分頁一樣）")
+world = World()
+clock = FakeClock()
+net = TokenAwareUrlopen({"tok-global": NEW_PAYLOAD})
+host, ctx = make(world, clock, net)
+try:
+    g_ref = host._global_login("claude", host._account_config())[0]
+    default_dir = world.home / ".claude"
+    default_dir.mkdir(parents=True, exist_ok=True)
+    live_tab(host, str(default_dir))
+    b = brief(host, "s2")
+    check("全域讀數 4% / 92%，account_ref 是全域那個帳號", pct(b) == (4, 92) and b.get("account_ref") == g_ref, b)
+    check("只查了全域一次", net.calls == ["tok-global"], net.calls)
+finally:
+    done(ctx, world)
+
+print("6f. 沒登記成 profile 的目錄：讀那個目錄自己的登入，帳號名也是它的；不碰共用快取")
+world = World()
+clock = FakeClock()
+net = TokenAwareUrlopen({"tok-global": NEW_PAYLOAD, "tok-u": GOOD_API_PAYLOAD})
+host, ctx = make(world, clock, net)
+try:
+    g_ref = host._global_login("claude", host._account_config())[0]
+    u_dir = world.home / "elsewhere"
+    u_dir.mkdir()
+    (u_dir / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "u@example.test"}}))
+    world.profile_tokens[str(u_dir)] = "tok-u"
+    live_tab(host, str(u_dir))
+    b = brief(host, "s2")
+    check("那個目錄的讀數 18% / 20%", pct(b) == (18, 20), b)
+    check("帳號名是那個目錄的（u@），不是全域登入的", "u@example.test" in (b.get("account") or "")
+          and DEMO not in (b.get("account") or ""), b.get("account"))
+    check("沒有 account_ref（不會更新面板任何一列）", not b.get("account_ref"), b.get("account_ref"))
+    g = brief(host, "s1")
+    check("一般分頁：全域 4% / 92%", pct(g) == (4, 92), g)
+    row = json.loads(host.account_usage_all(False))["providers"]["claude"][g_ref]
+    check("面板：全域登入那一列是 4%", row["five_hr"]["pct"] == 4, row)
+finally:
+    done(ctx, world)
+
+print("6g. 全域登入只剩空殼（面板該帳號改讀自己的 profile）：B 目錄分頁的讀數不會落到那一列")
+world, clock, net, host, ctx, g_ref = signed_out_world({"tok-profile": NEW_PAYLOAD, "tok-b": GOOD_API_PAYLOAD})
+try:
+    world.token, world.expires = "", 0
+    live_tab(host, add_profile_b(world, host))
+    b = brief(host, "s2")
+    check("B 目錄的分頁：18% / 20%", pct(b) == (18, 20) and b.get("account_ref") == "claude-b", b)
+    row = json.loads(host.account_usage_all(False))["providers"]["claude"][g_ref]
+    check("全域登入那個帳號的列：它自己的 4%，不是 B 的 18%", (row.get("five_hr") or {}).get("pct") == 4, row)
+finally:
+    done(ctx, world)
+
+print("6h. 問不到分頁實際的目錄（例外）→ 照舊讀全域，不出錯")
+world = World()
+clock = FakeClock()
+net = TokenAwareUrlopen({"tok-global": NEW_PAYLOAD})
+host, ctx = make(world, clock, net)
+try:
+    live_tab(host, "boom")
+    b = brief(host, "s2")
+    check("全域讀數 4% / 92%，沒有 error", pct(b) == (4, 92) and not b.get("error"), b)
 finally:
     done(ctx, world)
 

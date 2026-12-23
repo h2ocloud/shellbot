@@ -618,9 +618,26 @@ class AccountsApiMixin:
             return json.dumps({"success": False, "message": str(e)}, ensure_ascii=False)
 
     def _probe_session_data(self, session: "main.Session"):
+        am = main.ACCOUNT_MANAGER
         provider = main.usage_probe.detect_ai(session.cmd)
         ref = session.account_refs.get(provider) if provider else None
-        env = main.ACCOUNT_MANAGER.env_for(provider, ref) if ref else {}
+        cfg = self._account_config() if provider else {}
+        live = ""
+        if provider == "claude" and not ref:
+            # Same hidden case as Codex below: no ref, yet the process runs
+            # with CLAUDE_CONFIG_DIR set. A registered profile's folder is read
+            # as that profile; any other folder by its own login, never via
+            # the global login's shared reading.
+            try:
+                live = self._live_config_dir(session, provider)
+            except Exception:
+                live = ""
+            if live and os.path.realpath(live) == os.path.realpath(str(am.home / ".claude")):
+                live = ""
+            ref = am.ref_for_dir(cfg, provider, live) if live else None
+        env = am.env_for(provider, ref) if ref else {}
+        if live and not env:
+            env = {"CLAUDE_CONFIG_DIR": live}
         if not env and provider == "codex":
             # After a reattach account_refs is rebuilt from a tmux marker that
             # may be missing, while the process still runs with CODEX_HOME set.
@@ -632,15 +649,16 @@ class AccountsApiMixin:
                 live = ""
             if live:
                 env = {"CODEX_HOME": live}
-        cfg = self._account_config() if provider else {}
         shared_ref = None
         if provider in self._GLOBAL_LOGIN_PROVIDERS:
             matched, _, profile = self._global_login(provider, cfg)
-            if matched and (not ref or ref == matched):
+            # An unregistered live folder is not the global login: sharing
+            # would show (and cache) one account's reading under another.
+            if matched and (ref == matched or not (ref or live)):
                 shared_ref = matched
         if shared_ref:
             result = usage_probe.account_usage(
-                provider, env=env or main.ACCOUNT_MANAGER.env_for(provider, shared_ref),
+                provider, env=env or am.env_for(provider, shared_ref),
                 ref=shared_ref,
                 account=usage_probe.profile_account(profile), is_current=True)
             result["account_ref"] = shared_ref
@@ -648,12 +666,12 @@ class AccountsApiMixin:
         result = main.usage_probe.probe_data(session.cmd, env=env)
         if ref:
             result["account_ref"] = ref
-        profile = main.ACCOUNT_MANAGER.profile(cfg, provider, ref) if ref else None
+        profile = am.profile(cfg, provider, ref) if ref else None
         if profile:
             result["account"] = main.usage_probe.profile_account(profile)
         # a genuinely different profile must not display another account's
         if provider == "codex" and result.get("error") == "no_data" and ref:
-            discovered = main.ACCOUNT_MANAGER.discover(provider) or {}
+            discovered = am.discover(provider) or {}
             if discovered.get("id") == ref:
                 result = main.usage_probe.probe_data(session.cmd)
         return result

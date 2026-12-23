@@ -91,7 +91,7 @@ extension LiveRules {
         // Terminals, script tools, launchers, editors with a terminal and AI apps: every step still asks.
         if category == .powerTool { return true }
         return commit || CommitRules.titleIsCommit(title) || CommitRules.keysAreCommit(keys, category: category)
-            || closesOrDeletes(keys) || titleCloses(title) || titleGrants(role: role, title: title) || GrantRules.has(title, GrantRules.accountWords)
+            || closesOrDeletes(keys) || titleCloses(title) || titleGrants(role: role, title: title) || CommitRules.endsAccount(title)
             || titleShares(role: role, title: title) || titleMakesKey(role: role, title: title)
             || sendsMail(keys, category: category) || opensDevTools(keys: keys, title: title, category: category)
             || pastesInBrowser(keys: keys, role: role, title: title, category: category)
@@ -147,7 +147,7 @@ extension LiveRules {
         // a delete that cannot be undone, in a name that asks anyway: no grant covers it; nor an account, a subscription or a
         // repository that ends, which asks whatever else the name says
         if !r.isEmpty && GrantRules.has(t, GrantRules.permanentWords) { r.insert(.permanent) }
-        if GrantRules.has(t, GrantRules.accountWords) { r.insert(.permanent) }
+        if CommitRules.endsAccount(t) { r.insert(.permanent) }
         if GrantRules.kinds(r).count > 1 { r.insert(.mixedTitle) }
         return r
     }

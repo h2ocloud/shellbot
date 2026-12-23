@@ -270,17 +270,23 @@ def _claude_oauth(env=None) -> dict:
     return {}
 
 
-def _claude_account() -> str:
-    """e.g. 'you@example.com · Team（企業·Acme）', or '' if unavailable."""
+def _claude_account(config_dir=None) -> str:
+    """e.g. 'you@example.com · Team（企業·Acme）', or '' if unavailable.
+
+    config_dir: a CLAUDE_CONFIG_DIR, which keeps its own .claude.json and login.
+    """
     email = org = None
     try:
-        cj = json.load(open(os.path.expanduser("~/.claude.json"), encoding="utf-8"))
+        path = (os.path.join(config_dir, ".claude.json") if config_dir
+                else os.path.expanduser("~/.claude.json"))
+        cj = json.load(open(path, encoding="utf-8"))
         oa = cj.get("oauthAccount", {}) or {}
         email = oa.get("emailAddress")
         org = oa.get("organizationName")
     except Exception:
         pass
-    sub = _claude_oauth().get("subscriptionType")
+    oauth = _claude_oauth({"CLAUDE_CONFIG_DIR": config_dir}) if config_dir else _claude_oauth()
+    sub = oauth.get("subscriptionType")
     plan = _plan_label(sub, org)
     parts = [p for p in (email, plan) if p]
     return " · ".join(parts)
@@ -1120,7 +1126,8 @@ def _probe_claude(env):
 
 
 def _account_claude(data, env):
-    return _claude_account()
+    directory = (env or {}).get("CLAUDE_CONFIG_DIR")
+    return _claude_account(directory) if directory else _claude_account()
 
 
 def _probe_codex(env):

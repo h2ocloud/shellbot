@@ -277,13 +277,8 @@ enum GrantRules {
                                  "永久刪除", "永久删除", "清空垃圾桶", "清空廢紙簍", "清空废纸篓", "清空回收站", "刪除帳號", "刪除帳戶",
                                  "删除账号", "删除帐户", "删除账户", "完全に削除", "ゴミ箱を空", "アカウントを削除", "アカウント削除"]
 
-    /// An account, a subscription or a repository that ends (12/24 review, second round): asks in every free run, and no
-    /// grant covers it, like deleting an account.
-    static let accountWords = ["deactivate account", "deactivate my account", "close account", "close my account",
-                               "delete repository", "delete this repository", "cancel subscription", "cancel my subscription",
-                               "停用帳號", "停用帳戶", "關閉帳號", "關閉帳戶", "刪除儲存庫", "取消訂閱",
-                               "停用账号", "停用账户", "关闭账号", "关闭账户", "删除仓库", "删除存储库", "取消订阅",
-                               "アカウントを停止", "アカウントを閉じる", "リポジトリを削除", "解約"]
+    // An account, a subscription or a repository that ends is CommitRules.accountWords (Policy.swift, the same list the
+    // free run asks on): LiveAsk's titleReasons marks it permanent, so no grant covers it, like deleting an account.
 
     static func has(_ title: String?, _ list: [String]) -> Bool {
         guard let t = title?.lowercased(), !t.isEmpty else { return false }
