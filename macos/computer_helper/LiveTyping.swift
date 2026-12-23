@@ -115,10 +115,19 @@ enum Typing {
         }
     }
 
+    /// A character AppKit reads as a command when it starts an event, dropping the rest of the event (measured 12/23 off screen: Tab,
+    /// back-tab, backspace, Escape, Delete, the arrow and function keys; some other controls go in as text either way).
+    static func leadsAlone(_ ch: Character) -> Bool {
+        guard let s = ch.unicodeScalars.first else { return false }
+        return s.properties.generalCategory == .control || (0xF700...0xF8FF).contains(s.value)
+    }
+
     /// The text of each pair of key events: 16 UTF-16 units, one more to finish a character (never more than 17, as ever).
     /// A line break goes alone: AppKit makes an event that starts with one Return alone and drops the rest of it, and of two in one
-    /// event it keeps one (measured 12/23 off screen). "\r\n" is one line break and one Return. A character (a surrogate pair, a letter
-    /// and its combining marks, an emoji sequence) stays in one event; only one longer than 17 units is cut, between its scalars.
+    /// event it keeps one (measured 12/23 off screen). "\r\n" is one line break and one Return. What follows a break starts an event,
+    /// so a Tab there (or any `leadsAlone` character at the start of an event) goes alone too; inside an event it stays text, as ever.
+    /// A character (a surrogate pair, a letter and its combining marks, an emoji sequence) stays in one event; only one longer than
+    /// 17 units is cut, between its scalars.
     static func chunks(_ text: String) -> [[UInt16]] {
         var out: [[UInt16]] = [], chunk: [UInt16] = []
         func close() { if !chunk.isEmpty { out.append(chunk); chunk = [] } }
@@ -130,7 +139,10 @@ enum Typing {
                 continue
             }
             if chunk.count >= 16 || chunk.count + units.count > 17 { close() }
-            if units.count <= 17 { chunk += units; continue }
+            if units.count <= 17 {
+                if chunk.isEmpty && leadsAlone(ch) { out.append(units) } else { chunk += units }
+                continue
+            }
             for s in ch.unicodeScalars {
                 if chunk.count + s.utf16.count > 16 { close() }
                 chunk += s.utf16
