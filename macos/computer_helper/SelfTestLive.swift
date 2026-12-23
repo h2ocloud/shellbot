@@ -1528,13 +1528,17 @@ extension SelfTest {
                    && !LiveRules.pageNamesMeasured(bundleID: nil), "only Chrome itself is measured")
         // Money words ask in Chrome too, whatever else would let the step run (12/24 review: these were clicked unasked)
         for title in ["下單", "立即訂購", "訂閱", "Subscribe", "Order now", "Donate", "匯款", "儲值", "送出訂單", "Pay now", "Checkout", "Buy",
-                      "订阅", "充值", "寄付する", "チャージ"] {
+                      "订阅", "充值", "寄付する", "チャージ",
+                      // the second round of the review
+                      "續訂", "续订", "續費", "升級", "立即升級", "Upgrade", "Renew", "提領", "提款", "Withdraw", "申購", "贖回", "Redeem",
+                      "認購", "扣款", "刷卡", "Book now", "預訂", "訂房", "Start free trial", "Rent", "出價", "Bid", "Place bid",
+                      "Send money", "Place a bid", "Rent now", "アップグレード"] {
             fake.hit = HitInfo(role: "AXButton", title: title, pid: 505, bundleID: "com.google.Chrome")
             try asks("click", ["x": 400, "y": 300], "a \(title) button in Chrome", line: { $0.freeStillAsks })
             fake.hit = HitInfo(role: "AXLink", title: "Next", pid: 505, bundleID: "com.google.Chrome", inner: [title])
             try asks("click", ["x": 400, "y": 300], "a link with \(title) inside", line: { $0.freeStillAsks })
         }
-        for title in ["Next", "Orders", "Order history", "Continue reading"] {
+        for title in ["Next", "Orders", "Order history", "Continue reading", "Current", "Parent folder", "Forbidden", "Torrent", "Rented"] {
             try expect(!CommitRules.titleIsCommit(title), "\(title) is no money word")
         }
     }

@@ -66,11 +66,25 @@ enum CommitRules {
         "下單", "訂購", "訂閱", "訂單", "匯款", "儲值", "加值", "捐款", "贊助",
         "下单", "订购", "订阅", "订单", "汇款", "储值", "充值", "赞助",
         "注文する", "購読", "寄付", "送金", "チャージ",
+        // More money that leaves (12/24 review, second round): renewals, upgrades, withdrawals, subscriptions to funds,
+        // charges, bookings, trials that turn into a charge, bids, sending money.
+        "renew", "upgrade", "withdraw", "redeem", "book now", "free trial", "place bid", "send money",
+        "續訂", "續費", "升級", "提領", "提款", "提現", "申購", "贖回", "認購", "扣款", "刷卡", "預訂", "訂房", "出價",
+        "续订", "续费", "升级", "提现", "申购", "赎回", "认购", "预订", "订房", "出价",
+        "アップグレード", "今すぐ予約", "予約する", "入札", "引き出",
     ]
+    /// Short money words matched as whole words only: as substrings they are in "current", "parent" and "forbidden".
+    static let wholeWords: Set<String> = ["rent", "bid"]
 
     static func titleIsCommit(_ title: String?) -> Bool {
         guard let title = title?.lowercased(), !title.isEmpty else { return false }
-        return words.contains { title.contains($0) }
+        return words.contains { title.contains($0) } || hasWholeWord(title)
+    }
+
+    /// A word of `wholeWords` standing alone in the title ("Rent", "Place a bid"), not inside another word.
+    static func hasWholeWord(_ title: String?) -> Bool {
+        guard let t = title?.lowercased(), !t.isEmpty else { return false }
+        return t.split(whereSeparator: { !$0.isLetter }).contains { wholeWords.contains(String($0)) }
     }
 
     private static let cmdNames: Set<String> = ["cmd", "command", "meta", "super", "win"]
