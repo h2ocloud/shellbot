@@ -88,6 +88,15 @@ final class FakeLive: LiveBackend {
     func focused() -> HitInfo? { focusedHit }
     var consentPage = false
     func consents(_ ref: AnyObject?) -> Bool { consentPage }
+    /// The page addresses around a target; `pagesNext`, when set, is what every later read gives (a page that changed).
+    var pages: [String]? = nil
+    var pagesNext: [String]?? = nil
+    var pageReads: [PageTarget] = []
+    func pageAddresses(_ target: PageTarget) -> [String]? {
+        pageReads.append(target)
+        if pageReads.count > 1, let next = pagesNext { return next }
+        return pages
+    }
     /// Pids the test names (an element of the front app); any other pid is TextEdit.
     var bundles: [Int32: String] = [:]
     func bundleID(pid: Int32) -> String? { bundles[pid] ?? ("com.apple.TextEdit") }

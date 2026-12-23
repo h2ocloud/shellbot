@@ -177,6 +177,8 @@ final class Broker {
         if reply.ok, reply.result?["unread"] as? Bool == true { decision += ":unread" }
         if reply.ok, reply.result?["no_name"] as? Bool == true { decision += ":no_name" }
         if reply.ok, reply.result?["page_key"] as? Bool == true { decision += ":page_key" }
+        // a step that ran without a panel because the person's grant covered its kinds: the kinds, fixed words
+        if reply.ok, let kinds = reply.result?["granted"] as? [String] { decision = "grant:" + decision + ":" + kinds.joined(separator: "+") }
         if reply.ok, tool == "voice", let action = reply.result?["action"] as? String { decision = "voice:" + action }   // a fixed word
         // "switched" adds the session id (matched to a pattern) and the score (a number): never the tab's name, which is free text
         if reply.ok, tool == "voice", reply.result?["action"] as? String == "switched" {
@@ -219,6 +221,8 @@ final class Broker {
             "pending_approval": pending,
             "pending_handoff": handoff,
             "limit": limitInfo(caller.pane),
+            "grant": policy.grant(for: caller.pane).map { grantInfo($0) } ?? NSNull(),
+            "last_grant": policy.lastEndedGrant(for: caller.pane).map { $0.json } ?? NSNull(),
         ]
         return Reply(id: id, ok: true, status: "ok", result: result, error: nil)
     }
@@ -278,10 +282,20 @@ final class Broker {
         case .tmuxChanged: return refuse("tmux_changed", Broker.tmuxChangedMessage, apps)
         case .unavailable: return refuse("tab_check_failed", "The helper could not check this tab with tmux.", apps)
         }
+        // The internal sites the window will list: read now, and kept exactly as shown if Allow gives a grant.
+        let listed: (sites: [SiteRule], ignored: [String]) = services.internalSitesText().map { GrantRules.parseSites($0) } ?? ([], [])
         switch policy.requestSession(pane: pane, ai: caller.ai, verified: caller.verified, tmuxSession: tmuxSession,
-                                     apps: apps, reason: reason, live: wantsLive) {
+                                     apps: apps, reason: reason, live: wantsLive, binding: caller.binding, sites: listed.sites) {
         case .refused(let code, let message):
             return refuse(code, message, apps)
+        case .granted(let session, let grant):
+            if session.live { syncStream() }
+            var result: [String: Any] = ["session": summary(session), "grant": grantInfo(grant)]
+            result["approval_id"] = NSNull()
+            var reply = Reply(id: id, ok: true, status: "approved", result: result, error: nil)
+            reply.tmux = tmuxHash
+            reply.logNote = nil
+            return (reply, .L0, session.id, grant.id, apps)
         case .created(let approval):
             // Everything on the panel comes from the helper's own lookups. The caller's strings are
             // used for exactly one thing: the "AI says" box.
@@ -294,6 +308,9 @@ final class Broker {
                                         apps: services.lookupApps(bundleIDs: apps), reason: reason,
                                         languages: services.languages(), tmuxFact: fact)
             model.liveAsked = wantsLive
+            model.grantOffered = approval.grantOffered
+            model.grantSites = approval.sites
+            model.grantSitesIgnored = listed.ignored.count
             services.presentPanel(panelId: approval.id, model: model, onResult: { [weak self] result in
                 self?.applyPanelResult(approvalId: approval.id, result: result, caller: caller)
             }, onIgnored: { [weak self] why in
@@ -311,7 +328,7 @@ final class Broker {
     func applyPanelResult(approvalId: String, result: PanelResult, caller: CallerInfo?) {
         let outcome: PanelOutcome
         switch result {
-        case .allow(let fg, let live, let free): outcome = .allow(foreground: fg, live: live, freeMinutes: free)
+        case .allow(let fg, let live, let free, let grant): outcome = .allow(foreground: fg, live: live, freeMinutes: free, grant: grant)
         case .deny, .handBack: outcome = .deny      // .handBack belongs to a hand-over panel; here it would only ever mean "no"
         }
         let approval = policy.approval(approvalId)
@@ -325,8 +342,14 @@ final class Broker {
         if let s = session, s.live { syncStream() }
         // A panel closed after its approval was already settled (it timed out, or ShellBot ended it) is not the
         // person's answer: resolve() ignored it, so the log must not call it a denial either.
-        let decision: String
-        if let s = session { decision = s.freeRun ? "approved:free=\(Int(((s.expiresAt - s.startedAt) / 60).rounded()))m" : "approved" }
+        var decision: String
+        if let s = session {
+            decision = s.freeRun ? "approved:free=\(Int(((s.expiresAt - s.startedAt) / 60).rounded()))m" : "approved"
+            if let g = policy.grant(of: s) {
+                decision += ":grant=\(Int(((g.endsAt - g.createdAt) / 3600).rounded()))h:" + (g.kinds.isEmpty ? "none" : g.kinds.sorted().map { $0.rawValue }.joined(separator: "+"))
+                    + ":sites=\(g.sites.count)"
+            }
+        }
         else if a.state != .pending { decision = "closed_after_" + "\(a.state)" }
         else { decision = outcome == .deny ? "denied" : "ignored" }
         log?.record(caller: caller, tool: "panel", tier: nil, decision: decision,
@@ -576,7 +599,7 @@ final class Broker {
     func endAll(reason: String, personDenied: Bool) {
         let pending = policy.pendingApprovals()
         let handoffs = policy.openHandoffs()
-        let ended = policy.endAll(personDenied: personDenied)
+        let ended = policy.endAll(personDenied: personDenied, reason: reason)
         noteEnd(reason)
         for a in pending { services.dismissPanel(panelId: a.id) }
         for h in handoffs { services.dismissPanel(panelId: h.id) }
@@ -586,6 +609,25 @@ final class Broker {
         log?.record(caller: nil, tool: "end_all", tier: nil,
                     decision: "\(reason):sessions=\(ended.sessions),approvals=\(ended.approvals)",
                     session: nil, approval: nil, apps: [])
+        reportEndedGrants()
+    }
+
+    /// Each grant that ended: one log line (counts and bundle ids) and the summary window.
+    func reportEndedGrants() {
+        for g in policy.takeEndedGrants() {
+            log?.record(caller: nil, tool: "grant", tier: nil, decision: "grant_end:" + g.logText, session: nil, approval: g.id,
+                        apps: g.stats.apps.keys.sorted())
+            let strings = GrantStrings.choose(languages: services.languages())
+            let ids = Set(g.stats.apps.keys).union(g.stats.covered.values.flatMap { $0.keys })
+            var names: [String: String] = [:]
+            for a in services.lookupApps(bundleIDs: ids.sorted()) { names[a.bundleID] = a.name ?? a.bundleID }
+            services.presentGrantSummary(lines: strings.summaryLines(g) { names[$0] ?? $0 }, closeTitle: strings.close)
+        }
+    }
+
+    func grantInfo(_ g: Grant) -> [String: Any] {
+        ["id": g.id, "apps": g.apps, "kinds": g.kinds.sorted().map { $0.rawValue }, "sites": g.sites.count,
+         "seconds_left": max(0, Int(g.endsAt - now()))]
     }
 
     /// ShellBot is gone (Lifetime.swift): everything ends as cancelled, with no cooldown, and the reason goes in the
@@ -615,6 +657,7 @@ final class Broker {
             services.dismissPanel(panelId: step)
             log?.record(caller: nil, tool: "panel", tier: nil, decision: "expired", session: nil, approval: step, apps: [])
         }
+        reportEndedGrants()
         refreshWaiting()
         syncStream()
     }

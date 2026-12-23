@@ -80,6 +80,10 @@ final class FakeServices: Services {
         results[panelId] = onResult
     }
     func dismissPanel(panelId: String) { dismissed.append(panelId) }
+    var sitesText: String? = nil
+    var summaries: [[String]] = []
+    func internalSitesText() -> String? { sitesText }
+    func presentGrantSummary(lines: [String], closeTitle: String) { summaries.append(lines) }
 }
 
 // The test base may sit behind a symlink (/var -> /private/var); the folder is compared after realpath.
@@ -298,7 +302,7 @@ enum SelfTest {
     static func run() -> Int32 {
         var passed = 0
         var failed = 0
-        for (name, body) in tests + liveTests + webTests + typingTests {
+        for (name, body) in tests + liveTests + webTests + typingTests + grantTests {
             do {
                 try body()
                 print("ok \(name)")

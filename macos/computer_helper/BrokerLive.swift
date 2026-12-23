@@ -268,6 +268,12 @@ extension Broker {
             return refuse("no_session", "This tab has no live session. Use session_request first.")
         }
         if let refused = liveSessionRefusal(id, caller, session, tier: baseTier) { return refused }
+        // A session the person's grant started without a window belongs to the program the grant was given to: a script the
+        // AI runs, or anything else in this tab, neither looks nor acts in it.
+        if session.byGrant && policy.grant(of: session)?.binding != caller.binding {
+            return refuse("grant_other_program", "This session was started by the person's hand-over for another program in this tab. "
+                          + "Ask for your own session with mac_request; the person decides in the window.", session.id)
+        }
         guard session.live else {
             return refuse("not_live", "This session is not a live one. Ask again with live: true; the person decides in the panel.", session.id)
         }
@@ -294,7 +300,21 @@ extension Broker {
         guard live.accessibility else {
             return refuse("no_accessibility", "Accessibility is not allowed for ShellBot Computer yet.", session.id)
         }
-        return act(tool, id, caller, pane, session, live, args)
+        let out = act(tool, id, caller, pane, session, live, args)
+        // A grant's count for its summary: each step done (with the kinds it covered), asked or refused, and where.
+        if session.grantId != nil {
+            let reply = out.0
+            let app = reply.target?.app ?? ""
+            if reply.ok && reply.status == "done" {
+                let kinds = ((reply.result?["granted"] as? [String]) ?? []).compactMap { GrantKind(rawValue: $0) }
+                policy.recordGrantStep(session: session, .done(app: app, covered: Set(kinds)))
+            } else if reply.status == "waiting_for_person" {
+                policy.recordGrantStep(session: session, .asked(app: app))
+            } else if !reply.ok {
+                policy.recordGrantStep(session: session, .refused(app: app))
+            }
+        }
+        return out
     }
 
     /// The text of a "blocked_app" refusal. Every refusal of ShellBot's own bundle comes through here: while the person has switched
@@ -444,6 +464,8 @@ extension Broker {
         var bundle: String?
         var typed: String?
         var dropHit: HitInfo?
+        var dropPoint: CGPoint?
+        var elementRef: AnyObject?
         // Judged by what can be read now, not when the session began: the browser may have come to the front or restarted since.
         live.openPageNames(wait: true)
 
@@ -462,6 +484,7 @@ extension Broker {
                 guard let z = point("x2", "y2") else { return refuse("bad_args", "\"x2\" and \"y2\" must be inside the frame.") }
                 op = .drag(p, z)
                 dropHit = live.hitTest(z)
+                dropPoint = z
                 desc = "drag"
             } else {
                 op = .scroll(p, Int(number(args["dy"]) ?? 0), Int(number(args["dx"]) ?? 0))
@@ -504,6 +527,7 @@ extension Broker {
         case "press", "set_text":
             if let problem = checkSeq() { return refuse(problem, "Look at the screen again (mac_look) and use that seq.") }
             guard let e = element(), let ref = e.ref else { return refuse("bad_args", "\"element\" must be an id from your last look.") }
+            elementRef = ref
             target = CGPoint(x: e.frame.midX, y: e.frame.midY)
             bundle = live.bundleID(pid: e.pid)
             hit = HitInfo(role: e.role, title: e.title, pid: e.pid, bundleID: bundle, subrole: e.subrole)
@@ -622,12 +646,60 @@ extension Broker {
             return max(start, LiveRules.tier(action: action, category: dc, hit: dropHit, keys: nil,
                                              commit: asCommit, verified: session.verified, free: free))
         }
-        let tier = tierOf(free: session.freeRun)
+        // Every reason of the step. In a free run the step asks exactly when one is there (a reason the set lacks but the
+        // tier above still sees asks too: fail closed), and the person's grant may cover some by their kind.
+        let grant = session.freeRun ? policy.grant(of: session).flatMap { $0.binding == caller.binding ? $0 : nil } : nil
+        var reasons = LiveRules.stepReasons(category: category, hit: hit, keys: keys, dropCategory: dropCategory, dropHit: dropHit,
+                                            verified: session.verified)
+        let typedByKeys = tool == "type" ? typed : nil
+        let facts: [(Bool, AskReason)] = [
+            (commit, .aiMarked), (closes, .closeButton), (drops, .trashDrop), (unread, .unread), (cannotRead != nil, .cannotRead),
+            (LiveRules.enterMaySend(category: category, keys: keys, typed: typedByKeys, focused: focus), .webSend),
+            (LiveRules.typesPassword(keys: tool == "key" ? keys : nil, typed: typed, focused: focus), .password),
+            (LiveRules.runsScriptURL(category: category, keys: keys, typed: typed, focused: focus), .scriptURL),
+            (LiveRules.looksLikeSecret(typed), .secret), (hit?.consent == true, .consent),
+            (outside, .outside), (browserUnmeasured, .browserUnmeasured),
+            // Enter in a page's form field submits it: a "send" while a grant is in play (a plain free run: a later batch)
+            (grant != nil && LiveRules.enterSubmits(category: category, keys: keys, typed: typedByKeys, focused: focus), .formEnter),
+        ]
+        for (yes, r) in facts where yes { reasons.insert(r) }
+        var tier = session.freeRun ? (reasons.isEmpty ? tierOf(free: true) : .L3) : tierOf(free: false)
         let askedWithoutFree = tierOf(free: false) == .L3
+        // The grant: every reason a kind the person ticked, and in a browser (either end) a listed site, read now and again
+        // just before the step.
+        var covered: Set<GrantKind> = []
+        let inBrowser = category == .browser || dropCategory == .browser
+        func pages() -> [[String]?] {
+            var out: [[String]?] = []
+            if category == .browser {
+                switch tool {
+                case "type", "key": out.append(live.pageAddresses(.focus))
+                case "press", "set_text": out.append(elementRef.flatMap { live.pageAddresses(.element($0)) })
+                default: out.append(target.flatMap { live.pageAddresses(.point($0)) })
+                }
+            }
+            if dropCategory == .browser { out.append(dropPoint.flatMap { live.pageAddresses(.point($0)) }) }
+            return out
+        }
+        var pagesRead: [[String]?] = []
+        if tier == .L3, let g = grant, reasons.allSatisfy({ $0.covered(by: g.kinds) }) {
+            if inBrowser { pagesRead = pages() }
+            let listed = !inBrowser || (!pagesRead.isEmpty && pagesRead.allSatisfy { GrantRules.siteListed($0, sites: g.sites) })
+            if GrantRules.lets(reasons, kinds: g.kinds, inBrowser: inBrowser, siteListed: listed) {
+                covered = GrantRules.kinds(reasons)
+                let start = LiveRules.tier(action: action, category: category, hit: nil, keys: nil, commit: false, verified: true, free: true)
+                tier = max(start, dropCategory.map { LiveRules.tier(action: action, category: $0, hit: nil, keys: nil, commit: false,
+                                                                     verified: true, free: true) } ?? start)
+            }
+        }
         let intent = StepNote.intent(args["intent"] as? String, typed: typed)
         let previousTarget = liveState.lastTarget(session.id)
         if let b = bundle { liveState.setLastTarget(session.id, b) }
         if tier < .L3 {
+            // the page may have changed since it was read: then nothing is done
+            if !covered.isEmpty && inBrowser && pages() != pagesRead {
+                return refuse("screen_changed", "The page changed just before the step, so nothing was done. Look again.")
+            }
             let context = StepContext(point: target, expected: arrival, appPid: hit?.pid, appBundleID: bundle, intent: intent)
             stepStarting(live)
             let before = live.latest()
@@ -638,6 +710,7 @@ extension Broker {
             }
             var result: [String: Any] = ["done": true, "step": op.kindName]
             if session.freeRun && askedWithoutFree { result["auto"] = true }
+            if !covered.isEmpty { result["granted"] = covered.sorted().map { $0.rawValue } }
             // how the text went in (key events, or put in directly past an input method) and whether it arrived: in the reply and the audit log
             for (k, v) in context.typing.result?.facts ?? [:] { result[k] = v }
             if let h = hit { result["hit"] = ["role": h.role, "title": h.title, "app": h.bundleID ?? ""] }

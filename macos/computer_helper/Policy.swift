@@ -170,6 +170,10 @@ struct Session {
     /// "Don't ask each step" (experimental): that box was ticked too, for the time shown. Only with live and a
     /// verified AI. Steps that were asked only because of the app's kind then run; the irreversible ones still ask.
     var freeRun: Bool = false
+    /// The grant ("hand it over") that covers kinds of important step in this session (Grant.swift).
+    var grantId: String? = nil
+    /// Started by that grant, without a window: only the program the grant was given to may use it.
+    var byGrant: Bool = false
 }
 
 enum ApprovalState: String {
@@ -191,6 +195,11 @@ struct Approval {
     var sessionId: String?
     /// The AI asked for live mode, so the panel shows the live box. Asking is all it does: only the box decides.
     var liveAsked: Bool = false
+    /// The programs that asked (a grant made from this approval is given to them) and the internal sites its window lists.
+    var binding: CallerBinding? = nil
+    var sites: [SiteRule] = []
+    /// The window offers the hand-over part (GrantRules.offered).
+    var grantOffered: Bool = false
 }
 
 enum Decision: Equatable {
@@ -202,13 +211,15 @@ enum Decision: Equatable {
 
 enum PanelOutcome: Equatable {
     /// `freeMinutes`: 0, or the minutes the person chose with "don't ask each step" ticked (one of Limits.freeRunMinutes).
-    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0)
+    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0, grant: GrantChoice? = nil)
     case deny
 }
 
 enum RequestOutcome {
     case refused(code: String, message: String)
     case created(Approval)
+    /// A running grant covers the request: the session starts without a window.
+    case granted(Session, Grant)
 }
 
 enum WaitResult {
@@ -279,6 +290,9 @@ final class PolicyEngine {
     private var consecutiveDenies = 0
     private var lockedUntil: TimeInterval = 0
     private var tmuxSessionOfPane: [PaneIdentity: (session: String, at: TimeInterval)] = [:]
+    private var grants: [PaneIdentity: Grant] = [:]
+    private var endedGrants: [GrantSummary] = []
+    private var lastGrantSummary: [PaneIdentity: GrantSummary] = [:]
 
     init(now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 }, limits: Limits = Limits()) {
         self.now = now
@@ -294,7 +308,8 @@ final class PolicyEngine {
     /// The caller's pane and AI kind come from the helper's own lookup, never from the request.
     /// The limits are kept per pane, per tmux session (a new window does not reset them) and globally.
     func requestSession(pane: PaneIdentity?, ai: AIKind, verified: Bool = true, tmuxSession: String? = nil,
-                        apps: [String], reason: String, live: Bool = false) -> RequestOutcome {
+                        apps: [String], reason: String, live: Bool = false, binding: CallerBinding? = nil,
+                        sites: [SiteRule] = []) -> RequestOutcome {
         cond.lock(); defer { cond.unlock() }
         let t = now()
         expireLocked(t)
@@ -311,6 +326,18 @@ final class PolicyEngine {
         if let limit = activeLimitLocked(pane: pane, tmuxSession: tmuxSession, at: t) {
             return .refused(code: limit.code, message: limit.message)
         }
+        // A running grant for this very program, these apps: no window (it counts toward no hourly limit, it asks nobody).
+        if var g = grants[pane], GrantRules.covers(g, pane: pane, tmuxSession: tmuxSession, ai: ai, verified: verified,
+                                                   binding: binding, live: live, apps: apps, at: t) {
+            let session = Session(id: newID("s"), pane: pane, ai: ai, verified: verified, apps: apps, mode: .foreground,
+                                  foregroundAllowed: true, startedAt: t,
+                                  expiresAt: min(t + TimeInterval(GrantRules.sessionMinutes * 60), g.endsAt),
+                                  live: true, freeRun: true, grantId: g.id, byGrant: true)
+            sessions[pane] = session
+            g.stats.sessions += 1
+            grants[pane] = g
+            return .granted(session, g)
+        }
         if approvals.values.contains(where: { $0.state == .pending }) {
             return .refused(code: "busy", message: "Another approval is waiting for the person. Try again later.")
         }
@@ -318,7 +345,8 @@ final class PolicyEngine {
         globalRequestTimes = globalRequestTimes.filter { t - $0 < 3600 } + [t]
         let approval = Approval(id: newID("a"), pane: pane, ai: ai, verified: verified, apps: apps, reason: reason,
                                 createdAt: t, tmuxSession: tmuxSession, state: .pending, deniedByPerson: false, sessionId: nil,
-                                liveAsked: live)
+                                liveAsked: live, binding: binding, sites: sites,
+                                grantOffered: GrantRules.offered(liveAsked: live, verified: verified, apps: apps, bound: binding != nil))
         approvals[approval.id] = approval
         return .created(approval)
     }
@@ -379,17 +407,27 @@ final class PolicyEngine {
             recordDenyLocked(approval, at: t)
             approvals[approvalId] = approval
             return nil
-        case .allow(let foregroundBox, let liveBox, let freeMinutes):
+        case .allow(let foregroundBox, let liveBox, let freeMinutes, let grantChoice):
             // Live needs the AI to have asked and the person to have ticked the box; it brings the pointer with it.
             let live = liveBox && approval.liveAsked
             let foreground = foregroundBox || live
             // "Don't ask each step" needs live and a verified AI, and lasts exactly the minutes chosen.
             let free = live && approval.verified && Limits.freeRunMinutes.contains(freeMinutes)
-            let session = Session(id: newID("s"), pane: approval.pane, ai: approval.ai, verified: approval.verified, apps: approval.apps,
+            var session = Session(id: newID("s"), pane: approval.pane, ai: approval.ai, verified: approval.verified, apps: approval.apps,
                                   mode: foreground ? .foreground : .background,
                                   foregroundAllowed: foreground,
                                   startedAt: t, expiresAt: t + (free ? TimeInterval(freeMinutes * 60) : limits.sessionTTL),
                                   live: live, freeRun: free)
+            // "Hand it over": only from a window that offered it, with "don't ask each step" given, for one of the lengths.
+            if free, approval.grantOffered, let choice = grantChoice, let binding = approval.binding, GrantRules.hours.contains(choice.hours) {
+                if let old = grants.removeValue(forKey: approval.pane) { endGrantLocked(old, reason: "replaced", at: t) }
+                var g = Grant(id: newID("g"), pane: approval.pane, tmuxSession: approval.tmuxSession, ai: approval.ai, binding: binding,
+                              apps: approval.apps, kinds: choice.kinds, sites: choice.sites ? approval.sites : [],
+                              createdAt: t, endsAt: t + TimeInterval(choice.hours * 3600))
+                g.stats.sessions = 1
+                grants[approval.pane] = g
+                session.grantId = g.id
+            }
             sessions[approval.pane] = session
             consecutiveDenies = 0
             approval.state = .approved
@@ -545,11 +583,13 @@ final class PolicyEngine {
 
     /// Stop key, sleep, screen lock: every session ends and every pending approval is denied.
     @discardableResult
-    func endAll(personDenied: Bool) -> (sessions: Int, approvals: Int) {
+    func endAll(personDenied: Bool, reason: String = "ended") -> (sessions: Int, approvals: Int) {
         cond.lock(); defer { cond.unlock(); cond.broadcast() }
         let t = now()
         let s = sessions.count
         sessions.removeAll()
+        for g in grants.values { endGrantLocked(g, reason: reason, at: t) }
+        grants.removeAll()
         var denied = 0
         for (id, var a) in approvals where a.state == .pending {
             a.state = .denied
@@ -585,6 +625,12 @@ final class PolicyEngine {
                 approvals.removeValue(forKey: id)
             }
         }
+        // A grant at its time ends, and the sessions it covers end with it.
+        for (pane, g) in grants where t >= g.endsAt {
+            grants.removeValue(forKey: pane)
+            endGrantLocked(g, reason: "expired", at: t)
+            if let s = sessions[pane], s.grantId == g.id { sessions[pane] = nil; events.append(.sessionExpired(s.id)) }
+        }
         for (pane, s) in sessions where t >= s.expiresAt {
             sessions.removeValue(forKey: pane)
             events.append(.sessionExpired(s.id))
@@ -619,6 +665,66 @@ final class PolicyEngine {
     var trackedCount: Int {
         cond.lock(); defer { cond.unlock() }
         return tmuxSessionOfPane.count + lastDeny.count + lastDenyBySession.count + requestTimes.count + globalRequestTimes.count
+    }
+
+    // MARK: grants
+
+    private func endGrantLocked(_ g: Grant, reason: String, at t: TimeInterval) {
+        let summary = GrantSummary(id: g.id, pane: g.pane, reason: reason, minutes: Int(((min(t, g.endsAt) - g.createdAt) / 60).rounded()),
+                                   kinds: g.kinds, stats: g.stats)
+        endedGrants.append(summary)
+        lastGrantSummary[g.pane] = summary
+    }
+
+    /// The running grant of a pane.
+    func grant(for pane: PaneIdentity?) -> Grant? {
+        guard let pane = pane else { return nil }
+        cond.lock(); defer { cond.unlock() }
+        expireLocked(now())
+        return grants[pane]
+    }
+
+    /// The running grant that covers this session, if it still runs.
+    func grant(of session: Session) -> Grant? {
+        guard let id = session.grantId else { return nil }
+        cond.lock(); defer { cond.unlock() }
+        expireLocked(now())
+        return grants[session.pane].flatMap { $0.id == id ? $0 : nil }
+    }
+
+    /// Counts one step of a session a grant covers.
+    func recordGrantStep(session: Session, _ step: GrantStep) {
+        guard let id = session.grantId else { return }
+        cond.lock(); defer { cond.unlock() }
+        guard var g = grants[session.pane], g.id == id else { return }
+        switch step {
+        case .done(let app, let covered):
+            g.stats.steps += 1
+            g.stats.apps[app, default: 0] += 1
+            for k in covered { g.stats.covered[k, default: [:]][app, default: 0] += 1 }
+        case .asked(let app):
+            g.stats.asked += 1
+            g.stats.apps[app, default: 0] += 0
+        case .refused:
+            g.stats.refused += 1
+        }
+        grants[session.pane] = g
+    }
+
+    /// Grants that ended since the last call, for the log and the summary window.
+    func takeEndedGrants() -> [GrantSummary] {
+        cond.lock(); defer { cond.unlock() }
+        expireLocked(now())
+        let out = endedGrants
+        endedGrants.removeAll()
+        return out
+    }
+
+    /// The last grant of this pane that ended, for `status`.
+    func lastEndedGrant(for pane: PaneIdentity?) -> GrantSummary? {
+        guard let pane = pane else { return nil }
+        cond.lock(); defer { cond.unlock() }
+        return lastGrantSummary[pane]
     }
 
     // MARK: the gate

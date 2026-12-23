@@ -148,9 +148,14 @@ struct CallerInfo {
     let refusalNote: String?
     /// Path of the tmux server binary, as the helper resolved it; used to ask that server about the pane.
     let tmuxServerPath: String?
+    /// The connecting program's and the AI program's pid and start time, from the helper's own process lookup: a grant is
+    /// given to these two (CallerBinding), so another program in the same tab does not get it.
+    var binding: CallerBinding?
 
     init(peerPid: Int32, kind: CallerKind, pane: PaneIdentity?, ai: AIKind, aiPath: String?, aiTeamID: String?,
-         verified: Bool = false, paneRootPid: Int32?, paneRootPath: String?, refusalNote: String? = nil, tmuxServerPath: String? = nil) {
+         verified: Bool = false, paneRootPid: Int32?, paneRootPath: String?, refusalNote: String? = nil, tmuxServerPath: String? = nil,
+         binding: CallerBinding? = nil) {
+        self.binding = binding
         self.peerPid = peerPid
         self.kind = kind
         self.pane = pane
@@ -200,9 +205,11 @@ enum CallerIdentifier {
         var aiPath: String?
         var teamID: String?
         var verified = false
+        var aiProc: ProcInfo?
         for p in chain {
             guard let m = AITable.match(path: p.path, args: { table.args(p.pid) }) else { continue }
             aiPath = m.display
+            aiProc = p
             if let required = m.rule.teamID {
                 // A strict dynamic check of the running image; any failure or error is "unknown".
                 if table.strictCheck(p.pid, requirement: CodeCheck.teamRequirement(required)) {
@@ -216,9 +223,11 @@ enum CallerIdentifier {
             }
             break
         }
+        // chain[0] is the connecting program itself; the AI program is the first match above it (it may be the same one)
+        let binding = aiProc.map { CallerBinding(peerPid: chain[0].pid, peerStart: chain[0].start, aiPid: $0.pid, aiStart: $0.start) }
         return CallerInfo(peerPid: peerPid, kind: .inTab, pane: pane, ai: ai, aiPath: aiPath,
                           aiTeamID: teamID, verified: verified, paneRootPid: root.pid, paneRootPath: root.path,
-                          tmuxServerPath: srv.path)
+                          tmuxServerPath: srv.path, binding: binding)
     }
 }
 

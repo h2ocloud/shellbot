@@ -1,0 +1,310 @@
+import AppKit
+
+// The hand-over part of the session window and the summary window at a grant's end (Grant.swift has the rules).
+
+struct GrantStrings: Equatable {
+    let box: String
+    let hours: String
+    let kindsLabel: String
+    let send: String
+    let delete: String
+    let publish: String
+    let includes: String
+    let listSeparator: String
+    let sitesBox: String
+    let noSites: String
+    let ignoredSites: String
+    let note: String
+    let summaryTitle: String
+    let summaryTime: String
+    let summarySteps: String
+    let summaryApps: String
+    let summaryKind: String
+    let summaryNone: String
+    let close: String
+    let reasons: [String: String]
+
+    func name(_ k: GrantKind) -> String {
+        switch k {
+        case .send: return send
+        case .delete: return delete
+        case .publish: return publish
+        }
+    }
+
+    /// The warning line under the kinds: the ones ticked, by name.
+    func includesLine(_ kinds: Set<GrantKind>) -> String? {
+        kinds.isEmpty ? nil : String(format: includes, kinds.sorted().map(name).joined(separator: listSeparator))
+    }
+
+    static let en = GrantStrings(
+        box: "Hand it over: later requests from this AI program in this tab, for these apps only, start without this window for",
+        hours: "%d h",
+        kindsLabel: "These kinds also run without asking (unticked ones still ask):",
+        send: "Send", delete: "Delete or close", publish: "Publish or share",
+        includes: "Includes: %@. These happen without you, and cannot be undone.",
+        listSeparator: ", ",
+        sitesBox: "In a browser only on these internal sites (https, exact host): %@",
+        noSites: "In a browser these kinds still ask on every site: this Mac has no list of internal sites.",
+        ignoredSites: " (%d lines of the list are not single host names and do not count)",
+        note: "Never without asking, Select all included: pay, order, subscribe, donate, transfer, top up; giving access; keys and "
+            + "passwords; terminal and AI apps; steps the AI marks important; permanent deletes; anything the helper cannot read. "
+            + "Plain buttons such as OK or Continue are not recognised as any kind, on the listed sites too. A program this AI "
+            + "starts, another tab, or a restarted AI does not get this. A message that reaches this tab (another bot, a web page) "
+            + "is followed by the same AI: give this to a tab that takes no messages. It ends with the stop key, the banner's "
+            + "Stop, a screen lock or its time; you get a summary.",
+        summaryTitle: "Hand-over ended (%@)",
+        summaryTime: "%d minutes, %d sessions",
+        summarySteps: "%d steps done, %d asked you, %d refused",
+        summaryApps: "Apps: %@",
+        summaryKind: "%@ without asking: %@",
+        summaryNone: "none",
+        close: "Close",
+        reasons: ["expired": "its time is up", "stop_key": "stop key", "banner_stop": "the banner's Stop", "voice_stop": "voice stop",
+                  "screen_locked": "screen locked", "sleep": "the Mac went to sleep", "shellbot_gone": "ShellBot quit",
+                  "terminated": "the helper quit", "replaced": "a new hand-over replaced it"])
+
+    static let zhHant = GrantStrings(
+        box: "交辦：之後這個分頁的這個 AI 程式要求這些 App，就不再跳這個視窗，期限",
+        hours: "%d 小時",
+        kindsLabel: "這幾類也不再問（沒勾的照問）：",
+        send: "送出", delete: "刪除或關閉", publish: "對外發布或分享",
+        includes: "包含：%@。這些會在你不在時直接做，做了收不回。",
+        listSeparator: "、",
+        sitesBox: "瀏覽器裡只在這些內部網站（https、主機名完全相同）：%@",
+        noSites: "瀏覽器裡這幾類在任何網站都照問：這台沒有內部網站清單。",
+        ignoredSites: "（清單有 %d 行不是單一主機名，不算）",
+        note: "全選也不會免問：付款、下單、訂閱、捐款、轉帳、儲值；授權；金鑰和密碼；終端機和 AI App；AI 自己標重要的步驟；"
+            + "永久刪除；helper 讀不到的東西。「確定」「Continue」這類通用按鈕認不出是哪一類，清單上的網站也一樣會直接按。"
+            + "這個 AI 另外跑的程式、別的分頁、重開過的 AI 都用不到這份授權。傳進這個分頁的訊息（別的 bot、網頁上的字）"
+            + "同一個 AI 一樣會照做：請交給不收訊息的分頁。停止鍵、橫幅的停止、鎖螢幕或時間到就結束，結束後給你摘要。",
+        summaryTitle: "交辦結束（%@）",
+        summaryTime: "%d 分鐘，開了 %d 個 session",
+        summarySteps: "做了 %d 步，問了你 %d 次，被擋 %d 次",
+        summaryApps: "App：%@",
+        summaryKind: "%@（沒問你）：%@",
+        summaryNone: "沒有",
+        close: "關閉",
+        reasons: ["expired": "時間到", "stop_key": "停止鍵", "banner_stop": "橫幅的停止", "voice_stop": "聲控停止",
+                  "screen_locked": "鎖螢幕", "sleep": "電腦睡眠", "shellbot_gone": "ShellBot 結束",
+                  "terminated": "helper 結束", "replaced": "換了新的交辦"])
+
+    static func choose(languages: [String]) -> GrantStrings {
+        PanelStrings.choose(languages: languages) == .zhHant ? .zhHant : .en
+    }
+
+    /// The summary window's lines: counts and app names only.
+    func summaryLines(_ s: GrantSummary, appName: (String) -> String) -> [String] {
+        func apps(_ d: [String: Int]) -> String {
+            d.isEmpty ? summaryNone : d.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+                .map { "\(appName($0.key)) \($0.value)" }.joined(separator: listSeparator)
+        }
+        var lines = [String(format: summaryTitle, reasons[s.reason] ?? s.reason),
+                     String(format: summaryTime, s.minutes, s.stats.sessions),
+                     String(format: summarySteps, s.stats.steps, s.stats.asked, s.stats.refused),
+                     String(format: summaryApps, apps(s.stats.apps))]
+        for k in GrantKind.allCases where s.kinds.contains(k) {
+            lines.append(String(format: summaryKind, name(k), apps(s.stats.covered[k] ?? [:])))
+        }
+        return lines
+    }
+}
+
+/// The hand-over part of the window: a box, the lengths, the three kinds, the internal sites. Every control is gated like the
+/// window's others (`accepts`: a hardware click on a clean window, or the change is undone). It counts only while "don't ask
+/// each step" is ticked (`setAvailable`).
+final class GrantSection: NSObject {
+    private let strings: GrantStrings
+    private let accepts: (NSView?, String) -> Bool
+    private let pressBegan: () -> Void
+    private let onChange: () -> Void
+    private var box: FirstClickButton?
+    private var hourButtons: [FirstClickButton] = []
+    private var kindBoxes: [(GrantKind, FirstClickButton)] = []
+    private var sitesBox: FirstClickButton?
+    private var warn: NSTextField?
+    private(set) var hours = GrantRules.defaultHours
+
+    init(strings: GrantStrings, accepts: @escaping (NSView?, String) -> Bool, pressBegan: @escaping () -> Void,
+         onChange: @escaping () -> Void) {
+        self.strings = strings
+        self.accepts = accepts
+        self.pressBegan = pressBegan
+        self.onChange = onChange
+    }
+
+    private func control(_ type: NSButton.ButtonType, _ title: String, _ action: Selector) -> FirstClickButton {
+        let b = FirstClickButton()
+        b.setButtonType(type)
+        b.title = title
+        b.target = self
+        b.action = action
+        b.state = .off
+        b.onMouseDown = { [weak self] in self?.pressBegan() }
+        return b
+    }
+
+    /// The views, top to bottom. `label` makes a wrapping text line of the window's width.
+    func build(sites: [SiteRule], ignored: Int, label: (String, CGFloat) -> NSTextField) -> [NSView] {
+        var views: [NSView] = []
+        let b = control(.switch, strings.box, #selector(boxToggled))
+        box = b
+        var row: [NSView] = [b]
+        for h in GrantRules.hours {
+            let r = control(.radio, String(format: strings.hours, h), #selector(hoursClicked(_:)))
+            r.tag = h
+            r.state = h == hours ? .on : .off
+            hourButtons.append(r)
+            row.append(r)
+        }
+        let line = NSStackView(views: row)
+        line.orientation = .horizontal
+        line.spacing = 8
+        views.append(line)
+        views.append(label(strings.kindsLabel, 11))
+        var kinds: [NSView] = []
+        for k in GrantKind.allCases {
+            let c = control(.switch, strings.name(k), #selector(kindToggled(_:)))
+            kindBoxes.append((k, c))
+            kinds.append(c)
+        }
+        let kindLine = NSStackView(views: kinds)
+        kindLine.orientation = .horizontal
+        kindLine.spacing = 14
+        views.append(kindLine)
+        let w = label("", 11)
+        w.textColor = .systemRed
+        w.font = .boldSystemFont(ofSize: 11)
+        warn = w
+        views.append(w)
+        if sites.isEmpty {
+            views.append(label(strings.noSites, 11))
+        } else {
+            let s = control(.switch, String(format: strings.sitesBox, sites.map { $0.shown }.joined(separator: strings.listSeparator)),
+                            #selector(sitesToggled))
+            sitesBox = s
+            views.append(s)
+            if ignored > 0 { views.append(label(String(format: strings.ignoredSites, ignored), 11)) }
+        }
+        let note = label(strings.note, 11)
+        note.textColor = .systemRed
+        views.append(note)
+        refresh()
+        return views
+    }
+
+    var boxes: (grant: Bool, kinds: Set<GrantKind>) {
+        (box?.state == .on, Set(kindBoxes.filter { $0.1.state == .on }.map { $0.0 }))
+    }
+
+    /// What Allow gives: nil unless the box is ticked.
+    var choice: GrantChoice? {
+        guard box?.state == .on, box?.isEnabled == true else { return nil }
+        return GrantChoice(hours: hours, kinds: boxes.kinds, sites: sitesBox?.state == .on)
+    }
+
+    /// "Select all" ticks the box and the three kinds (the person's own words: turning this on means yes to them). The sites
+    /// box stays as it is.
+    func apply(_ b: PanelBoxes) {
+        guard let g = b.grant else { return }
+        box?.state = g ? .on : .off
+        for (k, c) in kindBoxes { c.state = b.kinds.contains(k) ? .on : .off }
+        refresh()
+    }
+
+    /// Only with "don't ask each step" ticked.
+    func setAvailable(_ on: Bool) {
+        let controls: [FirstClickButton?] = [box, sitesBox] + hourButtons + kindBoxes.map { $0.1 }
+        for c in controls { c?.isEnabled = on }
+        refresh()
+    }
+
+    private func refresh() {
+        let b = boxes
+        warn?.stringValue = b.grant && box?.isEnabled == true ? (strings.includesLine(b.kinds) ?? "") : ""
+    }
+
+    @objc private func boxToggled() {
+        guard let b = box else { return }
+        if !accepts(b, "grant") { b.state = b.state == .on ? .off : .on }
+        refresh()
+        onChange()
+    }
+
+    @objc private func kindToggled(_ sender: FirstClickButton) {
+        if !accepts(sender, "grant_kind") { sender.state = sender.state == .on ? .off : .on }
+        refresh()
+        onChange()
+    }
+
+    @objc private func sitesToggled() {
+        guard let s = sitesBox else { return }
+        if !accepts(s, "grant_sites") { s.state = s.state == .on ? .off : .on }
+        onChange()
+    }
+
+    @objc private func hoursClicked(_ sender: FirstClickButton) {
+        if accepts(sender, "grant_hours") && GrantRules.hours.contains(sender.tag) { hours = sender.tag }
+        for b in hourButtons { b.state = b.tag == hours ? .on : .off }
+        onChange()
+    }
+}
+
+/// The summary at a grant's end: never takes the focus, stays until the person closes it (they are likely away).
+final class GrantSummaryWindow: NSObject, NSWindowDelegate {
+    private var panel: FloatingPanel?
+    private static var open: [GrantSummaryWindow] = []
+
+    static func show(lines: [String], closeTitle: String) {
+        let w = GrantSummaryWindow()
+        w.build(lines: lines, closeTitle: closeTitle)
+        open.append(w)
+    }
+
+    private func build(lines: [String], closeTitle: String) {
+        let width: CGFloat = 460
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
+        for (i, text) in lines.enumerated() {
+            let f = NSTextField(wrappingLabelWithString: text)
+            f.font = i == 0 ? .boldSystemFont(ofSize: 14) : .systemFont(ofSize: 12)
+            f.isSelectable = false
+            f.preferredMaxLayoutWidth = width - 40
+            stack.addArrangedSubview(f)
+        }
+        let close = NSButton(title: closeTitle, target: self, action: #selector(closeClicked))
+        close.bezelStyle = .rounded
+        close.keyEquivalent = ""
+        stack.addArrangedSubview(close)
+        stack.frame = NSRect(x: 0, y: 0, width: width, height: 10)
+        let height = max(stack.fittingSize.height, 120)
+        let p = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+                              styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow], backing: .buffered, defer: false)
+        p.title = "ShellBot Computer"
+        p.isFloatingPanel = true
+        p.level = .floating
+        p.hidesOnDeactivate = false
+        p.becomesKeyOnlyIfNeeded = true
+        p.isReleasedWhenClosed = false
+        p.contentView = stack
+        p.delegate = self
+        if let frame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
+            p.setFrameOrigin(NSPoint(x: frame.maxX - width - 20, y: frame.maxY - height - 20))
+        }
+        HelperWindows.opened()
+        p.orderFrontRegardless()
+        panel = p
+    }
+
+    @objc private func closeClicked() { panel?.close() }
+
+    func windowWillClose(_ notification: Notification) {
+        HelperWindows.closed()
+        panel?.delegate = nil
+        panel = nil
+        GrantSummaryWindow.open.removeAll { $0 === self }
+    }
+}

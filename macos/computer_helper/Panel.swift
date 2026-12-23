@@ -253,6 +253,10 @@ struct PanelModel: Equatable {
     /// An action panel: what the step is, each line from the helper's own facts, and its own picture of the target.
     var actionLines: [PanelLine] = []
     var actionImage: Data? = nil
+    /// The window offers "hand it over" (GrantRules.offered), with the internal sites it lists (kept if Allow is clicked).
+    var grantOffered: Bool = false
+    var grantSites: [SiteRule] = []
+    var grantSitesIgnored: Int = 0
 
     static func make(caller: CallerInfo, paneFacts: PaneFacts, sessionName: String, apps: [AppFact], reason: String,
                      languages: [String], tmuxFact: TmuxFact = .same, kind: PanelKind = .approval) -> PanelModel {
@@ -321,7 +325,7 @@ struct PanelModel: Equatable {
 }
 
 enum PanelResult: Equatable {
-    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0)
+    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0, grant: GrantChoice? = nil)
     case deny
     /// A hand-over panel: the person clicked the button, or closed the window.
     case handBack
@@ -349,12 +353,20 @@ struct PanelBoxes: Equatable {
     var foreground: Bool
     var live: Bool?
     var free: Bool?
+    /// "Hand it over" and its kinds (nil: not offered). The internal sites box is not part of "Select all".
+    var grant: Bool? = nil
+    var kinds: Set<GrantKind> = []
 
     var foregroundShown: Bool { foreground || live == true }
     var foregroundIsChoice: Bool { live != true }
-    /// Every box this panel has, ticked. It adds no box.
-    var selectingAll: PanelBoxes { PanelBoxes(foreground: true, live: live.map { _ in true }, free: free.map { _ in true }) }
-    var allShown: Bool { foregroundShown && live != false && free != false }
+    /// Every box this panel has, ticked: the hand-over and its three kinds too. It adds no box.
+    var selectingAll: PanelBoxes {
+        PanelBoxes(foreground: true, live: live.map { _ in true }, free: free.map { _ in true }, grant: grant.map { _ in true },
+                   kinds: grant == nil ? kinds : Set(GrantKind.allCases))
+    }
+    var allShown: Bool { foregroundShown && live != false && free != false && grant != false && (grant == nil || kinds.count == GrantKind.allCases.count) }
+    /// The hand-over counts only with Live and "don't ask each step" ticked.
+    var grantAvailable: Bool { live == true && free == true }
 }
 
 /// Does a click land inside a control? Both arguments are in window coordinates.
@@ -560,6 +572,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     private var liveBox: FirstClickButton?
     private var freeBox: FirstClickButton?
     private var minuteButtons: [FirstClickButton] = []
+    private var grantSection: GrantSection?
     /// The length the person chose for "don't ask each step"; 30 until a radio button is clicked.
     private var chosenMinutes = PanelDefaults.minutes
     private var coverLabel: NSTextField?
@@ -722,6 +735,17 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
                     let fn = label(s.freeNote + (model.apps.isEmpty ? s.freeForAll : s.freeForListed), size: 11)
                     fn.textColor = .systemRed
                     stack.addArrangedSubview(fn)
+                    if model.grantOffered {
+                        let section = GrantSection(strings: GrantStrings.choose(languages: model.strings == .zhHant ? ["zh-Hant"] : ["en"]),
+                                                   accepts: { [weak self] c, n in self?.accepts(c, n) ?? false },
+                                                   pressBegan: { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) },
+                                                   onChange: { [weak self] in self?.boxesChanged() })
+                        grantSection = section
+                        if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(12, after: last) }
+                        for v in section.build(sites: model.grantSites, ignored: model.grantSitesIgnored, label: { label($0, size: $1) }) {
+                            stack.addArrangedSubview(v)
+                        }
+                    }
                 }
             }
             if model.kind == .approval { stack.addArrangedSubview(label(freeBox != nil ? s.durationFreeNote : s.durationNote, size: 11)) }
@@ -856,7 +880,8 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     }
 
     private var boxes: PanelBoxes {
-        PanelBoxes(foreground: foregroundChosen, live: liveBox.map { $0.state == .on }, free: freeBox.map { $0.state == .on })
+        PanelBoxes(foreground: foregroundChosen, live: liveBox.map { $0.state == .on }, free: freeBox.map { $0.state == .on },
+                   grant: grantSection.map { $0.boxes.grant }, kinds: grantSection?.boxes.kinds ?? [])
     }
 
     /// "Select all": ticks every box of this panel. A control like the others (a hardware click on a clean panel, or
@@ -867,6 +892,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         foregroundChosen = all.foreground
         liveBox?.state = all.live == true ? .on : .off
         freeBox?.state = all.free == true ? .on : .off
+        grantSection?.apply(all)
         boxesChanged()
     }
 
@@ -875,6 +901,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         let b = boxes
         foregroundBox?.state = b.foregroundShown ? .on : .off
         foregroundBox?.isEnabled = b.foregroundIsChoice
+        grantSection?.setAvailable(b.grantAvailable)
         selectAllButton?.isEnabled = !b.allShown
         updateAllowTitle()
     }
@@ -918,7 +945,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         } else {
             let live = liveBox?.state == .on
             let free = live && freeBox?.state == .on ? chosenMinutes : 0
-            finish(.allow(foreground: foregroundChosen, live: live, freeMinutes: free))
+            finish(.allow(foreground: foregroundChosen, live: live, freeMinutes: free, grant: free > 0 ? grantSection?.choice : nil))
         }
     }
 

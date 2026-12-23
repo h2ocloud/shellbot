@@ -43,6 +43,13 @@ struct LiveWindow: Equatable {
     let bounds: CGRect
 }
 
+/// Where to read page addresses: what is at a point, an element from a look, or the focused field.
+enum PageTarget {
+    case point(CGPoint)
+    case element(AnyObject)
+    case focus
+}
+
 struct HitInfo: Equatable {
     let role: String
     let title: String
@@ -534,6 +541,9 @@ protocol LiveBackend: AnyObject {
     func focused() -> HitInfo?
     /// Is this listed element a "Continue" on a sign-in page (`HitInfo.consent`)?
     func consents(_ ref: AnyObject?) -> Bool
+    /// The address of every page around a target, the innermost first (a frame, then the page it is in); nil when nothing can
+    /// be read there. Only compared with the internal sites list, never kept or logged.
+    func pageAddresses(_ target: PageTarget) -> [String]?
     func bundleID(pid: Int32) -> String?
     /// Performs the step: a pointer or element step first glides the pointer to `context.point` and checks the target once more.
     func perform(_ op: LiveOp, context: StepContext) -> String?
@@ -1076,6 +1086,39 @@ final class RealLiveBackend: LiveBackend {
             return LiveRules.isConsentPage((url as? URL)?.absoluteString ?? (url as? String) ?? "")
         }
         return false
+    }
+
+    func pageAddresses(_ target: PageTarget) -> [String]? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.4)
+        var start: AXUIElement?
+        switch target {
+        case .point(let p):
+            var e: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(system, Float(p.x), Float(p.y), &e) == .success else { return nil }
+            start = e
+        case .element(let r):
+            guard CFGetTypeID(r) == AXUIElementGetTypeID() else { return nil }
+            start = (r as! AXUIElement)  // swiftlint:disable:this force_cast
+        case .focus:
+            guard let f = RealLiveBackend.attr(system, kAXFocusedUIElementAttribute), CFGetTypeID(f) == AXUIElementGetTypeID() else { return nil }
+            start = (f as! AXUIElement)  // swiftlint:disable:this force_cast
+        }
+        guard var cur = start else { return nil }
+        var pid: pid_t = 0
+        if AXUIElementGetPid(cur, &pid) != .success || pid == getpid() { return nil }   // the helper's own window: unread
+        var out: [String] = []
+        for _ in 0..<80 {
+            let role = RealLiveBackend.string(cur, kAXRoleAttribute)
+            if role == "AXWindow" || role == "AXApplication" { break }
+            if role == "AXWebArea" {
+                let url = RealLiveBackend.attr(cur, "AXURL")
+                out.append((url as? URL)?.absoluteString ?? (url as? String) ?? "")
+            }
+            guard let p = RealLiveBackend.attr(cur, kAXParentAttribute), CFGetTypeID(p) == AXUIElementGetTypeID() else { break }
+            cur = p as! AXUIElement  // swiftlint:disable:this force_cast
+        }
+        return out
     }
 
     func consents(_ ref: AnyObject?) -> Bool {

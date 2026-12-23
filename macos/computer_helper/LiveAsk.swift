@@ -85,17 +85,101 @@ extension LiveRules {
     /// The steps that still ask the person while "don't ask each step" is on: the irreversible ones. A title that
     /// sends, deletes or pays; a key that commits (cmd+Enter, cmd+delete, cmd+q, Enter in a chat); a key that closes
     /// (cmd+w, maybe unsaved); Enter in a terminal, script tool or AI app (a command; the AI's tab has its own shell);
-    /// the AI's own commit flag (also set for a window's close button and a drop on the Trash).
+    /// the AI's own commit flag (also set for a window's close button and a drop on the Trash). The same rule as reasons
+    /// for a grant: askReasons.
     static func stillAsksWhenFree(category: Category, role: String?, title: String?, keys: String?, commit: Bool) -> Bool {
-        // Terminals, script tools, launchers, editors with a terminal and AI apps: every step still asks. Enter is not
-        // the only way to run something there (ctrl+m, ctrl+j, a pasted line break, a Run button), and the AI's own tab
-        // already has a shell.
+        // Terminals, script tools, launchers, editors with a terminal and AI apps: every step still asks.
         if category == .powerTool { return true }
         return commit || CommitRules.titleIsCommit(title) || CommitRules.keysAreCommit(keys, category: category)
             || closesOrDeletes(keys) || titleCloses(title) || titleGrants(role: role, title: title)
             || titleShares(role: role, title: title) || titleMakesKey(role: role, title: title)
             || sendsMail(keys, category: category) || opensDevTools(keys: keys, title: title, category: category)
             || pastesInBrowser(keys: keys, role: role, title: title, category: category)
+    }
+
+    /// Why a step asks while steps are not asked one by one, from the app's kind, one name of the target and the keys. Each
+    /// reason says what a grant must hold to cover it (AskReason.needs). Empty exactly when stillAsksWhenFree says no for
+    /// this name (commit aside): the self-test checks the two agree.
+    static func askReasons(category: Category, role: String?, title: String?, keys: String?) -> Set<AskReason> {
+        var r: Set<AskReason> = []
+        // Terminals, script tools, launchers, editors with a terminal and AI apps: every step still asks. Enter is not
+        // the only way to run something there (ctrl+m, ctrl+j, a pasted line break, a Run button), and the AI's own tab
+        // already has a shell.
+        if category == .powerTool { r.insert(.powerTool) }
+        r.formUnion(titleReasons(role: role, title: title, keys: keys, category: category))
+        if let k = keys, CommitRules.keysAreCommit(k, category: category) || closesOrDeletes(k) { r.insert(keyReason(k)) }
+        if sendsMail(keys, category: category) { r.insert(.mailSend) }
+        return r
+    }
+
+    /// The reasons in one name. Money words win over everything (「送出訂單」 pays); a name with two kinds in it asks.
+    static func titleReasons(role: String?, title: String?, keys: String?, category: Category) -> Set<AskReason> {
+        guard let t = title, !t.isEmpty else { return [] }
+        var r: Set<AskReason> = []
+        if CommitRules.titleIsCommit(t) {
+            if GrantRules.has(t, GrantRules.sendWords) { r.insert(.sendTitle) }
+            if GrantRules.has(t, GrantRules.deleteWords) { r.insert(.deleteTitle) }
+            // a money word, or (should the lists ever drift apart) an important word in neither list: no kind
+            if GrantRules.has(t, GrantRules.moneyWords) || r.isEmpty { r.insert(.moneyTitle) }
+        }
+        if titleCloses(t) || menuItemClosesOrDeletes(role: role, title: t) {
+            // a closing word left once the plain close and delete phrases are taken out (quit, erase, empty, clear, log out,
+            // reset ...) is no kind; so is a closing title with neither of them
+            var rest = t.lowercased()
+            for w in GrantRules.closeWords + GrantRules.deleteWords { rest = rest.replacingOccurrences(of: w, with: " ") }
+            if closingMenuWords.contains(where: { rest.contains($0) }) { r.insert(.closingOther) }
+            else if GrantRules.has(t, GrantRules.closeWords) { r.insert(.closeTitle) }
+            else if GrantRules.has(t, GrantRules.deleteWords) { r.insert(.deleteTitle) }
+            else { r.insert(.closingOther) }
+        }
+        if titleGrants(role: role, title: t) {
+            let others = grantingWords.filter { !GrantRules.publishWords.contains($0) }
+            let consent = role == "AXButton" && (!words(t).isDisjoint(with: consentWords) || has(t, consentWordsCJK))
+            r.insert(has(t, others) || consent ? .grantTitle : .publishTitle)
+        }
+        if titleShares(role: role, title: t) { r.insert(.sharesTitle) }
+        if titleMakesKey(role: role, title: t) { r.insert(.makesKey) }
+        if opensDevTools(keys: keys, title: t, category: category) { r.insert(.devTools) }
+        if pastesInBrowser(keys: keys, role: role, title: t, category: category) { r.insert(.paste) }
+        // a delete that cannot be undone, in a name that asks anyway: no grant covers it
+        if !r.isEmpty && GrantRules.has(t, GrantRules.permanentWords) { r.insert(.permanent) }
+        if GrantRules.kinds(r).count > 1 { r.insert(.mixedTitle) }
+        return r
+    }
+
+    /// A committing or closing key. Only the plain ones are a kind: cmd+Enter (and Enter in a chat) sends, cmd+delete
+    /// deletes, cmd+w and cmd+q close. With shift, option or control (cmd+option+delete deletes at once, cmd+shift+delete
+    /// empties the Trash, cmd+shift+q logs out) no grant covers it.
+    static func keyReason(_ k: String) -> AskReason {
+        guard let (flags, _) = parseCombo(k) else { return .otherKey }
+        let mods = flags.intersection([.maskCommand, .maskShift, .maskControl, .maskAlternate])
+        let (cmd, key) = CommitRules.parseKeys(k)
+        if CommitRules.isEnter(k) { return mods.isSubset(of: [.maskCommand, .maskShift]) ? .sendKey : .otherKey }
+        guard cmd, mods == [.maskCommand] else { return .otherKey }
+        if CommitRules.deleteNames.contains(key) { return .deleteKey }
+        if key == "w" { return .closeKey }
+        if key == "q" { return .quitKey }
+        return .otherKey
+    }
+
+    /// Every reason of one step from the target's names (each name of what is hit and of where a drag lands), the keys and
+    /// the apps' kinds, plus the unverified AI. BrokerLive adds what it read (the AI's flag, the close button, the Trash, a
+    /// password field ...). In a free run the step asks exactly when the set is not empty.
+    static func stepReasons(category: Category, hit: HitInfo?, keys: String?, dropCategory: Category?, dropHit: HitInfo?,
+                            verified: Bool) -> Set<AskReason> {
+        var r: Set<AskReason> = verified ? [] : [.unverified]
+        for name in hit?.names ?? [nil] {
+            r.formUnion(askReasons(category: category, role: hit?.role, title: name, keys: keys))
+            if menuItemClosesOrDeletes(role: hit?.role, title: name) {
+                r.formUnion(titleReasons(role: hit?.role, title: name, keys: keys, category: category))
+            }
+        }
+        if let dc = dropCategory {
+            for name in dropHit?.names ?? [nil] {
+                r.formUnion(askReasons(category: dc, role: dropHit?.role, title: name, keys: nil))
+            }
+        }
+        return r
     }
 
     /// The words of a title, English only: whole words, so "keyboard" is not a key and "disallow" does not allow.
@@ -238,6 +322,19 @@ extension LiveRules {
         guard let f = focused else { return true }
         if pressable.contains(f.role) { return false }
         return !oneLineFields.contains(f.role) || has(f.title, messageWords)
+    }
+
+    /// Enter in a page's one-line field submits its form (a login, a comment, an order). Only the address bar and a search field
+    /// just go somewhere. In a plain free run it does not ask (12/24 review, a later batch); in a session a grant opened or
+    /// covers it counts as "send", which in a browser only a listed site lets run.
+    static let navigationFieldTitles: [String] = ["address and search bar", "網址與搜尋列", "地址和搜索栏", "アドレス検索バー"]
+
+    static func enterSubmits(category: Category, keys: String?, typed: String?, focused: HitInfo?) -> Bool {
+        guard category == .browser, let f = focused, f.role == "AXTextField", f.subrole != "AXSearchField" else { return false }
+        if has(f.title, navigationFieldTitles) { return false }
+        if CommitRules.isEnter(keys) { return true }
+        if let t = typed, let last = t.unicodeScalars.last, isBreak(last) { return true }
+        return false
     }
 
     /// Typing into a password field. Moving on from it (Tab, Enter, Escape, the arrows) is not typing.

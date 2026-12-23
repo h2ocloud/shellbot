@@ -24,6 +24,10 @@ protocol Services: AnyObject {
     func presentPanel(panelId: String, model: PanelModel, onResult: @escaping (PanelResult) -> Void,
                       onIgnored: @escaping (String) -> Void)
     func dismissPanel(panelId: String)
+    /// The internal sites list as text (GrantRules.parseSites), or nil when there is none. Read for each session window.
+    func internalSitesText() -> String?
+    /// The summary at a grant's end: a window that does not take the focus and stays until closed.
+    func presentGrantSummary(lines: [String], closeTitle: String)
 }
 
 final class RealServices: Services {
@@ -87,5 +91,19 @@ final class RealServices: Services {
             panelLock.unlock()
             c?.dismiss()
         }
+    }
+
+    /// At most 64 KB of a regular file in the helper's own folder; a link or anything else is no list.
+    func internalSitesText() -> String? {
+        let path = Paths.base + "/" + GrantRules.sitesFile
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              let size = attrs[.size] as? NSNumber, size.intValue <= 65_536,
+              let data = FileManager.default.contents(atPath: path) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    func presentGrantSummary(lines: [String], closeTitle: String) {
+        DispatchQueue.main.async { GrantSummaryWindow.show(lines: lines, closeTitle: closeTitle) }
     }
 }
