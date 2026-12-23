@@ -59,7 +59,7 @@ def skip(name):
     print(f"  [SKIP] {name}")
 
 
-def until(cond, timeout=3.0):
+def until(cond, timeout=20.0):   # only a failure waits this long; a busy computer can need seconds to start Python
     end = time.time() + timeout
     while time.time() < end:
         if cond():

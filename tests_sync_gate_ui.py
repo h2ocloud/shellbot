@@ -45,9 +45,10 @@ const openNow = () => { const w = window.written, off = w.lastIndexOf('\\x1b[?20
 term.onRender(() => window.renders.push(openNow()));
 const raw = text => { window.written += text; term.write(text); };
 window.run = (pieces, gated) => new Promise(done => {
-  const gate = gated ? SFSyncGate.create(raw) : { write: raw };
+  // The gate's own time limit is tests_sync_gate.js's; here a slow computer must not reach it.
+  const gate = gated ? SFSyncGate.create(raw, { holdMs: 60000 }) : { write: raw };
   let i = 0;
-  const next = () => { if (i < pieces.length) { gate.write(pieces[i++]); setTimeout(next, 3); } else setTimeout(() => done(), 300); };
+  const next = () => { if (i < pieces.length) { gate.write(pieces[i++]); term.write('', () => requestAnimationFrame(() => requestAnimationFrame(next))); } else setTimeout(() => done(), 300); };
   next();
 });
 window.screen = () => { const b = term.buffer.active, out = []; for (let y = 0; y < term.rows; y++) out.push(b.getLine(y).translateToString(true)); return out.join('\\n') + '|' + b.cursorX + ',' + b.cursorY; };

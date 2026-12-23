@@ -720,8 +720,9 @@ even_supervisor.BACKOFF = (0.1,)
 sup = even_supervisor.Supervisor(state_dir=sup_dir / "state", argv=[sys.executable, str(script)])
 check("nothing starts until the switch is on", not runs.exists() and not sup.running)
 sup.set_enabled(True)
-time.sleep(1.6)
-count = len(runs.read_text()) if runs.exists() else 0
+end = time.time() + 20   # a busy computer can need seconds to start Python; an idle one is done in under one
+while (count := len(runs.read_text()) if runs.exists() else 0) < 2 and time.time() < end:
+    time.sleep(0.05)
 check("a child that ends is started again", count >= 2, count)
 sup.set_enabled(False)
 time.sleep(0.4)
