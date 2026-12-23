@@ -60,6 +60,12 @@ enum CommitRules {
         "发送", "删除", "购买", "转账", "确认订单",
         // Japanese
         "送信", "削除", "購入", "支払", "注文を確定",
+        // Money that leaves without the word "pay" (12/24 review: free run clicked these in Chrome): orders, subscriptions,
+        // donations, transfers, top-ups. "Unsubscribe" asks too; a false positive costs one approval.
+        "order now", "pre-order", "preorder", "subscribe", "donate", "top up", "top-up", "add funds",
+        "下單", "訂購", "訂閱", "訂單", "匯款", "儲值", "加值", "捐款", "贊助",
+        "下单", "订购", "订阅", "订单", "汇款", "储值", "充值", "赞助",
+        "注文する", "購読", "寄付", "送金", "チャージ",
     ]
 
     static func titleIsCommit(_ title: String?) -> Bool {
