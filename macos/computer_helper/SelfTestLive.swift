@@ -89,6 +89,12 @@ final class FakeLive: LiveBackend {
     var consentPage = false
     func consents(_ ref: AnyObject?) -> Bool { consentPage }
     /// The page addresses around a target; `pagesNext`, when set, is what every later read gives (a page that changed).
+    var appElems: [Int32: [LiveElement]] = [:]
+    var pids: [String: Int32] = [:]
+    func pid(bundleID: String) -> Int32? { pids[bundleID] }
+    var openedPids: [Int32] = []
+    func appElements(pid: Int32, limit: Int) -> (title: String, items: [LiveElement]) { ("Inbox", appElems[pid] ?? []) }
+    func openPageNames(pid: Int32, wait: Bool) { openedPids.append(pid) }
     var pages: [String]? = nil
     var pagesNext: [String]?? = nil
     var pageReads: [PageTarget] = []

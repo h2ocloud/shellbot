@@ -174,6 +174,9 @@ struct Session {
     var grantId: String? = nil
     /// Started by that grant, without a window: only the program the grant was given to may use it.
     var byGrant: Bool = false
+    /// Background mode: only the named apps' own windows, by their elements (look with an app, press, set_text). No pointer, no
+    /// keys, nothing brought forward, no picture of the screen for the AI.
+    var background: Bool = false
 }
 
 enum ApprovalState: String {
@@ -200,6 +203,8 @@ struct Approval {
     var sites: [SiteRule] = []
     /// The window offers the hand-over part (GrantRules.offered).
     var grantOffered: Bool = false
+    /// The AI asked for background mode: the window shows its box (ticked; the person may clear it).
+    var backgroundAsked: Bool = false
 }
 
 enum Decision: Equatable {
@@ -211,7 +216,7 @@ enum Decision: Equatable {
 
 enum PanelOutcome: Equatable {
     /// `freeMinutes`: 0, or the minutes the person chose with "don't ask each step" ticked (one of Limits.freeRunMinutes).
-    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0, grant: GrantChoice? = nil)
+    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0, grant: GrantChoice? = nil, background: Bool = false)
     case deny
 }
 
@@ -309,7 +314,7 @@ final class PolicyEngine {
     /// The limits are kept per pane, per tmux session (a new window does not reset them) and globally.
     func requestSession(pane: PaneIdentity?, ai: AIKind, verified: Bool = true, tmuxSession: String? = nil,
                         apps: [String], reason: String, live: Bool = false, binding: CallerBinding? = nil,
-                        sites: [SiteRule] = []) -> RequestOutcome {
+                        sites: [SiteRule] = [], background: Bool = false) -> RequestOutcome {
         cond.lock(); defer { cond.unlock() }
         let t = now()
         expireLocked(t)
@@ -332,7 +337,7 @@ final class PolicyEngine {
             let session = Session(id: newID("s"), pane: pane, ai: ai, verified: verified, apps: apps, mode: .foreground,
                                   foregroundAllowed: true, startedAt: t,
                                   expiresAt: min(t + TimeInterval(GrantRules.sessionMinutes * 60), g.endsAt),
-                                  live: true, freeRun: true, grantId: g.id, byGrant: true)
+                                  live: true, freeRun: true, grantId: g.id, byGrant: true, background: background)
             sessions[pane] = session
             g.stats.sessions += 1
             grants[pane] = g
@@ -346,7 +351,8 @@ final class PolicyEngine {
         let approval = Approval(id: newID("a"), pane: pane, ai: ai, verified: verified, apps: apps, reason: reason,
                                 createdAt: t, tmuxSession: tmuxSession, state: .pending, deniedByPerson: false, sessionId: nil,
                                 liveAsked: live, binding: binding, sites: sites,
-                                grantOffered: GrantRules.offered(liveAsked: live, verified: verified, apps: apps, bound: binding != nil))
+                                grantOffered: GrantRules.offered(liveAsked: live, verified: verified, apps: apps, bound: binding != nil),
+                                backgroundAsked: background && live && !apps.isEmpty)
         approvals[approval.id] = approval
         return .created(approval)
     }
@@ -407,7 +413,7 @@ final class PolicyEngine {
             recordDenyLocked(approval, at: t)
             approvals[approvalId] = approval
             return nil
-        case .allow(let foregroundBox, let liveBox, let freeMinutes, let grantChoice):
+        case .allow(let foregroundBox, let liveBox, let freeMinutes, let grantChoice, let backgroundBox):
             // Live needs the AI to have asked and the person to have ticked the box; it brings the pointer with it.
             let live = liveBox && approval.liveAsked
             let foreground = foregroundBox || live
@@ -418,6 +424,7 @@ final class PolicyEngine {
                                   foregroundAllowed: foreground,
                                   startedAt: t, expiresAt: t + (free ? TimeInterval(freeMinutes * 60) : limits.sessionTTL),
                                   live: live, freeRun: free)
+            session.background = live && backgroundBox && approval.backgroundAsked
             // "Hand it over": only from a window that offered it, with "don't ask each step" given, for one of the lengths.
             if free, approval.grantOffered, let choice = grantChoice, let binding = approval.binding, GrantRules.hours.contains(choice.hours) {
                 if let old = grants.removeValue(forKey: approval.pane) { endGrantLocked(old, reason: "replaced", at: t) }

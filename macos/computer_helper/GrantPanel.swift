@@ -23,6 +23,9 @@ struct GrantStrings: Equatable {
     let summaryNone: String
     let close: String
     let reasons: [String: String]
+    let backgroundBox: String
+    let backgroundNote: String
+    let backgroundNoPicture: String
 
     func name(_ k: GrantKind) -> String {
         switch k {
@@ -62,7 +65,11 @@ struct GrantStrings: Equatable {
         close: "Close",
         reasons: ["expired": "its time is up", "stop_key": "stop key", "banner_stop": "the banner's Stop", "voice_stop": "voice stop",
                   "screen_locked": "screen locked", "sleep": "the Mac went to sleep", "shellbot_gone": "ShellBot quit",
-                  "terminated": "the helper quit", "replaced": "a new hand-over replaced it"])
+                  "terminated": "the helper quit", "replaced": "a new hand-over replaced it"],
+        backgroundBox: "In the background: no pointer, no keys, nothing brought forward; only the named apps' own windows",
+        backgroundNote: "The AI reads those windows' buttons and fields and presses or fills them in place, wherever they are. It sees no "
+            + "picture of your screen. The same steps still ask. If the app it works in comes to the front, the session stops.",
+        backgroundNoPicture: "Background mode: no picture (the window may be covered). Check the app and the name above.")
 
     static let zhHant = GrantStrings(
         box: "交辦：之後這個分頁的這個 AI 程式要求這些 App，就不再跳這個視窗，期限",
@@ -87,7 +94,11 @@ struct GrantStrings: Equatable {
         close: "關閉",
         reasons: ["expired": "時間到", "stop_key": "停止鍵", "banner_stop": "橫幅的停止", "voice_stop": "聲控停止",
                   "screen_locked": "鎖螢幕", "sleep": "電腦睡眠", "shellbot_gone": "ShellBot 結束",
-                  "terminated": "helper 結束", "replaced": "換了新的交辦"])
+                  "terminated": "helper 結束", "replaced": "換了新的交辦"],
+        backgroundBox: "在背景做：不動滑鼠、不按鍵、不把視窗拉到前面，只碰指定 App 自己的視窗",
+        backgroundNote: "AI 讀那些視窗的按鈕和欄位，原地按或填，視窗在哪裡、有沒有被蓋住都一樣。它看不到你的螢幕畫面。"
+            + "該問的步驟照樣問。它在做的 App 跳到前面時，session 就停。",
+        backgroundNoPicture: "背景模式：不附畫面（視窗可能被蓋住）。請看上面的 App 和名稱。")
 
     static func choose(languages: [String]) -> GrantStrings {
         PanelStrings.choose(languages: languages) == .zhHant ? .zhHant : .en

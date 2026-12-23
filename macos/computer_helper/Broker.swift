@@ -199,7 +199,7 @@ final class Broker {
 
     func summary(_ s: Session) -> [String: Any] {
         ["id": s.id, "ai": s.ai.rawValue, "verified": s.verified, "apps": s.apps, "mode": s.mode.rawValue,
-         "foreground_allowed": s.foregroundAllowed, "live": s.live, "free_run": s.freeRun,
+         "foreground_allowed": s.foregroundAllowed, "live": s.live, "free_run": s.freeRun, "background": s.background,
          "seconds_left": max(0, Int(s.expiresAt - now()))]
     }
 
@@ -249,6 +249,7 @@ final class Broker {
             return refuse("unknown_ai", "The helper could not recognise the AI program in this tab.")
         }
         let wantsLive = (args["live"] as? Bool) == true
+        let wantsBackground = (args["background"] as? Bool) == true
         // A live request may name no app: it is then for the whole computer, and the window says so.
         guard let rawApps = args["apps"] as? [Any] ?? (wantsLive && args["apps"] == nil ? [] : nil),
               wantsLive || !rawApps.isEmpty, rawApps.count <= Broker.maxApps else {
@@ -285,7 +286,8 @@ final class Broker {
         // The internal sites the window will list: read now, and kept exactly as shown if Allow gives a grant.
         let listed: (sites: [SiteRule], ignored: [String]) = services.internalSitesText().map { GrantRules.parseSites($0) } ?? ([], [])
         switch policy.requestSession(pane: pane, ai: caller.ai, verified: caller.verified, tmuxSession: tmuxSession,
-                                     apps: apps, reason: reason, live: wantsLive, binding: caller.binding, sites: listed.sites) {
+                                     apps: apps, reason: reason, live: wantsLive, binding: caller.binding, sites: listed.sites,
+                                     background: wantsBackground) {
         case .refused(let code, let message):
             return refuse(code, message, apps)
         case .granted(let session, let grant):
@@ -311,6 +313,7 @@ final class Broker {
             model.grantOffered = approval.grantOffered
             model.grantSites = approval.sites
             model.grantSitesIgnored = listed.ignored.count
+            model.backgroundAsked = approval.backgroundAsked
             services.presentPanel(panelId: approval.id, model: model, onResult: { [weak self] result in
                 self?.applyPanelResult(approvalId: approval.id, result: result, caller: caller)
             }, onIgnored: { [weak self] why in
@@ -328,7 +331,8 @@ final class Broker {
     func applyPanelResult(approvalId: String, result: PanelResult, caller: CallerInfo?) {
         let outcome: PanelOutcome
         switch result {
-        case .allow(let fg, let live, let free, let grant): outcome = .allow(foreground: fg, live: live, freeMinutes: free, grant: grant)
+        case .allow(let fg, let live, let free, let grant, let background):
+            outcome = .allow(foreground: fg, live: live, freeMinutes: free, grant: grant, background: background)
         case .deny, .handBack: outcome = .deny      // .handBack belongs to a hand-over panel; here it would only ever mean "no"
         }
         let approval = policy.approval(approvalId)

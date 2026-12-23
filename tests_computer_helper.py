@@ -141,8 +141,12 @@ try:
     bl_src = re.sub(r"//.*", "", sources["BrokerLive.swift"])
     after_src = re.sub(r"//.*", "", sources["LiveAfter.swift"])
     check("every action attaches the screen after it through the look path: one builder (screenResult) serves look, watch and the actions, "
-          "and it is the only place a look is registered; both the inline step and the approved step call attachScreenAfter",
-          bl_src.count("liveState.setLook(") == 1 and bl_src.count("screenResult(") == 3 and bl_src.count("attachScreenAfter(&") == 2
+          "and it is the only place a look with a picture is registered (the other: backgroundList, which builds no picture); both the inline step "
+          "and the approved step call attachScreenAfter",
+          bl_src.count("liveState.setLook(") == 2 and bl_src.count("screenResult(") == 3 and bl_src.count("attachScreenAfter(&") == 2
+          and "liveState.setLook(" in bl_src.split("private func backgroundList(")[1].split("private func backgroundStop(")[0]
+          and "jpeg" not in bl_src.split("private func backgroundList(")[1].split("private func backgroundStop(")[0]
+          and "jpeg" not in bl_src.split("private func backgroundLook(")[1].split("private func backgroundList(")[0]
           and "live.settledFrame(after:" in bl_src and bl_src.count("AfterSpec(args, listedBefore: !(paneLook?.elements.isEmpty ?? true))") == 2
           and "step.after = AfterSpec(args, listedBefore:" in bl_src
           and 'args["after"] as? Bool) != false' in bl_src and 'elements = (args["elements"] as? Bool) ?? listedBefore' in bl_src)
@@ -206,8 +210,15 @@ try:
     check("the request side hands every step its context: the checked hit (a click, drag or scroll's; for press and set_text what the point read), both for an immediate and for a queued step",
           "live.perform(op, context: context)" in re.sub(r"//.*", "", sources["BrokerLive.swift"])
           and re.search(r"context = step\.context\n\s*context\.answeredAt = answered\n\s*error = live\.perform\(step\.op, context: context\)", re.sub(r"//.*", "", sources["BrokerLive.swift"]))
-          and "StepContext(point: target, expected: arrival" in sources["BrokerLive.swift"]
-          and "arrival = target.flatMap { live.hitTest($0) }" in sources["BrokerLive.swift"])
+          and "StepContext(point: session.background ? nil : target, expected: arrival" in sources["BrokerLive.swift"]
+          and ": target.flatMap { live.hitTest($0) }" in sources["BrokerLive.swift"])
+    check("a background step has no point and is compared with its listed element, not with what covers it on screen; it never glides, "
+          "and the backend re-reads the element's role and label before AXPress or setting its value",
+          "arrival = session.background ? HitInfo(role: e.role, title: e.title" in sources["BrokerLive.swift"]
+          and "context.background = session.background" in sources["BrokerLive.swift"]
+          and "if context.background { return performInBackground(op, context: context) }" in sources["Live.swift"]
+          and sources["Live.swift"].index("if context.background { return performInBackground(") < sources["Live.swift"].index("announce(op, context: context)")
+          and "e.title == String(RealLiveBackend.label(el).prefix(80))" in sources["Live.swift"])
     check("the cursor target of a pressed or filled element comes from the frame from the last look: announce never sends the element a message or changes its timeout (the step's own press or set-value call keeps the default)",
           "AXUIElementSetMessagingTimeout" not in announce_src and "RealLiveBackend.frame(el)" not in announce_src
           and "op = .press(ref, e.frame)" in sources["BrokerLive.swift"] and "op = .setText(ref, text, e.frame)" in sources["BrokerLive.swift"])

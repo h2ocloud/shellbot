@@ -28,6 +28,8 @@ extension SelfTest {
         ("test_grant_ends_with_stop_lock_and_time_and_its_sessions_end_with_it", testEnds),
         ("test_grant_summary_counts_each_kind_per_app_and_stays_open", testSummary),
         ("test_grant_select_all_ticks_the_grant_and_its_three_kinds_not_the_sites", testSelectAll),
+        ("test_background_only_when_asked_and_ticked_reads_a_named_apps_own_window_without_a_picture", testBackgroundMade),
+        ("test_background_steps_by_element_only_re_read_no_pointer_and_stop_when_the_app_comes_forward", testBackgroundSteps),
     ]
 
     // MARK: the rules
@@ -400,6 +402,13 @@ extension SelfTest {
         rig.broker.tick()
         try expect(rig.policy.grant(for: paneA) == nil && rig.policy.session(for: paneA) == nil, "at its time the grant and its session end")
         try expect(rig.policy.lastEndedGrant(for: paneA)?.reason == "expired" && rig.services.summaries.count == 1, "one summary, reason expired")
+        // the window's own session, longer than the grant, ends with the grant too (stricter than its own length)
+        let rig1 = Rig()
+        _ = ask(rig1, bound(), grant: GrantChoice(hours: 1, kinds: [.send], sites: false), live: FakeLive(), minutes: 120)
+        guard let g1 = rig1.policy.grant(for: paneA) else { throw TestFailure(message: "no grant") }
+        rig1.clock.t = g1.endsAt
+        rig1.broker.tick()
+        try expect(rig1.policy.session(for: paneA) == nil, "the window's 120-minute session ends when its 1-hour grant does")
         // the AI's own stop ends its session, not the person's grant
         let rig2 = Rig()
         _ = ask(rig2, bound(), grant: GrantChoice(hours: 1, kinds: [.send], sites: false), live: FakeLive())
@@ -460,5 +469,119 @@ extension SelfTest {
                 try expect(s.note.contains(word), "the window says \(word) never goes without asking")
             }
         }
+    }
+
+    // MARK: background mode
+
+    /// A background request answered in the window: `ticked` is the window's background box.
+    private static func askBackground(_ rig: Rig, _ fake: FakeLive, asked: Bool = true, ticked: Bool = true) -> PanelModel? {
+        rig.broker.live = fake
+        let r = rig.broker.handle(line: req("session_request", ["apps": [mail], "reason": "x", "live": true, "background": asked]), caller: bound())
+        guard let id = r.result?["approval_id"] as? String else { return nil }
+        let model = rig.services.presented.last?.model
+        rig.services.results[id]?(.allow(foreground: false, live: true, freeMinutes: 30, grant: nil, background: ticked))
+        return model
+    }
+
+    private static func mailFake() -> FakeLive {
+        let fake = FakeLive()
+        fake.pids[mail] = 700
+        fake.bundles[700] = mail
+        fake.appElems[700] = [
+            LiveElement(role: "AXButton", title: "Flag", value: "", frame: CGRect(x: 2000, y: 10, width: 40, height: 20), pid: 700, ref: NSObject()),
+            LiveElement(role: "AXTextField", title: "Subject", value: "", frame: CGRect(x: 2000, y: 40, width: 200, height: 20), pid: 700, ref: NSObject()),
+            LiveElement(role: "AXButton", title: "Send", value: "", frame: CGRect(x: 2000, y: 70, width: 40, height: 20), pid: 700, ref: NSObject()),
+        ]
+        return fake
+    }
+
+    static func testBackgroundMade() throws {
+        let rig = Rig()
+        let fake = mailFake()
+        let model = askBackground(rig, fake)
+        try expect(model?.backgroundAsked == true, "the window shows the background box when the AI asked")
+        try expect(rig.policy.session(for: paneA)?.background == true, "asked and ticked: a background session")
+        let st = rig.broker.handle(line: req("status"), caller: bound())
+        try expect((st.result?["session"] as? [String: Any])?["background"] as? Bool == true, "status says background")
+        for (asked, ticked, label) in [(false, true, "not asked (whatever the window sends back)"), (true, false, "the person cleared the box")] {
+            let r2 = Rig()
+            let m = askBackground(r2, mailFake(), asked: asked, ticked: ticked)
+            try expect(r2.policy.session(for: paneA)?.background == false, "\(label): an ordinary live session")
+            if !asked { try expect(m?.backgroundAsked == false, "not asked: no box in the window") }
+        }
+        // the look: only a named app, by its own window, no picture and no coordinates
+        for (args, label) in [([String: Any](), "no app"), (["app": "com.apple.Notes"], "an app the window did not name")] {
+            let r = rig.broker.handle(line: req("look", args), caller: bound())
+            try expect(r.status == "bad_args", "a background look with \(label) is refused: \(r.status)")
+        }
+        let r = rig.broker.handle(line: req("look", ["app": mail]), caller: bound())
+        let frame = r.result?["frame"] as? [String: Any]
+        let els = r.result?["elements"] as? [[String: Any]] ?? []
+        try expect(r.status == "ok" && r.result?["background"] as? Bool == true && frame?["seq"] is Int && frame?["jpeg_b64"] == nil,
+                   "a background look has a seq and no picture: \(r.status)")
+        try expect(els.count == 3 && els.allSatisfy { $0["x"] == nil } && els.first?["title"] as? String == "Flag",
+                   "it lists that app's own window, without coordinates")
+        try expect(fake.performed.isEmpty, "a look does nothing")
+        fake.pids[mail] = nil
+        try expect(rig.broker.handle(line: req("look", ["app": mail]), caller: bound()).status == "app_not_found", "an app that is not running")
+    }
+
+    static func testBackgroundSteps() throws {
+        let rig = Rig()
+        let fake = mailFake()
+        _ = askBackground(rig, fake)
+        func look() -> Int? { (rig.broker.handle(line: req("look", ["app": mail]), caller: bound()).result?["frame"] as? [String: Any])?["seq"] as? Int }
+        guard let seq = look() else { throw TestFailure(message: "no background look") }
+        // pointer, keys, opening apps and the picture loop are not part of it
+        let others: [(String, [String: Any])] = [("click", ["x": 10, "y": 10]), ("drag", ["x": 1, "y": 1, "x2": 5, "y2": 5]),
+                                                 ("scroll", ["x": 1, "y": 1, "dy": 3]), ("type", ["text": "hi"]), ("key", ["keys": "cmd+a"]),
+                                                 ("open", ["app": mail]), ("watch", [:])]
+        for (tool, args) in others {
+            var a = args; a["seq"] = seq; a["intent"] = "x"
+            let r = rig.broker.handle(line: req(tool, a), caller: bound())
+            try expect(r.status == "background_only", "\(tool) in a background session is refused: \(r.status)")
+        }
+        try expect(fake.performed.isEmpty, "nothing done")
+        // a press by element: no point, compared with the listed element, and the app's window listed again after it
+        fake.input = 0   // the person is typing elsewhere: background steps go on
+        let p = rig.broker.handle(line: req("press", ["element": 1, "seq": seq, "intent": "flag it"]), caller: bound())
+        let c = fake.contexts.last
+        try expect(p.status == "done" && fake.performed == ["press"], "a press runs while the person works elsewhere: \(p.status) \(p.error ?? "")")
+        try expect(c?.background == true && c?.point == nil && c?.expected?.role == "AXButton" && c?.expected?.title == "Flag",
+                   "it is performed in the background, against the listed element, with no point")
+        let after = p.result?["frame"] as? [String: Any]
+        try expect(p.result?["background"] as? Bool == true && (after?["seq"] as? Int ?? 0) > seq && after?["jpeg_b64"] == nil,
+                   "the reply lists the window again with a new seq, no picture")
+        guard let seq2 = after?["seq"] as? Int else { throw TestFailure(message: "no seq after") }
+        let t = rig.broker.handle(line: req("set_text", ["element": 2, "seq": seq2, "text": "Hello", "intent": "subject"]), caller: bound())
+        try expect(t.status == "done" && fake.contexts.last?.background == true, "a set text runs in the background: \(t.status)")
+        // a step that asks: the window shows no picture and says why; once allowed it is still done in the background
+        guard let seq3 = (t.result?["frame"] as? [String: Any])?["seq"] as? Int else { throw TestFailure(message: "no seq") }
+        let before = fake.performed.count
+        let send = rig.broker.handle(line: req("press", ["element": 3, "seq": seq3, "intent": "send"]), caller: bound())
+        guard send.status == "waiting_for_person", let sid = send.result?["approval_id"] as? String else {
+            throw TestFailure(message: "Send did not ask: \(send.status)")
+        }
+        let m = rig.services.presented.last?.model
+        let noPicture = GrantStrings.choose(languages: rig.services.languages()).backgroundNoPicture
+        try expect(m?.actionImage == nil && m?.actionLines.contains { $0.text == noPicture } == true, "the step window has no picture and says so")
+        try expect(fake.performed.count == before, "nothing before the answer")
+        rig.services.results[sid]?(.allow(foreground: false))
+        let done = rig.settle(bound(), sid)
+        try expect(fake.performed.count == before + 1 && fake.contexts.last?.background == true && fake.contexts.last?.point == nil,
+                   "allowed: done in the background too: \(done.status)")
+        // an element of another app, or after the app came to the front: refused, and the front case ends the session
+        guard let seq4 = look() else { throw TestFailure(message: "no look") }
+        fake.front = RunningApp(name: "Mail", bundleID: mail, pid: 700, active: true)
+        let n = fake.performed.count
+        let front = rig.broker.handle(line: req("press", ["element": 1, "seq": seq4, "intent": "x"]), caller: bound())
+        try expect(front.status == "background_target_front" && rig.policy.session(for: paneA) == nil && fake.performed.count == n,
+                   "the app came to the front: nothing done and the session ended: \(front.status)")
+        let rig2 = Rig()
+        let fake2 = mailFake()
+        _ = askBackground(rig2, fake2)
+        fake2.front = RunningApp(name: "Mail", bundleID: mail, pid: 700, active: true)
+        let lookFront = rig2.broker.handle(line: req("look", ["app": mail]), caller: bound())
+        try expect(lookFront.status == "background_target_front" && rig2.policy.session(for: paneA) == nil, "a look at an app in front ends it too")
     }
 }

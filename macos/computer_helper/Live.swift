@@ -87,6 +87,9 @@ struct StepContext: Equatable {
     var answeredAt: TimeInterval? = nil
     /// How typed text went in and whether it arrived: filled in by `perform` (LiveTyping.swift).
     var typing = TypingNote()
+    /// A background step (press or set_text only): no pointer, no effect on the screen, nothing brought forward. The element is
+    /// read again right before (its role and name must still be `expected`'s) and a set text is read back.
+    var background = false
 
     /// The app's name for the banner: from the pid the request side read, else from its bundle id; nil when neither names one.
     func appName(pidName: (Int32) -> String?, bundleName: (String) -> String?) -> String? {
@@ -544,6 +547,12 @@ protocol LiveBackend: AnyObject {
     /// The address of every page around a target, the innermost first (a frame, then the page it is in); nil when nothing can
     /// be read there. Only compared with the internal sites list, never kept or logged.
     func pageAddresses(_ target: PageTarget) -> [String]?
+    /// Background mode: the pid of a running app with this bundle id (nil: not running).
+    func pid(bundleID: String) -> Int32?
+    /// Background mode: the elements of one app's own window (its focused or main window), wherever it is and whatever covers it.
+    func appElements(pid: Int32, limit: Int) -> (title: String, items: [LiveElement])
+    /// Background mode: have this browser (by pid, in front or not) open its pages' elements, as openPageNames does for the front one.
+    func openPageNames(pid: Int32, wait: Bool)
     func bundleID(pid: Int32) -> String?
     /// Performs the step: a pointer or element step first glides the pointer to `context.point` and checks the target once more.
     func perform(_ op: LiveOp, context: StepContext) -> String?
@@ -877,7 +886,28 @@ final class RealLiveBackend: LiveBackend {
 
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement]) {
         guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication else { return ("", []) }
-        let pid = app.processIdentifier
+        return list(pid: app.processIdentifier, display: display, limit: limit, menuBar: true)
+    }
+
+    func pid(bundleID: String) -> Int32? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first { !$0.isTerminated }?.processIdentifier
+    }
+
+    func appElements(pid: Int32, limit: Int) -> (title: String, items: [LiveElement]) {
+        guard AXIsProcessTrusted(), pid > 0 else { return ("", []) }
+        return list(pid: pid, display: nil, limit: limit, menuBar: false)
+    }
+
+    func openPageNames(pid: Int32, wait: Bool) {
+        WebOpeners.shared.refreshIfStale()
+        guard AXIsProcessTrusted(), let app = NSRunningApplication(processIdentifier: pid), LiveRules.opensOnRequest(bundleID: app.bundleIdentifier) else { return }
+        guard pages.open(pid), wait else { return }
+        let deadline = Date().addingTimeInterval(RealLiveBackend.pageWait)
+        while Date() < deadline && pages.active && !RealLiveBackend.showsPage(pid) { usleep(150_000) }
+    }
+
+    /// The elements of `pid`'s focused (else main) window, within `display` when one is given; its menu bar first if asked.
+    private func list(pid: pid_t, display: CGRect?, limit: Int, menuBar: Bool) -> (title: String, items: [LiveElement]) {
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, 0.4)
         var out: [LiveElement] = []
@@ -885,7 +915,7 @@ final class RealLiveBackend: LiveBackend {
         func consider(_ el: AXUIElement) -> String {
             let role = RealLiveBackend.string(el, kAXRoleAttribute)
             if RealLiveBackend.actionable.contains(role), let f = RealLiveBackend.frame(el), f.width >= 2, f.height >= 2,
-               display.intersects(f) {
+               display.map({ $0.intersects(f) }) ?? true {
                 let label = RealLiveBackend.label(el)
                 var value = ""
                 if role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox" || role == "AXSearchField"
@@ -902,7 +932,7 @@ final class RealLiveBackend: LiveBackend {
         }
         // The app's menu bar first, so it is there when the app has no window (keys are refused then) and is never cut
         // off; the items of an open menu follow its title.
-        if let bar = RealLiveBackend.attr(root, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() {
+        if menuBar, let bar = RealLiveBackend.attr(root, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() {
             let barEl = bar as! AXUIElement  // swiftlint:disable:this force_cast
             for item in ((RealLiveBackend.attr(barEl, kAXChildrenAttribute) as? [AXUIElement]) ?? []).prefix(30) {
                 consider(item)
@@ -1197,6 +1227,7 @@ final class RealLiveBackend: LiveBackend {
 
     func perform(_ op: LiveOp, context: StepContext) -> String? {
         guard AXIsProcessTrusted() else { return "no_accessibility" }
+        if context.background { return performInBackground(op, context: context) }
         announce(op, context: context)      // visible effects only: nothing here waits, and nothing here decides
         if let target = RealLiveBackend.glideTarget(op, context), let problem = approach(target, context: context) { return problem }
         switch op {
@@ -1270,6 +1301,34 @@ final class RealLiveBackend: LiveBackend {
             }
             _ = sem.wait(timeout: .now() + 5)
             if failed { return "app_not_found" }
+        }
+        return nil
+    }
+
+    /// A background step: the element read again (role and name as checked, else nothing is done), then AXPress or the value
+    /// set and read back. No pointer, no effect, no key event, nothing activated.
+    private func performInBackground(_ op: LiveOp, context: StepContext) -> String? {
+        let ref: AnyObject
+        switch op {
+        case .press(let r, _), .setText(let r, _, _): ref = r
+        default: return "background_unavailable"
+        }
+        guard CFGetTypeID(ref) == AXUIElementGetTypeID() else { return "element_failed" }
+        let el = ref as! AXUIElement  // swiftlint:disable:this force_cast
+        AXUIElementSetMessagingTimeout(el, 0.5)
+        // The same role and name as listed (the listing's own label, cut the same way); nothing to compare with: nothing done.
+        guard let e = context.expected, e.role == RealLiveBackend.string(el, kAXRoleAttribute),
+              e.title == String(RealLiveBackend.label(el).prefix(80)) else { return "screen_changed" }
+        switch op {
+        case .press:
+            guard AXUIElementPerformAction(el, kAXPressAction as CFString) == .success else { return "element_failed" }
+        case .setText(_, let text, _):
+            guard AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, text as CFString) == .success else { return "element_failed" }
+            usleep(50_000)
+            // a field that took something else (a page that rewrote it, a field that ignores a set value): it was set, so say
+            // "unsure" (as typing does) and let the AI look instead of setting it again
+            if RealLiveBackend.string(el, kAXValueAttribute) != text { context.typing.result = TypingResult.unsureSet }
+        default: break
         }
         return nil
     }

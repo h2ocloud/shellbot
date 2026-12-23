@@ -33,6 +33,9 @@ struct TypingResult: Equatable {
         return f
     }
 
+    /// A background set text that reads back as something else: it was set, so never again unseen.
+    static let unsureSet = TypingResult(error: nil, via: "set_value", typed: .unsure)
+
     /// The same facts at the end of a log line, from a reply's result.
     static func logged(_ facts: [String: Any]?) -> String {
         ["via", "typed", "input_source"].compactMap { k in (facts?[k] as? String).map { ":\(k)=\($0)" } }.joined()

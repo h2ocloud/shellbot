@@ -198,6 +198,27 @@ plain = {**handed, "result": {k: v for k, v in handed["result"].items() if k != 
 check("an approval without a grant keeps the usual sentence", "standing grant" not in up()._sentence("request", plain))
 check("grant_other_program says a script it runs gets no grant", "no grant" in cu.SENTENCES["grant_other_program"])
 
+print("── background mode: a listing without a picture")
+bg = {"ok": True, "status": "ok", "result": {"background": True, "frame": {"seq": 1000001, "changed": True}, "window_title": "Inbox",
+      "app": {"bundle_id": "com.apple.mail", "pid": 700},
+      "elements": [{"id": 1, "role": "AXButton", "title": "Flag", "value": ""}, {"id": 2, "role": "AXTextField", "title": "Subject", "value": "Hi"}]}}
+out = up()._result("look", bg)
+texts = [c.get("text", "") for c in out["content"]]
+check("a background look: no image part, the app's window, its seq and the elements without boxes",
+      all(c["type"] == "text" for c in out["content"]) and "Background" in texts[0] and "com.apple.mail" in texts[0]
+      and "1000001" in texts[0] and "#1 AXButton \"Flag\"" in texts[0] and "value \"Hi\"" in texts[0] and "(None" not in texts[0], texts)
+done_bg = {"ok": True, "status": "done", "result": {"done": True, "step": "press", **bg["result"]}}
+out = up()._result("press", done_bg)
+texts = [c.get("text", "") for c in out["content"]]
+check("a background step's reply: no image, the listing after it, and JSON without the element list",
+      all(c["type"] == "text" for c in out["content"]) and "Background" in texts[0] and "#2 AXTextField" in texts[0]
+      and '"elements"' not in texts[-1], texts)
+appr = {"ok": True, "status": "approved", "result": {"approval_id": "ap-1", "session": {"mode": "foreground", "seconds_left": 900, "live": True, "background": True}}}
+said = up()._sentence("wait", appr)
+check("an approved background session: look with app, press and set text, no picture, ends when the app comes forward",
+      "background session" in said and "\"app\"" in said and "mac_set_text" in said and "front" in said, said)
+check("the new refusals have sentences", all(k in cu.SENTENCES for k in ("background_only", "background_target_front")))
+
 print("── where the switch is read from")
 _orig_config = mcp._config
 for label, cfg, want in (

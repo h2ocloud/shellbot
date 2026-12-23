@@ -60,6 +60,8 @@ final class PendingStep {
     var after = AfterSpec()
     /// What the AI says the step is for (StepNote.intent), for the banner only.
     var intent: String?
+    /// A background step: performed by its element only, compared with the listed element (not with what covers it on screen).
+    var background = false
 
     init(id: String, pane: PaneIdentity, sessionId: String, op: LiveOp, point: CGPoint?, hit: HitInfo?, arrival: HitInfo? = nil,
          createdAt: TimeInterval) {
@@ -73,7 +75,11 @@ final class PendingStep {
         self.createdAt = createdAt
     }
 
-    var context: StepContext { StepContext(point: point, expected: arrival, appPid: hit?.pid, appBundleID: hit?.bundleID, intent: intent) }
+    var context: StepContext {
+        var c = StepContext(point: background ? nil : point, expected: arrival, appPid: hit?.pid, appBundleID: hit?.bundleID, intent: intent)
+        c.background = background
+        return c
+    }
 }
 
 final class LiveState {
@@ -87,6 +93,25 @@ final class LiveState {
     func look(_ pane: PaneIdentity) -> PaneLook? {
         cond.lock(); defer { cond.unlock() }
         return looks[pane]
+    }
+
+    /// Background looks: their own seq numbers (no frame behind them), and the app each pane last read.
+    private var backgroundSeq = 1_000_000
+    private var backgroundApps: [PaneIdentity: (pid: Int32, bundle: String)] = [:]
+
+    func nextBackgroundSeq() -> Int {
+        cond.lock(); defer { cond.unlock() }
+        backgroundSeq += 1
+        return backgroundSeq
+    }
+
+    func backgroundApp(_ pane: PaneIdentity) -> (pid: Int32, bundle: String)? {
+        cond.lock(); defer { cond.unlock() }
+        return backgroundApps[pane]
+    }
+
+    func setBackgroundApp(_ pane: PaneIdentity, _ app: (pid: Int32, bundle: String)) {
+        cond.lock(); backgroundApps[pane] = app; cond.unlock()
     }
 
     func setLook(_ pane: PaneIdentity, _ look: PaneLook) {
@@ -277,11 +302,18 @@ extension Broker {
         guard session.live else {
             return refuse("not_live", "This session is not a live one. Ask again with live: true; the person decides in the panel.", session.id)
         }
+        // Background mode: the named apps' own windows by their elements, nothing else (no pointer, no keys, no screen picture).
+        if session.background && !["look", "press", "set_text"].contains(tool) {
+            return refuse("background_only", "This is a background session: only mac_look with \"app\", mac_press and mac_set_text.", session.id)
+        }
         // Reads go on while an approval is open (C6); a hand-over freezes this session's reads too.
         switch policy.allowed(tier: isRead ? .L1 : .L2F, session: session, mode: .foreground) {
         case .allow, .needsApproval: break
         case .frozen: return refuse("frozen", "An approval, a step or a hand-over is waiting for the person.", session.id)
         case .refuse(let why): return refuse(why, "Refused.", session.id)
+        }
+        if isRead && session.background {
+            return backgroundLook(id, pane, session, live, args)
         }
         if isRead {
             guard live.screenRecording else {
@@ -315,6 +347,45 @@ extension Broker {
             }
         }
         return out
+    }
+
+    // MARK: background mode
+
+    /// A background look: one named app's own window, by its elements, wherever it is and whatever covers it. No picture.
+    private func backgroundLook(_ id: Any?, _ pane: PaneIdentity, _ session: Session, _ live: LiveBackend, _ args: [String: Any]) -> Out {
+        func refuse(_ code: String, _ msg: String) -> Out { (Reply.fail(id, code, msg), .L1, session.id, nil, []) }
+        guard let app = args["app"] as? String, app.range(of: Broker.bundleIDPattern, options: .regularExpression) != nil,
+              LiveRules.inScope(bundleID: app, apps: session.apps) else {
+            return refuse("bad_args", "In background mode give \"app\": one of the apps the window named (\(session.apps.joined(separator: ", "))).")
+        }
+        if LiveRules.isBlocked(bundleID: app) { return refuse("blocked_app", blockedAppMessage(app)) }
+        guard live.accessibility else { return refuse("no_accessibility", "Accessibility is not allowed for ShellBot Computer yet.") }
+        guard let pid = live.pid(bundleID: app) else { return refuse("app_not_found", "That app is not running. Ask the person to open it.") }
+        if live.frontApp()?.pid == pid { return backgroundStop(pane, refuse) }
+        if LiveRules.category(bundleID: app) == .browser { live.openPageNames(pid: pid, wait: true) }
+        liveState.setBackgroundApp(pane, (pid, app))
+        var result: [String: Any] = [:]
+        backgroundList(&result, pane: pane, pid: pid, bundle: app, live: live)
+        return (Reply(id: id, ok: true, status: "ok", result: result, error: nil), .L1, session.id, nil, [])
+    }
+
+    /// The app's elements with a new seq (the pane's look), as a look's or a step's result: no picture, no coordinates.
+    private func backgroundList(_ result: inout [String: Any], pane: PaneIdentity, pid: Int32, bundle: String, live: LiveBackend) {
+        let (title, items) = live.appElements(pid: pid, limit: 150)
+        let seq = liveState.nextBackgroundSeq()
+        liveState.setLook(pane, PaneLook(seq: seq, at: now(), thumb: [], frameW: 0, frameH: 0, display: .zero, elements: items))
+        result["background"] = true
+        result["frame"] = ["seq": seq, "changed": true] as [String: Any]
+        result["window_title"] = String(title.prefix(120))
+        result["app"] = ["bundle_id": bundle, "pid": Int(pid)] as [String: Any]
+        result["elements"] = items.enumerated().map { (i, e) -> [String: Any] in ["id": i + 1, "role": e.role, "title": e.title, "value": e.value] }
+    }
+
+    /// The app this tab works on in the background came to the front: the person is in it now, so the session ends.
+    private func backgroundStop(_ pane: PaneIdentity, _ refuse: (String, String) -> Out) -> Out {
+        if endPane(pane) { noteEnd("background_target_front") }
+        return refuse("background_target_front", "The app you work on in the background came to the front, so the session ended. "
+                      + "The person is using it: ask them before asking for a new session.")
     }
 
     /// The text of a "blocked_app" refusal. Every refusal of ShellBot's own bundle comes through here: while the person has switched
@@ -411,6 +482,10 @@ extension Broker {
                            spec: AfterSpec, before: LiveFrame?, actionAt: TimeInterval) {
         liveState.setAction(pane, live.latest())
         guard spec.enabled else { return }
+        if let s = policy.session(for: pane), s.id == sessionId, s.background {
+            if let app = liveState.backgroundApp(pane) { backgroundList(&result, pane: pane, pid: app.pid, bundle: app.bundle, live: live) }
+            return
+        }
         live.openPageNames(wait: spec.elements)
         guard policy.session(for: pane)?.id == sessionId, live.screenRecording,
               let f = live.settledFrame(after: actionAt, before: before?.thumb),
@@ -530,6 +605,13 @@ extension Broker {
             elementRef = ref
             target = CGPoint(x: e.frame.midX, y: e.frame.midY)
             bundle = live.bundleID(pid: e.pid)
+            if session.background {
+                // Only the app this tab read in the background, and never while it is in front: the person is working in it.
+                guard let app = liveState.backgroundApp(pane), app.pid == e.pid, LiveRules.inScope(bundleID: bundle, apps: session.apps) else {
+                    return refuse("bad_args", "In background mode use an element id from your last mac_look with \"app\".")
+                }
+                if live.frontApp()?.pid == e.pid { return backgroundStop(pane, refuse) }
+            }
             hit = HitInfo(role: e.role, title: e.title, pid: e.pid, bundleID: bundle, subrole: e.subrole)
             if LiveRules.category(bundleID: bundle) == .browser || live.isWebApp(bundle) {
                 // A page may have turned the element into something else since it was listed: both names count, no name now is none.
@@ -538,8 +620,10 @@ extension Broker {
                 if let t = e2?.title, LiveRules.isName(t), t != e.title { hit?.inner = [e.title] }
             }
             // what is at the element's centre, read now: the pointer's arrival there is compared with it (the element's own
-            // record above is what the tiers read)
-            arrival = target.flatMap { live.hitTest($0) }
+            // record above is what the tiers read). In the background something else may cover it: the element is re-read
+            // against its own listing instead.
+            arrival = session.background ? HitInfo(role: e.role, title: e.title, pid: e.pid, bundleID: bundle, subrole: e.subrole)
+                : target.flatMap { live.hitTest($0) }
             action = .element
             if tool == "press" {
                 op = .press(ref, e.frame)
@@ -601,7 +685,8 @@ extension Broker {
                 break
             }
         }
-        if LiveRules.personActive(secondsSinceInput: live.secondsSinceInput(), secondsSinceOwnPost: live.secondsSinceOwnPost()) {
+        // In the background the person may go on working: nothing of theirs is moved or typed into.
+        if !session.background, LiveRules.personActive(secondsSinceInput: live.secondsSinceInput(), secondsSinceOwnPost: live.secondsSinceOwnPost()) {
             return refuse("person_active", "The person is using the mouse or keyboard. Wait a few seconds, then look again.")
         }
         let category = LiveRules.category(bundleID: bundle)
@@ -700,7 +785,8 @@ extension Broker {
             if !covered.isEmpty && inBrowser && pages() != pagesRead {
                 return refuse("screen_changed", "The page changed just before the step, so nothing was done. Look again.")
             }
-            let context = StepContext(point: target, expected: arrival, appPid: hit?.pid, appBundleID: bundle, intent: intent)
+            var context = StepContext(point: session.background ? nil : target, expected: arrival, appPid: hit?.pid, appBundleID: bundle, intent: intent)
+            context.background = session.background
             stepStarting(live)
             let before = live.latest()
             if let err = live.perform(op, context: context) {
@@ -736,6 +822,7 @@ extension Broker {
         let stepId = LiveState.stepPrefix + String(UUID().uuidString.prefix(12)).lowercased()
         let step = PendingStep(id: stepId, pane: pane, sessionId: session.id, op: op, point: target, hit: hit, arrival: arrival, createdAt: now())
         step.intent = intent
+        step.background = session.background
         step.audit = audit
         step.after = AfterSpec(args, listedBefore: !(paneLook?.elements.isEmpty ?? true))
         liveState.add(step)
@@ -795,8 +882,9 @@ extension Broker {
                 lines.append(PanelLine(text: String(format: s.appChangedWarn, names[0], names[1]), warn: true))
             }
         }
+        if session.background { lines.append(PanelLine(text: GrantStrings.choose(languages: services.languages()).backgroundNoPicture, warn: true)) }
         model.actionLines = lines
-        if let f = live.latest() {
+        if !session.background, let f = live.latest() {
             let around = target.map { CGRect(x: $0.x - 12, y: $0.y - 12, width: 24, height: 24) }
             model.actionImage = live.crop(f, around: around)
         }

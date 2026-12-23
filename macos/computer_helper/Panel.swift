@@ -257,6 +257,8 @@ struct PanelModel: Equatable {
     var grantOffered: Bool = false
     var grantSites: [SiteRule] = []
     var grantSitesIgnored: Int = 0
+    /// The AI asked for background mode: the window shows that box, ticked.
+    var backgroundAsked: Bool = false
 
     static func make(caller: CallerInfo, paneFacts: PaneFacts, sessionName: String, apps: [AppFact], reason: String,
                      languages: [String], tmuxFact: TmuxFact = .same, kind: PanelKind = .approval) -> PanelModel {
@@ -325,7 +327,7 @@ struct PanelModel: Equatable {
 }
 
 enum PanelResult: Equatable {
-    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0, grant: GrantChoice? = nil)
+    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0, grant: GrantChoice? = nil, background: Bool = false)
     case deny
     /// A hand-over panel: the person clicked the button, or closed the window.
     case handBack
@@ -573,6 +575,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     private var freeBox: FirstClickButton?
     private var minuteButtons: [FirstClickButton] = []
     private var grantSection: GrantSection?
+    private var backgroundBox: FirstClickButton?
     /// The length the person chose for "don't ask each step"; 30 until a radio button is clicked.
     private var chosenMinutes = PanelDefaults.minutes
     private var coverLabel: NSTextField?
@@ -704,6 +707,20 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
                 let note = label(s.liveNote + (model.verified ? "" : " " + s.everyStepNote), size: 11)
                 note.textColor = .systemRed
                 stack.addArrangedSubview(note)
+                if model.backgroundAsked {
+                    // Background mode: less than live (no pointer, no keys, no picture), so it starts ticked as the AI asked.
+                    let hs = GrantStrings.choose(languages: model.strings == .zhHant ? ["zh-Hant"] : ["en"])
+                    let bg = FirstClickButton()
+                    bg.setButtonType(.switch)
+                    bg.title = hs.backgroundBox
+                    bg.target = self
+                    bg.action = #selector(backgroundToggled)
+                    bg.state = .on
+                    bg.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
+                    backgroundBox = bg
+                    stack.addArrangedSubview(bg)
+                    stack.addArrangedSubview(label(hs.backgroundNote, size: 11))
+                }
                 if model.verified {
                     // "Don't ask each step": a box and the lengths, each a control gated like the others (a hardware
                     // click on a clean panel, or it is undone). Counts only with the live box ticked too.
@@ -921,6 +938,11 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         boxesChanged()
     }
 
+    @objc private func backgroundToggled() {
+        guard !finished, let box = backgroundBox else { return }
+        if !accepts(box, "background") { box.state = (box.state == .on) ? .off : .on }
+    }
+
     @objc private func freeToggled() {
         guard !finished, let box = freeBox else { return }
         if !accepts(box, "free") {
@@ -945,7 +967,8 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         } else {
             let live = liveBox?.state == .on
             let free = live && freeBox?.state == .on ? chosenMinutes : 0
-            finish(.allow(foreground: foregroundChosen, live: live, freeMinutes: free, grant: free > 0 ? grantSection?.choice : nil))
+            finish(.allow(foreground: foregroundChosen, live: live, freeMinutes: free, grant: free > 0 ? grantSection?.choice : nil,
+                          background: live && backgroundBox?.state == .on))
         }
     }
 
