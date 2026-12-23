@@ -551,6 +551,14 @@ extension SelfTest {
             try expect(other.status == "waiting_for_person" && rg.policy.session(for: paneA)?.byGrant == true
                        && rg.policy.session(for: paneA)?.background == want,
                        "\(label): a later request in the other mode asks the person, the running session unchanged (\(other.status))")
+            // allowed without ticking the grant again: the new session is no grant's, so its steps ask as in any session
+            guard let oid = other.result?["approval_id"] as? String else { throw TestFailure(message: "no window") }
+            rg.services.results[oid]?(.allow(foreground: false, live: true, freeMinutes: 30, grant: nil, background: !want))
+            try expect(rg.policy.session(for: paneA)?.grantId == nil && rg.policy.session(for: paneA)?.byGrant == false
+                       && rg.policy.grant(for: paneA) != nil,
+                       "\(label): that window allowed without the grant box gives a session no grant covers, the grant still running")
+            try expect((rg.broker.handle(line: req("status", [:]), caller: bound()).result?["grant"] as? [String: Any])?["background"] as? Bool == want,
+                       "\(label): mac_status tells the AI the grant's mode")
         }
     }
 

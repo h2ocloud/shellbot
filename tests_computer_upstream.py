@@ -201,6 +201,10 @@ said = up()._sentence("request", bg_grant)
 check("a grant session in the background says so: its app's own window by id, no pointer, background_only",
       "standing grant" in said and "background session" in said and "background_only" in said and "no pointer" in said, said)
 check("…and an ordinary grant session does not", "background_only" not in up()._sentence("request", handed))
+bg_grant2 = {**bg_grant, "result": {**bg_grant["result"], "grant": {**bg_grant["result"]["grant"], "background": True}}}
+check("a background grant tells the AI to ask again with background: true, an ordinary one without",
+      'Ask again with "background": true' in up()._sentence("request", bg_grant2)
+      and 'Ask again without "background"' in up()._sentence("request", handed), up()._sentence("request", bg_grant2))
 check("grant_other_program says a script it runs gets no grant", "no grant" in cu.SENTENCES["grant_other_program"])
 
 print("── background mode: a listing without a picture")

@@ -631,7 +631,7 @@ final class Broker {
 
     func grantInfo(_ g: Grant) -> [String: Any] {
         ["id": g.id, "apps": g.apps, "kinds": g.kinds.sorted().map { $0.rawValue }, "sites": g.sites.count,
-         "seconds_left": max(0, Int(g.endsAt - now()))]
+         "background": g.background, "seconds_left": max(0, Int(g.endsAt - now()))]
     }
 
     /// ShellBot is gone (Lifetime.swift): everything ends as cancelled, with no cooldown, and the reason goes in the
