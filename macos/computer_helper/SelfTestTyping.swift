@@ -50,9 +50,11 @@ final class FakeHands: TypingHands {
         return true
     }
     func post(_ chunk: [UInt16]) {
-        let text = String(decoding: chunk, as: UTF16.self)
+        var text = String(decoding: chunk, as: UTF16.self)
         posts.append(text)
         steps.append("keys")
+        // AppKit (measured 12/23 off screen): an event that starts with a line break is Return alone, and the rest of it is dropped.
+        if let first = text.first, first.unicodeScalars.first.map({ [0x03, 0x0A, 0x0D].contains($0.value) }) == true { text = String(first) }
         // an input method makes its own letters of it
         if !deaf { content += plainLayout || switched ? text : "ㄨ" }
         if let n = stopsAfter, posts.count >= n { stopped = true }
@@ -91,6 +93,8 @@ extension SelfTest {
         ("test_the_input_source_is_put_back_after_a_crash_and_the_persons_own_choice_stays", testPlainKeys),
         ("test_a_line_break_past_an_input_method_asks_as_ever", testTypingLineBreakAsks),
         ("test_text_the_person_just_allowed_is_typed_although_the_mouse_was_used_a_moment_ago", testTypingRightAfterAllow),
+        ("test_a_line_break_is_a_key_event_of_its_own_and_no_character_is_cut_in_two", testTypingChunks),
+        ("test_nothing_after_a_line_break_is_lost_where_an_event_begins", testTypingLineBreakAtEventStart),
     ]
 
     private static func type(_ text: String, web: Bool = false, _ set: (FakeHands) -> Void) -> (TypingResult, FakeHands) {
@@ -351,5 +355,55 @@ extension SelfTest {
         try expect(w.status == "not_typed" && (w.result?["action"] as? [String: Any])?["input_source"] as? String == "not_put_back", "the reply: \(w.status) \(String(describing: w.result))")
         let log = (((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }.first).flatMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) } ?? ""
         try expect(log.contains("approved:failed:not_typed:via=switched:typed=not_in_field:input_source=not_put_back"), "the log: \(log.suffix(400))")
+    }
+
+    /// Line breaks go one per pair of key events: AppKit makes an event that starts with one Return alone and drops the rest of it,
+    /// and of two in one event it keeps one (measured 12/23 off screen). "\r\n" is one line break, and one Return. A character
+    /// (a surrogate pair, a letter with its combining marks, an emoji sequence) is never cut in two unless it is too long for one event.
+    static func testTypingChunks() throws {
+        let a15 = String(repeating: "a", count: 15), a16 = String(repeating: "a", count: 16)
+        let cases: [(String, [String])] = [
+            ("abc\ndef", ["abc", "\n", "def"]), ("x\n\nyz", ["x", "\n", "\n", "yz"]), ("\nabc", ["\n", "abc"]),
+            (a16 + "\nb", [a16, "\n", "b"]), (a15 + "\nabc", [a15, "\n", "abc"]), ("a\r\nb", ["a", "\r\n", "b"]), ("\r\n", ["\r\n"]),
+            (a15 + "\r\nb", [a15, "\r\n", "b"]), ("one\rtwo\u{03}", ["one", "\r", "two", "\u{03}"]),
+            (a15 + "e\u{301}x", [a15 + "e\u{301}", "x"]), (a15 + "😀b", [a15 + "😀", "b"]), (a15 + "👩‍💻", [a15, "👩‍💻"]),
+            (String(repeating: "abcdefgh", count: 5), [String(repeating: "abcdefgh", count: 2), String(repeating: "abcdefgh", count: 2), "abcdefgh"]),
+            ("", []),
+        ]
+        var bad: [String] = []
+        for (text, want) in cases where Typing.chunks(text) != want.map({ Array($0.utf16) }) {
+            bad.append("\(String(reflecting: text)) -> \(Typing.chunks(text).map { String(reflecting: String(decoding: $0, as: UTF16.self)) })")
+        }
+        let more = ["第一行 one\n第二行 two\r\n第三行", a15 + "🇹🇼" + a15 + "👍🏽" + a15, "a" + String(repeating: "\u{301}", count: 30),
+                    "\u{85}\u{2028}\u{2029}\u{0B}\u{0C}x", String(repeating: "\n", count: 20), String(repeating: "中", count: 15) + "\n" + String(repeating: "文", count: 20)]
+        for text in cases.map({ $0.0 }) + more {
+            let c = Typing.chunks(text), name = String(reflecting: text)
+            if c.flatMap({ $0 }) != Array(text.utf16) || c.contains(where: { $0.isEmpty }) { bad.append("lost, added or reordered: \(name)") }
+            if c.contains(where: { $0.count > 17 }) { bad.append("more than 17 units in one event: \(name)") }
+            for s in c.map({ String(decoding: $0, as: UTF16.self) }) where s.unicodeScalars.contains(where: LiveRules.isBreak) && s.count != 1 {
+                bad.append("a line break shares an event: \(name) \(String(reflecting: s))")
+            }
+            if text.allSatisfy({ $0.utf16.count <= 17 }), c.flatMap({ Array(String(decoding: $0, as: UTF16.self)) }) != Array(text) {
+                bad.append("a character cut in two: \(name)")
+            }
+        }
+        try expect(bad.isEmpty, bad.joined(separator: "; "))
+    }
+
+    /// The whole text arrives with plain keys and past an input method, wherever a line break falls.
+    static func testTypingLineBreakAtEventStart() throws {
+        let a16 = String(repeating: "a", count: 16)
+        var bad: [String] = []
+        for text in [a16 + "\nsecond line", a16 + "\n\nyz", a16 + "\r\nnext", "abc\ndef", "x\n\nyz"] {
+            let (keys, h) = type(text) { _ in }
+            if keys != TypingResult(error: nil, via: "keys", typed: .inField) || h.content != text {
+                bad.append("plain keys \(String(reflecting: text)): \(keys.error ?? "nil") \(keys.typed) \(String(reflecting: h.content))")
+            }
+            let (page, h2) = type(text, web: true) { $0.plainLayout = false; $0.kind = .chrome }
+            if page != TypingResult(error: nil, via: "switched", typed: .inField) || h2.content != text {
+                bad.append("past an input method \(String(reflecting: text)): \(page.error ?? "nil") \(page.typed) \(String(reflecting: h2.content))")
+            }
+        }
+        try expect(bad.isEmpty, bad.joined(separator: "; "))
     }
 }

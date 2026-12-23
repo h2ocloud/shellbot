@@ -115,16 +115,28 @@ enum Typing {
         }
     }
 
+    /// The text of each pair of key events: 16 UTF-16 units, one more to finish a character (never more than 17, as ever).
+    /// A line break goes alone: AppKit makes an event that starts with one Return alone and drops the rest of it, and of two in one
+    /// event it keeps one (measured 12/23 off screen). "\r\n" is one line break and one Return. A character (a surrogate pair, a letter
+    /// and its combining marks, an emoji sequence) stays in one event; only one longer than 17 units is cut, between its scalars.
     static func chunks(_ text: String) -> [[UInt16]] {
-        let units = Array(text.utf16)
-        var out: [[UInt16]] = [], i = 0
-        while i < units.count {
-            var chunk = Array(units[i..<min(i + 16, units.count)])
-            // Never split a surrogate pair across two events.
-            if let last = chunk.last, UTF16.isLeadSurrogate(last), i + chunk.count < units.count { chunk.append(units[i + chunk.count]) }
-            out.append(chunk)
-            i += chunk.count
+        var out: [[UInt16]] = [], chunk: [UInt16] = []
+        func close() { if !chunk.isEmpty { out.append(chunk); chunk = [] } }
+        for ch in text {
+            let units = Array(ch.utf16)
+            if ch.unicodeScalars.contains(where: LiveRules.isBreak) {
+                close()
+                out.append(units)
+                continue
+            }
+            if chunk.count >= 16 || chunk.count + units.count > 17 { close() }
+            if units.count <= 17 { chunk += units; continue }
+            for s in ch.unicodeScalars {
+                if chunk.count + s.utf16.count > 16 { close() }
+                chunk += s.utf16
+            }
         }
+        close()
         return out
     }
 
