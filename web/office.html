@@ -2930,7 +2930,13 @@ if (!APP) {
   document.head.appendChild(js);
 }
 const newBar = () => (BN && view === 'board' && !vscope ? BN.btnHtml() : '');
+// A press inside the open card holds the redraws the data asks for until the mouse is let go: a card replaced between the mouse going
+// down and coming up loses that click (the button under it is a new one, so 送出回覆 did nothing and the text stayed). The person's
+// own steps (renderDetail(true)) never wait. Letting go only clears the hold: the click comes after pointerup, the next frame draws.
+const PRESS_MAX = 30000;
+let pressAt = 0;
 function renderDetail(force) {
+  if (!force && pressAt && performance.now() - pressAt < PRESS_MAX) return;
   const ov = $('#vOver'), id = [...vstate.open][0], t = id != null ? findTask(id) : null;
   if (id != null && !t) { vstate.open.clear(); vstate.act = null; }
   if (!t) { if (!ov.hidden) { ov.hidden = true; ov.innerHTML = ''; } vstate.dsig = ''; delete ov.dataset.id; return; }
@@ -3437,6 +3443,10 @@ $('#vOver').addEventListener('paste', boardPaste); $('#vBody').addEventListener(
 $('#vOver').addEventListener('input', ev => { if (vstate.act && ev.target.tagName === 'TEXTAREA') vstate.act.text = ev.target.value; });
 $('#vOver').addEventListener('change', ev => { if (vstate.act && ev.target.matches('[data-tell]')) vstate.act.tell = ev.target.checked; });
 $('#vOver').addEventListener('submit', ev => { ev.preventDefault(); submitAct(); });
+$('#vOver').addEventListener('pointerdown', () => { pressAt = performance.now(); }, true);
+const pressEnd = () => { if (!pressAt) return; pressAt = 0; kick(); };   // never a redraw here: the click is still to come
+addEventListener('pointerup', pressEnd, true); addEventListener('pointercancel', pressEnd, true); addEventListener('blur', pressEnd);
+addEventListener('pointermove', ev => { if (pressAt && !ev.buttons) pressEnd(); }, true);   // a let-go this page never heard
 $('#vOver').addEventListener('keydown', ev => {
   if (!vstate.act || !ev.target.closest('.wform')) return;
   if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelAct(); }

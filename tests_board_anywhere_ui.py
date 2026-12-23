@@ -12,6 +12,8 @@ the chat view alike, instead of digging through long conversations.
     floor: decisions in the 緊急 lane; Esc, ✕, a click outside and the shortcut close the whole overlay
   - 回覆 on a decision card: needs text, task_user_act(id, 'done', text), the board and the badge follow, one line to the bot
     that asked: 「（看板）#N「標題」我的回覆：…」 (unchecked 「也告訴」: nothing); any other card keeps 我做好了 / 留言
+  - a snapshot that changes the card while the mouse is down on it: the card is not redrawn until the button is let go,
+    so a press on 送出回覆 sends on the first click; dragged off and let go elsewhere, nothing is sent and the redraw follows
   - paired computers: 這台 / 隔壁：<電腦> at the top of the sheet shows that computer's board, read only
   - with the office switch on, the office and its lobby whiteboard behave as before; the button toggles the board
 Demo data only. Headless Chromium, and WebKit when playwright has it. Screenshots (Chromium): qa-shots/board-anywhere-*.png.
@@ -244,9 +246,59 @@ def run(browser, base, engine):
     page.wait_for_timeout(500)
     msg = fr.evaluate("(document.querySelector('#vOver .wmsg') || {}).innerText || ''")
     check("an empty reply is refused in words, and nothing is called", "要先寫" in msg and args_of(page, "task_user_act") == [] and args_of(page, "chat_send") == [], (msg, args_of(page, "task_user_act")))
+    print(f"[{engine}] a redraw while the mouse is down on the card")
+    # Reported: a click on 送出回覆 just as the card was redrawn did nothing; the text stayed in the box and a second click
+    # sent it. The redraw comes the real way: the store changes and the overlay's own poll brings it in (the tasks every
+    # 9 s, pushed every 3 s) while the mouse is held down. The list behind the card shows the sign it arrived (#15's title).
+    def store_change(n):
+        page.evaluate("""(n) => { for (const k of ['decisions', 'stuck', 'open']) for (const t of window.__tasks[k]) {
+            if (t.id === 15) t.title = '示範改過的標題 ' + n; if (t.id === 32) t.next_step = '示範改過的下一步 ' + n; } }""", n)
+        fr.wait_for_function("""(n) => { const e = document.querySelector('#vBody .nt[data-id="15"] .tt');
+            return !!e && e.textContent === '示範改過的標題 ' + n; }""", arg=n, timeout=25000)
+        page.wait_for_timeout(600)                   # a few more of the board's frames (one each 250 ms), the mouse still down
+
+    def press(sel):
+        b = fr.locator(sel).bounding_box()
+        page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+        page.mouse.down()
+
+    next_step = """() => { const d = [...document.querySelectorAll('#vOver .tm dt')].find(d => d.textContent === '下一步');
+        return d ? d.nextElementSibling.textContent : null; }"""
     fr.fill("#vOver textarea", "示範：加班，週五前交")
-    fr.click("#vOver .wform .ok")
-    page.wait_for_function("SFBoard.count() === 2", timeout=6000)
+    fr.evaluate("() => { window.__card0 = document.querySelector('#vOver .wcard'); }")
+    press("#vOver .wform .ok")
+    store_change(1)
+    held = fr.evaluate("() => document.querySelector('#vOver .wcard') === window.__card0")
+    check("while the mouse is down the card is not redrawn, though the new snapshot is in (the list behind it shows it)",
+          held and fr.evaluate(next_step) == "等你回一句", (held, fr.evaluate(next_step)))
+    t = fr.locator("#vOver .wt").bounding_box()      # drag off 送出回覆 and let go over the title: that is no click
+    page.mouse.move(t["x"] + 8, t["y"] + t["height"] / 2, steps=4)
+    page.mouse.up()
+    try:
+        fr.wait_for_function(f"() => ({next_step})() === '示範改過的下一步 1'", timeout=4000)
+        late = True
+    except Exception:
+        late = False
+    check("…let go off the button: nothing is sent, and the held redraw comes right after (the new next step), the text kept",
+          late and args_of(page, "task_user_act") == [] and fr.evaluate("document.querySelector('#vOver textarea').value") == "示範：加班，週五前交",
+          (late, fr.evaluate(next_step), args_of(page, "task_user_act")))
+    fr.evaluate("() => { window.__btn0 = document.querySelector('#vOver .wform .ok'); }")
+    press("#vOver .wform .ok")
+    store_change(2)
+    same = fr.evaluate("() => document.querySelector('#vOver .wform .ok') === window.__btn0")
+    page.mouse.up()
+    try:
+        page.wait_for_function("SFBoard.count() === 2", timeout=5000)
+        sent = True
+    except Exception:
+        sent = False
+    box = fr.evaluate("() => (document.querySelector('#vOver textarea') || {}).value || ''")
+    check("a press on 送出回覆 with that redraw arriving while the mouse is down sends on the first click",
+          sent and args_of(page, "task_user_act") == [["32", "done", "示範：加班，週五前交"]],
+          {"sent": sent, "same button under the mouse": same, "task_user_act": args_of(page, "task_user_act"), "text in the box": box})
+    if not sent:                                     # the lost click: a second, plain click sends it; the checks below go on from there
+        fr.click("#vOver .wform .ok")
+        page.wait_for_function("SFBoard.count() === 2", timeout=6000)
     check("task_user_act(32, done, the text) was called", args_of(page, "task_user_act") == [["32", "done", "示範：加班，週五前交"]], args_of(page, "task_user_act"))
     try:   # the line to the bot goes out after the store's answer: wait for it rather than look at once
         page.wait_for_function("window.__args.some(a => a[0] === 'chat_send')", timeout=4000)
