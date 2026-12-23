@@ -26,6 +26,19 @@ struct GrantStrings: Equatable {
     let backgroundBox: String
     let backgroundNote: String
     let backgroundNoPicture: String
+    let backgroundWindow: String
+    let backgroundSite: String
+    let backgroundSiteUnread: String
+    let badge: String
+    let badgeTabs: String
+    let badgeStop: String
+    let shortKinds: [String]
+
+    /// The badge's one line: the kinds every running grant together covers, the minutes left of the longest, the tabs.
+    func badgeText(kinds: Set<GrantKind>, minutesLeft: Int, tabs: Int) -> String {
+        let names = kinds.sorted().map { shortKinds[GrantKind.allCases.firstIndex(of: $0) ?? 0] }.joined(separator: "、")
+        return String(format: badge, names.isEmpty ? "—" : names, minutesLeft) + (tabs > 1 ? String(format: badgeTabs, tabs) : "")
+    }
 
     func name(_ k: GrantKind) -> String {
         switch k {
@@ -44,7 +57,7 @@ struct GrantStrings: Equatable {
         box: "Hand it over: later requests from this AI program in this tab, for these apps only, start without this window for",
         hours: "%d h",
         kindsLabel: "These kinds also run without asking (unticked ones still ask):",
-        send: "Send", delete: "Delete or close", publish: "Publish or share",
+        send: "Send", delete: "Delete or close", publish: "Publish or share (merge and deploy too)",
         includes: "Includes: %@. These happen without you, and cannot be undone.",
         listSeparator: ", ",
         sitesBox: "In a browser only on these internal sites (https, exact host): %@",
@@ -65,17 +78,24 @@ struct GrantStrings: Equatable {
         close: "Close",
         reasons: ["expired": "its time is up", "stop_key": "stop key", "banner_stop": "the banner's Stop", "voice_stop": "voice stop",
                   "screen_locked": "screen locked", "sleep": "the Mac went to sleep", "shellbot_gone": "ShellBot quit",
-                  "terminated": "the helper quit", "replaced": "a new hand-over replaced it"],
+                  "terminated": "the helper quit", "replaced": "a new hand-over replaced it",
+                  "grant_stop": "the badge's Stop", "ai_gone": "the AI program ended",
+                  "helper_ended": "the helper ended unexpectedly; shown at its next start"],
         backgroundBox: "In the background: no pointer, no keys, nothing brought forward; only the named apps' own windows",
         backgroundNote: "The AI reads those windows' buttons and fields and presses or fills them in place, wherever they are. It sees no "
             + "picture of your screen. The same steps still ask. If the app it works in comes to the front, the session stops.",
-        backgroundNoPicture: "Background mode: no picture (the window may be covered). Check the app and the name above.")
+        backgroundNoPicture: "Background mode: no picture (the window may be covered). Check the app and the name above.",
+        backgroundWindow: "Window: \u{201C}%@\u{201D}",
+        backgroundSite: "Site: %@",
+        backgroundSiteUnread: "Site: could not be read",
+        badge: "Hand-over on: %@ · %d min left", badgeTabs: " (%d tabs)", badgeStop: "Stop hand-over",
+        shortKinds: ["send", "delete", "publish"])
 
     static let zhHant = GrantStrings(
         box: "交辦：之後這個分頁的這個 AI 程式要求這些 App，就不再跳這個視窗，期限",
         hours: "%d 小時",
         kindsLabel: "這幾類也不再問（沒勾的照問）：",
-        send: "送出", delete: "刪除或關閉", publish: "對外發布或分享",
+        send: "送出", delete: "刪除或關閉", publish: "對外發布或分享（含合併、部署）",
         includes: "包含：%@。這些會在你不在時直接做，做了收不回。",
         listSeparator: "、",
         sitesBox: "瀏覽器裡只在這些內部網站（https、主機名完全相同）：%@",
@@ -94,11 +114,17 @@ struct GrantStrings: Equatable {
         close: "關閉",
         reasons: ["expired": "時間到", "stop_key": "停止鍵", "banner_stop": "橫幅的停止", "voice_stop": "聲控停止",
                   "screen_locked": "鎖螢幕", "sleep": "電腦睡眠", "shellbot_gone": "ShellBot 結束",
-                  "terminated": "helper 結束", "replaced": "換了新的交辦"],
+                  "terminated": "helper 結束", "replaced": "換了新的交辦",
+                  "grant_stop": "按了交辦標示的停止", "ai_gone": "AI 程式結束了", "helper_ended": "helper 意外結束，下次開啟時補上"],
         backgroundBox: "在背景做：不動滑鼠、不按鍵、不把視窗拉到前面，只碰指定 App 自己的視窗",
         backgroundNote: "AI 讀那些視窗的按鈕和欄位，原地按或填，視窗在哪裡、有沒有被蓋住都一樣。它看不到你的螢幕畫面。"
             + "該問的步驟照樣問。它在做的 App 跳到前面時，session 就停。",
-        backgroundNoPicture: "背景模式不附畫面（視窗可能被蓋住），請看上面的 App 和名稱。")
+        backgroundNoPicture: "背景模式不附畫面（視窗可能被蓋住），請看上面的 App 和名稱。",
+        backgroundWindow: "視窗：「%@」",
+        backgroundSite: "網站：%@",
+        backgroundSiteUnread: "網站：讀不到",
+        badge: "交辦中：%@ · 剩 %d 分", badgeTabs: "（%d 個分頁）", badgeStop: "停止交辦",
+        shortKinds: ["送出", "刪除", "發布"])
 
     static func choose(languages: [String]) -> GrantStrings {
         PanelStrings.choose(languages: languages) == .zhHant ? .zhHant : .en
@@ -265,9 +291,12 @@ final class GrantSection: NSObject {
 final class GrantSummaryWindow: NSObject, NSWindowDelegate {
     private var panel: FloatingPanel?
     private static var open: [GrantSummaryWindow] = []
+    private var onClose: (() -> Void)?
+    static var openCount: Int { open.count }
 
-    static func show(lines: [String], closeTitle: String) {
+    static func show(lines: [String], closeTitle: String, onClose: @escaping () -> Void) {
         let w = GrantSummaryWindow()
+        w.onClose = onClose
         w.build(lines: lines, closeTitle: closeTitle)
         open.append(w)
     }
@@ -317,5 +346,66 @@ final class GrantSummaryWindow: NSObject, NSWindowDelegate {
         panel?.delegate = nil
         panel = nil
         GrantSummaryWindow.open.removeAll { $0 === self }
+        onClose?()
+        onClose = nil
     }
+}
+
+/// While a grant runs: a small badge at the top right of every screen, with Stop (it ends every session and grant, like the
+/// stop key). It takes no focus and only its button takes clicks.
+final class GrantBadge: NSObject {
+    static let shared = GrantBadge()
+    private var panels: [FloatingPanel] = []
+    private var labels: [NSTextField] = []
+    private var shownStop = ""
+
+    func set(text: String?, stopTitle: String) {
+        guard let text = text else {
+            panels.forEach { $0.orderOut(nil) }
+            panels = []; labels = []
+            return
+        }
+        if panels.isEmpty || stopTitle != shownStop { build(stopTitle: stopTitle) }
+        labels.forEach { $0.stringValue = text }
+    }
+
+    private func build(stopTitle: String) {
+        panels.forEach { $0.orderOut(nil) }
+        panels = []; labels = []
+        shownStop = stopTitle
+        let h: CGFloat = 30, w: CGFloat = 330
+        for screen in NSScreen.screens {
+            let p = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
+                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            p.isOpaque = false
+            p.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.92)
+            p.level = .statusBar
+            p.hasShadow = true
+            p.hidesOnDeactivate = false
+            p.isReleasedWhenClosed = false
+            p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            let button = FirstClickButton(title: stopTitle, target: self, action: #selector(stopClicked))
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            button.keyEquivalent = ""
+            let bw = button.fittingSize.width + 8
+            button.frame = NSRect(x: w - bw - 6, y: (h - 22) / 2, width: bw, height: 22)
+            let label = NSTextField(labelWithString: "")
+            label.font = .boldSystemFont(ofSize: 12)
+            label.textColor = .black
+            label.lineBreakMode = .byTruncatingTail
+            label.frame = NSRect(x: 10, y: (h - 16) / 2, width: w - bw - 22, height: 16)
+            p.contentView?.wantsLayer = true
+            p.contentView?.layer?.cornerRadius = 8
+            p.contentView?.addSubview(label)
+            p.contentView?.addSubview(button)
+            let v = screen.visibleFrame
+            p.setFrameOrigin(NSPoint(x: v.maxX - w - 12, y: v.maxY - h - 8))
+            p.orderFrontRegardless()
+            panels.append(p)
+            labels.append(label)
+        }
+    }
+
+    @objc private func stopClicked() { grantStopAction?() }
 }

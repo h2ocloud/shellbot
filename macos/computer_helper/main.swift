@@ -7,6 +7,7 @@ import Foundation
 nonisolated(unsafe) var stopKeyAction: (() -> Void)?
 /// The Stop button on the red banner (Live.swift's LiveBanner calls it, on the main thread): the same end as the stop key.
 nonisolated(unsafe) var bannerStopAction: (() -> Void)?
+nonisolated(unsafe) var grantStopAction: (() -> Void)?
 
 /// Carbon hot key: Ctrl+Option+Esc. Needs no permission. Returns false if it cannot be registered.
 func registerStopKey() -> Bool {
@@ -58,6 +59,11 @@ func runHelper() -> Never {
     services.stopKeyOK = registerStopKey()
     stopKeyAction = { broker.endAll(reason: "stop_key", personDenied: true) }
     bannerStopAction = { broker.stopFromBanner() }
+    grantStopAction = { broker.endAll(reason: "grant_stop", personDenied: true) }
+    // Grants: the running ones and the summaries not closed yet are kept on disk; a grant ends when its AI program does.
+    broker.journalRunning = Paths.grantsRunning
+    broker.journalSummaries = Paths.grantSummaries
+    broker.processAlive = { pid, start in table.info(pid)?.start == start }
 
     // Told to quit (an update, a kill): sessions end first, so nothing the helper set stays behind.
     signal(SIGTERM) { _ in }        // a handler, not SIG_IGN: the programs it starts get the default back
@@ -99,6 +105,7 @@ func runHelper() -> Never {
     log.record(caller: nil, tool: "helper", tier: nil, decision: "started:stop_key_ok=\(services.stopKeyOK)",
                session: nil, approval: nil, apps: [])
     log.logChainHead()
+    broker.recoverGrants()
 
     // Once a second: expire approvals and sessions; idle exit after 600 s of nothing.
     var lastBusy = Date()

@@ -27,7 +27,12 @@ protocol Services: AnyObject {
     /// The internal sites list as text (GrantRules.parseSites), or nil when there is none. Read for each session window.
     func internalSitesText() -> String?
     /// The summary at a grant's end: a window that does not take the focus and stays until closed.
-    func presentGrantSummary(lines: [String], closeTitle: String)
+    /// `onClose`: the person closed it (its kept copy can go).
+    func presentGrantSummary(lines: [String], closeTitle: String, onClose: @escaping () -> Void)
+    /// The badge while a grant runs (nil: none).
+    func setGrantBadge(text: String?, stopTitle: String)
+    /// Summary windows on the screen now.
+    var summariesOpen: Int { get }
 }
 
 final class RealServices: Services {
@@ -103,7 +108,12 @@ final class RealServices: Services {
         return String(data: data, encoding: .utf8)
     }
 
-    func presentGrantSummary(lines: [String], closeTitle: String) {
-        DispatchQueue.main.async { GrantSummaryWindow.show(lines: lines, closeTitle: closeTitle) }
+    func presentGrantSummary(lines: [String], closeTitle: String, onClose: @escaping () -> Void) {
+        DispatchQueue.main.async { GrantSummaryWindow.show(lines: lines, closeTitle: closeTitle, onClose: onClose) }
     }
+    func setGrantBadge(text: String?, stopTitle: String) {
+        DispatchQueue.main.async { GrantBadge.shared.set(text: text, stopTitle: stopTitle) }
+    }
+    /// Read on the main thread (the idle timer), where the windows open and close.
+    var summariesOpen: Int { GrantSummaryWindow.openCount }
 }

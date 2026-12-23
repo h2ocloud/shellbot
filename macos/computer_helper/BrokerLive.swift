@@ -882,7 +882,19 @@ extension Broker {
                 lines.append(PanelLine(text: String(format: s.appChangedWarn, names[0], names[1]), warn: true))
             }
         }
-        if session.background { lines.append(PanelLine(text: GrantStrings.choose(languages: services.languages()).backgroundNoPicture, warn: true)) }
+        if session.background {
+            // which window and, in a browser, which site: page text, one line, cut short, shown here only (never logged)
+            let gs = GrantStrings.choose(languages: services.languages())
+            if let w = live.windowTitle(elementRef) {
+                lines.append(PanelLine(text: String(format: gs.backgroundWindow, PanelModel.sanitize(w, limit: 80)), warn: false))
+            }
+            if category == .browser {
+                let host = (elementRef.flatMap { live.pageAddresses(.element($0)) })?.last.flatMap { URLComponents(string: $0)?.host }
+                lines.append(PanelLine(text: host.map { String(format: gs.backgroundSite, PanelModel.sanitize($0, limit: 80)) }
+                                       ?? gs.backgroundSiteUnread, warn: host == nil))
+            }
+            lines.append(PanelLine(text: gs.backgroundNoPicture, warn: true))
+        }
         model.actionLines = lines
         if !session.background, let f = live.latest() {
             let around = target.map { CGRect(x: $0.x - 12, y: $0.y - 12, width: 24, height: 24) }

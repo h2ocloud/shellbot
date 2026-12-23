@@ -698,6 +698,41 @@ final class PolicyEngine {
         lastGrantSummary[g.pane] = summary
     }
 
+    /// Is any grant running (the helper then stays, and its badge is on the screen)?
+    var hasGrant: Bool {
+        cond.lock(); defer { cond.unlock() }
+        expireLocked(now())
+        return !grants.isEmpty
+    }
+
+    /// Each running grant's pane and binding: Broker ends one whose AI program is gone.
+    func grantBindings() -> [(PaneIdentity, CallerBinding)] {
+        cond.lock(); defer { cond.unlock() }
+        return grants.map { ($0.key, $0.value.binding) }
+    }
+
+    /// Ends one pane's grant now, and the session it covers.
+    @discardableResult
+    func endGrant(pane: PaneIdentity, reason: String) -> Bool {
+        cond.lock(); defer { cond.unlock(); cond.broadcast() }
+        guard let g = grants.removeValue(forKey: pane) else { return false }
+        let t = now()
+        endGrantLocked(g, reason: reason, at: t)
+        if let s = sessions[pane], s.grantId == g.id { sessions[pane] = nil }
+        return true
+    }
+
+    /// The running grants as summaries so far ("running"), for the journal, and their seconds left, for the badge.
+    func runningGrants() -> [(summary: GrantSummary, secondsLeft: Int)] {
+        cond.lock(); defer { cond.unlock() }
+        let t = now()
+        expireLocked(t)
+        return grants.values.sorted { $0.createdAt < $1.createdAt }.map { g in
+            (GrantSummary(id: g.id, pane: g.pane, reason: "running", minutes: Int(((t - g.createdAt) / 60).rounded()), kinds: g.kinds,
+                          stats: g.stats), max(0, Int(g.endsAt - t)))
+        }
+    }
+
     /// The running grant of a pane.
     func grant(for pane: PaneIdentity?) -> Grant? {
         guard let pane = pane else { return nil }

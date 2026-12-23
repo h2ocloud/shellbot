@@ -79,6 +79,35 @@ enum GrantStep: Equatable {
     case refused(app: String)
 }
 
+/// What the helper keeps on disk about grants, so that none ends without its summary and its grant_end line: the running
+/// ones (counts and bundle ids, written as they change) and the summaries the person has not closed yet. Never a source of a
+/// grant: nothing is restored from it, a leftover running entry only becomes a summary ("helper_ended"). Any program of the
+/// person could write the files, so every field is checked and an entry that fails is dropped.
+enum GrantJournal {
+    static let maxEntries = 8
+    static let maxBytes = 64 * 1024
+
+    static func read(_ path: String) -> [GrantSummary] {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: path), (a[.type] as? FileAttributeType) == .typeRegular,
+              let size = a[.size] as? Int, size <= maxBytes, let data = FileManager.default.contents(atPath: path),
+              let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
+        var out: [GrantSummary] = []
+        for d in list.prefix(maxEntries) { if let s = GrantSummary(journal: d), !out.contains(where: { $0.id == s.id }) { out.append(s) } }
+        return out
+    }
+
+    static func data(_ list: [GrantSummary]) -> Data {
+        (try? JSONSerialization.data(withJSONObject: list.suffix(maxEntries).map { $0.json }, options: [.sortedKeys])) ?? Data()
+    }
+
+    /// Replaces the file at once (an empty list removes it); only the person may read it.
+    static func write(_ list: [GrantSummary], to path: String) {
+        if list.isEmpty { try? FileManager.default.removeItem(atPath: path); return }
+        try? data(list).write(to: URL(fileURLWithPath: path), options: .atomic)
+        chmod(path, 0o600)
+    }
+}
+
 /// The end of a grant, as the log, the summary window and the tab's next `status` give it.
 struct GrantSummary: Equatable {
     let id: String
@@ -87,6 +116,10 @@ struct GrantSummary: Equatable {
     let minutes: Int
     let kinds: Set<GrantKind>
     let stats: GrantStats
+
+    /// The same summary, ended for another reason (a running entry left by a helper that ended).
+    func ending(_ why: String) -> GrantSummary { GrantSummary(id: id, pane: pane, reason: why, minutes: minutes, kinds: kinds, stats: stats) }
+
 
     var json: [String: Any] {
         var covered: [String: Any] = [:]
@@ -168,8 +201,10 @@ enum GrantRules {
             if host.hasPrefix("https://") { host.removeFirst("https://".count) }
             if host.hasSuffix("/") { host.removeLast() }
             let excluded = parts.dropFirst().compactMap { p -> String? in
-                guard p.hasPrefix("!/") else { return nil }
-                return normalPath(String(p.dropFirst()))
+                guard p.hasPrefix("!/"), !p.contains(";"), !p.contains("\\") else { return nil }
+                // a plain prefix unless it ends in "/": "!/api/screenshot" also keeps out /api/screenshot-service/
+                let n = normalPath(String(p.dropFirst()))
+                return p.hasSuffix("/") || n == "/" ? n : String(n.dropLast())
             }
             guard isHostName(host), excluded.count == parts.count - 1, sites.count < maxSites,
                   !sites.contains(where: { $0.host == host }) else {
@@ -186,6 +221,18 @@ enum GrantRules {
         guard h.count <= 253, h.contains("."), !h.hasPrefix("."), !h.hasSuffix("."), !h.contains("..") else { return false }
         return h.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "." || $0 == "-" }
             && !h.split(separator: ".").contains { $0.hasPrefix("-") || $0.hasSuffix("-") }
+    }
+
+    /// `normalPath`, or nil when the path holds ";" or "\\" at any stage of decoding or an escape that does not decode.
+    static func strictPath(_ p: String) -> String? {
+        var cur = p
+        for _ in 0..<4 {
+            if cur.contains(";") || cur.contains("\\") { return nil }
+            guard cur.contains("%") else { return normalPath(cur) }
+            guard let next = cur.removingPercentEncoding else { return nil }
+            cur = next
+        }
+        return nil   // still escaped after four rounds: not compared
     }
 
     /// A path as a page sees it: escapes decoded, `//` folded, `.` and `..` resolved, lowercase, ending in `/`.
@@ -211,7 +258,9 @@ enum GrantRules {
                   c.port == nil || c.port == 443, var host = c.host?.lowercased(), !host.isEmpty else { return false }
             if host.hasSuffix(".") { host.removeLast() }
             guard let rule = sites.first(where: { $0.host == host }) else { return false }
-            let path = normalPath(c.percentEncodedPath)
+            // ";" (path parameters) or "\\" in the path, as written or decoded, could slip past an excluded path on some
+            // servers; an escape that does not decode cannot be compared: not listed
+            guard let path = strictPath(c.percentEncodedPath) else { return false }
             return !rule.excluded.contains { path.hasPrefix($0) }
         }
     }
@@ -227,6 +276,14 @@ enum GrantRules {
     static let permanentWords = ["permanently", "delete forever", "delete account", "delete my account", "empty trash", "empty bin",
                                  "永久刪除", "永久删除", "清空垃圾桶", "清空廢紙簍", "清空废纸篓", "清空回收站", "刪除帳號", "刪除帳戶",
                                  "删除账号", "删除帐户", "删除账户", "完全に削除", "ゴミ箱を空", "アカウントを削除", "アカウント削除"]
+
+    /// An account, a subscription or a repository that ends (12/24 review, second round): asks in every free run, and no
+    /// grant covers it, like deleting an account.
+    static let accountWords = ["deactivate account", "deactivate my account", "close account", "close my account",
+                               "delete repository", "delete this repository", "cancel subscription", "cancel my subscription",
+                               "停用帳號", "停用帳戶", "關閉帳號", "關閉帳戶", "刪除儲存庫", "取消訂閱",
+                               "停用账号", "停用账户", "关闭账号", "关闭账户", "删除仓库", "删除存储库", "取消订阅",
+                               "アカウントを停止", "アカウントを閉じる", "リポジトリを削除", "解約"]
 
     static func has(_ title: String?, _ list: [String]) -> Bool {
         guard let t = title?.lowercased(), !t.isEmpty else { return false }
@@ -264,4 +321,39 @@ enum AskReason: Hashable {
     }
 
     func covered(by kinds: Set<GrantKind>) -> Bool { needs.map { $0.isSubset(of: kinds) } ?? false }
+}
+
+extension GrantSummary {
+    /// An entry of GrantJournal, checked field by field: the id the helper makes, an end it knows, sane counts, known kinds,
+    /// bundle ids. The pane is not kept (the summary does not need it).
+    init?(journal d: [String: Any]) {
+        func count(_ v: Any?) -> Int? { (v as? NSNumber).map { $0.intValue }.flatMap { (0...1_000_000).contains($0) ? $0 : nil } }
+        func apps(_ v: Any?) -> [String: Int]? {
+            guard let m = v as? [String: Any], m.count <= 40 else { return nil }
+            var out: [String: Int] = [:]
+            for (k, n) in m {
+                guard k.range(of: Broker.bundleIDPattern, options: .regularExpression) != nil, let c = count(n) else { return nil }
+                out[k] = c
+            }
+            return out
+        }
+        guard let id = d["id"] as? String, id.range(of: "^g-[0-9a-f]{16}$", options: .regularExpression) != nil,
+              let ended = d["ended"] as? String, GrantSummary.ends.contains(ended),
+              let minutes = count(d["minutes"]), minutes <= 24 * 60,
+              let sessions = count(d["sessions"]), let steps = count(d["steps"]), let asked = count(d["asked"]),
+              let refused = count(d["refused"]), let appCounts = apps(d["apps"]),
+              let kindNames = d["kinds"] as? [String], kindNames.count <= GrantKind.allCases.count,
+              let coveredIn = d["covered"] as? [String: Any], coveredIn.count <= GrantKind.allCases.count else { return nil }
+        var kinds: Set<GrantKind> = []
+        for k in kindNames { guard let g = GrantKind(rawValue: k) else { return nil }; kinds.insert(g) }
+        var covered: [GrantKind: [String: Int]] = [:]
+        for (k, v) in coveredIn { guard let g = GrantKind(rawValue: k), let m = apps(v) else { return nil }; covered[g] = m }
+        var stats = GrantStats()
+        stats.sessions = sessions; stats.steps = steps; stats.asked = asked; stats.refused = refused
+        stats.apps = appCounts; stats.covered = covered
+        self.init(id: id, pane: PaneIdentity(serverPid: 0, rootPid: 0, rootStart: 0), reason: ended, minutes: minutes, kinds: kinds, stats: stats)
+    }
+
+    /// The ends a journal entry may say: the window's reasons, and "running" for a grant that had not ended when it was written.
+    static var ends: Set<String> { Set(GrantStrings.en.reasons.keys).union(["running"]) }
 }

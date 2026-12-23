@@ -540,6 +540,8 @@ protocol LiveBackend: AnyObject {
     func isWebApp(_ bundleID: String?) -> Bool
     /// A listed element's role and name as they are now (nil: it is gone).
     func reread(_ e: LiveElement) -> LiveElement?
+    /// The title of the window a listed element is in (a background step's window says which mail, which page).
+    func windowTitle(_ ref: AnyObject?) -> String?
     /// The front app's focused element (nil when there is none, or it belongs to another app).
     func focused() -> HitInfo?
     /// Is this listed element a "Continue" on a sign-in page (`HitInfo.consent`)?
@@ -1016,6 +1018,15 @@ final class RealLiveBackend: LiveBackend {
         return LiveRules.isWebApp(bundleID: id, frameworks: at.flatMap {
             (try? FileManager.default.contentsOfDirectory(atPath: $0.path + "/Contents/Frameworks")) ?? []
         })
+    }
+
+    func windowTitle(_ ref: AnyObject?) -> String? {
+        guard let r = ref, CFGetTypeID(r) == AXUIElementGetTypeID() else { return nil }
+        let el = r as! AXUIElement  // swiftlint:disable:this force_cast
+        AXUIElementSetMessagingTimeout(el, 0.4)
+        guard let w = RealLiveBackend.attr(el, kAXWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() else { return nil }
+        let t = RealLiveBackend.string(w as! AXUIElement, kAXTitleAttribute)  // swiftlint:disable:this force_cast
+        return t.isEmpty ? nil : t
     }
 
     func reread(_ e: LiveElement) -> LiveElement? {

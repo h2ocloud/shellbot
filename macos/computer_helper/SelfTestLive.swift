@@ -84,6 +84,8 @@ final class FakeLive: LiveBackend {
     var changedTo: LiveElement?
     var gone = false
     func reread(_ e: LiveElement) -> LiveElement? { gone ? nil : (changedTo ?? e) }
+    var windowTitleText: String?
+    func windowTitle(_ ref: AnyObject?) -> String? { windowTitleText }
     var focusedHit: HitInfo? = nil
     func focused() -> HitInfo? { focusedHit }
     var consentPage = false

@@ -117,7 +117,19 @@ final class Broker {
         self.now = now
     }
 
-    var isBusy: Bool { policy.sessionCount > 0 || policy.hasAnyPending || liveState.hasPending() }
+    /// Something is going on: the helper does not exit when idle. A running grant (it may last hours with the AI quiet) and a
+    /// summary on the screen (it stays until the person closes it) count.
+    var isBusy: Bool {
+        policy.sessionCount > 0 || policy.hasAnyPending || liveState.hasPending() || policy.hasGrant || services.summariesOpen > 0
+    }
+
+    /// GrantJournal's two files (nil: none, as in most self-tests).
+    var journalRunning: String?
+    var journalSummaries: String?
+    /// Is this process (pid, start time) still running? A grant whose AI program has ended ends too (nil: not checked).
+    var processAlive: ((Int32, Int64) -> Bool)?
+    private var journalData = Data()
+    private var badgeText: String?
 
     // MARK: entry point
 
@@ -616,17 +628,76 @@ final class Broker {
         reportEndedGrants()
     }
 
-    /// Each grant that ended: one log line (counts and bundle ids) and the summary window.
+    /// Each grant that ended: one log line (counts and bundle ids), its summary kept until the person closes it (it comes back
+    /// at the next start if the helper ends first), and the window. Then the running journal and the badge follow.
     func reportEndedGrants() {
-        for g in policy.takeEndedGrants() {
+        let ended = policy.takeEndedGrants()
+        if !ended.isEmpty, let p = journalSummaries { GrantJournal.write(GrantJournal.read(p) + ended, to: p) }
+        for g in ended {
             log?.record(caller: nil, tool: "grant", tier: nil, decision: "grant_end:" + g.logText, session: nil, approval: g.id,
                         apps: g.stats.apps.keys.sorted())
-            let strings = GrantStrings.choose(languages: services.languages())
-            let ids = Set(g.stats.apps.keys).union(g.stats.covered.values.flatMap { $0.keys })
-            var names: [String: String] = [:]
-            for a in services.lookupApps(bundleIDs: ids.sorted()) { names[a.bundleID] = a.name ?? a.bundleID }
-            services.presentGrantSummary(lines: strings.summaryLines(g) { names[$0] ?? $0 }, closeTitle: strings.close)
+            showSummary(g)
         }
+        saveRunningGrants()
+        syncGrantBadge()
+    }
+
+    private func showSummary(_ g: GrantSummary) {
+        let strings = GrantStrings.choose(languages: services.languages())
+        let ids = Set(g.stats.apps.keys).union(g.stats.covered.values.flatMap { $0.keys })
+        var names: [String: String] = [:]
+        for a in services.lookupApps(bundleIDs: ids.sorted()) { names[a.bundleID] = a.name ?? a.bundleID }
+        let id = g.id
+        services.presentGrantSummary(lines: strings.summaryLines(g) { names[$0] ?? $0 }, closeTitle: strings.close) { [weak self] in
+            guard let p = self?.journalSummaries else { return }
+            GrantJournal.write(GrantJournal.read(p).filter { $0.id != id }, to: p)
+        }
+    }
+
+    /// At start: a grant the journal still holds as running ended with the helper (a crash, a kill, a relaunch): its grant_end
+    /// line and its summary now. Then every summary not closed yet is shown again. Nothing is restored from the files.
+    func recoverGrants() {
+        guard let r = journalRunning, let p = journalSummaries else { return }
+        let left = GrantJournal.read(r).map { $0.ending("helper_ended") }
+        try? FileManager.default.removeItem(atPath: r)
+        for g in left {
+            log?.record(caller: nil, tool: "grant", tier: nil, decision: "grant_end:" + g.logText, session: nil, approval: g.id,
+                        apps: g.stats.apps.keys.sorted())
+        }
+        let kept = GrantJournal.read(p)
+        let pending = kept + left.filter { g in !kept.contains { $0.id == g.id } }
+        GrantJournal.write(pending, to: p)
+        for g in pending { showSummary(g) }
+    }
+
+    /// The running grants on disk, rewritten only when they changed (a step counted, a minute went by).
+    func saveRunningGrants() {
+        guard let r = journalRunning else { return }
+        let list = policy.runningGrants().map { $0.summary }
+        let d = GrantJournal.data(list)
+        guard d != journalData else { return }
+        journalData = d
+        GrantJournal.write(list, to: r)
+    }
+
+    /// A grant whose AI program has ended (its pid gone or reused) ends: nothing can use it any more, and its badge goes.
+    func endGrantsOfGoneAIs() {
+        guard let alive = processAlive else { return }
+        for (pane, b) in policy.grantBindings() where !alive(b.aiPid, b.aiStart) {
+            if policy.endGrant(pane: pane, reason: "ai_gone") { noteEnd("ai_gone") }
+        }
+    }
+
+    /// While any grant runs, a small badge with Stop is on every screen, session or not.
+    func syncGrantBadge() {
+        let running = policy.runningGrants()
+        let strings = GrantStrings.choose(languages: services.languages())
+        let text: String? = running.isEmpty ? nil
+            : strings.badgeText(kinds: running.reduce(Set<GrantKind>()) { $0.union($1.summary.kinds) },
+                                minutesLeft: ((running.map { $0.secondsLeft }.max() ?? 0) + 59) / 60, tabs: running.count)
+        guard text != badgeText else { return }
+        badgeText = text
+        services.setGrantBadge(text: text, stopTitle: strings.badgeStop)
     }
 
     func grantInfo(_ g: Grant) -> [String: Any] {
@@ -661,6 +732,7 @@ final class Broker {
             services.dismissPanel(panelId: step)
             log?.record(caller: nil, tool: "panel", tier: nil, decision: "expired", session: nil, approval: step, apps: [])
         }
+        endGrantsOfGoneAIs()
         reportEndedGrants()
         refreshWaiting()
         syncStream()

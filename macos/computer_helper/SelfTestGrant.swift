@@ -30,6 +30,11 @@ extension SelfTest {
         ("test_grant_summary_counts_each_kind_per_app_and_stays_open", testSummary),
         ("test_grant_select_all_ticks_the_grant_and_its_three_kinds_not_the_sites", testSelectAll),
         ("test_grant_window_shows_the_internal_sites_box_only_when_there_is_a_list", testSitesBoxShown),
+        ("test_money_access_and_account_words_ask_with_every_kind_ticked_in_every_app_and_role", testSecondRoundWords),
+        ("test_a_grant_stays_on_screen_keeps_the_helper_and_ends_with_its_ai_program_leaving_a_summary", testGrantLife),
+        ("test_a_grant_left_running_by_a_helper_that_ended_comes_back_as_a_summary_and_never_as_a_grant", testGrantJournal),
+        ("test_site_paths_with_semicolons_or_backslashes_never_count_and_exclusions_are_prefixes", testSitePaths),
+        ("test_a_background_step_window_names_the_window_and_in_a_browser_the_site", testBackgroundWindowAndSite),
         ("test_a_delete_only_background_grant_closes_a_window_by_its_close_button_without_asking", testDeleteGrantClosesInBackground),
         ("test_background_only_when_asked_and_ticked_reads_a_named_apps_own_window_without_a_picture", testBackgroundMade),
         ("test_background_steps_by_element_only_re_read_no_pointer_and_stop_when_the_app_comes_forward", testBackgroundSteps),
@@ -71,7 +76,7 @@ extension SelfTest {
         }
         func kinds(_ r: Set<AskReason>) -> Set<GrantKind>? { r.allSatisfy { $0.needs != nil } ? GrantRules.kinds(r) : nil }
         let named: [(String, Set<GrantKind>)] = [("Send", [.send]), ("Submit", [.send]), ("傳送", [.send]), ("Delete", [.delete]),
-                                                 ("Remove", [.delete]), ("刪除", [.delete]), ("Publish", [.publish]), ("發布", [.publish]), ("Invite", [.publish])]
+                                                 ("Remove", [.delete]), ("刪除", [.delete]), ("Publish", [.publish]), ("發布", [.publish]), ("Merge", [.publish]), ("Deploy", [.publish])]
         for (title, want) in named {
             try expect(kinds(reasons(title)) == want, "\(title) is \(want): \(reasons(title))")
         }
@@ -688,5 +693,157 @@ extension SelfTest {
         guard let seq2 = (close.result?["frame"] as? [String: Any])?["seq"] as? Int else { throw TestFailure(message: "no seq after") }
         let share = rig.broker.handle(line: req("press", ["element": 2, "seq": seq2, "intent": "publish"]), caller: bound())
         try expect(share.status == "waiting_for_person" && fake.performed.count == 1, "a publish step, not ticked, still asks: \(share.status)")
+    }
+
+    /// The second round of the review: each word spends money, lets people in or ends an account. With all three kinds ticked,
+    /// in every kind of app and on every control, it asks while steps are not asked one by one and no grant covers it, outside a
+    /// browser and in a browser on a listed site alike (the empty list would hide a miss there).
+    static func testSecondRoundWords() throws {
+        let all = Set(GrantKind.allCases)
+        let words = ["續訂", "续订", "續費", "升級", "立即升級", "Upgrade", "Renew", "提領", "提款", "Withdraw", "申購", "贖回", "Redeem", "認購",
+                     "扣款", "刷卡", "Book now", "預訂", "訂房", "Start free trial", "Rent", "出價", "Bid", "Place bid", "Send bid",
+                     "Add collaborator", "Add people", "Add member", "停用帳號", "Deactivate account", "Cancel subscription", "Invite",
+                     "Invite member", "邀請成員", "Send money", "Close account", "Delete repository", "Delete this repository"]
+        for title in words {
+            for c in [Category.general, .communication, .browser, .fileManager] {
+                for role in ["AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXStaticText"] {
+                    let r = LiveRules.stepReasons(category: c, hit: HitInfo(role: role, title: title, pid: 1, bundleID: mail), keys: nil,
+                                                  dropCategory: nil, dropHit: nil, verified: true)
+                    try expect(!r.isEmpty && LiveRules.stillAsksWhenFree(category: c, role: role, title: title, keys: nil, commit: false),
+                               "\(title) (\(role), \(c)) asks in free run: \(r)")
+                    try expect(!GrantRules.lets(r, kinds: all, inBrowser: c == .browser, siteListed: true),
+                               "\(title) (\(role), \(c)) is never handed over: \(r)")
+                }
+            }
+        }
+        for title in ["Current", "Parent folder", "Forbidden", "Torrent"] {
+            try expect(!CommitRules.titleIsCommit(title), "\(title) is no money word")
+        }
+        try expect(GrantStrings.zhHant.publish.contains("合併") && GrantStrings.zhHant.publish.contains("部署")
+                   && GrantStrings.en.publish.contains("merge"), "the publish box says it includes merging and deploying")
+    }
+
+    /// 必改 3 (甲): a running grant has its badge on the screen with or without a session and keeps the helper from its idle
+    /// exit; it ends when its AI program does, with its summary and its grant_end line; the summary is kept on disk until
+    /// the person closes it, and an open one keeps the helper too.
+    static func testGrantLife() throws {
+        let dir = testDir("grant-life"), logDir = testDir("grant-life-log")
+        defer { try? FileManager.default.removeItem(atPath: dir); try? FileManager.default.removeItem(atPath: logDir) }
+        let rig = Rig(log: AuditLog(dir: logDir))
+        let running = dir + "/running.json", kept = dir + "/summaries.json"
+        rig.broker.journalRunning = running
+        rig.broker.journalSummaries = kept
+        var alive = true
+        rig.broker.processAlive = { _, _ in alive }
+        _ = ask(rig, bound(), grant: GrantChoice(hours: 1, kinds: [.delete], sites: false), live: FakeLive())
+        rig.broker.tick()
+        let strings = GrantStrings.choose(languages: rig.services.languages())
+        try expect(rig.policy.grant(for: paneA) != nil && rig.services.badge == strings.badgeText(kinds: [.delete], minutesLeft: 60, tabs: 1),
+                   "a running grant: the badge is on (\(rig.services.badge ?? "none"))")
+        try expect(GrantJournal.read(running).map { $0.reason } == ["running"], "the running grant is on disk")
+        _ = rig.broker.handle(line: req("stop"), caller: bound())
+        rig.broker.tick()
+        try expect(rig.policy.sessionCount == 0 && rig.policy.grant(for: paneA) != nil && rig.services.badge != nil && rig.broker.isBusy,
+                   "the AI stopped its session: the grant runs on, its badge stays, the helper does not exit when idle")
+        alive = false
+        rig.broker.tick()
+        try expect(rig.policy.grant(for: paneA) == nil && rig.services.badge == nil, "its AI program ended: the grant and the badge are gone")
+        try expect(rig.services.summaries.last?.first?.contains(strings.reasons["ai_gone"] ?? "?") == true,
+                   "its summary says why: \(rig.services.summaries.last ?? [])")
+        try expect(!FileManager.default.fileExists(atPath: running) && GrantJournal.read(kept).map { $0.reason } == ["ai_gone"],
+                   "nothing running on disk, the summary kept")
+        let logText = (((try? FileManager.default.contentsOfDirectory(atPath: logDir)) ?? []).compactMap {
+            try? String(contentsOfFile: logDir + "/" + $0, encoding: .utf8) }).joined()
+        try expect(logText.contains("grant_end:ai_gone"), "the log has its grant_end")
+        rig.services.summariesOpen = 1
+        try expect(rig.broker.isBusy, "a summary on the screen keeps the helper")
+        rig.services.summariesOpen = 0
+        rig.services.summaryClosers.last?()
+        try expect(!FileManager.default.fileExists(atPath: kept) && !rig.broker.isBusy, "closed: the kept copy goes, nothing keeps the helper")
+    }
+
+    /// A crash or a kill runs no code: the running entry left on disk becomes the summary at the next start (with its
+    /// grant_end line), shown until closed. The file never gives a grant back, and an entry with anything odd is dropped.
+    static func testGrantJournal() throws {
+        let dir = testDir("grant-journal"), logDir = testDir("grant-journal-log")
+        defer { try? FileManager.default.removeItem(atPath: dir); try? FileManager.default.removeItem(atPath: logDir) }
+        let running = dir + "/running.json", kept = dir + "/summaries.json"
+        var stats = GrantStats()
+        stats.sessions = 2; stats.steps = 5; stats.apps = [mail: 5]; stats.covered = [.delete: [mail: 3]]
+        let left = GrantSummary(id: "g-0123456789abcdef", pane: PaneIdentity(serverPid: 0, rootPid: 0, rootStart: 0), reason: "running",
+                                minutes: 42, kinds: [.delete], stats: stats)
+        GrantJournal.write([left], to: running)
+        let rig = Rig(log: AuditLog(dir: logDir))
+        rig.broker.journalRunning = running
+        rig.broker.journalSummaries = kept
+        rig.broker.recoverGrants()
+        let why = GrantStrings.choose(languages: rig.services.languages()).reasons["helper_ended"] ?? "?"
+        try expect(rig.services.summaries.count == 1 && rig.services.summaries[0].first?.contains(why) == true,
+                   "the summary of the grant the helper lost: \(rig.services.summaries)")
+        try expect(!rig.policy.hasGrant && rig.services.badge == nil, "nothing is restored from the file")
+        try expect(!FileManager.default.fileExists(atPath: running) && GrantJournal.read(kept).map { $0.reason } == ["helper_ended"]
+                   && GrantJournal.read(kept).first?.stats == stats, "kept as a summary, its counts intact")
+        let logText = (((try? FileManager.default.contentsOfDirectory(atPath: logDir)) ?? []).compactMap {
+            try? String(contentsOfFile: logDir + "/" + $0, encoding: .utf8) }).joined()
+        try expect(logText.contains("grant_end:helper_ended"), "the log has its grant_end")
+        let again = Rig()
+        again.broker.journalRunning = running
+        again.broker.journalSummaries = kept
+        again.broker.recoverGrants()
+        try expect(again.services.summaries.count == 1, "started again before it was closed: shown again, once")
+        // checked field by field
+        func bad(_ change: (inout [String: Any]) -> Void) -> Bool {
+            var d = left.json
+            change(&d)
+            try? JSONSerialization.data(withJSONObject: [d]).write(to: URL(fileURLWithPath: running))
+            return GrantJournal.read(running).isEmpty
+        }
+        try expect(!bad { _ in }, "a sound entry is read")
+        try expect(bad { $0["id"] = "x" } && bad { $0["ended"] = "pwned" } && bad { $0["kinds"] = ["pay"] } && bad { $0["steps"] = -1 }
+                   && bad { $0["steps"] = 10_000_000 } && bad { $0["apps"] = ["not a bundle id": 1] } && bad { $0["minutes"] = 100_000 }
+                   && bad { $0["covered"] = ["pay": [mail: 1]] } && bad { $0["sessions"] = "2" }, "an odd field drops the entry")
+        try? Data(repeating: 32, count: GrantJournal.maxBytes + 1).write(to: URL(fileURLWithPath: running))
+        try expect(GrantJournal.read(running).isEmpty, "a file too big is not read")
+    }
+
+    /// Before the first internal site is listed (the list is empty today): ";" and "\\" in a path, as written or decoded, and
+    /// an escape that does not decode, never count as listed; an excluded path without a trailing "/" is a plain prefix.
+    static func testSitePaths() throws {
+        let rules = GrantRules.parseSites("\(site) !/static/webtools/ !/api/screenshot\n").sites
+        func listed(_ path: String) -> Bool { GrantRules.siteListed(["https://\(site)\(path)"], sites: rules) }
+        try expect(listed("/tools/board/") && listed("/api/other/"), "ordinary paths count")
+        for p in ["/static;a=1/webtools/x", "/static%3Ba/webtools/", "/api/line;x/push", "/a%5Cb/", "/a%253Bb/", "/x/%E0%A4%A/"] {
+            try expect(!listed(p), "\(p) does not count")
+        }
+        try expect(!listed("/static/webtools/page.html") && !listed("/api/screenshot/") && !listed("/api/screenshot-service/x")
+                   && !listed("/api/screenshots"), "the excluded paths, the one without a slash as a prefix")
+        try expect(GrantRules.parseSites("\(site) !/a;b/\n").sites.isEmpty, "an exclusion with \";\" makes the line not count")
+    }
+
+    /// The background step window says which window (its title) and, in a browser, which site (the host only), as one line each.
+    static func testBackgroundWindowAndSite() throws {
+        let chrome = "com.google.Chrome"
+        let rig = Rig(), fake = FakeLive()
+        fake.pids[chrome] = 720
+        fake.bundles[720] = chrome
+        fake.appElems[720] = [LiveElement(role: "AXButton", title: "Send", value: "", frame: CGRect(x: 2000, y: 10, width: 40, height: 20),
+                                          pid: 720, ref: NSObject())]
+        fake.windowTitleText = "Re: the quarter\nnext line"
+        fake.pages = ["https://mail.example.com/u/0/#inbox"]
+        rig.broker.live = fake
+        let r = rig.broker.handle(line: req("session_request", ["apps": [chrome], "reason": "x", "live": true, "background": true]), caller: bound())
+        guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no window") }
+        rig.services.results[id]?(.allow(foreground: false, live: true, freeMinutes: 30, grant: nil, background: true))
+        guard let seq = (rig.broker.handle(line: req("look", ["app": chrome]), caller: bound()).result?["frame"] as? [String: Any])?["seq"] as? Int else {
+            throw TestFailure(message: "no background look")
+        }
+        let send = rig.broker.handle(line: req("press", ["element": 1, "seq": seq, "intent": "send"]), caller: bound())
+        try expect(send.status == "waiting_for_person", "a send in a browser asks: \(send.status)")
+        let gs = GrantStrings.choose(languages: rig.services.languages())
+        let texts = rig.services.presented.last?.model.actionLines.map { $0.text } ?? []
+        try expect(texts.contains(String(format: gs.backgroundWindow, "Re: the quarter next line")), "the window's title, one line: \(texts)")
+        try expect(texts.contains(String(format: gs.backgroundSite, "mail.example.com")), "the site's host only: \(texts)")
+        fake.pages = nil
+        if let sid = send.result?["approval_id"] as? String { rig.services.results[sid]?(.deny); _ = rig.settle(bound(), sid) }
     }
 }

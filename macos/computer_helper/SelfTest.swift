@@ -83,7 +83,15 @@ final class FakeServices: Services {
     var sitesText: String? = nil
     var summaries: [[String]] = []
     func internalSitesText() -> String? { sitesText }
-    func presentGrantSummary(lines: [String], closeTitle: String) { summaries.append(lines) }
+    var summaryClosers: [() -> Void] = []
+    func presentGrantSummary(lines: [String], closeTitle: String, onClose: @escaping () -> Void) {
+        summaries.append(lines)
+        summaryClosers.append(onClose)
+    }
+    var badge: String?
+    var badgeSets = 0
+    func setGrantBadge(text: String?, stopTitle: String) { badge = text; badgeSets += 1 }
+    var summariesOpen = 0
 }
 
 // The test base may sit behind a symlink (/var -> /private/var); the folder is compared after realpath.
