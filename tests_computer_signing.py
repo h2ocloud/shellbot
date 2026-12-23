@@ -7,6 +7,8 @@ on a tiny fake app bundle and on throwaway keychain files in a temp folder: the 
 keychain search list are never touched (checked at the end).
   - no identity: ad-hoc
   - the identity is made once (a second run says it is already there); its private key cannot be exported
+  - no program may use the key without the person being asked: the access list is empty, and a program that signs with
+    questions switched off is refused; --check says so, and names a program that could; signing warns about one
   - with it: signed by exactly that name, hardened runtime, and a designated requirement of identifier + certificate
     leaf that is the same after signing again (that requirement is what macOS keeps the permissions under)
   - --adhoc: ad-hoc even with the identity there
@@ -29,6 +31,19 @@ SIGN = HERE / "scripts" / "sign_computer_helper.sh"
 MAKE = HERE / "scripts" / "make_local_signing_identity.sh"
 BUILD = HERE / "scripts" / "build_computer_helper.sh"
 NAME = "ShellBot Local Signing"
+PROBE = """import Foundation
+import Security
+SecKeychainSetUserInteractionAllowed(false)
+var kc: SecKeychain?
+SecKeychainOpen(CommandLine.arguments[1], &kc)
+let q: [CFString: Any] = [kSecClass: kSecClassIdentity, kSecMatchSearchList: [kc!], kSecReturnRef: true, kSecMatchLimit: kSecMatchLimitAll]
+var found: CFTypeRef?
+guard SecItemCopyMatching(q as CFDictionary, &found) == errSecSuccess, let id = (found as? [SecIdentity])?.first else { print("no identity"); exit(2) }
+var key: SecKey?
+SecIdentityCopyPrivateKey(id, &key)
+var e: Unmanaged<CFError>?
+print(SecKeyCreateSignature(key!, .rsaSignatureMessagePKCS1v15SHA256, Data("x".utf8) as CFData, &e) != nil ? "signed" : "refused")
+"""
 passed = failed = 0
 
 
@@ -89,11 +104,27 @@ try:
     kc = keychain("local")
     r1 = run([str(MAKE), str(kc)])
     r2 = run([str(MAKE), str(kc)])
+    asks = "macOS asks every time the key is used"
+    c = run([str(MAKE), "--check", str(kc)])
+    check("no program may use it without asking, and it says so", asks in r1.stdout and c.returncode == 0 and c.stdout.strip() == asks, r1.stdout + c.stdout + c.stderr)
+    (tmp / "probe.swift").write_text(PROBE)
+    b = run(["swiftc", "-suppress-warnings", "-o", str(tmp / "probe"), str(tmp / "probe.swift")], timeout=240)
+    pr = run([str(tmp / "probe"), str(kc)])
+    check("a program that signs with it, questions switched off, is refused", b.returncode == 0 and pr.stdout.startswith("refused"), b.stderr[-300:] + pr.stdout)
+    none = run([str(MAKE), "--check", str(empty)])
+    check("--check without the identity makes none", none.returncode == 2 and "not there" in none.stdout, none.stdout)
+    login = run([str(MAKE)], {"SHELLBOT_SIGN_TEST_ALLOW": "1"})
+    check("the test option is refused without a keychain file of its own, before anything is looked at", login.returncode == 2 and login.stdout == "", login.stdout + login.stderr)
     check("made once; a second run leaves it", r1.returncode == 0 and "made: " + NAME in r1.stdout
           and r2.returncode == 0 and "already there" in r2.stdout, r1.stdout + r1.stderr + r2.stdout)
     ex = run(["security", "export", "-k", str(kc), "-t", "privKeys", "-f", "pkcs12", "-P", "x", "-o", str(tmp / "out.p12")])
     check("its private key cannot be exported", not (tmp / "out.p12").exists(), ex.stdout + ex.stderr)
-    # test only: let codesign use the key without the dialog the person sees once on a real login keychain
+    # From here on a key codesign may use without the question a real one asks: the option works on a throwaway file only.
+    kc = keychain("allowed")
+    r = run([str(MAKE), str(kc)], {"SHELLBOT_SIGN_TEST_ALLOW": "1"})
+    c = run([str(MAKE), "--check", str(kc)])
+    check("--check names a program that needs no question, and how to change that", r.returncode == 0 and c.returncode == 1
+          and "without asking: /usr/bin/codesign" in c.stdout and "Confirm before allowing access" in c.stdout, r.stderr + c.stdout)
     run(["security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k", "pw", str(kc)])
 
     print("── signing with it")
@@ -101,6 +132,8 @@ try:
     r = run([str(SIGN), str(app)], env)
     out1 = info(app)
     req1 = re.search(r"designated => (.*)", out1)
+    check("signing warns when the key would not ask the next time", "without asking: /usr/bin/codesign" in r.stderr, r.stderr)
+    check("and says before it which button to press", "press Allow, not Always Allow" in r.stdout, r.stdout)
     check("signed by exactly that identity, hardened runtime", r.returncode == 0 and "local identity" in r.stdout
           and re.search(r"^Authority=" + NAME + "$", out1, re.M) and "runtime" in out1 and "Signature=adhoc" not in out1,
           r.stdout + r.stderr + out1)

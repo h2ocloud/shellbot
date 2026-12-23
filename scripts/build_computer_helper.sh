@@ -11,7 +11,7 @@
 #
 # Signing (scripts/sign_computer_helper.sh), always with the hardened runtime and no entitlements: with the local
 # self-signed identity "ShellBot Local Signing" when this account has one, so macOS keeps the permissions across
-# rebuilds; ad-hoc otherwise, and always for a test build. Apple developer identities are never used or listed.
+# rebuilds (macOS asks each time: press Allow, not Always Allow); ad-hoc otherwise, and always for a test build. Apple developer identities are never used or listed.
 set -euo pipefail
 
 usage() { echo "usage: $0 <out_dir> [--test-base <dir>] [--no-selftest]" >&2; exit 2; }

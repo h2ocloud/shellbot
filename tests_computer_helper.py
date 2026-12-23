@@ -312,8 +312,9 @@ try:
     # ---- test_production_build_has_no_selftest -------------------------------
     # The self-test, the fake tmux mode and their marker file must not be in the product.
     pr_out = tmp / "prod-out"
-    r = subprocess.run([str(BUILD), str(pr_out)], capture_output=True, text=True, timeout=600)
+    r = subprocess.run([str(BUILD), str(pr_out)], capture_output=True, text=True, timeout=600, env={**os.environ, "SHELLFRAME_TESTS": "1"})
     check("test_production_build_has_no_selftest: the production build compiles and signs", r.returncode == 0, r.stdout + r.stderr)
+    check("a build in a test never uses the person's signing key", "signed: ad-hoc" in r.stdout and "local identity" not in r.stdout, r.stdout)
     if r.returncode == 0:
         exe = pr_out / EXE
         names = subprocess.run(["nm", "-a", str(exe)], capture_output=True, text=True).stdout
