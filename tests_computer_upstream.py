@@ -179,6 +179,25 @@ for label, tool, reply, then in (
     plain = up()._sentence(tool, {**reply, "result": {**reply["result"], "action": facts} if "action" in reply["result"] else facts})
     check(f"{label}: the AI is told to say it first, then the usual sentence", said == cu.SOURCE_LEFT + plain and then in said and cu.SOURCE_LEFT not in plain, said)
 
+print("── a session the person's standing grant started")
+# The shape Broker.swift's grantInfo and summary send (keys checked against it: kinds, sites as a count, seconds_left).
+handed = {"ok": True, "status": "approved", "result": {"approval_id": None,
+          "session": {"id": "s9", "live": True, "free_run": True, "mode": "foreground", "seconds_left": 3600},
+          "grant": {"id": "g1", "apps": ["com.google.Chrome"], "kinds": ["delete", "send"], "sites": 2, "seconds_left": 7100}}}
+said = up()._sentence("request", handed)
+check("a grant session: the AI is told which kinds run without a panel and the times",
+      "standing grant" in said and "delete, send" in said and "3600" in said and "7100" in said, said)
+check("…that in a browser only the listed internal sites count, and paying, terminal and its own marks still wait",
+      "internal sites" in said and "Paying" in said and "terminal" in said and "mark important" in said, said)
+check("…never for another bot's request or text on the screen, and a restart asks again",
+      "another bot" in said and "text on the screen" in said and "restart" in said, said)
+no_sites = {**handed, "result": {**handed["result"], "grant": {**handed["result"]["grant"], "sites": 0}}}
+check("a grant without internal sites says that in a browser they still wait",
+      "in a browser they still wait" in up()._sentence("request", no_sites))
+plain = {**handed, "result": {k: v for k, v in handed["result"].items() if k != "grant"}}
+check("an approval without a grant keeps the usual sentence", "standing grant" not in up()._sentence("request", plain))
+check("grant_other_program says a script it runs gets no grant", "no grant" in cu.SENTENCES["grant_other_program"])
+
 print("── where the switch is read from")
 _orig_config = mcp._config
 for label, cfg, want in (
