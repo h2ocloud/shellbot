@@ -345,7 +345,7 @@ per sender, 4000 chars, audit log). A message to a sleeping bot wakes it.
 
 **A hand-off with no tab behind it** (sfctl run over ssh, from cron or a terminal outside
 ShellBot, so no `SF_SID`) comes from the terminal: the receiver's header names
-"終端機（沒有分頁）" / "terminal (no tab)", the record's origin is `cli`, and its
+"未具名（分頁外）" / "unnamed sender (no tab)", the record's origin is `cli`, and its
 `a2a-result` succeeds into the log with a reply that says the sender has no tab and there is
 nothing more to report. A record from before this (origin empty) is answered the same way.
 It used to fail with `missing origin` every time, and a bot on a small local model ran that
@@ -354,6 +354,11 @@ already reported, the other side's to report) keeps its reason in `details.reaso
 `details.final`, and its message says that retrying will not help. A hand-off is not typed
 into a tab that is writing its memory to close: the sender is told to send it again once it
 has closed. The sfctl watcher itself stops a command that keeps failing (`sfctl_repeat.py`).
+
+Who sent is only what the caller says (`from_sid`, or `--as`). The app's own `SF_SID`, inherited
+from the tab it was started from, is dropped as it starts and never stands in for a blank sender. A
+job outside any tab sends with `env -u SF_SID sfctl a2a-send <role> "…"` and should say in the text
+which job it is.
 
 ## Finding a tab: search, idle, newest first
 

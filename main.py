@@ -5551,6 +5551,7 @@ def _win_app_identity() -> dict:
 
 def main():
     sf_trail.start(_dlog, TMP_DIR)
+    os.environ.pop("SF_SID", None)      # inherited from the tab that started the app: the app is no tab
     sf_config.mark_app_process()
     _self_heal_venv()
     _ensure_mic_usage_plist()

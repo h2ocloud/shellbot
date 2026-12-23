@@ -1,6 +1,5 @@
 """sfctl 與 Frame Link 之間的 A2A 接線。規則在 agent_link，這裡只碰分頁與 peer。"""
 
-import os
 import threading
 import time
 
@@ -161,7 +160,8 @@ def _from(api, args: dict):
             return None, sf_lang.pick(f"--as {as_role}: no external bot by that name in the roster",
                                       f"--as {as_role}：名冊裡沒有這個外部 bot")
         return f"ext:{as_role}", label
-    sid = (args.get("from_sid") or os.environ.get("SF_SID") or "").strip()
+    # The caller's own tab or nothing: never the app's SF_SID, which is only the tab it was started from.
+    sid = (args.get("from_sid") or "").strip()
     label = (args.get("from_label") or "").strip() or _label(api, sid) or agent_link.terminal_label()
     return sid, label
 
