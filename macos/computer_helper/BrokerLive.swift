@@ -598,7 +598,9 @@ extension Broker {
             || LiveRules.looksLikeSecret(typed) || hit?.consent == true
         // "Don't ask each step" was given for the apps the window listed: any other app asks at every step.
         let outside = session.freeRun && !LiveRules.inScope(bundleID: bundle, apps: session.apps)
-        let asCommit = commit || closes || drops || unread || byInput || outside || cannotRead != nil
+        // ... and by the names in a web page only in the browser measured on a real Mac: in any other browser every step asks.
+        let browserUnmeasured = session.freeRun && category == .browser && !LiveRules.pageNamesMeasured(bundleID: bundle)
+        let asCommit = commit || closes || drops || unread || byInput || outside || browserUnmeasured || cannotRead != nil
         let tier = LiveRules.tier(action: action, category: category, hit: hit, keys: keys,
                                   commit: asCommit, verified: session.verified, free: session.freeRun)
         let askedWithoutFree = LiveRules.tier(action: action, category: category, hit: hit, keys: keys,
@@ -672,7 +674,7 @@ extension Broker {
             lines.append(PanelLine(text: why == .app ? s.webAppWarn : (why == .focus ? s.noFocusWarn : s.noNameWarn), warn: true))
         }
         if session.freeRun {
-            lines.append(PanelLine(text: outside ? s.outsideApps : s.freeStillAsks, warn: true))
+            lines.append(PanelLine(text: outside ? s.outsideApps : (browserUnmeasured ? s.browserEveryStep : s.freeStillAsks), warn: true))
         }
         // From the third panel of a session on: where "don't ask each step" is. A hint only, no rule changes.
         if LiveRules.showsFreeHint(panelNumber: liveState.countPanel(session.id), freeRun: session.freeRun, verified: session.verified) {

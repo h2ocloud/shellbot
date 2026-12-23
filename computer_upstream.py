@@ -79,7 +79,7 @@ Live view (the person turned it on; experimental)
 13. An important step waits for the person: waiting_for_person and an approval_id; call mac_wait. On approved it is done:
    do not send it again, look. pi or opencode: every action waits. Else every step in browsers, mail, chat, file,
    terminal and AI apps waits, unless free_run ("don't ask each step"): then steps that send, delete, pay or close, share, grant,
-   type a password or key or paste in a browser (use mac_type), every step in terminal and AI apps or apps you did not name, "unread": true (target at a screen edge) and "no_name": true (a page's button, focus or a web-based app whose names cannot be read) wait; finance apps are refused.
+   type a password or key or paste in a browser (use mac_type), every step in terminal and AI apps, in browsers other than Chrome or in apps you did not name, "unread": true (target at a screen edge) and "no_name": true (a page's button, focus or a web-based app whose names cannot be read) wait; finance apps are refused.
 14. person_active: the person is using the computer, wait a few seconds. screen_changed: the target moved, look again.
    blocked_app (System Settings, password apps, remote desktop, VPN, ShellBot): stop and tell the person.
    app_unknown (the target app cannot be told): look again or ask the person. mac_stop ends the session."""
@@ -583,7 +583,7 @@ class MacUpstream(Upstream):
                     + (" It is a live session: you can look at the whole screen and use the mouse and keyboard (mac_look first)." if s.get("live") else
                        " It is not a live session: the live tools will say not_live." if self.live() else "")
                     + (" The person chose not to be asked each step (free_run): steps run without a panel, except ones that"
-                       " send, delete, pay, close, publish or grant, type a password or a key, and every step in terminal and AI apps or in an app you did not name; finance apps are refused. Do not ask"
+                       " send, delete, pay, close, publish or grant, type a password or a key, and every step in terminal and AI apps, in a browser other than Chrome or in an app you did not name; finance apps are refused. Do not ask"
                        " the person about small steps." if s.get("live") and s.get("free_run") else ""))
         if tool in ACTIONS and res.get("done") is True:
             if isinstance(res.get("frame"), dict):

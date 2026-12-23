@@ -212,6 +212,7 @@ extension SelfTest {
         ("test_free_run_needs_live_a_verified_ai_and_a_listed_length", testFreeRunGrant),
         ("test_free_run_steps_asked_only_for_the_app_kind_run", testFreeRunRuns),
         ("test_free_run_irreversible_steps_still_ask", testFreeRunStillAsks),
+        ("test_free_run_goes_by_page_names_only_in_chrome_other_browsers_ask_every_step", testFreeRunOtherBrowsers),
         ("test_close_button_and_trash_drop_ask_in_every_mode", testCloseButtonAndTrashAsk),
         ("test_hit_under_the_frame_skips_macos_screen_layers_and_finds_the_app", testHitUnderFrameOwner),
         ("test_hit_under_the_frame_terminal_and_send_still_ask_unread_asks", testHitUnderFrameAsks),
@@ -1387,19 +1388,19 @@ extension SelfTest {
             try expect(fake.performed.count == before + 1, "\(label) posted")
             try expect((r.result?["auto"] as? Bool == true) == auto, "\(label) auto=\(auto): \(r.result ?? [:])")
         }
-        fake.hit = HitInfo(role: "AXButton", title: "Search", pid: 500, bundleID: "com.apple.Safari")
-        try runs("click", ["x": 400, "y": 300], "a click in Safari")
+        fake.hit = HitInfo(role: "AXButton", title: "Search", pid: 500, bundleID: "com.google.Chrome")
+        try runs("click", ["x": 400, "y": 300], "a click in Chrome")
         fake.hit = HitInfo(role: "AXRow", title: "Documents", pid: 501, bundleID: "com.apple.finder")
         try runs("click", ["x": 400, "y": 300], "a click in Finder")
         fake.front = RunningApp(name: "Slack", bundleID: "com.tinyspeck.slackmacgap", pid: 402, active: true)
         try runs("type", ["text": "draft words"], "typing without Enter in Slack")
-        fake.front = RunningApp(name: "Safari", bundleID: "com.apple.Safari", pid: 500, active: true)
-        fake.focusedHit = HitInfo(role: "AXTextField", title: "Search", pid: 500, bundleID: "com.apple.Safari")
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 500, active: true)
+        fake.focusedHit = HitInfo(role: "AXTextField", title: "Search", pid: 500, bundleID: "com.google.Chrome")
         try runs("key", ["keys": "return"], "Enter in a browser's search field")
-        fake.focusedHit = HitInfo(role: "AXTextField", title: "Send a message", pid: 500, bundleID: "com.apple.Safari")
+        fake.focusedHit = HitInfo(role: "AXTextField", title: "Send a message", pid: 500, bundleID: "com.google.Chrome")
         try runs("key", ["keys": "a"], "a letter in a field titled Send a message (a field's title does not decide)")
         fake.focusedHit = nil
-        try runs("open", ["app": "com.apple.Safari"], "opening Safari")
+        try runs("open", ["app": "com.google.Chrome"], "opening Chrome")
         fake.front = RunningApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 321, active: true)
         fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 321, bundleID: "com.apple.TextEdit")
         try runs("click", ["x": 400, "y": 300], "a click in TextEdit (never asked)", auto: false)
@@ -1423,11 +1424,11 @@ extension SelfTest {
             rig.services.results[id]?(.deny)
             _ = rig.settle(callerIn(paneA), id)
         }
-        fake.hit = HitInfo(role: "AXButton", title: "送出", pid: 500, bundleID: "com.apple.Safari")
-        try asks("click", ["x": 400, "y": 300], "a 送出 button in Safari")
-        fake.hit = HitInfo(role: "AXButton", title: "Pay now", pid: 500, bundleID: "com.apple.Safari")
-        try asks("click", ["x": 400, "y": 300], "a Pay button in Safari")
-        fake.front = RunningApp(name: "Safari", bundleID: "com.apple.Safari", pid: 500, active: true)
+        fake.hit = HitInfo(role: "AXButton", title: "送出", pid: 500, bundleID: "com.google.Chrome")
+        try asks("click", ["x": 400, "y": 300], "a 送出 button in Chrome")
+        fake.hit = HitInfo(role: "AXButton", title: "Pay now", pid: 500, bundleID: "com.google.Chrome")
+        try asks("click", ["x": 400, "y": 300], "a Pay button in Chrome")
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 500, active: true)
         try asks("key", ["keys": "cmd+w"], "cmd+w (closes, maybe unsaved)")
         try asks("key", ["keys": "cmd+q"], "cmd+q")
         try asks("key", ["keys": "cmd+return"], "cmd+Enter")
@@ -1446,10 +1447,10 @@ extension SelfTest {
         try asks("click", ["x": 400, "y": 300], "a Run button in Script Editor")
         fake.hit = HitInfo(role: "AXButton", title: "Close", pid: 505, bundleID: "com.google.Chrome")
         try asks("click", ["x": 400, "y": 300], "a browser tab's Close button")
-        fake.front = RunningApp(name: "Safari", bundleID: "com.apple.Safari", pid: 500, active: true)
-        fake.focusedHit = HitInfo(role: "AXButton", title: "送出", pid: 500, bundleID: "com.apple.Safari")
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 500, active: true)
+        fake.focusedHit = HitInfo(role: "AXButton", title: "送出", pid: 500, bundleID: "com.google.Chrome")
         try asks("key", ["keys": "return"], "Enter on a focused 送出 button")
-        fake.focusedHit = HitInfo(role: "AXButton", title: "Delete account", pid: 500, bundleID: "com.apple.Safari")
+        fake.focusedHit = HitInfo(role: "AXButton", title: "Delete account", pid: 500, bundleID: "com.google.Chrome")
         try asks("key", ["keys": "space"], "Space on a focused Delete button")
         fake.focusedHit = nil
         fake.front = RunningApp(name: "Codex", bundleID: "com.openai.codex", pid: 403, active: true)
@@ -1457,10 +1458,10 @@ extension SelfTest {
         fake.front = RunningApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 321, active: true)
         try asks("press", ["element": 1], "a Close Window menu item")
         for title in ["Publish", "Authorize app", "Approve", "Revoke", "Regenerate token", "發布", "授權", "核准", "撤銷"] {
-            fake.hit = HitInfo(role: "AXButton", title: title, pid: 500, bundleID: "com.apple.Safari")
+            fake.hit = HitInfo(role: "AXButton", title: title, pid: 500, bundleID: "com.google.Chrome")
             try asks("click", ["x": 400, "y": 300], "a \(title) button")
         }
-        fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 500, bundleID: "com.apple.Safari")
+        fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 500, bundleID: "com.google.Chrome")
         try asks("click", ["x": 400, "y": 300, "commit": true], "a step the AI marked commit")
     }
 
@@ -1470,6 +1471,56 @@ extension SelfTest {
     static let underFrameScreens = [CGRect(x: 0, y: 0, width: 1512, height: 982), CGRect(x: 1512, y: 0, width: 1920, height: 1080)]
     static let ncPath = "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter"
     static let dockPath = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+
+    /// "Don't ask each step" goes by the names in a web page only in Chrome, the browser read on a real Mac. Every other browser,
+    /// Chromium ones and Chrome's own Beta included, asks at every step, also for a button whose name is read, and the panel says why.
+    /// A step the AI marks asks in Chrome as well. (Kept from 0.75.6, where no browser was free: there the rule was "every step".)
+    static func testFreeRunOtherBrowsers() throws {
+        let others = ["com.apple.Safari", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser",
+                      "com.google.Chrome.beta", "com.google.Chrome.canary"]
+        let rig = Rig()
+        let fake = FakeLive()
+        guard rig.grantFree(callerIn(paneA), live: fake, apps: others + ["com.google.Chrome"])?.freeRun == true else {
+            throw TestFailure(message: "no free-run session")
+        }
+        func step(_ tool: String, _ args: [String: Any]) throws -> (Reply, Int) {
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            var a = args; a["seq"] = seq
+            let before = fake.performed.count
+            return (rig.broker.handle(line: req(tool, a), caller: callerIn(paneA)), before)
+        }
+        func asks(_ tool: String, _ args: [String: Any], _ label: String, line: (PanelStrings) -> String) throws {
+            let (r, before) = try step(tool, args)
+            guard r.status == "waiting_for_person", let id = r.result?["approval_id"] as? String else {
+                throw TestFailure(message: "\(label) did not ask: \(r.status) \(r.error ?? "")")
+            }
+            try expect(fake.performed.count == before, "\(label): nothing posted before the answer")
+            let m = rig.services.presented.last?.model
+            try expect(m.map { m in m.actionLines.contains { $0.warn && $0.text == line(m.strings) } } == true, "\(label): the panel says why")
+            rig.services.results[id]?(.deny)
+            _ = rig.settle(callerIn(paneA), id)
+        }
+        for id in others {
+            fake.front = RunningApp(name: id, bundleID: id, pid: 510, active: true)
+            fake.hit = HitInfo(role: "AXButton", title: "Next", pid: 510, bundleID: id)
+            try asks("click", ["x": 400, "y": 300], "a named Next button in \(id)", line: { $0.browserEveryStep })
+            fake.focusedHit = HitInfo(role: "AXTextField", title: "Search", pid: 510, bundleID: id)
+            try asks("type", ["text": "weather"], "typing into a search field in \(id)", line: { $0.browserEveryStep })
+            fake.focusedHit = nil
+        }
+        // Chrome goes by the names: a named Next runs by itself, a Delete asks for what it is
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 505, active: true)
+        fake.hit = HitInfo(role: "AXButton", title: "Next", pid: 505, bundleID: "com.google.Chrome")
+        let (r, before) = try step("click", ["x": 400, "y": 300])
+        try expect(r.status == "done" && fake.performed.count == before + 1 && r.result?["auto"] as? Bool == true, "a named Next in Chrome runs: \(r.status)")
+        fake.hit = HitInfo(role: "AXButton", title: "Delete", pid: 505, bundleID: "com.google.Chrome")
+        try asks("click", ["x": 400, "y": 300], "a Delete button in Chrome", line: { $0.freeStillAsks })
+        // a step the AI marks asks, also where the name would let it run
+        fake.hit = HitInfo(role: "AXButton", title: "Next", pid: 505, bundleID: "com.google.Chrome")
+        try asks("click", ["x": 400, "y": 300, "commit": true], "a Next in Chrome the AI marked", line: { $0.freeStillAsks })
+        try expect(LiveRules.pageNamesMeasured(bundleID: "com.google.Chrome") && !LiveRules.pageNamesMeasured(bundleID: "com.google.Chrome.beta")
+                   && !LiveRules.pageNamesMeasured(bundleID: nil), "only Chrome itself is measured")
+    }
     static func underFrameWindows(own: Int32, under: ListedWindow) -> [ListedWindow] {
         [ListedWindow(pid: 90, path: ncPath, bounds: underFrameScreens[0], alpha: 1),
          ListedWindow(pid: 91, path: dockPath, bounds: underFrameScreens[1], alpha: 1),
@@ -1670,7 +1721,7 @@ extension SelfTest {
         let fake = FakeLive()
         rig.grantFree(callerIn(paneA), live: fake, minutes: 60)
         guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
-        fake.hit = HitInfo(role: "AXButton", title: "Search", pid: 500, bundleID: "com.apple.Safari")
+        fake.hit = HitInfo(role: "AXButton", title: "Search", pid: 500, bundleID: "com.google.Chrome")
         let r = rig.broker.handle(line: req("click", ["x": 400, "y": 300, "seq": seq]), caller: callerIn(paneA))
         try expect(r.status == "done", "ran: \(r.status)")
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }

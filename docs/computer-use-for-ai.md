@@ -168,7 +168,7 @@ whole computer, the window says so, and "Don't ask each step" is then not ticked
 Steps the helper can tell will send, delete, pay, close, publish, share, grant access or make a key or token, typing or putting in a
 password or something that looks like a key, a paste in a browser, an address that runs code, the browser's developer tools, "Continue" on a Google, GitHub
 or Microsoft sign-in page (when its address can be read), and every step in terminals, database clients and AI apps, still ask. In a web page Enter asks too, unless the focus is known to be a search field, the address bar, a form's
-one-line field or a control whose title decides; a focus that cannot be read asks. A button with no readable label is not asked.
+one-line field or a control whose title decides; a focus that cannot be read asks. In Chrome the helper reads a page's buttons during a live session and a button whose name cannot be read asks; in any other browser (Safari, Firefox, Edge, Brave, Arc, Chrome's own Beta and Canary) every step asks, because reading their pages has not been checked on a real Mac. Apps that show a web page inside ask at every step. Elsewhere a button with no readable label is not asked.
 While a live session exists the helper keeps the newest frame of the screen under the pointer in memory (about 2 a second, never
 written to disk) and shows a thin banner at the top of the screen with the stop key.
 
@@ -204,7 +204,7 @@ Live view (the person turned it on; experimental)
 13. An important step waits for the person: waiting_for_person and an approval_id; call mac_wait. On approved it is done:
    do not send it again, look. pi or opencode: every action waits. Else every step in browsers, mail, chat, file,
    terminal and AI apps waits, unless free_run ("don't ask each step"): then steps that send, delete, pay or close, share, grant,
-   type a password or key or paste in a browser (use mac_type), every step in terminal and AI apps or apps you did not name, "unread": true (target at a screen edge) and "no_name": true (a page's button, focus or a web-based app whose names cannot be read) wait; finance apps are refused.
+   type a password or key or paste in a browser (use mac_type), every step in terminal and AI apps, in browsers other than Chrome or in apps you did not name, "unread": true (target at a screen edge) and "no_name": true (a page's button, focus or a web-based app whose names cannot be read) wait; finance apps are refused.
 14. person_active: the person is using the computer, wait a few seconds. screen_changed: the target moved, look again.
    blocked_app (System Settings, password apps, remote desktop, VPN, ShellBot): stop and tell the person.
    app_unknown (the target app cannot be told): look again or ask the person. mac_stop ends the session.

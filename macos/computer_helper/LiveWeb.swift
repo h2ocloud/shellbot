@@ -24,6 +24,15 @@ extension LiveRules {
     /// Browsers whose pages are readable without asking.
     static let openBrowsers = ["com.apple.safari", "org.mozilla.firefox"]
 
+    /// The one browser whose page buttons were read on a real Mac (12/23, Chrome 159). "Don't ask each step" goes by the names in
+    /// a web page only there; in any other browser (Safari, Firefox, Edge, Brave, Arc, Chrome's own Beta and Canary) every step asks.
+    static let measuredBrowsers = ["com.google.chrome"]
+
+    static func pageNamesMeasured(bundleID: String?) -> Bool {
+        guard let id = bundleID?.lowercased() else { return false }
+        return measuredBrowsers.contains(id)
+    }
+
     /// A browser that opens its pages' elements only when asked.
     static func opensOnRequest(bundleID: String?) -> Bool {
         guard let id = bundleID?.lowercased(), category(bundleID: id) == .browser else { return false }
