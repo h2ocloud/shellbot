@@ -3,7 +3,462 @@ import Foundation
 
 // Self-test of Grant.swift and GrantPanel.swift: "hand it over".
 
+private let mail = "com.apple.mail"
+private let chrome = "com.google.Chrome"
+private let site = "intranet.example.com"
+private let binding1 = CallerBinding(peerPid: 999, peerStart: 51_000, aiPid: 950, aiStart: 50_000)
+
+/// A caller of paneA as the helper's lookup gives it, with the programs it found (the grant is given to these).
+private func bound(_ pane: PaneIdentity? = paneA, _ b: CallerBinding? = binding1, ai: AIKind = .claude) -> CallerInfo {
+    var c = callerIn(pane, ai: ai)
+    c.binding = b
+    return c
+}
+
 extension SelfTest {
     static let grantTests: [(String, () throws -> Void)] = [
+        ("test_grant_reasons_say_no_exactly_where_the_free_run_rule_says_no", testReasonsAgree),
+        ("test_grant_kinds_money_words_win_two_kinds_ask_permanent_and_odd_keys_never", testKinds),
+        ("test_grant_internal_sites_full_hosts_https_only_no_tricks_frames_and_excluded_paths", testSites),
+        ("test_grant_is_made_only_by_the_window_and_starts_later_requests_of_the_same_programs_only", testMadeAndMatched),
+        ("test_grant_window_offers_it_only_for_a_verified_live_request_with_named_ordinary_apps", testOffered),
+        ("test_grant_session_is_refused_to_another_program_in_the_same_tab", testOtherProgram),
+        ("test_grant_covers_only_ticked_kinds_never_the_ai_flag_money_or_unread_steps", testCoversKinds),
+        ("test_grant_in_a_browser_only_on_a_listed_site_read_twice_and_enter_in_a_form_is_send", testBrowserSites),
+        ("test_grant_ends_with_stop_lock_and_time_and_its_sessions_end_with_it", testEnds),
+        ("test_grant_summary_counts_each_kind_per_app_and_stays_open", testSummary),
+        ("test_grant_select_all_ticks_the_grant_and_its_three_kinds_not_the_sites", testSelectAll),
     ]
+
+    // MARK: the rules
+
+    static func testReasonsAgree() throws {
+        let titles: [String?] = [nil, "", "Send", "Submit", "Delete", "Remove", "Pay now", "下單", "訂閱", "Subscribe", "送出訂單", "Close",
+                                 "Close Window", "Quit", "Log Out", "Move to Trash", "Empty Trash", "Delete account", "永久刪除", "清空垃圾桶",
+                                 "Publish", "Authorize", "Allow", "Invite", "Make public", "Generate token", "Inspect", "Paste", "Next",
+                                 "OK", "Continue", "Clear History", "Send and Delete", "Permanently", "傳送", "刪除", "關閉", "發布"]
+        let roles = ["AXButton", "AXMenuItem", "AXLink", "AXStaticText"]
+        let keys: [String?] = [nil, "enter", "cmd+enter", "shift+enter", "cmd+delete", "cmd+shift+delete", "cmd+option+delete", "cmd+w",
+                               "cmd+shift+w", "cmd+q", "cmd+shift+q", "cmd+shift+d", "cmd+v", "f12", "cmd+option+i", "tab", "e", "ctrl+enter"]
+        let categories: [Category] = [.general, .communication, .browser, .fileManager, .powerTool]
+        var checked = 0
+        for c in categories { for role in roles { for t in titles { for k in keys {
+            let reasons = LiveRules.askReasons(category: c, role: role, title: t, keys: k)
+            let asks = LiveRules.stillAsksWhenFree(category: c, role: role, title: t, keys: k, commit: false)
+            try expect(reasons.isEmpty == !asks, "\(c) \(role) \(t ?? "nil") \(k ?? "nil"): reasons \(reasons), free run asks \(asks)")
+            // the whole step, menu items included: the free tier is L3 exactly when the step has a reason
+            let hit = HitInfo(role: role, title: t ?? "", pid: 1, bundleID: "x.y")
+            for action in [Action.element, .coordinate] {
+                let tier = LiveRules.tier(action: action, category: c, hit: hit, keys: k, commit: false, verified: true, free: true)
+                let step = LiveRules.stepReasons(category: c, hit: hit, keys: k, dropCategory: nil, dropHit: nil, verified: true)
+                try expect(step.isEmpty == (tier != .L3), "\(c) \(role) \(t ?? "nil") \(k ?? "nil") \(action): step reasons \(step), tier \(tier)")
+            }
+            checked += 1
+        } } } }
+        try expect(checked > 10_000, "the grid is wide: \(checked)")
+    }
+
+    static func testKinds() throws {
+        let all = Set(GrantKind.allCases)
+        func reasons(_ title: String?, _ role: String = "AXButton", _ keys: String? = nil, _ c: Category = .communication) -> Set<AskReason> {
+            LiveRules.stepReasons(category: c, hit: HitInfo(role: role, title: title ?? "", pid: 1, bundleID: mail), keys: keys,
+                                  dropCategory: nil, dropHit: nil, verified: true)
+        }
+        func kinds(_ r: Set<AskReason>) -> Set<GrantKind>? { r.allSatisfy { $0.needs != nil } ? GrantRules.kinds(r) : nil }
+        let named: [(String, Set<GrantKind>)] = [("Send", [.send]), ("Submit", [.send]), ("傳送", [.send]), ("Delete", [.delete]),
+                                                 ("Remove", [.delete]), ("刪除", [.delete]), ("Publish", [.publish]), ("發布", [.publish]), ("Invite", [.publish])]
+        for (title, want) in named {
+            try expect(kinds(reasons(title)) == want, "\(title) is \(want): \(reasons(title))")
+        }
+        for (title, role) in [("Close", "AXButton"), ("Move to Trash", "AXMenuItem"), ("Close Window", "AXMenuItem"), ("關閉", "AXButton")] {
+            try expect(kinds(reasons(title, role)) == [.delete], "\(title) is a delete: \(reasons(title, role))")
+        }
+        // never covered, Select all included
+        for title in ["送出訂單", "下單", "立即訂購", "訂閱", "Subscribe", "Order now", "Donate", "匯款", "儲值", "付款", "結帳", "Pay", "Buy",
+                      "Checkout", "Transfer", "Send and Delete", "Delete account", "永久刪除", "Delete permanently", "Empty Trash", "清空垃圾桶",
+                      "Quit", "Log Out", "Clear History", "Reset", "Authorize", "Allow", "Approve", "Revoke", "Generate token", "新增權杖",
+                      "Erase"] {
+            let r = reasons(title, title == "Empty Trash" || title == "Quit" || title == "Log Out" ? "AXMenuItem" : "AXButton")
+            try expect(!r.isEmpty && kinds(r) == nil, "\(title) is never handed over: \(r)")
+            try expect(!GrantRules.lets(r, kinds: all, inBrowser: false, siteListed: true), "\(title) asks with every kind ticked")
+        }
+        try expect(kinds(reasons("Inspect", "AXMenuItem", nil, .browser)) == nil && kinds(reasons(nil, "AXWebArea", "f12", .browser)) == nil
+                   && kinds(reasons(nil, "AXTextField", "cmd+v", .browser)) == nil, "developer tools and a paste in a browser: never")
+        try expect(reasons("送出訂單").contains(.moneyTitle) && reasons("送出訂單").contains(.sendTitle), "送出訂單 pays, whatever else it says")
+        try expect(reasons("Send and Publish").contains(.mixedTitle), "a name with two kinds asks")
+        // keys: only the plain ones
+        let plainKeys: [(String, Set<GrantKind>)] = [("cmd+enter", [.send]), ("enter", [.send]), ("cmd+delete", [.delete]), ("cmd+w", [.delete]), ("cmd+q", [.delete])]
+        for (k, want) in plainKeys {
+            try expect(kinds(reasons(nil, "AXTextArea", k)) == want, "\(k) is \(want): \(reasons(nil, "AXTextArea", k))")
+        }
+        for k in ["cmd+option+delete", "cmd+shift+delete", "cmd+shift+q", "cmd+option+q", "cmd+shift+w", "cmd+ctrl+delete", "ctrl+enter", "cmd+option+enter"] {
+            let r = reasons(nil, "AXTextArea", k)
+            try expect(!r.isEmpty && kinds(r) == nil, "\(k) is never handed over: \(r)")
+        }
+        try expect(kinds(reasons(nil, "AXTextArea", "cmd+shift+d")) == [.send], "Mail's send key is a send")
+        // what BrokerLive reads: only the close button, the Trash, a send in a page and a form's Enter are kinds
+        let coverable: Set<AskReason> = [.sendTitle, .sendKey, .mailSend, .webSend, .formEnter, .deleteTitle, .closeTitle, .deleteKey, .closeKey,
+                                         .quitKey, .closeButton, .trashDrop, .publishTitle, .sharesTitle]
+        for r in [AskReason.powerTool, .moneyTitle, .mixedTitle, .closingOther, .permanent, .grantTitle, .makesKey, .devTools, .paste, .otherKey,
+                  .aiMarked, .unverified, .unread, .password, .scriptURL, .secret, .consent, .outside, .browserUnmeasured, .cannotRead] {
+            try expect(!r.covered(by: all) && !coverable.contains(r), "\(r) is never covered")
+        }
+        for r in coverable { try expect(r.covered(by: all), "\(r) can be covered") }
+        try expect(!GrantRules.lets([], kinds: all, inBrowser: false, siteListed: true), "no reason: nothing to cover (the step did not ask)")
+        try expect(!GrantRules.lets([.sendTitle], kinds: [.delete, .publish], inBrowser: false, siteListed: true), "an unticked kind asks")
+        try expect(GrantRules.lets([.sendTitle, .closeButton], kinds: [.send, .delete], inBrowser: false, siteListed: false), "both ticked: runs")
+        try expect(!GrantRules.lets([.sendTitle], kinds: all, inBrowser: true, siteListed: false), "in a browser off the list: asks")
+    }
+
+    static func testSites() throws {
+        let text = """
+        # internal sites
+        \(site)
+        https://wiki.example.com/
+        files.example.com !/static/webtools/ !/upload/
+        *.example.com
+        http://plain.example.com
+        port.example.com:8443
+        path.example.com/app
+        user@who.example.com
+        localhost
+        \(site)
+        """
+        let (sites, ignored) = GrantRules.parseSites(text)
+        try expect(sites.map { $0.host } == [site, "wiki.example.com", "files.example.com"], "hosts: \(sites.map { $0.host })")
+        try expect(sites[2].excluded == ["/static/webtools/", "/upload/"], "excluded paths: \(sites[2].excluded)")
+        try expect(ignored.count == 7, "wildcards, other schemes, ports, paths, users, bare names and repeats are ignored: \(ignored)")
+        func listed(_ pages: [String]?) -> Bool { GrantRules.siteListed(pages, sites: sites) }
+        for ok in ["https://\(site)/form", "https://\(site)", "https://\(site):443/x", "https://INTRANET.example.com./x?q=1",
+                   "https://files.example.com/docs/a", "https://files.example.com/static/webtoolsx/"] {
+            try expect(listed([ok]), "\(ok) is listed")
+        }
+        for no in ["http://\(site)/form", "https://\(site).evil.test/", "https://evil.test/?next=\(site)", "https://evil.test/\(site)/",
+                   "https://\(site)@evil.test/", "https://me@\(site)/", "https://\(site):8443/", "https://sub.\(site)/", "about:blank",
+                   "blob:https://\(site)/0b1c", "data:text/html,<b>\(site)</b>", "", "javascript:alert(1)",
+                   "https://files.example.com/static/webtools/page.html", "https://files.example.com/Static/WebTools/x",
+                   "https://files.example.com/static//webtools/x", "https://files.example.com/static/%77ebtools/x",
+                   "https://files.example.com/a/../static/webtools/x", "https://files.example.com/static/%2e/webtools/x",
+                   "https://files.example.com/upload"] {
+            try expect(!listed([no]), "\(no) is not listed")
+        }
+        try expect(!listed(nil) && !listed([]), "nothing read: not listed")
+        try expect(!listed(["https://\(site)/frame", "https://evil.test/"]), "a listed frame inside a page that is not: not listed")
+        try expect(!listed(["https://evil.test/frame", "https://\(site)/"]), "a frame of another site inside a listed page: not listed")
+        try expect(listed(["https://\(site)/frame", "https://wiki.example.com/"]), "every page around it listed: listed")
+        try expect(!GrantRules.siteListed(["https://\(site)/"], sites: []), "an empty list lists nothing")
+    }
+
+    // MARK: making and matching
+
+    /// A live free-run request with the window answered: `grant` is what the hand-over part says.
+    private static func ask(_ rig: Rig, _ caller: CallerInfo, apps: [String] = [mail], grant: GrantChoice?, live fake: FakeLive? = nil,
+                            minutes: Int = 30) -> (Reply, PanelModel?) {
+        if let f = fake { rig.broker.live = f }
+        let r = rig.broker.handle(line: req("session_request", ["apps": apps, "reason": "test", "live": true]), caller: caller)
+        guard r.status == "waiting_for_person", let id = r.result?["approval_id"] as? String else { return (r, nil) }
+        let model = rig.services.presented.last?.model
+        rig.services.results[id]?(.allow(foreground: false, live: true, freeMinutes: minutes, grant: grant))
+        return (r, model)
+    }
+
+    static func testMadeAndMatched() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        let (first, model) = ask(rig, bound(), apps: [mail, "com.apple.Notes"], grant: GrantChoice(hours: 2, kinds: [.send], sites: false), live: fake)
+        try expect(first.status == "waiting_for_person" && model?.grantOffered == true, "the first request asks in the window, which offers it")
+        guard let g = rig.policy.grant(for: paneA), let s = rig.policy.session(for: paneA) else { throw TestFailure(message: "no grant") }
+        try expect(s.grantId == g.id && !s.byGrant && g.kinds == [.send] && g.binding == binding1 && g.endsAt - g.createdAt == 7200,
+                   "the window's session is covered by the grant, for 2 hours, for these programs")
+        let shown = rig.services.presented.count
+        // the same programs, apps within the grant: no window
+        rig.clock.t += 600
+        let again = rig.broker.handle(line: req("session_request", ["apps": [mail], "reason": "next", "live": true]), caller: bound())
+        try expect(again.status == "approved" && rig.services.presented.count == shown, "a later request starts without the window: \(again.status)")
+        let s2 = rig.policy.session(for: paneA)
+        try expect(s2?.byGrant == true && s2?.freeRun == true && s2?.grantId == g.id && s2?.apps == [mail], "a session of the grant, free run")
+        try expect((again.result?["grant"] as? [String: Any])?["kinds"] as? [String] == ["send"], "the reply says what the grant covers")
+        // anything else asks in the window again
+        let others: [(CallerInfo, [String], Bool, String)] = [
+            (bound(), [mail, "com.apple.Safari"], true, "an app outside the grant"),
+            (bound(paneA, CallerBinding(peerPid: 1234, peerStart: 51_000, aiPid: 950, aiStart: 50_000)), [mail], true, "another connecting program in the same tab"),
+            (bound(paneA, CallerBinding(peerPid: 999, peerStart: 99_999, aiPid: 950, aiStart: 50_000)), [mail], true, "the same pid started again"),
+            (bound(paneA, CallerBinding(peerPid: 999, peerStart: 51_000, aiPid: 951, aiStart: 50_000)), [mail], true, "another AI program"),
+            (bound(paneA, nil), [mail], true, "programs the helper could not tell"),
+            (bound(paneB), [mail], true, "another tab"),
+            (bound(), [mail], false, "a request that is not live"),
+        ]
+        for (caller, apps, live, label) in others {
+            let r = rig.broker.handle(line: req("session_request", ["apps": apps, "reason": "x", "live": live]), caller: caller)
+            try expect(r.status == "waiting_for_person", "\(label) asks in the window: \(r.status)")
+            if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.allow(foreground: false)) }
+            try expect(rig.policy.grant(for: paneA)?.id == g.id, "\(label): the grant itself stays")
+        }
+        let outside = rig.broker.handle(line: req("session_request", ["apps": [mail], "reason": "x", "live": true]), caller: .notInTab(peerPid: 999))
+        try expect(outside.status == "not_in_tab", "outside a tab: refused as ever")
+        // a grant is never made without the window's box, or from a window that did not offer it
+        let rig2 = Rig()
+        _ = ask(rig2, bound(), grant: nil, live: FakeLive())
+        try expect(rig2.policy.grant(for: paneA) == nil, "Allow without the box: no grant")
+        _ = ask(rig2, bound(paneB, nil), grant: GrantChoice(hours: 1, kinds: [.send], sites: false), live: FakeLive())
+        try expect(rig2.policy.grant(for: paneB) == nil, "a window that did not offer it: no grant, whatever comes back")
+        let rig3 = Rig()
+        _ = ask(rig3, bound(), grant: GrantChoice(hours: 1, kinds: [.send], sites: false), live: FakeLive(), minutes: 0)
+        try expect(rig3.policy.grant(for: paneA) == nil, "without \"don't ask each step\": no grant")
+        _ = ask(rig3, bound(), grant: GrantChoice(hours: 3, kinds: [.send], sites: false), live: FakeLive())
+        try expect(rig3.policy.grant(for: paneA) == nil, "a length the window does not offer: no grant")
+    }
+
+    static func testOffered() throws {
+        let rig = Rig()
+        rig.broker.live = FakeLive()
+        func offered(_ caller: CallerInfo, _ apps: [String], live: Bool = true) -> Bool? {
+            let before = rig.services.presented.count
+            let r = rig.broker.handle(line: req("session_request", ["apps": apps, "reason": "x", "live": live]), caller: caller)
+            guard rig.services.presented.count == before + 1, let id = r.result?["approval_id"] as? String else { return nil }
+            let m = rig.services.presented.last?.model
+            rig.services.results[id]?(.deny)
+            rig.clock.t += rig.policy.limits.lockoutSeconds + rig.policy.limits.cooldownAfterDeny + 1
+            return m?.grantOffered
+        }
+        try expect(offered(bound(), [mail]) == true, "a verified AI, live, named ordinary apps: offered")
+        try expect(offered(bound(paneA, binding1, ai: .pi), [mail]) == false, "an AI that cannot be verified: not offered")
+        try expect(offered(bound(), []) == false, "the whole computer: not offered")
+        try expect(offered(bound(), [mail], live: false) == false, "not live: not offered")
+        try expect(offered(bound(), [mail, "com.apple.Terminal"]) == false, "with a terminal: not offered")
+        try expect(offered(bound(), [mail, "com.apple.stocks"]) == false, "with a finance app: not offered")
+        try expect(offered(bound(paneA, nil), [mail]) == false, "programs the helper could not tell: not offered")
+        rig.services.sitesText = "\(site)\n*.example.com\n"
+        _ = rig.broker.handle(line: req("session_request", ["apps": [mail], "reason": "x", "live": true]), caller: bound())
+        let m = rig.services.presented.last?.model
+        try expect(m?.grantSites.map { $0.host } == [site] && m?.grantSitesIgnored == 1, "the window lists the sites of the file, one line ignored")
+    }
+
+    private static func step(_ rig: Rig, _ caller: CallerInfo, _ fake: FakeLive, _ tool: String, _ args: [String: Any]) throws -> (Reply, Int) {
+        guard let seq = rig.lookSeq(caller) else { throw TestFailure(message: "no seq") }
+        var a = args; a["seq"] = seq
+        let before = fake.performed.count
+        return (rig.broker.handle(line: req(tool, a), caller: caller), before)
+    }
+
+    private static func asks(_ rig: Rig, _ caller: CallerInfo, _ fake: FakeLive, _ r: (Reply, Int), _ label: String) throws {
+        guard r.0.status == "waiting_for_person", let id = r.0.result?["approval_id"] as? String else {
+            throw TestFailure(message: "\(label) did not ask: \(r.0.status) \(r.0.error ?? "")")
+        }
+        try expect(fake.performed.count == r.1, "\(label): nothing done before the answer")
+        rig.services.results[id]?(.deny)
+        _ = rig.settle(caller, id)
+    }
+
+    private static func runs(_ r: (Reply, Int), _ fake: FakeLive, _ label: String, kinds: [String]) throws {
+        try expect(r.0.status == "done" && fake.performed.count == r.1 + 1, "\(label) runs: \(r.0.status) \(r.0.error ?? "")")
+        try expect(r.0.result?["granted"] as? [String] == kinds, "\(label): the reply names the kinds \(String(describing: r.0.result?["granted"]))")
+    }
+
+    static func testOtherProgram() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        _ = ask(rig, bound(), grant: GrantChoice(hours: 1, kinds: [.send], sites: false), live: fake)
+        let r = rig.broker.handle(line: req("session_request", ["apps": [mail], "reason": "x", "live": true]), caller: bound())
+        try expect(r.status == "approved", "a session of the grant: \(r.status)")
+        let script = bound(paneA, CallerBinding(peerPid: 4242, peerStart: 70_000, aiPid: 950, aiStart: 50_000))
+        for tool in ["look", "click"] {
+            let s = rig.broker.handle(line: req(tool, ["x": 10, "y": 10, "seq": 1]), caller: script)
+            try expect(s.status == "grant_other_program", "a script of the same AI in the same tab cannot \(tool) in it: \(s.status)")
+        }
+        try expect(rig.lookSeq(bound()) != nil, "the program it was given to can")
+        // the session the window itself opened stays the tab's, as before: another program there gets no kinds covered
+        let rig2 = Rig()
+        let f2 = FakeLive()
+        f2.front = RunningApp(name: "Mail", bundleID: mail, pid: 600, active: true)
+        _ = ask(rig2, bound(), grant: GrantChoice(hours: 1, kinds: [.send], sites: false), live: f2)
+        f2.hit = HitInfo(role: "AXButton", title: "Send", pid: 600, bundleID: mail)
+        try asks(rig2, script, f2, try step(rig2, script, f2, "click", ["x": 400, "y": 300]), "Send from another program in the window's session")
+        try runs(try step(rig2, bound(), f2, "click", ["x": 400, "y": 300]), f2, "Send from the program the grant was given to", kinds: ["send"])
+    }
+
+    static func testCoversKinds() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        fake.front = RunningApp(name: "Mail", bundleID: mail, pid: 600, active: true)
+        _ = ask(rig, bound(), apps: [mail, "com.apple.finder"], grant: GrantChoice(hours: 1, kinds: [.send, .delete], sites: false), live: fake)
+        let c = bound()
+        func button(_ title: String, _ id: String = mail, role: String = "AXButton") { fake.hit = HitInfo(role: role, title: title, pid: 600, bundleID: id) }
+        button("Send")
+        try runs(try step(rig, c, fake, "click", ["x": 400, "y": 300]), fake, "Send in Mail", kinds: ["send"])
+        button("Delete")
+        try runs(try step(rig, c, fake, "click", ["x": 400, "y": 300]), fake, "Delete in Mail", kinds: ["delete"])
+        button("Next")
+        let plain = try step(rig, c, fake, "click", ["x": 400, "y": 300])
+        try expect(plain.0.status == "done" && plain.0.result?["granted"] == nil, "a step nothing asks for runs as in any free run")
+        for (title, label) in [("Publish", "an unticked kind"), ("Pay now", "pay"), ("送出訂單", "an order"), ("Subscribe", "a subscription"),
+                               ("Send and Publish", "two kinds"), ("Delete account", "a permanent delete"), ("Authorize", "giving access")] {
+            button(title)
+            try asks(rig, c, fake, try step(rig, c, fake, "click", ["x": 400, "y": 300]), "\(label) (\(title))")
+        }
+        button("Next")
+        try asks(rig, c, fake, try step(rig, c, fake, "click", ["x": 400, "y": 300, "commit": true]), "a step the AI marked important")
+        button("Send")
+        fake.hit?.unread = true
+        try asks(rig, c, fake, try step(rig, c, fake, "click", ["x": 400, "y": 300]), "a Send that could not be read")
+        button("Send", "com.apple.Notes")
+        try asks(rig, c, fake, try step(rig, c, fake, "click", ["x": 400, "y": 300]), "a Send in an app the session did not name")
+        // keys: plain ones only
+        fake.focusedHit = HitInfo(role: "AXTextArea", title: "Message", pid: 600, bundleID: mail)
+        try runs(try step(rig, c, fake, "key", ["keys": "cmd+enter"]), fake, "cmd+Enter in Mail", kinds: ["send"])
+        fake.front = RunningApp(name: "Finder", bundleID: "com.apple.finder", pid: 601, active: true)
+        fake.focusedHit = HitInfo(role: "AXRow", title: "report.txt", pid: 601, bundleID: "com.apple.finder")
+        try runs(try step(rig, c, fake, "key", ["keys": "cmd+delete"]), fake, "cmd+delete in Finder", kinds: ["delete"])
+        try asks(rig, c, fake, try step(rig, c, fake, "key", ["keys": "cmd+option+delete"]), "cmd+option+delete (deletes at once)")
+        try asks(rig, c, fake, try step(rig, c, fake, "key", ["keys": "cmd+shift+delete"]), "cmd+shift+delete (empties the Trash)")
+    }
+
+    static func testBrowserSites() throws {
+        func rigWith(_ choice: GrantChoice, sites: String?) throws -> (Rig, FakeLive) {
+            let rig = Rig()
+            rig.services.sitesText = sites
+            let fake = FakeLive()
+            fake.front = RunningApp(name: "Google Chrome", bundleID: chrome, pid: 505, active: true)
+            _ = ask(rig, bound(), apps: [chrome], grant: choice, live: fake)
+            guard rig.policy.grant(for: paneA) != nil else { throw TestFailure(message: "no grant") }
+            fake.hit = HitInfo(role: "AXButton", title: "Submit", pid: 505, bundleID: chrome)
+            return (rig, fake)
+        }
+        let c = bound()
+        let all = Set(GrantKind.allCases)
+        // no list, or the box not ticked: a send in a browser asks on every site
+        let (r0, f0) = try rigWith(GrantChoice(hours: 1, kinds: all, sites: false), sites: "\(site)\n")
+        f0.pages = ["https://\(site)/form"]
+        try asks(r0, c, f0, try step(r0, c, f0, "click", ["x": 400, "y": 300]), "Submit with the sites box unticked")
+        let (r1, f1) = try rigWith(GrantChoice(hours: 1, kinds: all, sites: true), sites: nil)
+        f1.pages = ["https://\(site)/form"]
+        try asks(r1, c, f1, try step(r1, c, f1, "click", ["x": 400, "y": 300]), "Submit with no list on this Mac")
+        // the list ticked: only on a listed site, read before and again just before the step
+        let (rig, fake) = try rigWith(GrantChoice(hours: 1, kinds: all, sites: true), sites: "\(site)\n")
+        fake.pages = ["https://\(site)/form"]
+        try runs(try step(rig, c, fake, "click", ["x": 400, "y": 300]), fake, "Submit on a listed site", kinds: ["send"])
+        try expect(fake.pageReads.count == 2, "the address was read before and again just before the step: \(fake.pageReads.count)")
+        for (pages, label) in [(["https://other.example.org/form"], "another site"), (nil, "an address that cannot be read"),
+                               (["about:blank"], "about:blank"), (["https://\(site)/frame", "https://evil.test/"], "a listed frame in another site")] {
+            fake.pages = pages
+            fake.pageReads = []
+            try asks(rig, c, fake, try step(rig, c, fake, "click", ["x": 400, "y": 300]), "Submit on \(label)")
+        }
+        fake.pages = ["https://\(site)/form"]
+        fake.pagesNext = .some(["https://other.example.org/"])
+        fake.pageReads = []
+        let (moved, before) = try step(rig, c, fake, "click", ["x": 400, "y": 300])
+        try expect(moved.status == "screen_changed" && fake.performed.count == before, "the page changed before the step: nothing done (\(moved.status))")
+        fake.pagesNext = nil
+        fake.hit = HitInfo(role: "AXButton", title: "送出訂單", pid: 505, bundleID: chrome)
+        try asks(rig, c, fake, try step(rig, c, fake, "click", ["x": 400, "y": 300]), "an order on a listed site")
+        // the list in the file changes after Allow: the grant keeps the list it was given
+        rig.services.sitesText = "other.example.org\n"
+        fake.hit = HitInfo(role: "AXButton", title: "Submit", pid: 505, bundleID: chrome)
+        fake.pages = ["https://other.example.org/form"]
+        try asks(rig, c, fake, try step(rig, c, fake, "click", ["x": 400, "y": 300]), "Submit on a site added to the file later")
+        // Enter in a page's form field: a send under the grant
+        fake.pages = ["https://\(site)/form"]
+        fake.focusedHit = HitInfo(role: "AXTextField", title: "Name", pid: 505, bundleID: chrome)
+        try runs(try step(rig, c, fake, "key", ["keys": "enter"]), fake, "Enter in a form field on a listed site", kinds: ["send"])
+        fake.pages = ["https://other.example.org/form"]
+        try asks(rig, c, fake, try step(rig, c, fake, "key", ["keys": "enter"]), "Enter in a form field on another site")
+        let (rs, fs) = try rigWith(GrantChoice(hours: 1, kinds: [.delete], sites: true), sites: "\(site)\n")
+        fs.pages = ["https://\(site)/form"]
+        fs.focusedHit = HitInfo(role: "AXTextField", title: "Name", pid: 505, bundleID: chrome)
+        try asks(rs, c, fs, try step(rs, c, fs, "key", ["keys": "enter"]), "Enter in a form field without send ticked")
+        // a plain free run (no grant) is as before: Enter in a one-line field runs
+        let plain = Rig()
+        let fp = FakeLive()
+        fp.front = RunningApp(name: "Google Chrome", bundleID: chrome, pid: 505, active: true)
+        guard plain.grantFree(callerIn(paneA), live: fp, apps: [chrome])?.freeRun == true else { throw TestFailure(message: "no free run") }
+        fp.focusedHit = HitInfo(role: "AXTextField", title: "Name", pid: 505, bundleID: chrome)
+        let (e, b) = try step(plain, callerIn(paneA), fp, "key", ["keys": "enter"])
+        try expect(e.status == "done" && fp.performed.count == b + 1, "no grant: Enter in a form field runs as before (\(e.status))")
+    }
+
+    static func testEnds() throws {
+        for reason in ["stop_key", "banner_stop", "screen_locked", "sleep", "voice_stop", "shellbot_gone"] {
+            let rig = Rig()
+            _ = ask(rig, bound(), grant: GrantChoice(hours: 8, kinds: [.send], sites: false), live: FakeLive())
+            _ = rig.broker.handle(line: req("session_request", ["apps": [mail], "reason": "x", "live": true]), caller: bound())
+            rig.broker.endAll(reason: reason, personDenied: reason != "shellbot_gone")
+            try expect(rig.policy.grant(for: paneA) == nil && rig.policy.session(for: paneA) == nil, "\(reason): the grant and its session end")
+            try expect(rig.policy.lastEndedGrant(for: paneA)?.reason == reason && rig.services.summaries.count == 1, "\(reason): one summary")
+            let again = rig.broker.handle(line: req("session_request", ["apps": [mail], "reason": "x", "live": true]), caller: bound())
+            try expect(again.status != "approved", "\(reason): the next request does not start by itself (\(again.status))")
+        }
+        // its time: the grant and the session it covers end together
+        let rig = Rig()
+        _ = ask(rig, bound(), grant: GrantChoice(hours: 1, kinds: [.send], sites: false), live: FakeLive(), minutes: 120)
+        guard let g = rig.policy.grant(for: paneA) else { throw TestFailure(message: "no grant") }
+        try expect(rig.policy.session(for: paneA)?.expiresAt == rig.clock.t + 7200, "the window's own session keeps its own length")
+        rig.clock.t = g.endsAt - 1800
+        let r = rig.broker.handle(line: req("session_request", ["apps": [mail], "reason": "x", "live": true]), caller: bound())
+        try expect(r.status == "approved" && rig.policy.session(for: paneA)?.expiresAt == g.endsAt, "a session of the grant never outlasts it")
+        rig.clock.t = g.endsAt
+        rig.broker.tick()
+        try expect(rig.policy.grant(for: paneA) == nil && rig.policy.session(for: paneA) == nil, "at its time the grant and its session end")
+        try expect(rig.policy.lastEndedGrant(for: paneA)?.reason == "expired" && rig.services.summaries.count == 1, "one summary, reason expired")
+        // the AI's own stop ends its session, not the person's grant
+        let rig2 = Rig()
+        _ = ask(rig2, bound(), grant: GrantChoice(hours: 1, kinds: [.send], sites: false), live: FakeLive())
+        _ = rig2.broker.handle(line: req("stop"), caller: bound())
+        try expect(rig2.policy.session(for: paneA) == nil && rig2.policy.grant(for: paneA) != nil, "mac_stop ends the session only")
+    }
+
+    static func testSummary() throws {
+        let dir = testDir("grant-summary")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let rig = Rig(log: AuditLog(dir: dir))
+        rig.services.names[mail] = "Mail"
+        let fake = FakeLive()
+        fake.front = RunningApp(name: "Mail", bundleID: mail, pid: 600, active: true)
+        _ = ask(rig, bound(), grant: GrantChoice(hours: 1, kinds: [.send, .delete], sites: false), live: fake)
+        let c = bound()
+        for title in ["Send", "Send", "Delete", "Next"] {
+            fake.hit = HitInfo(role: "AXButton", title: title, pid: 600, bundleID: mail)
+            _ = try step(rig, c, fake, "click", ["x": 400, "y": 300])
+        }
+        fake.hit = HitInfo(role: "AXButton", title: "Pay", pid: 600, bundleID: mail)
+        try asks(rig, c, fake, try step(rig, c, fake, "click", ["x": 400, "y": 300]), "Pay")
+        fake.hit = HitInfo(role: "AXButton", title: "Send", pid: 600, bundleID: "com.apple.systempreferences")
+        _ = try step(rig, c, fake, "click", ["x": 400, "y": 300])
+        rig.broker.endAll(reason: "stop_key", personDenied: true)
+        guard let s = rig.policy.lastEndedGrant(for: paneA) else { throw TestFailure(message: "no summary") }
+        try expect(s.stats.steps == 4 && s.stats.asked == 1 && s.stats.refused == 1, "steps, asked, refused: \(s.stats)")
+        try expect(s.stats.covered[.send] == [mail: 2] && s.stats.covered[.delete] == [mail: 1] && s.stats.covered[.publish] == nil,
+                   "each kind counted per app: \(s.stats.covered)")
+        let lines = rig.services.summaries.first ?? []
+        try expect(lines.contains("送出（沒問你）：Mail 2") || lines.contains("Send without asking: Mail 2"), "the window names the app and the count: \(lines)")
+        try expect(lines.contains("Delete or close without asking: Mail 1"), "and each ticked kind on its own line: \(lines)")
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
+        let text = files.first.flatMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) } ?? ""
+        try expect(text.contains("grant_end:stop_key:") && text.contains("covered=[send:com.apple.mail=2;delete:com.apple.mail=1]"),
+                   "the log has the summary line")
+        try expect(text.contains("\"decision\":\"grant:auto:done:send\"") || text.contains("grant:auto:done"), "each covered step is logged with its kind")
+        try expect(text.contains("approved:free=30m:grant=1h:send+delete:sites=0"), "the window's answer is logged with the grant")
+        let st = rig.broker.handle(line: req("status"), caller: c)
+        try expect(((st.result?["last_grant"] as? [String: Any])?["steps"] as? Int) == 4, "status tells the tab how its last grant went")
+    }
+
+    static func testSelectAll() throws {
+        let none = PanelBoxes(foreground: false, live: true, free: true, grant: false, kinds: [])
+        let all = none.selectingAll
+        try expect(all.grant == true && all.kinds == Set(GrantKind.allCases) && all.allShown, "Select all ticks the grant and its three kinds")
+        try expect(!PanelBoxes(foreground: true, live: true, free: true, grant: true, kinds: [.send]).allShown, "two kinds left: Select all still has work")
+        let notOffered = PanelBoxes(foreground: false, live: true, free: true).selectingAll
+        try expect(notOffered.grant == nil && notOffered.kinds.isEmpty, "Select all adds no hand-over where none is offered")
+        try expect(!PanelBoxes(foreground: false, live: true, free: false, grant: true).grantAvailable, "without \"don't ask each step\" it does not count")
+        let zh = GrantStrings.zhHant.includesLine(Set(GrantKind.allCases)) ?? ""
+        try expect(zh.hasPrefix("包含：送出、刪除或關閉、對外發布或分享"), "the warning names all three: \(zh)")
+        try expect(GrantStrings.en.includesLine([]) == nil, "nothing ticked: no warning")
+        for s in [GrantStrings.en, GrantStrings.zhHant] {
+            for word in s == .en ? ["pay", "order", "subscribe", "transfer", "passwords", "terminal", "marks important", "OK or Continue",
+                                    "takes no messages"]
+                                 : ["付款", "下單", "訂閱", "轉帳", "密碼", "終端機", "AI 自己標重要", "「確定」「Continue」", "不收訊息"] {
+                try expect(s.note.contains(word), "the window says \(word) never goes without asking")
+            }
+        }
+    }
 }

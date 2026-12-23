@@ -109,6 +109,9 @@ extension LiveRules {
         r.formUnion(titleReasons(role: role, title: title, keys: keys, category: category))
         if let k = keys, CommitRules.keysAreCommit(k, category: category) || closesOrDeletes(k) { r.insert(keyReason(k)) }
         if sendsMail(keys, category: category) { r.insert(.mailSend) }
+        // developer tools and a paste in a browser by their keys alone (F12, cmd+option+i, cmd+v)
+        if opensDevTools(keys: keys, title: title, category: category) { r.insert(.devTools) }
+        if pastesInBrowser(keys: keys, role: role, title: title, category: category) { r.insert(.paste) }
         return r
     }
 
