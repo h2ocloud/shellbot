@@ -387,6 +387,21 @@ class AccountManager:
         ]
         return hits[0] if len(hits) == 1 else None
 
+    def ref_for_dir(self, cfg: dict, provider: str, directory) -> str | None:
+        """Registered profile ref whose folder is ``directory``, else None.
+
+        A tab can run in a profile's folder (CLAUDE_CONFIG_DIR / CODEX_HOME) while
+        its own ref record is lost; the folder still names the profile.
+        """
+        if not directory:
+            return None
+        target = os.path.realpath(str(directory))
+        for item in (((cfg.get("accounts") or {}).get("profiles") or {}).get(provider) or []):
+            ref = item.get("id")
+            if ref and os.path.realpath(str(self._profile_dir(provider, ref))) == target:
+                return ref
+        return None
+
     def valid_ref(self, cfg: dict, provider: str, ref: str) -> bool:
         return bool(ref and self.profile(cfg, provider, ref)
                     and self._profile_dir(provider, ref).is_dir())
