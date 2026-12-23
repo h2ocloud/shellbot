@@ -23,6 +23,11 @@ enum FxRules {
     static let cursorFade: TimeInterval = 1.5
     /// How wide the screen frame is, in points: a thin band at the edges, nothing across the middle of the screen.
     static let frameThickness: CGFloat = 18
+    /// The glow is one ring with round corners, cut into the four bands: the corners' radius, and how far in the glow reaches.
+    /// The two are chosen so that the ring's corner never leaves the bands (`frameFits`).
+    static let frameCorner: CGFloat = 22
+    static let frameGlow: CGFloat = 16
+    static let frameLine: CGFloat = 2
     /// The cursor effect fades over this long once its `cursorFade` is over.
     static let cursorFadeSeconds: TimeInterval = 1.0
     /// The screen frame flashes brighter for this long on every performed step, then is back to normal.
@@ -156,6 +161,27 @@ enum FxRules {
         ]
     }
 
+    /// How far a point is inside the ring's outer edge, from its distances to the nearest upright and level screen edge.
+    /// Along a side that is the distance to the edge; in a corner it goes round the arc. Negative: outside the round corner.
+    static func ringDepth(fromSide x: CGFloat, fromEnd y: CGFloat, corner r: CGFloat = frameCorner) -> CGFloat {
+        guard x < r, y < r else { return min(x, y) }
+        return r - hypot(r - x, r - y)
+    }
+
+    /// How strong the ring is at that depth, 0 to 1: a thin line at the edge, then a glow that runs out softly. `pixel` is one
+    /// pixel in points: the round edge is smoothed over that much.
+    static func ringStrength(depth d: CGFloat, bright: Bool, pixel: CGFloat = 0.5) -> CGFloat {
+        let line: CGFloat = bright ? frameLine + 1 : frameLine
+        let inside = min(1, max(0, d / pixel + 0.5))
+        let left = max(0, 1 - max(0, d) / frameGlow)
+        let glow = (bright ? 1 : 0.8) * pow(left, 2.2)
+        let onLine = min(1, max(0, (line - d) / pixel + 0.5)) * (bright ? 1 : 0.85)
+        return inside * max(glow, onLine)
+    }
+
+    /// The corner of the ring reaches furthest in on its diagonal; that point has to lie within the bands.
+    static var frameFits: Bool { frameCorner - (frameCorner - frameGlow) / 2.0.squareRoot() <= frameThickness }
+
     /// The part of the screen the frame never touches: what is left when the bands are taken away.
     static func clearCentre(in bounds: CGRect, topInset: CGFloat = 0, thickness: CGFloat = frameThickness) -> CGRect {
         let b = bands(in: bounds, topInset: topInset, thickness: thickness)
@@ -164,14 +190,20 @@ enum FxRules {
     }
 }
 
-/// What the red banner says for a moment when a step is performed. Fixed phrases plus the app's name, which the helper read
-/// itself: never any text the AI sent (typed text, keys, reasons) and never an element's title (page or app content).
+/// What the red banner says when a step is performed. Two lines with two speakers, never mixed:
+///   - what the helper did, in fixed phrases plus the app's name, which the helper read itself: never any text the AI sent
+///     (typed text, keys, reasons) and never an element's title (page or app content);
+///   - what the AI says the step is for (`intent`), always under the helper's own label "AI says", so it cannot pass for a
+///     message of ShellBot. It decides nothing, is not written to the log, and what the step types is taken out of it.
 enum StepNote {
     enum Kind: CaseIterable { case open, type, key, press, click, scroll, drag }
 
     /// How long the phrase stays before the banner says its normal text again.
     static let seconds: TimeInterval = 2
+    /// With the AI's own words it stays until the next step, at most this long.
+    static let intentSeconds: TimeInterval = 20
     static let maxName = 24
+    static let maxIntent = 40
 
     /// Traditional Chinese when the first preferred language is Chinese, English otherwise.
     static func isChinese(_ languages: [String]) -> Bool { languages.first?.lowercased().hasPrefix("zh") == true }
@@ -186,6 +218,26 @@ enum StepNote {
         let name = String(kept.trimmingCharacters(in: .whitespaces).prefix(maxName)).trimmingCharacters(in: .whitespaces)
         return name.isEmpty ? nil : name
     }
+
+    /// The AI's words for one line of the banner: plain characters only, at most `maxIntent`; `typed` (what the step types or
+    /// sets) is replaced by dots. nil: nothing usable was given, or it looks like a key or a password.
+    static func intent(_ raw: String?, typed: String? = nil) -> String? {
+        guard var text = raw, !LiveRules.looksLikeSecret(text) else { return nil }
+        if let t = typed?.trimmingCharacters(in: .whitespacesAndNewlines), t.count >= 3 {
+            text = text.replacingOccurrences(of: t, with: "\u{2026}", options: .caseInsensitive)
+        }
+        let kept = String(String.UnicodeScalarView(text.unicodeScalars.map { s -> Unicode.Scalar in
+            CharacterSet.whitespacesAndNewlines.contains(s) ? " " : s
+        }.filter {
+            ![.control, .format, .lineSeparator, .paragraphSeparator, .unassigned, .privateUse, .surrogate].contains($0.properties.generalCategory)
+        }))
+        let line = kept.split(separator: " ").joined(separator: " ")
+        guard line.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
+        return line.count <= maxIntent ? line : String(line.prefix(maxIntent - 1)) + "\u{2026}"
+    }
+
+    /// The helper's label in front of the AI's words.
+    static func speaker(zh: Bool) -> String { zh ? "AI 說" : "AI says" }
 
     /// The phrase for one step. `app` is the front app's name (for `open`: the app being opened); without one the
     /// "in <app>" part is left out.
@@ -217,10 +269,19 @@ enum StepNote {
         return "AI: " + what + (app.map { " in \($0)" } ?? "")
     }
 
-    /// The banner's normal text and its Stop button.
+    /// The banner's normal text, the stop keys (always on its second line) and its Stop button.
     static func normalText(zh: Bool) -> String {
-        zh ? "ShellBot：AI 正在看這個畫面並操作 · Control+Option+Esc 停止"
-           : "ShellBot: an AI is watching this screen and acting · Control+Option+Esc stops it"
+        zh ? "ShellBot：AI 正在看這個畫面並操作" : "ShellBot: an AI is watching this screen and acting"
+    }
+
+    static func stopKeys(zh: Bool) -> String { zh ? "Control+Option+Esc 停止" : "Control+Option+Esc stops it" }
+
+    /// The banner's two lines. The AI's words are only ever on the first, after the helper's label.
+    static func lines(fact: String?, intent: String?, zh: Bool) -> (String, String) {
+        let keys = stopKeys(zh: zh)
+        guard let fact = fact else { return (normalText(zh: zh), keys) }
+        guard let said = intent else { return (fact, keys) }
+        return (speaker(zh: zh) + (zh ? "\u{FF1A}" : ": ") + said, fact + " \u{00B7} " + keys)
     }
 
     static func stopLabel(zh: Bool) -> String { zh ? "停止" : "Stop" }
@@ -641,6 +702,7 @@ final class FxOverlay {
             }
         }
         let animates = FxRules.animates(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let began = CACurrentMediaTime()             // one clock for all bands, so the ring breathes as one
         for screen in NSScreen.screens {
             let topInset = max(0, screen.frame.maxY - screen.visibleFrame.maxY)
             // One small panel per band: no helper window ever covers the middle of a screen.
@@ -648,7 +710,7 @@ final class FxOverlay {
                 let rect = band.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
                 let panel = FxPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
                 FxOverlay.configureWindow(panel, level: FxRules.belowApprovalPanel)
-                panel.contentView = FxOverlay.bandView(size: band.size, side: i, animates: animates)
+                panel.contentView = FxOverlay.bandView(size: band.size, side: i, animates: animates, began: began, scale: screen.backingScaleFactor)
                 panel.setFrame(rect, display: false)
                 panel.orderFrontRegardless()
                 frames.append(panel)
@@ -662,7 +724,7 @@ final class FxOverlay {
         let animates = FxRules.animates(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         for (panel, side) in zip(frames, frameSides) {
             guard let layer = panel.contentView?.layer else { continue }
-            let flash = FxOverlay.bandLayer(bounds: layer.bounds, side: side, bright: true)
+            let flash = FxOverlay.bandLayer(bounds: layer.bounds, side: side, bright: true, scale: panel.backingScaleFactor)
             layer.addSublayer(flash)
             if animates {
                 flash.opacity = 0
@@ -677,47 +739,54 @@ final class FxOverlay {
         }
     }
 
-    /// One band of the frame: strong at the screen's edge, nothing at its inner side. `side`: 0 top, 1 bottom, 2 left, 3 right.
-    /// `bright`: the step pulse's lighter, stronger colour, drawn over the normal band for a moment.
-    private static func bandLayer(bounds: CGRect, side: Int, bright: Bool) -> CALayer {
-        let root = CALayer()
-        root.frame = bounds
-        let edge = bright ? NSColor(calibratedRed: 0.8, green: 0.9, blue: 1.0, alpha: 1)
-                          : NSColor(calibratedRed: 0.45, green: 0.62, blue: 1.0, alpha: 1)
-        let g = CAGradientLayer()
-        g.frame = bounds
-        g.colors = bright
-            ? [edge.withAlphaComponent(1).cgColor, edge.withAlphaComponent(0.6).cgColor, edge.withAlphaComponent(0).cgColor]
-            : [edge.withAlphaComponent(0.8).cgColor, edge.withAlphaComponent(0.3).cgColor, edge.withAlphaComponent(0).cgColor]
-        g.locations = [0, 0.4, 1]
-        let w: CGFloat = bright ? 3 : 2
-        let line = CALayer()
-        line.backgroundColor = edge.withAlphaComponent(bright ? 1 : 0.85).cgColor
-        switch side {
-        case 0:
-            g.startPoint = CGPoint(x: 0.5, y: 1); g.endPoint = CGPoint(x: 0.5, y: 0)
-            line.frame = CGRect(x: 0, y: bounds.height - w, width: bounds.width, height: w)
-        case 1:
-            g.startPoint = CGPoint(x: 0.5, y: 0); g.endPoint = CGPoint(x: 0.5, y: 1)
-            line.frame = CGRect(x: 0, y: 0, width: bounds.width, height: w)
-        case 2:
-            g.startPoint = CGPoint(x: 0, y: 0.5); g.endPoint = CGPoint(x: 1, y: 0.5)
-            line.frame = CGRect(x: 0, y: 0, width: w, height: bounds.height)
-        default:
-            g.startPoint = CGPoint(x: 1, y: 0.5); g.endPoint = CGPoint(x: 0, y: 0.5)
-            line.frame = CGRect(x: bounds.width - w, y: 0, width: w, height: bounds.height)
+    /// One band of the ring. `side`: 0 top, 1 bottom, 2 left, 3 right. `bright`: the step pulse's lighter, stronger colour,
+    /// drawn over the normal band for a moment. Every band is a cut of the same ring (FxRules.ringDepth), so the glow goes
+    /// round the corners without a seam. The picture holds the two ends; the straight part between them is stretched.
+    static func bandLayer(bounds: CGRect, side: Int, bright: Bool, scale: CGFloat) -> CALayer {
+        let layer = CALayer()
+        layer.frame = bounds
+        let level = side < 2
+        let length = level ? bounds.width : bounds.height, depth = level ? bounds.height : bounds.width
+        // The left and right bands start where the top and bottom ones end, so their ends are that much further along the arc.
+        let offset = level ? 0 : depth
+        let cap = min(max(0, FxRules.frameCorner - offset) + 2, length / 2)
+        let px = max(1, scale)
+        let capPx = max(1, Int((cap * px).rounded(.up))), depthPx = max(1, Int((depth * px).rounded()))
+        let longPx = capPx * 2 + 2
+        let w = level ? longPx : depthPx, h = level ? depthPx : longPx
+        let c: (CGFloat, CGFloat, CGFloat) = bright ? (0.8, 0.9, 1.0) : (0.45, 0.62, 1.0)
+        var bytes = Data(count: w * h * 4)
+        for row in 0..<h {                                      // row 0 is the picture's top
+            for col in 0..<w {
+                let along = level ? col : row, across = level ? row : col
+                let end = (CGFloat(min(along, longPx - 1 - along)) + 0.5) / px + offset
+                let edge = CGFloat(side == 1 || side == 3 ? depthPx - 1 - across : across)
+                let d = FxRules.ringDepth(fromSide: (edge + 0.5) / px, fromEnd: end)
+                let a = FxRules.ringStrength(depth: d, bright: bright, pixel: 1 / px)
+                let at = (row * w + col) * 4
+                bytes[at] = UInt8((c.0 * a * 255).rounded()); bytes[at + 1] = UInt8((c.1 * a * 255).rounded())
+                bytes[at + 2] = UInt8((c.2 * a * 255).rounded()); bytes[at + 3] = UInt8((a * 255).rounded())
+            }
         }
-        root.addSublayer(g)
-        root.addSublayer(line)
-        return root
+        guard let data = CGDataProvider(data: bytes as CFData),
+              let picture = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                    provider: data, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return layer }
+        layer.contents = picture
+        layer.contentsScale = px
+        layer.contentsGravity = .resize
+        let from = CGFloat(capPx) / CGFloat(longPx), size = 2 / CGFloat(longPx)
+        layer.contentsCenter = level ? CGRect(x: from, y: 0, width: size, height: 1) : CGRect(x: 0, y: from, width: 1, height: size)
+        return layer
     }
 
     /// One band of the frame, with its slow breathing unless motion is reduced.
-    private static func bandView(size: CGSize, side: Int, animates: Bool) -> NSView {
+    static func bandView(size: CGSize, side: Int, animates: Bool, began: CFTimeInterval, scale: CGFloat) -> NSView {
         let bounds = CGRect(origin: .zero, size: size)
         let view = NSView(frame: bounds)
         view.wantsLayer = true
-        let root = bandLayer(bounds: bounds, side: side, bright: false)
+        let root = bandLayer(bounds: bounds, side: side, bright: false, scale: scale)
         if animates {
             let breathe = CABasicAnimation(keyPath: "opacity")
             breathe.fromValue = 1.0
@@ -725,6 +794,7 @@ final class FxOverlay {
             breathe.duration = 2.4
             breathe.autoreverses = true
             breathe.repeatCount = .infinity
+            breathe.beginTime = began
             breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             root.add(breathe, forKey: "breathe")
         }

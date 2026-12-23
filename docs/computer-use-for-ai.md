@@ -192,7 +192,7 @@ Live view (the person turned it on; experimental)
    "don't ask each step" ticked, theirs to clear. No app named: the whole computer, "don't ask" unticked (pi, opencode: both). Without Live: not_live.
 10. The loop is: mac_look, then one action with the seq of that look. Every action's result carries the screen after it (a
    picture and a new seq): act on that seq next, no mac_look between; it lists elements when your last look did ("elements"
-   sets it), "after": false drops it. A frame is good for 15 seconds and only while it is the newest you looked at (stale_frame: look again).
+   sets it), "after": false drops it. Say in "intent" what the step is for: the person reads it on screen. A frame is good for 15 seconds and only while it is the newest you looked at (stale_frame: look again).
    Do not call mac_watch after an action, only to wait for something slower (a page loading); unchanged means it did not.
 11. mac_look gives the front app's screen as a picture and its elements (menu bar first): #id role "title" (x,y,w,h).
    Prefer mac_press and mac_set_text with an element id: no pointer, no coordinates. Use mac_click, mac_drag and
@@ -241,7 +241,7 @@ From a terminal (for programs without MCP): `sfctl computer <tool> --args '{json
   sfctl computer request --args '{"live": true, "reason": "..."}'   then   sfctl computer wait --args '{"approval_id": "..."}'
   sfctl computer look                                      prints the path of a JPEG file and the element list;
                                                            open the file with your file-reading tool to see the screen
-  sfctl computer click --args '{"x": 120, "y": 80, "seq": 12}'
+  sfctl computer click --args '{"x": 120, "y": 80, "seq": 12, "intent": "open the settings"}'
 ShellBot deletes the files within about 11 minutes, all of them when it starts or the feature is turned off,
 and the next sfctl computer call after a session ends deletes them too.
 ```

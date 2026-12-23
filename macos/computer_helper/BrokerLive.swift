@@ -58,6 +58,8 @@ final class PendingStep {
     var error: String?
     /// What the action's reply carries of the screen after it (the request's `after`, `max_edge`, `elements`).
     var after = AfterSpec()
+    /// What the AI says the step is for (StepNote.intent), for the banner only.
+    var intent: String?
 
     init(id: String, pane: PaneIdentity, sessionId: String, op: LiveOp, point: CGPoint?, hit: HitInfo?, arrival: HitInfo? = nil,
          createdAt: TimeInterval) {
@@ -71,7 +73,7 @@ final class PendingStep {
         self.createdAt = createdAt
     }
 
-    var context: StepContext { StepContext(point: point, expected: arrival, appPid: hit?.pid, appBundleID: hit?.bundleID) }
+    var context: StepContext { StepContext(point: point, expected: arrival, appPid: hit?.pid, appBundleID: hit?.bundleID, intent: intent) }
 }
 
 final class LiveState {
@@ -585,12 +587,13 @@ extension Broker {
                                   commit: asCommit, verified: session.verified, free: session.freeRun)
         let askedWithoutFree = LiveRules.tier(action: action, category: category, hit: hit, keys: keys,
                                               commit: asCommit, verified: session.verified) == .L3
+        let intent = StepNote.intent(args["intent"] as? String, typed: typed)
         let previousTarget = liveState.lastTarget(session.id)
         if let b = bundle { liveState.setLastTarget(session.id, b) }
         if tier < .L3 {
             var via: String? = nil
             if case .type = op { via = live.typesWithKeys() ? "keys" : "insert" }
-            let context = StepContext(point: target, expected: arrival, appPid: hit?.pid, appBundleID: bundle)
+            let context = StepContext(point: target, expected: arrival, appPid: hit?.pid, appBundleID: bundle, intent: intent)
             stepStarting(live)
             let before = live.latest()
             if let err = live.perform(op, context: context) { return refuse(err, "The step could not be done.") }
@@ -620,6 +623,7 @@ extension Broker {
         // L3: the person decides on the helper's own facts and picture.
         let stepId = LiveState.stepPrefix + String(UUID().uuidString.prefix(12)).lowercased()
         let step = PendingStep(id: stepId, pane: pane, sessionId: session.id, op: op, point: target, hit: hit, arrival: arrival, createdAt: now())
+        step.intent = intent
         step.audit = audit
         step.after = AfterSpec(args, listedBefore: !(paneLook?.elements.isEmpty ?? true))
         liveState.add(step)

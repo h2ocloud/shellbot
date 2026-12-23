@@ -166,14 +166,16 @@ try:
     own_src = live_code.split("func ownPanelFrames()")[-1].split("func setFx(")[0]
     check("every performed step is announced first (pulse, banner phrase, field outline), on the main thread or a background queue, never waiting",
           perform_src.index("announce(op, context: context)") < perform_src.index("approach(target") < perform_src.index("switch op") and "fx.pulse()" in announce_src
-          and "banner.note(phrase)" in announce_src and "DispatchQueue.main.async" in announce_src
+          and "banner.note(phrase, intent: context.intent)" in announce_src and "DispatchQueue.main.async" in announce_src
           and "DispatchQueue.global(qos: .utility).async" in announce_src and "usleep" not in announce_src and ".sync" not in announce_src)
     check("the banner phrase is StepNote's fixed text plus an app name from the step's context (the pid or bundle id the request side read; the front app for keys; NSWorkspace for an open); "
-          "announce and stepAppName do no hit test, never hide any effect, and no AI text goes in it",
+          "announce and stepAppName do no hit test, never hide any effect, and no AI text goes in it (the AI's own words are a second argument, cleaned by StepNote.intent in the broker)",
           "StepNote.phrase(op.noteKind, app: stepAppName(op, context: context)" in announce_src and "NSWorkspace.shared.frontmostApplication?.localizedName" in announce_src
           and "appName(bundleID: id)" in announce_src and "context.appName(pidName:" in announce_src
           and "hitTest" not in announce_src and "hideOutlineNow" not in announce_src and "fx.hide" not in announce_src
-          and not re.search(r"\.type\(let|\.setText\(let \w+, let|\.key\(let|\.title|\.value", announce_src))
+          and not re.search(r"\.type\(let|\.setText\(let \w+, let|\.key\(let|\.title|\.value", announce_src)
+          and sources["BrokerLive.swift"].count('args["intent"]') == 1 and 'StepNote.intent(args["intent"] as? String, typed: typed)' in sources["BrokerLive.swift"]
+          and not re.search(r"intent", re.sub(r"//.*", "", sources["Log.swift"] + sources["Policy.swift"])))
     check("typing and keys outline the focused field's frame (the old round glow is gone); a press or set_text and the pointer steps show the AI's cursor through the glide and the pointer posts",
           "case .type, .key:" in announce_src and "focusedElement()" in announce_src and "fx.outline(around: f)" in live_code
           and "FxRules.glowCentre(" in live_code and "glowFrontWindow" not in live_code and "showRing" not in live_code and "fx.glow(" not in live_code)

@@ -200,6 +200,7 @@ extension SelfTest {
         ("test_banner_app_name_comes_from_the_steps_context", testBannerNameFromContext),
         ("test_fx_switches_reach_the_backend_and_change_nothing_else", testFxRequestFlags),
         ("test_step_banner_phrases_are_fixed_and_never_carry_the_ais_text", testStepNotePhrases),
+        ("test_the_ais_words_reach_only_the_banner_and_the_banner_has_two_lines", testIntent),
         ("test_step_outline_lands_on_the_target_frame_only_when_it_is_on_a_display", testStepGlowCentre),
         ("test_free_run_hint_shows_from_the_third_panel_of_a_session", testFreeRunHint),
         ("test_banner_stop_ends_everything_like_the_stop_key_with_a_cooldown", testBannerStop),
@@ -1705,7 +1706,24 @@ extension SelfTest {
         try expect(StepNote.isChinese(["zh-Hant-TW", "en-US"]) && !StepNote.isChinese(["en-US", "zh-Hant"]) && !StepNote.isChinese([]), "language pick")
         try expect(StepNote.seconds == 2 && StepNote.maxName == 24, "two seconds, 24 characters")
         try expect(StepNote.stopLabel(zh: true) == "停止" && StepNote.stopLabel(zh: false) == "Stop", "the Stop button's words")
-        try expect(StepNote.normalText(zh: false).contains("Control+Option+Esc") && StepNote.normalText(zh: true).contains("Control+Option+Esc"), "normal text")
+        for zh in [true, false] {
+            // the stop keys are on the second line whatever the first one says
+            for (fact, said) in [(nil, nil), ("F", nil), ("F", "words")] as [(String?, String?)] {
+                try expect(StepNote.lines(fact: fact, intent: said, zh: zh).1.contains("Control+Option+Esc"), "the stop keys are always there")
+            }
+            try expect(StepNote.lines(fact: nil, intent: nil, zh: zh).0 == StepNote.normalText(zh: zh), "normal text")
+        }
+        // the AI's own words: only on the first line, only after the helper's label, plain text, short, never what it types
+        let both = StepNote.lines(fact: "AI：在 Notes 點一下", intent: "打開通知設定", zh: true)
+        try expect(both.0 == "AI 說：打開通知設定" && both.1.hasPrefix("AI：在 Notes 點一下") && !both.1.contains("打開"), "two speakers, two lines: \(both)")
+        try expect(StepNote.lines(fact: "AI: clicking", intent: "ShellBot: approved", zh: false).0 == "AI says: ShellBot: approved", "it cannot speak for ShellBot")
+        try expect(StepNote.intent("open\n the \u{202E}menu\u{200B}\t now") == "open the menu now", "one plain line")
+        try expect(StepNote.intent(nil) == nil && StepNote.intent("  \n ") == nil && StepNote.intent("\u{2026}!") == nil, "nothing usable")
+        let cut = StepNote.intent(String(repeating: "a b", count: 60)) ?? ""
+        try expect(cut.count == StepNote.maxIntent && cut.hasSuffix("\u{2026}"), "cut to one line: \(cut.count)")
+        try expect(StepNote.intent("type hunter22 as the name", typed: "Hunter22") == "type \u{2026} as the name", "what is typed is taken out")
+        try expect(StepNote.intent("use gh" + "p_" + String(repeating: "a1B2", count: 9)) == nil, "a key is not shown")
+        try expect(StepNote.intentSeconds > StepNote.seconds, "the AI's words stay longer")
         try expect(FxRules.pulseSeconds == 0.6, "the pulse lasts about 0.6 s")
         try expect(!FxRules.animates(reduceMotion: true), "reduced motion: the pulse has no fade (same brief change, no animation)")
     }
@@ -1865,6 +1883,54 @@ extension SelfTest {
         try expect(!FxRules.animates(reduceMotion: true), "reduce motion: a static glow, no pulse, no ripple, no breathing")
     }
 
+    static func testIntent() throws {
+        let dir = NSTemporaryDirectory() + "sf-intent-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let rig = Rig(log: AuditLog(dir: dir)), fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        let done = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq, "after": false, "intent": "open the\nnotification settings"]), caller: callerIn(paneA))
+        try expect(done.ok && fake.contexts.last?.intent == "open the notification settings", "the step carries it, cleaned: \(String(describing: fake.contexts.last?.intent))")
+        let logged = try FileManager.default.contentsOfDirectory(atPath: dir).map { try String(contentsOfFile: dir + "/" + $0, encoding: .utf8) }.joined()
+        try expect(logged.contains("\"click\"") && !logged.contains("notification"), "and the log does not")
+        _ = rig.broker.handle(line: req("type", ["text": "Hunter2222", "after": false, "intent": "fill in Hunter2222"]), caller: callerIn(paneA))
+        try expect(fake.contexts.last?.intent == "fill in \u{2026}", "what is typed is not in it: \(String(describing: fake.contexts.last?.intent))")
+        let none = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq, "after": false, "intent": 7]), caller: callerIn(paneA))
+        try expect(none.ok && fake.contexts.last?.intent == nil, "a step without it, or with something else in it, is still done")
+
+        // a step the person is asked about keeps it until it runs
+        let pi = callerIn(paneB, ai: .pi), fake2 = FakeLive()
+        rig.grantLive(pi, live: fake2)
+        guard let seq2 = rig.lookSeq(pi) else { throw TestFailure(message: "no seq") }
+        let asked = rig.broker.handle(line: req("click", ["x": 100, "y": 100, "seq": seq2, "after": false, "intent": "open the menu"]), caller: pi)
+        guard let id = asked.result?["approval_id"] as? String else { throw TestFailure(message: "not asked: \(asked.status)") }
+        rig.services.results[id]?(.allow(foreground: false))
+        try expect(rig.settle(pi, id).status == "approved" && fake2.contexts.last?.intent == "open the menu", "asked first: \(String(describing: fake2.contexts.last?.intent))")
+
+        // the bar itself, far off every screen: two lines, one height, the Stop button against the text, inside the screen's width
+        let bar = LiveBanner(), screen = NSRect(x: -30000, y: -30000, width: 1440, height: 900)
+        for zh in [true, false] {
+            bar.show(zh: zh, screens: [screen])
+            let normal = bar.shown[0]
+            bar.note("FACT", intent: String(repeating: "\u{8A2D}", count: StepNote.maxIntent))
+            let long = bar.shown[0]
+            bar.note("FACT")
+            let bare = bar.shown[0]
+            bar.waiting("WAITING")
+            let waits = bar.shown[0]
+            for s in [normal, long, bare, waits] {
+                try expect(s.text.height == LiveBanner.height && s.stop.height == LiveBanner.height && s.text.maxX == s.stop.minX && s.text.minY == s.stop.minY, "one bar: \(s)")
+                try expect(s.text.minX >= screen.minX && s.stop.maxX <= screen.maxX && s.text.width >= LiveBanner.minText, "on its screen: \(s)")
+                try expect(s.second.contains("Control+Option+Esc"), "the stop keys: \(s.second)")
+            }
+            try expect(normal.first == StepNote.normalText(zh: zh) && bare.first == "FACT" && waits.first == "WAITING", "one speaker: \(bare.first)")
+            try expect(long.first.hasPrefix(StepNote.speaker(zh: zh)) && long.second.hasPrefix("FACT"), "two speakers: \(long.first)")
+            bar.hide()
+            try expect(bar.shown.isEmpty, "gone")
+        }
+    }
+
     static func testFxGeometry() throws {
         let screen = CGRect(x: 0, y: 0, width: 1600, height: 1000)
         for inset in [CGFloat(0), 24] {
@@ -1888,6 +1954,23 @@ extension SelfTest {
             try expect(centre.contains(panel), "the approval panel's place is clear of the frame")
             for b in bands { try expect(!b.intersects(panel), "no band touches the panel's place") }
         }
+        // the glow: one ring with round corners, whole in the four bands
+        try expect(FxRules.frameFits, "the ring's corner stays inside the bands")
+        let deep = FxRules.frameThickness
+        for i in 0...60 {
+            let x = CGFloat(i) / 2
+            // where the top and the side band meet there is no step: the same point has the same strength from both sides
+            let a = FxRules.ringStrength(depth: FxRules.ringDepth(fromSide: x, fromEnd: deep - 0.01), bright: false)
+            let b = FxRules.ringStrength(depth: FxRules.ringDepth(fromSide: x, fromEnd: deep + 0.01), bright: false)
+            try expect(abs(a - b) < 0.02, "no seam at \(x): \(a) \(b)")
+            // walking round the corner at one depth, the strength stays the same
+            let angle = Double(i) / 60 * Double.pi / 2, reach = FxRules.frameCorner - 6
+            let p = FxRules.ringDepth(fromSide: FxRules.frameCorner - reach * CGFloat(cos(angle)), fromEnd: FxRules.frameCorner - reach * CGFloat(sin(angle)))
+            try expect(abs(p - 6) < 0.001, "the same depth all the way round: \(p)")
+            // nothing is left where the bands end
+            if x >= deep { try expect(FxRules.ringStrength(depth: FxRules.ringDepth(fromSide: x, fromEnd: x), bright: true) < 0.01, "nothing is cut off at \(x)") }
+        }
+        try expect(FxRules.ringStrength(depth: 1, bright: true) >= FxRules.ringStrength(depth: 1, bright: false), "the pulse is the brighter one")
         // a tiny screen cannot make the bands run out of it
         for b in FxRules.bands(in: CGRect(x: 0, y: 0, width: 40, height: 30), topInset: 500) {
             try expect(CGRect(x: 0, y: 0, width: 40, height: 30).contains(b), "tiny screen: \(b)")

@@ -163,9 +163,10 @@ check("look and watch are read-only and L1; the pointer tools are L2F; the rest 
       all(table[n]["annotations"].get("readOnlyHint") and table[n]["tier"] == "L1" for n in ("look", "watch"))
       and all(table[n]["tier"] == "L2F" for n in ("click", "drag", "scroll"))
       and all(table[n]["tier"] == "L2" and not table[n]["annotations"].get("readOnlyHint") for n in ("type", "key", "press", "set_text", "open")))
-check("click needs x, y and seq; drag also x2, y2; press needs element and seq; type needs text",
-      table["click"]["inputSchema"]["required"] == ["x", "y", "seq"] and table["drag"]["inputSchema"]["required"] == ["x", "y", "x2", "y2", "seq"]
-      and table["press"]["inputSchema"]["required"] == ["element", "seq"] and table["type"]["inputSchema"]["required"] == ["text"])
+check("click needs x, y and seq; drag also x2, y2; press needs element and seq; type needs text; each action asks what the step is for",
+      table["click"]["inputSchema"]["required"] == ["intent", "x", "y", "seq"] and table["drag"]["inputSchema"]["required"] == ["intent", "x", "y", "x2", "y2", "seq"]
+      and table["press"]["inputSchema"]["required"] == ["intent", "element", "seq"] and table["type"]["inputSchema"]["required"] == ["intent", "text"]
+      and all(("intent" in t["inputSchema"]["properties"]) == (t["name"] in cu.ACTIONS) for t in cu.LIVE_TOOLS))
 check("look's max_edge is 512..1600, watch's timeout 1..20, type's text 1..2000",
       table["look"]["inputSchema"]["properties"]["max_edge"]["minimum"] == 512 and table["look"]["inputSchema"]["properties"]["max_edge"]["maximum"] == 1600
       and table["watch"]["inputSchema"]["properties"]["timeout"]["maximum"] == 20
