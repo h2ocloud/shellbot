@@ -22,6 +22,8 @@ the CLI could not start that model.
      still pins the model that conversation started on (also a bare-id pin on a provider models.json does not
      define); once the roster names another one, the roster's wins
   7. with the bots feature off: the roster's model still, as a wake applies it (Api._agent_roster_config); no persona
+  8. a wake (Api._agent_roster_config, the command bots_open starts): a roster model stored as its display name is
+     pinned as the id it stands for, not as `--model 'Opus 5.5'`
 
 No tmux and no CLI are started: Session is a stand-in. Demo data only.
 Run: .venv/bin/python tests_relaunch_roster_model.py
@@ -299,6 +301,13 @@ write_config(bots=False)
 res, cmd = relaunch("s5", f"claude --model claude-opus-5-5 --session-id {U}", ROLE)
 check("a bot's tab still comes back on the roster's model, as a wake would start it, and without a persona",
       model_of(cmd) == "claude-opus-5-6" and "--append-system-prompt-file" not in cmd and f"--resume {U}" in cmd, cmd)
+
+# ── 8 ─────────────────────────────────────────────────────────────────────────
+print("8. a wake")
+for model, want in (("Opus 5.5", "claude-opus-5-5"), ("claude-opus-5-6", "claude-opus-5-6"), ("Banana 2", "Banana 2")):
+    woke = (Api._agent_roster_config({"agent_roster": {ROLE: {"cmd": "claude --model claude-opus-5-5", "model": model,
+                                                              "bot": {}}}}).get(ROLE) or {}).get("cmd", "")
+    check(f"roster model {model!r}: the tab starts on {want!r}", model_of(woke) == want, woke)
 
 print(f"\n{passed} passed, {failed} failed")
 if failed:

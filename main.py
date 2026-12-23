@@ -2277,6 +2277,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 try:
                     import agent_model
                     clean["cmd"] = agent_model.apply(clean["cmd"], clean["model"])
+                    clean["cmd"] = agent_model.fix_name(clean["cmd"])[0]     # a model stored as its display name: its id
                 except Exception:
                     _swallow("Api._agent_roster_config:model")
             clean["agent_code"] = str(clean.get("agent_code") or "").strip()

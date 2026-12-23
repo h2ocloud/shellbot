@@ -1009,7 +1009,8 @@ def build_parser():
     p_bset.add_argument("--model", default=None, help="One of the CLI's own model keys (empty: the CLI's default); "
                                                       "a key ShellBot does not know is refused, with the keys there are")
     p_bset.add_argument("--now", action="store_true",
-                        help="Switch now (an awake bot writes its memory and closes first); else at its next wake")
+                        help="Switch now (an awake bot writes its memory and closes first); else at its tab's next "
+                             "relaunch or its next wake (another CLI: at its next wake)")
     p_bren = sub.add_parser("bots-rename", help="Give a bot another name (plan A): its face, job, memory and tab "
                                                 "stay, and its old name still reaches it")
     p_bren.add_argument("role", help="The bot's name (or a name it had)")

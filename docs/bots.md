@@ -28,7 +28,7 @@
 - Another CLI or model (`bots_switch`, `sfctl bots-set`, the editor's "Save and switch
   now", `/link/bots/settings` with `cli`): the command becomes this computer's preset
   for that CLI; the name, face, job and memory stay, the conversation does not move.
-  Next wake, or now (an awake bot writes its memory and closes first). Pi and
+  Next wake (a new model also at its tab's next relaunch), or now (an awake bot writes its memory and closes first). Pi and
   Antigravity pick their model inside them, so no model is pinned for them.
   The model is chosen from a list, see [The model](#the-model).
 - A bot or a tab is addressed by name everywhere (`bot_names.py`); `/N` is unchanged.
