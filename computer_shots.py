@@ -115,9 +115,9 @@ SWEEP_S = 60
 _sweeper = None
 
 
-def start_sweeper(enabled, interval: float = SWEEP_S, force: bool = False):
+def start_sweeper(enabled, interval: float = SWEEP_S, force: bool = False, also=None):
     """The app's own clean-up (main.py, at start): every picture now, then every `interval` seconds the old ones, and all of
-    them while `enabled()` is false. A daemon thread; one per process. Not started in a test unless `force`. Returns the thread."""
+    them while `enabled()` is false; `also()` is called each time too. A daemon thread; one per process. Not started in a test unless `force`. Returns the thread."""
     global _sweeper
     try:
         import sf_config
@@ -137,6 +137,11 @@ def start_sweeper(enabled, interval: float = SWEEP_S, force: bool = False):
             except Exception:
                 on = False
             prune(everything=not on)
+            if also:
+                try:
+                    also()
+                except Exception:
+                    pass
 
     _sweeper = threading.Thread(target=loop, daemon=True, name="sf-computer-shots")
     _sweeper.start()

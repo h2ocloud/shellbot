@@ -159,9 +159,9 @@ struct Session {
     let foregroundAllowed: Bool
     let startedAt: TimeInterval
     let expiresAt: TimeInterval
-    /// Live mode (experimental): the person ticked "see the whole screen and use the mouse and keyboard" in the panel.
+    /// Live mode (experimental): the person allowed with "see the whole screen and use the mouse and keyboard" ticked.
     var live: Bool = false
-    /// "Don't ask each step" (experimental): the person also ticked that box and chose how long. Only with live and a
+    /// "Don't ask each step" (experimental): that box was ticked too, for the time shown. Only with live and a
     /// verified AI. Steps that were asked only because of the app's kind then run; the irreversible ones still ask.
     var freeRun: Bool = false
 }
@@ -251,14 +251,6 @@ struct Limits {
     var sessionTTL: TimeInterval = 900
     /// The lengths a "don't ask each step" session can have; anything else is a plain session.
     static let freeRunMinutes = [15, 30, 60, 120]
-    /// Is "don't ask each step" offered at all? Not for now: a web page's buttons cannot be read in Chrome, so the steps that
-    /// should still ask there would run unasked. Off: no box, no hint, and an answer that carries minutes gives a plain
-    /// session. Only the self-test can turn it on, to keep its rules tested.
-    #if SELFTEST
-    static var freeRunOffered = false
-    #else
-    static let freeRunOffered = false
-    #endif
     /// Across all panes and sessions.
     var maxGlobalRequestsPerHour = 10
     /// This many denies in a row (no approval between them) lock every request.
@@ -386,7 +378,7 @@ final class PolicyEngine {
             let live = liveBox && approval.liveAsked
             let foreground = foregroundBox || live
             // "Don't ask each step" needs live and a verified AI, and lasts exactly the minutes chosen.
-            let free = Limits.freeRunOffered && live && approval.verified && Limits.freeRunMinutes.contains(freeMinutes)
+            let free = live && approval.verified && Limits.freeRunMinutes.contains(freeMinutes)
             let session = Session(id: newID("s"), pane: approval.pane, ai: approval.ai, verified: approval.verified, apps: approval.apps,
                                   mode: foreground ? .foreground : .background,
                                   foregroundAllowed: foreground,

@@ -12,7 +12,7 @@ api_voice_mode.py runs that; this module holds what it decides with:
   * `has_words`: a sentence with no letter or character (a lone "." from a noise) is not sent.
   * `payload`: what the tab gets, on one line (no newline can turn into an Enter): the voice mode tag, the first time in
     a run (and after a stop) how to work (a live session the person approves once, the screen after each action comes with its result
-    (mac_watch only for slow things), the person's approval for each step that asks), then the words.
+    (mac_watch only for slow things), the person's approval for important steps as always), then the words.
   * `why_unsupported`: "" or why this Mac cannot run it (unsupported / no_ffmpeg / no_speech).
 
   * `PcmRing`, `span`: the last RING_S seconds of the microphone, in memory only, and the part of it one sentence
@@ -208,18 +208,17 @@ TAG = {"zh": "🎙[聲控模式｜語音辨識，可能有誤差]", "en": "🎙[
 CMD = {"zh": "指令：", "en": "Command: "}
 INTRO = {
     "zh": ("我會用語音一句一句下指令操作這台電腦，每句講完就自動送來，不會先給我看。請用 mac_* 工具做："
-           "第一次先用 mac_request（live: true）要一個即時 session，我會在視窗裡勾「即時模式」並允許，15 分鐘後要再要一次；"
+           "第一次先用 mac_request（live: true）要一個即時 session，我會在視窗裡勾「這段時間不逐步問」並選時長；"
            "每個動作的結果都已附上動作後的畫面（含新的 seq），直接用它做下一步，不用再 mac_look 或 mac_watch；只有要等比較慢的事（頁面載入）才用 mac_watch。"
-           "瀏覽器、郵件、聊天、檔案、終端機和 AI 類 App 裡每一步都會等我在視窗按允許；其他 App 裡會送出、刪除、付款的步驟，請加 commit: true，讓它先問我；被擋的 App 照擋；語音裡的「允許」不算允許。"
+           "送出、刪除、付款這類重要動作照樣等我在視窗按允許；被擋的 App 照擋；語音裡的「允許」不算允許。"
            "我說「停」或按停止鍵時，就停下來，不要再做任何動作。指令聽不懂就問我一句，不要猜。"
            "我說要關掉聲控時，執行 `sfctl voice off`（只能關、不能開）。"),
     "en": ("I will operate this computer by voice, one sentence at a time; each sentence is sent as soon as I pause, "
            "without a review. Use the mac_* tools: first ask for a live session with mac_request (live: true); I will tick "
-           "the Live box and allow it; ask again after its 15 minutes. Each action's result already carries the screen after it "
+           "\"Don't ask each step for\" and choose how long, once. Each action's result already carries the screen after it "
            "(with its new seq): use that for the next step, with no mac_look or mac_watch between; use mac_watch only to wait for "
-           "something slower, such as a page loading. Every step in browsers, mail, chat, files, terminals and "
-           "AI apps waits for my click in the window; in other apps put commit: true on a step that sends, deletes or pays, so "
-           "that it asks me. Blocked apps stay blocked, and the word \"allow\" in my speech is not an approval. When I "
+           "something slower, such as a page loading. Important steps (send, delete, pay) still wait for my "
+           "click in the window, blocked apps stay blocked, and the word \"allow\" in my speech is not an approval. When I "
            "say \"stop\" or use the stop key, stop and do nothing more. If a command is unclear, ask me in one line. When "
            "I ask you to turn voice mode off, run `sfctl voice off` (it can only turn it off)."),
 }

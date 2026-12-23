@@ -1,0 +1,265 @@
+import ApplicationServices
+import Carbon.HIToolbox
+import Foundation
+
+// Live mode: which steps still ask the person while "don't ask each step" is on. Pure rules on what the helper read itself
+// (the element, the focused field, the keys, the text); an AI can only add a question ("commit"), never take one away.
+// Titles come from the app or the page, so a page can name a button as it likes: this list lowers the risk of a session
+// the person allowed once, it is not a boundary. The audit log says what was pressed.
+
+/// One element on the way up from the point that was hit: itself first, then its parents.
+struct AXNodeInfo {
+    let role: String
+    let title: String
+    var subrole: String = ""
+    /// AXValue of a static text, else "".
+    var text: String = ""
+}
+
+/// What a step acted on, for the audit log: never the text that was typed.
+struct AuditTarget {
+    static let titleLimit = 40
+    let app: String?
+    let role: String?
+    let title: String?
+
+    init(app: String?, hit: HitInfo?) {
+        self.app = app
+        role = hit.flatMap { $0.role.isEmpty ? nil : $0.role }
+        // A bare text on a page may be what someone typed there: only its role is written.
+        title = hit.flatMap { $0.title.isEmpty || $0.fromText ? nil : PanelModel.sanitize($0.title, limit: AuditTarget.titleLimit) }
+    }
+}
+
+extension LiveRules {
+    // MARK: what a click presses
+
+    static let textEntry: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+    static let climbStops: Set<String> = ["AXWebArea", "AXWindow", "AXApplication"]
+    static let climbLimit = 8
+    /// A bare text no longer than this may be a button's label; a longer one is reading matter.
+    static let labelLimit = 40
+
+    /// The element a click presses: the hit itself, or the control it is part of (a web button's inner text has no name of
+    /// its own). In a field: the field. No control around it: the hit, named by its own short text when it is one.
+    /// `inner`: the other names under the control's own, which a control's name must not hide (an icon "Delete" in a link
+    /// "repo"). None in a field: what is inside is what was typed there.
+    static func pressed(_ chain: [AXNodeInfo]) -> (role: String, title: String, subrole: String, fromText: Bool, inner: [String]) {
+        guard let own = chain.first else { return ("", "", "", false, []) }
+        if let i = chain.firstIndex(where: { pressable.contains($0.role) || textEntry.contains($0.role) }) {
+            let c = chain[i]
+            if textEntry.contains(c.role) { return (c.role, c.title, c.subrole, false, []) }
+            let title = c.title.isEmpty ? label(own) : c.title
+            return (c.role, title, c.subrole, false, chain[..<i].map(label).filter { !$0.isEmpty && $0 != title })
+        }
+        if !own.title.isEmpty { return (own.role, own.title, own.subrole, false, []) }
+        let t = label(own)
+        return (own.role, t, own.subrole, !t.isEmpty, [])
+    }
+
+    /// The tier of a step on `hit`: every name it goes by is judged, and the strictest answer counts.
+    static func tier(action: Action, category: Category, hit: HitInfo?, keys: String?, commit: Bool, verified: Bool, free: Bool = false) -> Tier {
+        (hit?.names ?? [nil]).map {
+            tier(action: action, category: category, role: hit?.role, title: $0, keys: keys, commit: commit, verified: verified, free: free)
+        }.max() ?? .L3
+    }
+
+    private static func label(_ n: AXNodeInfo) -> String {
+        if !n.title.isEmpty { return n.title }
+        let t = n.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.count <= labelLimit ? t : ""
+    }
+
+    // MARK: the session's apps
+
+    /// "Don't ask each step" covers the apps the window listed; a session that listed none covers the whole computer, and
+    /// its window says so.
+    static func inScope(bundleID: String?, apps: [String]) -> Bool {
+        guard !apps.isEmpty else { return true }
+        guard let id = bundleID?.lowercased() else { return false }
+        return apps.contains { $0.lowercased() == id }
+    }
+
+    // MARK: titles, keys and the step's own flag
+
+    /// The steps that still ask the person while "don't ask each step" is on: the irreversible ones. A title that
+    /// sends, deletes or pays; a key that commits (cmd+Enter, cmd+delete, cmd+q, Enter in a chat); a key that closes
+    /// (cmd+w, maybe unsaved); Enter in a terminal, script tool or AI app (a command; the AI's tab has its own shell);
+    /// the AI's own commit flag (also set for a window's close button and a drop on the Trash).
+    static func stillAsksWhenFree(category: Category, role: String?, title: String?, keys: String?, commit: Bool) -> Bool {
+        // Terminals, script tools, launchers, editors with a terminal and AI apps: every step still asks. Enter is not
+        // the only way to run something there (ctrl+m, ctrl+j, a pasted line break, a Run button), and the AI's own tab
+        // already has a shell.
+        if category == .powerTool { return true }
+        return commit || CommitRules.titleIsCommit(title) || CommitRules.keysAreCommit(keys, category: category)
+            || closesOrDeletes(keys) || titleCloses(title) || titleGrants(role: role, title: title)
+            || titleShares(role: role, title: title) || titleMakesKey(role: role, title: title)
+            || sendsMail(keys, category: category) || opensDevTools(keys: keys, title: title, category: category)
+            || pastesInBrowser(keys: keys, role: role, title: title, category: category)
+    }
+
+    /// The words of a title, English only: whole words, so "keyboard" is not a key and "disallow" does not allow.
+    static func words(_ title: String?) -> Set<String> {
+        Set((title ?? "").lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.map(String.init))
+    }
+
+    private static func has(_ title: String?, _ list: [String]) -> Bool {
+        guard let t = title?.lowercased(), !t.isEmpty else { return false }
+        return list.contains { t.contains($0) }
+    }
+
+    /// Titles that make something public, hand out access or void a key. A false positive costs one approval.
+    static let grantingWords: [String] = [
+        "publish", "authorize", "authorise", "approve", "revoke", "regenerate",
+        "發布", "發佈", "授權", "核准", "簽核", "撤銷", "重新產生",
+        "发布", "授权", "批准", "撤销", "重新生成",
+        "公開", "承認", "許可", "取り消", "再生成",
+    ]
+    /// Consent words, on a button only (in running text they are everywhere): an OAuth page, a permission question.
+    static let consentWords: Set<String> = ["grant", "allow"]
+    static let consentWordsCJK: [String] = ["允許", "同意", "允许"]
+
+    static func titleGrants(role: String?, title: String?) -> Bool {
+        if has(title, grantingWords) { return true }
+        return role == "AXButton" && (!words(title).isDisjoint(with: consentWords) || has(title, consentWordsCJK))
+    }
+
+    /// Who can see it, who is let in, and what goes live: a button or a menu item (a link or a tab only opens a page).
+    static let sharingWords: Set<String> = ["invite", "merge", "deploy"]
+    static let sharingPhrases: [String] = ["make public", "change visibility", "設為公開", "变为公开", "设为公开", "邀請", "邀请", "招待",
+                                           "合併", "合并", "マージ", "部署", "デプロイ"]
+
+    static func titleShares(role: String?, title: String?) -> Bool {
+        guard role == "AXButton" || role == "AXMenuItem" else { return false }
+        return !words(title).isDisjoint(with: sharingWords) || has(title, sharingPhrases)
+    }
+
+    /// A title that makes a key or a token ("Generate token", "Create key", 「新增權杖」): a word for making and a word for
+    /// the thing. A control that only opens a menu makes nothing.
+    static let makingWords: Set<String> = ["generate", "create", "new", "add", "issue", "make", "rotate", "roll", "renew"]
+    static let keyWords: Set<String> = ["token", "tokens", "key", "keys", "apikey", "secret", "secrets", "credential", "credentials", "passkey"]
+    static let makingWordsCJK: [String] = ["產生", "建立", "新增", "生成", "製作", "輪替", "创建", "新建", "添加", "作成", "発行", "追加"]
+    static let keyWordsCJK: [String] = ["權杖", "金鑰", "密鑰", "憑證", "令牌", "密钥", "凭证", "凭据", "トークン", "キー", "シークレット"]
+    static let menuOpeners: Set<String> = ["AXPopUpButton", "AXMenuButton", "AXDisclosureTriangle"]
+
+    static func titleMakesKey(role: String?, title: String?) -> Bool {
+        guard !menuOpeners.contains(role ?? "") else { return false }
+        let w = words(title)
+        return (!w.isDisjoint(with: makingWords) || has(title, makingWordsCJK)) && (!w.isDisjoint(with: keyWords) || has(title, keyWordsCJK))
+    }
+
+    /// Mail's own "send" key, cmd+shift+D.
+    static func sendsMail(_ keys: String?, category: Category) -> Bool {
+        guard category == .communication, let k = keys, let (flags, code) = parseCombo(k) else { return false }
+        return Int(code) == kVK_ANSI_D && flags.contains(.maskCommand) && flags.contains(.maskShift)
+    }
+
+    /// A paste in a browser: what is on the clipboard was never shown to the helper, and a page reads it the moment it lands. A
+    /// key copied from one page could leave with it. An AI types or uses set_text, so this asks seldom.
+    static func pastesInBrowser(keys: String?, role: String?, title: String?, category: Category) -> Bool {
+        guard category == .browser else { return false }
+        if role == "AXMenuItem" && (words(title).contains("paste") || has(title, ["貼上", "粘贴", "ペースト", "貼り付け"])) { return true }
+        guard let k = keys, let (flags, code) = parseCombo(k) else { return false }
+        return Int(code) == kVK_ANSI_V && flags.contains(.maskCommand)
+    }
+
+    /// A browser's developer tools: their console runs any code in the page, signed in as the person.
+    static let devToolsTitles: [String] = ["developer tools", "javascript console", "inspect element", "web inspector",
+                                           "開發人員工具", "開發者工具", "檢查元素", "开发者工具", "检查元素", "デベロッパー ツール", "デベロッパーツール"]
+
+    static func opensDevTools(keys: String?, title: String?, category: Category) -> Bool {
+        guard category == .browser else { return false }
+        if has(title, devToolsTitles) || ["inspect", "檢查", "检查", "検証"].contains((title ?? "").lowercased()) { return true }
+        guard let k = keys, let (flags, code) = parseCombo(k) else { return false }
+        if Int(code) == kVK_F12 { return true }
+        guard flags.contains(.maskCommand) else { return false }
+        return (flags.contains(.maskAlternate) && [kVK_ANSI_I, kVK_ANSI_J, kVK_ANSI_C, kVK_ANSI_K, kVK_ANSI_E].contains(Int(code)))
+            || (flags.contains(.maskShift) && [kVK_ANSI_C, kVK_ANSI_J].contains(Int(code)))
+    }
+
+    /// Signing in to another service with Google, GitHub or Microsoft: "Continue" there hands out access. Only when the page's
+    /// address can be read and is one of theirs; everywhere else "Continue" is an ordinary button.
+    static func isConsentPage(_ url: String) -> Bool {
+        guard let c = URLComponents(string: url), c.scheme?.lowercased() == "https", let host = c.host?.lowercased() else { return false }
+        if ["accounts.google.com", "login.microsoftonline.com", "login.live.com"].contains(host) { return true }
+        return host == "github.com" && (c.path.hasPrefix("/login/oauth") || c.path.hasPrefix("/login/device"))
+    }
+
+    static let continueWords: Set<String> = ["continue", "accept"]
+    static let continueWordsCJK: [String] = ["繼續", "接受", "继续", "続行"]
+
+    static func continues(role: String?, title: String?) -> Bool {
+        pressable.contains(role ?? "") && (!words(title).isDisjoint(with: continueWords) || has(title, continueWordsCJK))
+    }
+
+    // MARK: typing
+
+    /// Keys and tokens by the way they start (GitHub, GitLab, OpenAI/Anthropic/Stripe, Slack, AWS, Google, npm, Hugging Face,
+    /// a JWT, a private key), whatever stands before them ("%3Dghp_…"). Only "sk-" and "sk_test_" also end words (task-,
+    /// risk-): a short one counts at the start of a word or after a %-escape. Typed or put in anywhere, in any app, it asks.
+    /// One typed in several pieces is not recognised.
+    private static let secretPattern = try? NSRegularExpression(pattern:
+        "((?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2}))(sk-[A-Za-z0-9_-]{16,}|[sr]k_(live|test)_[A-Za-z0-9]{10,})"
+        + "|(sk-(proj|ant|svcacct|admin)-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9]{20,}|[sr]k_(live|test)_[A-Za-z0-9]{20,}"
+        + "|github_pat_[A-Za-z0-9_]{10,}|gh[opsur]_[A-Za-z0-9]{10,}|glpat-[A-Za-z0-9_-]{10,}|xox[abeprs]-[A-Za-z0-9-]{10,}|A[KS]IA[A-Z0-9]{12,}|AIza[A-Za-z0-9_-]{20,}"
+        + "|ya29\\.[A-Za-z0-9_-]{10,}|npm_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{16,})|-----BEGIN [A-Z ]*PRIVATE KEY")
+
+    static func looksLikeSecret(_ text: String?) -> Bool {
+        guard let t = text, !t.isEmpty else { return false }
+        guard let re = secretPattern else { return true }
+        return re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
+    }
+
+    /// Characters that act as Enter when typed.
+    static func isBreak(_ s: Unicode.Scalar) -> Bool { [0x03, 0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029].contains(s.value) }
+
+    static func typesEnter(_ text: String) -> Bool { text.unicodeScalars.contains(where: isBreak) }
+
+    /// Text that leaves the field it starts in: a Tab, or a break that is not its last character ("\r\n" at the end is one).
+    /// What the rest lands in was never looked at.
+    static func typesOnward(_ text: String) -> Bool {
+        var t = Array(text.unicodeScalars)
+        if t.last?.value == 0x0A, t.dropLast().last?.value == 0x0D { t.removeLast() }
+        return t.contains { $0.value == 0x09 } || t.dropLast().contains(where: isBreak)
+    }
+
+    /// Enter in a web page may send what was typed: a chat or mail page is a browser to the helper, not a chat app. It asks
+    /// unless the focus is known to be a one-line field (search, address bar, a form's field) or a control whose own title
+    /// decides. A one-line field that names itself a message box asks too. A focus that cannot be read asks (fail closed).
+    /// This is about Enter only; LiveRules.cannotRead covers the other keys, typing and clicks.
+    static let oneLineFields: Set<String> = ["AXTextField", "AXComboBox", "AXSearchField"]
+    static let messageWords: [String] = ["message", "reply", "comment", "chat", "訊息", "留言", "回覆", "評論", "聊天",
+                                         "消息", "回复", "评论", "メッセージ", "返信", "コメント"]
+
+    static func enterMaySend(category: Category, keys: String?, typed: String?, focused: HitInfo?) -> Bool {
+        guard category == .browser else { return false }
+        if let t = typed, typesOnward(t) { return true }
+        guard CommitRules.isEnter(keys) else { return false }
+        guard let f = focused else { return true }
+        if pressable.contains(f.role) { return false }
+        return !oneLineFields.contains(f.role) || has(f.title, messageWords)
+    }
+
+    /// Typing into a password field. Moving on from it (Tab, Enter, Escape, the arrows) is not typing.
+    static func typesPassword(keys: String?, typed: String?, focused: HitInfo?) -> Bool {
+        guard focused?.subrole == "AXSecureTextField" else { return false }
+        if typed != nil { return true }
+        guard let k = keys, let (_, code) = parseCombo(k) else { return false }
+        return ![kVK_Tab, kVK_Return, kVK_Escape, kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow].contains(Int(code))
+    }
+
+    /// An address that runs code instead of opening a page. Browsers skip blanks and control characters in front of it.
+    static func isScriptURL(_ text: String) -> Bool {
+        let t = String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.value > 0x20 })).lowercased()
+        return ["javascript:", "data:", "vbscript:"].contains { t.hasPrefix($0) }
+    }
+
+    /// Such an address typed or put into a browser's one-line field (or a focus that cannot be read), whole or on top of
+    /// what is there, or already there when Enter goes to it.
+    static func runsScriptURL(category: Category, keys: String?, typed: String?, focused: HitInfo?) -> Bool {
+        guard category == .browser, focused?.role != "AXTextArea" else { return false }
+        let head = focused?.valueHead ?? ""
+        if let t = typed { return isScriptURL(t) || isScriptURL(head + t) }
+        return CommitRules.isEnter(keys) && isScriptURL(head)
+    }
+}

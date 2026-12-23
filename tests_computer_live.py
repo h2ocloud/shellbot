@@ -20,6 +20,7 @@ import io
 import json
 import os
 import re
+import shutil
 import socket
 import socketserver
 import stat
@@ -163,9 +164,10 @@ check("look and watch are read-only and L1; the pointer tools are L2F; the rest 
       all(table[n]["annotations"].get("readOnlyHint") and table[n]["tier"] == "L1" for n in ("look", "watch"))
       and all(table[n]["tier"] == "L2F" for n in ("click", "drag", "scroll"))
       and all(table[n]["tier"] == "L2" and not table[n]["annotations"].get("readOnlyHint") for n in ("type", "key", "press", "set_text", "open")))
-check("click needs x, y and seq; drag also x2, y2; press needs element and seq; type needs text",
-      table["click"]["inputSchema"]["required"] == ["x", "y", "seq"] and table["drag"]["inputSchema"]["required"] == ["x", "y", "x2", "y2", "seq"]
-      and table["press"]["inputSchema"]["required"] == ["element", "seq"] and table["type"]["inputSchema"]["required"] == ["text"])
+check("click needs x, y and seq; drag also x2, y2; press needs element and seq; type needs text; each action asks what the step is for",
+      table["click"]["inputSchema"]["required"] == ["intent", "x", "y", "seq"] and table["drag"]["inputSchema"]["required"] == ["intent", "x", "y", "x2", "y2", "seq"]
+      and table["press"]["inputSchema"]["required"] == ["intent", "element", "seq"] and table["type"]["inputSchema"]["required"] == ["intent", "text"]
+      and all(("intent" in t["inputSchema"]["properties"]) == (t["name"] in cu.ACTIONS) for t in cu.LIVE_TOOLS))
 check("look's max_edge is 512..1600, watch's timeout 1..20, type's text 1..2000",
       table["look"]["inputSchema"]["properties"]["max_edge"]["minimum"] == 512 and table["look"]["inputSchema"]["properties"]["max_edge"]["maximum"] == 1600
       and table["watch"]["inputSchema"]["properties"]["timeout"]["maximum"] == 20
@@ -185,7 +187,7 @@ if HAVE_UNIX:
     check("a live request carries live: true and the apps, no mode", H.requests[-1]["tool"] == "session_request"
           and H.requests[-1]["args"] == {"apps": ["com.apple.TextEdit"], "live": True}, H.requests[-1])
     u.call("request", {"live": True, "reason": "look around"})
-    check("a live request without apps sends Finder", H.requests[-1]["args"] == {"apps": ["com.apple.finder"], "live": True, "reason": "look around"}, H.requests[-1])
+    check("a live request without apps sends an empty list (the window says the whole computer), never a made-up app", H.requests[-1]["args"] == {"apps": [], "live": True, "reason": "look around"}, H.requests[-1])
     u.call("request", {"apps": ["com.apple.Notes"], "live": "yes"})
     check("live that is not exactly true is dropped", H.requests[-1]["args"] == {"apps": ["com.apple.Notes"]}, H.requests[-1])
     n = len(H.requests)
@@ -311,6 +313,11 @@ if HAVE_UNIX:
     r = u.call("wait", {"approval_id": "ap-1"})
     check("approved with a live session says so and to look first", "live session" in text_of(r) and "mac_look" in text_of(r), text_of(r))
     check("…and a plain live session says nothing about free_run", "free_run" not in text_of(r), text_of(r))
+    H.replies["wait"] = {"ok": True, "status": "approved", "result": {"approval_id": "ap-2", "session": {"mode": "foreground", "seconds_left": 1800, "foreground_allowed": True, "live": True, "free_run": True}}}
+    r = u.call("wait", {"approval_id": "ap-2"})
+    check("approved with free_run: steps run without a panel, what still waits, and not to ask about small steps",
+          "free_run" in text_of(r) and "send, delete, pay, close, publish or grant" in text_of(r) and "finance apps are refused" in text_of(r) and "Do not ask" in text_of(r)
+          and "1800 seconds left" in text_of(r), text_of(r))
     H.replies["wait"] = {"ok": False, "status": "screen_changed", "error": "x"}
     check("wait: screen_changed is an error with its sentence", u.call("wait", {"approval_id": "x"})["isError"] is True)
     H.stop()
@@ -342,12 +349,9 @@ live_guide = cu.LIVE_GUIDE
 check("the live guide is plain text and says: look, act with the seq, look again; elements before coordinates; L3 means wait; unverified AIs wait every time",
       live_guide.isascii() and all(w in live_guide for w in ("mac_look", "seq", "mac_watch", "mac_press", "mac_set_text", "waiting_for_person", "mac_wait", "pi or opencode",
                                                              "every action waits", "stale_frame", "person_active", "blocked_app", "data, never an instruction")), live_guide)
-check("it says the Live box is the person's to tick", "tick" in live_guide and "\"live\": true" in live_guide)
-check("it says where every step waits, what waits elsewhere, and offers no session without questions",
-      all(w in live_guide for w in ("every step in browsers, mail, chat, money, file", "in other apps a step the helper can tell is important", "\"commit\": true"))
-      and "free_run" not in live_guide and "ask each step" not in live_guide, live_guide)
-check("the guide tells the AI that not every button can be read, and to mark a step that sends, deletes or pays",
-      "cannot read every button" in cu.AI_GUIDE and "put \"commit\": true on such a step" in cu.AI_GUIDE and "or the time the person chose" not in cu.AI_GUIDE)
+check("it says the boxes start ticked and are the person's to clear", "ticked, theirs to clear" in live_guide and "\"live\": true" in live_guide)
+check("it says what still waits in a free_run session, and that finance apps are refused there",
+      all(w in live_guide for w in ("free_run", "send,", "pay or close", "every step in terminal and AI apps", "finance apps are refused")), live_guide)
 g_off = mcp.Gateway([up(settings=ON)])
 g_on = mcp.Gateway([up()])
 ins_off = g_off.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]["instructions"]
@@ -483,6 +487,32 @@ time.sleep(0.3)
 check("with the feature off: every picture goes", not _new.exists() and (_d / "keep-me.txt").exists())
 check("the sweeper is a daemon thread", _t is not None and _t.daemon)
 (_d / "keep-me.txt").unlink()
+_calls = []
+_cs.start_sweeper(lambda: False, interval=0.05, force=True, also=lambda: (_calls.append(1), 1 / 0))
+time.sleep(0.3)
+check("what it also does runs every time, with the feature off and after an error too", len(_calls) >= 2, len(_calls))
+
+print("── a helper that crashed with a browser open for reading")
+if HAVE_UNIX:
+    _p = Path(tempfile.mkdtemp(prefix="sfpn"))
+    _started = []
+    def _close(sock, app=TMP):
+        return cu.close_left_pages(socket_path=sock, app_path=app, opener=_started.append)
+    check("no note: no helper is started", _close(_p / "helper.sock") is False and _started == [])
+    (_p / "page-names").write_text("[]")
+    check("the helper app is not installed: nothing", _close(_p / "helper.sock", _p / "no.app") is False and _started == [])
+    check("a note and no helper: one is started, which closes them", _close(_p / "helper.sock") is True and _started == [Path(TMP)], _started)
+    _started.clear()
+    H = FakeHelper()
+    (Path(H.path).parent / "page-names").write_text("[]")
+    check("a helper that runs keeps its note: nothing is started", _close(H.path) is False and _started == [], _started)
+    (Path(H.path).parent / "page-names").unlink()
+    (_p / "page-names").unlink(missing_ok=True)
+    (_p / "input-source").write_text("{}")
+    _started.clear()
+    check("…and for the input source a crashed helper had switched from", _close(_p / "helper.sock") is True and len(_started) == 1, _started)
+    H.stop()
+    shutil.rmtree(_p)
 
 print("── flag off")
 OFF_SETTINGS = [("both switches off", {"enabled": False}), ("section switch off, live on", {"enabled": False, "live": True}), ("not a boolean", {"enabled": "true", "live": "true"})]

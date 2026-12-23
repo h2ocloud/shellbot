@@ -3,7 +3,8 @@ import CryptoKit
 import os
 
 // Audit log: one JSONL file per day, mode 0600, every line carries the SHA-256 of the line before it.
-// It never holds typed text or screen content: only who asked what, and what was decided.
+// It never holds typed text or a picture: who asked what, what was decided, and for a live step the app, the kind of
+// control and its name (cut to AuditTarget.titleLimit), so the person can see afterwards what was pressed.
 
 enum ChainCheck {
     static let genesis = String(repeating: "0", count: 64)
@@ -72,9 +73,9 @@ final class AuditLog {
         return lastHash
     }
 
-    /// Appends one line. `fields` must not contain typed text or screen content.
+    /// Appends one line. Nothing given to it may contain typed text; a control's name goes to the file only, not to os_log.
     func record(caller: CallerInfo?, tool: String, tier: String?, decision: String,
-                session: String?, approval: String?, apps: [String], tmux: String? = nil) {
+                session: String?, approval: String?, apps: [String], tmux: String? = nil, target: AuditTarget? = nil) {
         lock.lock(); defer { lock.unlock() }
         let date = now()
         let obj: [String: Any] = [
@@ -87,7 +88,9 @@ final class AuditLog {
             "decision": decision,
             "session": session ?? NSNull(),
             "approval": approval ?? NSNull(),
-            "app": apps.isEmpty ? NSNull() : apps.joined(separator: ","),
+            "app": apps.isEmpty ? (target?.app ?? NSNull()) : apps.joined(separator: ","),
+            "role": target?.role ?? NSNull(),
+            "title": target?.title ?? NSNull(),
             "tmux": tmux.map { String($0.prefix(12)) } ?? NSNull(),
             "prev": lastHash,
         ]

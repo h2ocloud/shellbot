@@ -16,6 +16,7 @@ struct PanelStrings: Equatable {
     let notInstalled: String
     let aiSaysLabel: String
     let foregroundBox: String
+    let selectAll: String
     let allow: String
     let deny: String
     let durationNote: String
@@ -31,6 +32,18 @@ struct PanelStrings: Equatable {
     let handoffNote: String
     let liveBox: String
     let liveNote: String
+    /// Under the live box when there is no "don't ask each step" box (an unverified AI).
+    let everyStepNote: String
+    /// Which apps "don't ask each step" covers: the listed ones, or (none listed) the whole computer.
+    let freeForListed: String
+    let freeForAll: String
+    let wholeComputer: String
+    let outsideApps: String
+    /// What Allow gives, on the button itself; %d = minutes.
+    let allowFree: String
+    let allowFreeAll: String    // the same when no app was named
+    let allowAsking: String
+    let allowPlain: String
     let actionTitle: String
     let actionLabel: String
     let typedLabel: String
@@ -45,6 +58,10 @@ struct PanelStrings: Equatable {
     let closeButtonWarn: String
     let trashDropWarn: String
     let unreadWarn: String
+    /// LiveRules.cannotRead: no name, no known focus, an app that is a web page inside.
+    let noNameWarn: String
+    let noFocusWarn: String
+    let webAppWarn: String
     /// A plain hint on a step panel (never a warning); %@ = the free-run checkbox's label as the session request panel shows it.
     let freeHint: String
 
@@ -53,7 +70,7 @@ struct PanelStrings: Equatable {
         aiLabel: "AI", programLabel: "Program", teamLabel: "Signed by team",
         unsigned: "(not signed by a team)", commandLabel: "Tab command", folderLabel: "Tab folder",
         appsLabel: "Apps", notInstalled: "not found on this Mac", aiSaysLabel: "AI says:",
-        foregroundBox: "Allow foreground mode (moves the pointer)", allow: "Allow", deny: "Deny",
+        foregroundBox: "Allow foreground mode (moves the pointer)", selectAll: "Select all", allow: "Allow", deny: "Deny",
         durationNote: "If you allow it, this lasts 15 minutes.",
         durationFreeNote: "If you allow it, this lasts 15 minutes, or the time chosen above when that box is ticked.",
         unverified: "unverified (any program could claim to be this)",
@@ -66,31 +83,39 @@ struct PanelStrings: Equatable {
         handoffNote: "While this window is open the AI cannot read or act in this session. Click when you are done.",
         liveBox: "Live (experimental): let it see the whole screen and use the mouse and keyboard",
         liveNote: "Live: each time this AI looks during the session (it may look again and again), a picture of the whole screen "
-            + "goes to it and its provider. "
-            + "Browsers, mail and chat, money and file apps, terminals and other AI apps ask you before every step. In other apps "
-            + "it acts on its own and asks only before a step it can tell is important; it cannot tell when a button's name cannot be read.",
+            + "goes to it and its provider.",
+        everyStepNote: "Browsers, mail and chat, money and file apps, terminals and other AI apps still ask you before every step.",
+        freeForListed: " This covers only the apps listed above; in any other app every step asks you.",
+        freeForAll: " No app is named, so this covers the whole computer.",
+        wholeComputer: "No app named: this is for the whole computer",
+        outsideApps: "This app is not one you allowed at the start, so every step in it waits for you",
+        allowFree: "Allow for %d min, without asking each step", allowFreeAll: "Allow the whole computer for %d min, without asking each step",
+        allowAsking: "Allow for %d min, asking at each step", allowPlain: "Allow for %d min",
         actionTitle: "An AI program asks to do this step",
         actionLabel: "Step", typedLabel: "Text it will type", targetLabel: "On",
         closeKeyWarn: "This key closes or deletes something in that app",
         closeMenuWarn: "This menu item closes, quits, deletes or empties something in that app",
         appChangedWarn: "The target changed app: the last step was in %@, this one is in %@",
         freeBox: "Don't ask each step for (experimental):",
-        freeNote: "For the time you choose it acts without asking you. It still asks before anything that sends, deletes, "
-            + "pays or closes, and before every step in terminals and AI apps. Finance apps, remote desktop, VPN, passwords and "
-            + "System Settings stay off limits. The stop key ends it at any time; locking the screen ends it. Every step is logged.",
+        freeNote: "While this is ticked it finishes the job without asking you at each step; clear it to be asked every time. "
+            + "It still asks before steps it can tell will send, delete, pay, close, publish, share, grant access, make a key, fill in a password or paste in a browser, "
+            + "and before every step in terminals and AI apps; a button with no readable label is not asked. Finance apps, remote desktop, VPN, passwords and System Settings stay off limits. The stop key ends it at any time; locking the screen ends it. Every step is logged (app and button, not what is typed).",
         minutes: "%d min",
-        freeStillAsks: "Steps are not asked one by one now, but this one could send, delete, pay or close something, so it waits for you",
+        freeStillAsks: "Steps are not asked one by one now, but this one could send, delete, pay, close, publish, share, grant something, make a key, type a password, paste or run code, so it waits for you",
         closeButtonWarn: "This click closes a window (unsaved work may be lost)",
         trashDropWarn: "This drop puts things in the Trash",
         unreadWarn: "What is under the pointer could not be read (screen edge), so this step waits for you",
-        freeHint: "Asked at every step? Next time you allow, you can tick \u{201C}%@\u{201D} (sending, deleting, paying and terminals still ask)")
+        noNameWarn: "The name of this button could not be read, so this step waits for you",
+        noFocusWarn: "It could not be read which field or button this goes to, so this step waits for you",
+        webAppWarn: "This app does not let ShellBot read its buttons reliably, so its steps wait for you",
+        freeHint: "Asked at every step? Next time you allow, leave \u{201C}%@\u{201D} ticked (sending, deleting, paying and terminals still ask)")
 
     static let zhHant = PanelStrings(
         title: "有 AI 程式要求操作這台 Mac 上的 App",
         aiLabel: "AI", programLabel: "程式", teamLabel: "簽章團隊",
         unsigned: "（沒有團隊簽章）", commandLabel: "分頁指令", folderLabel: "分頁資料夾",
         appsLabel: "App", notInstalled: "這台 Mac 上找不到", aiSaysLabel: "AI 自述：",
-        foregroundBox: "允許前景模式（會移動滑鼠指標）", allow: "允許", deny: "拒絕",
+        foregroundBox: "允許前景模式（會移動滑鼠指標）", selectAll: "全選", allow: "允許", deny: "拒絕",
         durationNote: "允許後有效 15 分鐘。",
         durationFreeNote: "允許後有效 15 分鐘；勾了上面的「不逐步問」就是選的時間。",
         unverified: "未驗證（任何程式都可以冒充）",
@@ -102,28 +127,43 @@ struct PanelStrings: Equatable {
         handBack: "我做完了，交還給 AI",
         handoffNote: "這個視窗開著的時候，AI 在這個 session 裡不能讀也不能動。做完再按。",
         liveBox: "即時模式（實驗）：讓它看整個螢幕，並使用滑鼠和鍵盤",
-        liveNote: "即時模式：session 期間，這個 AI 每看一次畫面（它可以一直看），整個螢幕的畫面就會送給它和它的供應商。"
-            + "瀏覽器、郵件和聊天、金錢、檔案、終端機和其他 AI 類 App 每一步都會先問你。"
-            + "其他 App 裡它會直接做，認得出是重要步驟時才先問；讀不到名稱的按鈕認不出來。",
+        liveNote: "即時模式：session 期間，這個 AI 每看一次畫面（它可以一直看），整個螢幕的畫面就會送給它和它的供應商。",
+        everyStepNote: "瀏覽器、郵件和聊天、金錢、檔案、終端機和其他 AI 類 App 每一步仍會先問你。",
+        freeForListed: "只限上面列出的 App；其他 App 每一步都會先問你。",
+        freeForAll: "它沒有指定 App，所以範圍是整台電腦。",
+        wholeComputer: "沒有指定 App：範圍是整台電腦",
+        outsideApps: "這個 App 不在你一開始允許的清單裡，所以每一步都等你決定",
+        allowFree: "允許 %d 分鐘，不逐步問", allowFreeAll: "允許整台電腦 %d 分鐘，不逐步問",
+        allowAsking: "允許 %d 分鐘，逐步問", allowPlain: "允許 %d 分鐘",
         actionTitle: "有 AI 程式要做這一步",
         actionLabel: "動作", typedLabel: "要打的字", targetLabel: "對象",
         closeKeyWarn: "這個按鍵會關掉或刪掉那個 App 裡的東西",
         closeMenuWarn: "這個選單項會關掉、結束、刪除或清空那個 App 裡的東西",
         appChangedWarn: "目標換了 App：上一步在 %@，這一步在 %@",
         freeBox: "這段時間不逐步問（實驗）：",
-        freeNote: "選的時間內它直接做、不再問你。會送出、刪除、付款、關閉的步驟，以及終端機和 AI 類 App 裡的每一步，仍會先問你。"
-            + "金融 App、遠端桌面、VPN、密碼和系統設定一律不碰。停止鍵隨時有效，鎖定螢幕就結束。每一步都記在稽核紀錄。",
+        freeNote: "勾著的時候它會自己做完，不會每一步都問你；想每一步都確認就取消勾選。"
+            + "看得出會送出、刪除、付款、關閉、發布、分享、授權、產生金鑰、打密碼或在瀏覽器貼上的步驟，以及終端機和 AI 類 App 裡的每一步，仍會先問你；讀不到文字的按鈕認不出來，不會問。"
+            + "金融 App、遠端桌面、VPN、密碼和系統設定一律不碰。停止鍵隨時有效，鎖定螢幕就結束。每一步都記在稽核紀錄（App 和按鈕，不記打的字）。",
         minutes: "%d 分鐘",
-        freeStillAsks: "現在不逐步問，但這一步可能會送出、刪除、付款或關閉東西，所以等你決定",
+        freeStillAsks: "現在不逐步問，但這一步可能會送出、刪除、付款、關閉、發布、分享、授權、產生金鑰、打密碼、貼上或執行程式碼，所以等你決定",
         closeButtonWarn: "這一下會關掉視窗（沒存的內容可能會不見）",
         trashDropWarn: "這樣放下會把東西丟到垃圾桶",
         unreadWarn: "讀不到指標下面是什麼（螢幕邊緣），所以這一步等你決定",
-        freeHint: "每一步都要問？下次允許時可以勾「%@」（傳送、刪除、付款、終端機仍會問）")
+        noNameWarn: "讀不到這個按鈕的名稱，所以這一步等你決定",
+        noFocusWarn: "讀不到這會送到哪個欄位或按鈕，所以這一步等你決定",
+        webAppWarn: "這個 App 的按鈕名稱讀不準，所以每一步都等你決定",
+        freeHint: "每一步都要問？下次允許時讓「%@」保持勾選（傳送、刪除、付款、終端機仍會問）")
 
     /// The free-run checkbox's label as the panel shows it, without the colon that leads into the lengths beside it.
     var freeBoxName: String {
         freeBox.trimmingCharacters(in: CharacterSet(charactersIn: ":：").union(.whitespaces))
     }
+
+    /// The label of Allow for what is ticked right now.
+    func allowTitle(live: Bool, free: Bool, minutes: Int, namedApps: Bool = true) -> String {
+        live && free ? String(format: namedApps ? allowFree : allowFreeAll, minutes) : String(format: live ? allowAsking : allowPlain, PanelStrings.plainMinutes)
+    }
+    static let plainMinutes = 15        // Limits.sessionTTL
 
     /// The hint line for a step panel, with the checkbox's real label in it.
     var freeHintText: String { freeHint.replacingOccurrences(of: "%@", with: freeBoxName) }
@@ -196,7 +236,7 @@ struct PanelModel: Equatable {
     let strings: PanelStrings
     /// Set when the tmux the helper checked is not the one the person last approved.
     let tmuxFact: TmuxFact
-    /// The AI asked for live mode: the approval panel shows the live box (unticked).
+    /// The AI asked for live mode: the approval panel shows the live box (PanelDefaults says whether it starts ticked).
     var liveAsked: Bool = false
     /// An action panel: what the step is, each line from the helper's own facts, and its own picture of the target.
     var actionLines: [PanelLine] = []
@@ -256,6 +296,9 @@ struct PanelModel: Equatable {
             text = text.replacingOccurrences(of: "%@", with: now)
             lines.append(PanelLine(text: text, warn: true))
         }
+        if apps.isEmpty && liveAsked && kind == .approval {
+            lines.append(PanelLine(text: strings.wholeComputer, warn: true))
+        }
         for app in apps {
             lines.append(PanelLine(text: "\(strings.appsLabel): \(app.name ?? strings.notInstalled) (\(app.bundleID))", warn: false))
         }
@@ -270,6 +313,36 @@ enum PanelResult: Equatable {
     case deny
     /// A hand-over panel: the person clicked the button, or closed the window.
     case handBack
+}
+
+/// How the window for a live request opens. For a verified AI that named its apps both boxes, "Live" and "don't ask each
+/// step", start ticked: one Allow lets it finish the job, and the person clears a box to be asked at each step or to keep it
+/// in the background. Named no app: only Live is ticked, for the whole computer is the person's to give. An unverified AI is
+/// asked at every step anyway, so nothing is ticked for it. Allow itself still needs a hardware click.
+enum PanelDefaults {
+    static let minutes = 30
+
+    static func ticked(liveAsked: Bool, verified: Bool) -> Bool { liveAsked && verified }
+    static func freeTicked(liveAsked: Bool, verified: Bool, namedApps: Bool) -> Bool {
+        ticked(liveAsked: liveAsked, verified: verified) && namedApps
+    }
+    /// An unverified AI gets no "Select all": one click would show it the whole screen, a box it opens without on purpose.
+    static func offersSelectAll(liveAsked: Bool, verified: Bool) -> Bool { liveAsked && verified }
+}
+
+/// The boxes of the session request panel as one value (nil: this panel has no such box). Pure, for the tests.
+/// Live includes the foreground mode (Policy.settle), so while it is ticked the foreground box shows as ticked and
+/// is not a choice of its own; unticking Live gives the box back as the person left it.
+struct PanelBoxes: Equatable {
+    var foreground: Bool
+    var live: Bool?
+    var free: Bool?
+
+    var foregroundShown: Bool { foreground || live == true }
+    var foregroundIsChoice: Bool { live != true }
+    /// Every box this panel has, ticked. It adds no box.
+    var selectingAll: PanelBoxes { PanelBoxes(foreground: true, live: live.map { _ in true }, free: free.map { _ in true }) }
+    var allShown: Bool { foregroundShown && live != false && free != false }
 }
 
 /// Does a click land inside a control? Both arguments are in window coordinates.
@@ -426,6 +499,39 @@ final class FirstClickButton: NSButton {
     }
 }
 
+/// How many of the helper's windows (approvals and hand-overs) are open. The banner takes the AI's words off the screen before
+/// one appears and shows none until all are closed. Main thread only.
+enum HelperWindows {
+    private(set) static var open = 0
+    static var onChange: (() -> Void)?
+    static func opened() { open += 1; onChange?() }
+    static func closed() { open = max(0, open - 1); onChange?() }
+
+    /// The window closed last. It takes about 0.2 s to fade; until the window server drops it, a lookup at a point under it
+    /// reaches this app, which has nothing there any more, and the target underneath reads as gone.
+    private static let lock = NSLock()
+    private static var closing: Int?
+    static func closes(_ number: Int) { lock.lock(); closing = number; lock.unlock() }
+
+    /// Waits until that window is off the screen; false when it still is not after `limit`. Not on the main thread: the fade needs it.
+    static func gone(within limit: TimeInterval = 1) -> Bool {
+        lock.lock(); let number = closing; lock.unlock()
+        guard let n = number else { return true }
+        let end = ProcessInfo.processInfo.systemUptime + limit
+        while listed(n) {
+            if ProcessInfo.processInfo.systemUptime >= end { return false }
+            usleep(10_000)
+        }
+        return true
+    }
+
+    /// A list that cannot be read says nothing: the window counts as still there.
+    private static func listed(_ number: Int) -> Bool {
+        guard let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return true }
+        return all.contains { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue == number }
+    }
+}
+
 final class ApprovalPanelController: NSObject, NSWindowDelegate {
     static let allowDelay: TimeInterval = 1.0
 
@@ -436,11 +542,14 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     private var allowButton: FirstClickButton?
     private var denyButton: FirstClickButton?
     private var foregroundBox: FirstClickButton?
+    private var selectAllButton: FirstClickButton?
+    /// The person's own choice in the foreground box, kept while Live covers it.
+    private var foregroundChosen = false
     private var liveBox: FirstClickButton?
     private var freeBox: FirstClickButton?
     private var minuteButtons: [FirstClickButton] = []
     /// The length the person chose for "don't ask each step"; 30 until a radio button is clicked.
-    private var chosenMinutes = 30
+    private var chosenMinutes = PanelDefaults.minutes
     private var coverLabel: NSTextField?
     private var gate = CoverGate(shownAt: .infinity)
     private var sampler: Timer?
@@ -544,6 +653,16 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
             fg.state = .off
             fg.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
             foregroundBox = fg
+            // room between what the AI wrote and the first control
+            if model.kind == .approval, let last = stack.arrangedSubviews.last { stack.setCustomSpacing(14, after: last) }
+            if model.kind == .approval && PanelDefaults.offersSelectAll(liveAsked: model.liveAsked, verified: model.verified) {
+                let all = FirstClickButton(title: s.selectAll, target: self, action: #selector(selectAllClicked))
+                all.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
+                all.keyEquivalent = ""
+                all.bezelStyle = .rounded
+                selectAllButton = all
+                stack.addArrangedSubview(all)
+            }
             if model.kind == .approval { stack.addArrangedSubview(fg) }
             if model.kind == .approval && model.liveAsked {
                 // The live box is a control like the foreground box: a hardware click on a clean panel, or it is undone.
@@ -552,14 +671,15 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
                 lv.title = s.liveBox
                 lv.target = self
                 lv.action = #selector(liveToggled)
-                lv.state = .off
+                let ticked = PanelDefaults.ticked(liveAsked: model.liveAsked, verified: model.verified)
+                lv.state = ticked ? .on : .off
                 lv.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
                 liveBox = lv
                 stack.addArrangedSubview(lv)
-                let note = label(s.liveNote, size: 11)
+                let note = label(s.liveNote + (model.verified ? "" : " " + s.everyStepNote), size: 11)
                 note.textColor = .systemRed
                 stack.addArrangedSubview(note)
-                if model.verified && Limits.freeRunOffered {
+                if model.verified {
                     // "Don't ask each step": a box and the lengths, each a control gated like the others (a hardware
                     // click on a clean panel, or it is undone). Counts only with the live box ticked too.
                     let fr = FirstClickButton()
@@ -567,7 +687,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
                     fr.title = s.freeBox
                     fr.target = self
                     fr.action = #selector(freeToggled)
-                    fr.state = .off
+                    fr.state = PanelDefaults.freeTicked(liveAsked: model.liveAsked, verified: model.verified, namedApps: !model.apps.isEmpty) ? .on : .off
                     fr.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
                     freeBox = fr
                     var row: [NSView] = [fr]
@@ -587,7 +707,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
                     line.orientation = .horizontal
                     line.spacing = 10
                     stack.addArrangedSubview(line)
-                    let fn = label(s.freeNote, size: 11)
+                    let fn = label(s.freeNote + (model.apps.isEmpty ? s.freeForAll : s.freeForListed), size: 11)
                     fn.textColor = .systemRed
                     stack.addArrangedSubview(fn)
                 }
@@ -606,6 +726,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
             allow.isEnabled = false
             allowButton = allow
             denyButton = deny
+            boxesChanged()
             row = NSStackView(views: [deny, allow])
         }
         row.orientation = .horizontal
@@ -630,6 +751,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         p.setContentSize(NSSize(width: width, height: height))
         p.isReleasedWhenClosed = false
         center(p)
+        HelperWindows.opened()               // before the window is seen: the banner drops the AI's words
         p.orderFrontRegardless()
         panel = p
         gate = CoverGate(shownAt: ApprovalPanelController.uptime)
@@ -715,9 +837,41 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     /// logged, so only the person can tick it.
     @objc private func foregroundToggled() {
         guard !finished, let box = foregroundBox else { return }
-        if !accepts(box, "foreground") {
-            box.state = (box.state == .on) ? .off : .on
+        if accepts(box, "foreground") {
+            foregroundChosen = box.state == .on
         }
+        boxesChanged()
+    }
+
+    private var boxes: PanelBoxes {
+        PanelBoxes(foreground: foregroundChosen, live: liveBox.map { $0.state == .on }, free: freeBox.map { $0.state == .on })
+    }
+
+    /// "Select all": ticks every box of this panel. A control like the others (a hardware click on a clean panel, or
+    /// nothing happens), and it allows nothing by itself: Allow is still the person's own click.
+    @objc private func selectAllClicked() {
+        guard !finished, accepts(selectAllButton, "select_all") else { return }
+        let all = boxes.selectingAll
+        foregroundChosen = all.foreground
+        liveBox?.state = all.live == true ? .on : .off
+        freeBox?.state = all.free == true ? .on : .off
+        boxesChanged()
+    }
+
+    /// After any change of a box: the foreground box follows Live, "Select all" rests when nothing is left to tick, Allow says what it gives.
+    private func boxesChanged() {
+        let b = boxes
+        foregroundBox?.state = b.foregroundShown ? .on : .off
+        foregroundBox?.isEnabled = b.foregroundIsChoice
+        selectAllButton?.isEnabled = !b.allShown
+        updateAllowTitle()
+    }
+
+    /// Allow says what it gives. It is the last control of its row, so a longer label moves nothing else.
+    private func updateAllowTitle() {
+        guard model.kind == .approval else { return }
+        allowButton?.title = model.strings.allowTitle(live: liveBox?.state == .on, free: freeBox?.state == .on, minutes: chosenMinutes,
+                                                      namedApps: !model.apps.isEmpty)
     }
 
     @objc private func liveToggled() {
@@ -725,6 +879,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         if !accepts(box, "live") {
             box.state = (box.state == .on) ? .off : .on
         }
+        boxesChanged()
     }
 
     @objc private func freeToggled() {
@@ -732,6 +887,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         if !accepts(box, "free") {
             box.state = (box.state == .on) ? .off : .on
         }
+        boxesChanged()
     }
 
     /// A length is chosen only by an accepted click; otherwise the radio buttons go back to the last accepted one.
@@ -739,6 +895,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         guard !finished else { return }
         if accepts(sender, "minutes") && Limits.freeRunMinutes.contains(sender.tag) { chosenMinutes = sender.tag }
         for b in minuteButtons { b.state = b.tag == chosenMinutes ? .on : .off }
+        updateAllowTitle()
     }
 
     @objc private func allowClicked() {
@@ -749,7 +906,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         } else {
             let live = liveBox?.state == .on
             let free = live && freeBox?.state == .on ? chosenMinutes : 0
-            finish(.allow(foreground: foregroundBox?.state == .on, live: live, freeMinutes: free))
+            finish(.allow(foreground: foregroundChosen, live: live, freeMinutes: free))
         }
     }
 
@@ -783,8 +940,10 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         sampler?.invalidate()
         sampler = nil
         panel?.delegate = nil
+        if let p = panel { HelperWindows.closes(p.windowNumber) }
         panel?.orderOut(nil)
         panel?.close()
+        if panel != nil { HelperWindows.closed() }
         panel = nil
         onResult(result)
     }

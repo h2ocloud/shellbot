@@ -213,7 +213,7 @@ def run(browser, base, engine):
     txt = more_text(page)
     check("hints: the hotkey, the three ways to stop, no review box and the speakers, the live session",
           "操作分頁" in txt and "Ctrl+Option+M" in txt and "說「停」" in txt and "按 Esc" in txt and "Ctrl+Option+Esc" in txt
-          and "不會先給你確認" in txt and "喇叭" in txt and "勾「即時模式」再按允許，有效 15 分鐘" in txt and "每一步都會在那裡問你" in txt and "不逐步問" not in txt, txt)
+          and "不會先給你確認" in txt and "喇叭" in txt and "即時工作階段" in txt, txt)
     page.select_option("#sfvm-target", "s703")
     page.wait_for_timeout(200)
     check("choosing a tab saves its sid, enabled kept", page.evaluate("window.__cfg.settings.voice_mode") == {"enabled": True, "keep": "me", "target": "s703"},
@@ -404,8 +404,8 @@ def run(browser, base, engine):
     print(f"{tag} words in each language")
     for lang, needles, button in (
             ("en", ["Voice mode (experimental)", "Operation tab", "The tab on screen when you turn it on", "Hotkey: Ctrl+Option+M turns voice mode on and off.",
-                    "say 「停」", "without a review box", "tick Live and allow it", "every step then asks you there"], "Voice mode (Ctrl+Option+M)"),
-            ("ja", ["音声モード（試験的）", "操作するタブ", "オンにしたときに表示中のタブ", "ホットキー：Ctrl+Option+M", "確認ボックスなし", "「Live」", "15分間有効"], "音声モード（Ctrl+Option+M）")):
+                    "say 「停」", "without a review box", "tick \"Don't ask each step for\""], "Voice mode (Ctrl+Option+M)"),
+            ("ja", ["音声モード（試験的）", "操作するタブ", "オンにしたときに表示中のタブ", "ホットキー：Ctrl+Option+M", "確認ボックスなし", "「Don't ask each step for」"], "音声モード（Ctrl+Option+M）")):
         page = new_page(browser, errors, lang=lang, settings={"voice_mode": {"enabled": True}})
         start(page, base)
         open_tab(page, "advanced")
@@ -414,7 +414,8 @@ def run(browser, base, engine):
         check(f"{lang}: {needles[0]}…", all(n in txt for n in needles), txt)
         check(f"{lang}: the button title is {button}", btn(page)["title"] == button, btn(page))
         if lang == "ja":
-            check("ja: no English sentence left", not re.search(r"[A-Za-z]{4,} [a-z]{3,} [a-z]{3,}", txt.replace("Ctrl+Option+M", "").replace("Ctrl+Option+Esc", "").replace("ShellBot", "")), txt)
+            check("ja: no English sentence left", not re.search(r"[A-Za-z]{4,} [a-z]{3,} [a-z]{3,}", txt.replace("Ctrl+Option+M", "").replace("Ctrl+Option+Esc", "").replace("ShellBot", "")
+                                                       .replace("Don't ask each step for", "")), txt)   # the helper window's own label
         page.close()
     page = new_page(browser, errors, lang="en", settings={"voice_mode": {"enabled": True}},
                     toggle={"ok": False, "on": False, "reason": "not_ai", "target_label": ""})

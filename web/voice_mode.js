@@ -311,7 +311,7 @@
         `<div class="sx-hint">${esc(t('To stop what it is doing: say 「停」, press Esc while the ShellBot window is in front, or press Ctrl+Option+Esc (that one also turns the microphone off).',
           '要讓它停下來：說「停」、在 ShellBot 視窗最上層時按 Esc，或按 Ctrl+Option+Esc（這個同時會關掉麥克風）。'))}</div>` +
         `<div class="sx-hint">${esc(t('The words are sent without a review box. Sounds from the speakers are heard and sent too.', '說的話不會先給你確認就直接送出。喇叭播出來的聲音也會被聽到、被送出。'))}</div>` +
-        `<div class="sx-hint">${esc(t('The first command asks for a live session in the helper\'s window: tick Live and allow it. It lasts 15 minutes. In browsers, mail, chat, files, terminals and AI apps every step then asks you there.', '第一次下指令時，助手視窗會請你允許：勾「即時模式」再按允許，有效 15 分鐘。之後在瀏覽器、郵件、聊天、檔案、終端機和 AI 類 App 裡，每一步都會在那裡問你。'))}</div>`;
+        `<div class="sx-hint">${esc(t('The first command asks for a live session in the helper\'s window: tick "Don\'t ask each step for" and choose how long, once.', '第一次下指令時，助手視窗會請你允許即時工作階段：勾「這段時間不逐步問」並選時間長度，一次就好。'))}</div>`;
     }
     const s = r.more.querySelector('#sfvm-target');
     if (s) s.value = cur;

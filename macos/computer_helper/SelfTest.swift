@@ -298,8 +298,7 @@ enum SelfTest {
     static func run() -> Int32 {
         var passed = 0
         var failed = 0
-        for (name, body) in tests + liveTests {
-            Limits.freeRunOffered = false       // as in the app; a test of its rules turns it on for itself
+        for (name, body) in tests + liveTests + webTests + typingTests {
             do {
                 try body()
                 print("ok \(name)")

@@ -93,6 +93,10 @@ try:
     live_src = re.sub(r"//.*", "", sources.get("Live.swift", ""))
     body = live_src.split("func requestPermissions()", 1)[1] if "func requestPermissions()" in live_src else ""
     before = live_src.split("func requestPermissions()", 1)[0]
+    glide = live_src[live_src.find("private func approach("):]
+    glide = glide[:glide.find("\n    }\n")]
+    check("the target is read again before every pointer step, also when nothing glides (no way out returns a bare nil)",
+          "func changed()" in glide and glide.count("return changed()") == 2 and "let problem = changed()" in glide and "return nil" not in glide, glide[-300:])
     check("inside Live.swift they are only in requestPermissions()", bool(body) and re.search(prompting, body) is not None
           and not re.search(prompting, before))
     callers = [n for n, t in sources.items() if n not in ("SelfTest.swift", "SelfTestLive.swift", "Live.swift")
@@ -166,14 +170,23 @@ try:
     own_src = live_code.split("func ownPanelFrames()")[-1].split("func setFx(")[0]
     check("every performed step is announced first (pulse, banner phrase, field outline), on the main thread or a background queue, never waiting",
           perform_src.index("announce(op, context: context)") < perform_src.index("approach(target") < perform_src.index("switch op") and "fx.pulse()" in announce_src
-          and "banner.note(phrase)" in announce_src and "DispatchQueue.main.async" in announce_src
+          and "banner.note(phrase, intent: context.intent)" in announce_src and "DispatchQueue.main.async" in announce_src
           and "DispatchQueue.global(qos: .utility).async" in announce_src and "usleep" not in announce_src and ".sync" not in announce_src)
     check("the banner phrase is StepNote's fixed text plus an app name from the step's context (the pid or bundle id the request side read; the front app for keys; NSWorkspace for an open); "
-          "announce and stepAppName do no hit test, never hide any effect, and no AI text goes in it",
+          "announce and stepAppName do no hit test, never hide any effect, and no AI text goes in it (the AI's own words are a second argument, cleaned by StepNote.intent in the broker)",
           "StepNote.phrase(op.noteKind, app: stepAppName(op, context: context)" in announce_src and "NSWorkspace.shared.frontmostApplication?.localizedName" in announce_src
           and "appName(bundleID: id)" in announce_src and "context.appName(pidName:" in announce_src
           and "hitTest" not in announce_src and "hideOutlineNow" not in announce_src and "fx.hide" not in announce_src
-          and not re.search(r"\.type\(let|\.setText\(let \w+, let|\.key\(let|\.title|\.value", announce_src))
+          and not re.search(r"\.type\(let|\.setText\(let \w+, let|\.key\(let|\.title|\.value", announce_src)
+          and sources["BrokerLive.swift"].count('args["intent"]') == 1 and 'StepNote.intent(args["intent"] as? String, typed: typed)' in sources["BrokerLive.swift"]
+          and not re.search(r"intent", re.sub(r"//.*", "", sources["Log.swift"] + sources["Policy.swift"])))
+    panel_code = re.sub(r"//.*", "", sources["Panel.swift"])
+    check("the AI's words leave the banner before any window of the helper is seen: the one place that shows a window says so first, "
+          "every close says so once, and the banner has one place that writes them",
+          panel_code.count("HelperWindows.opened()") == 1 and panel_code.count("HelperWindows.closed()") == 1
+          and 0 < panel_code.index("HelperWindows.opened()") < panel_code.index("p.orderFrontRegardless()") and panel_code.count("orderFrontRegardless()") == 1
+          and "FloatingPanel(contentRect" not in re.sub(r"//.*", "", sources["Services.swift"] + sources["Broker.swift"] + sources["BrokerLive.swift"])
+          and banner_src.count("said.stringValue = ") == 1 and "HelperWindows.open == 0 ? intent : nil" in banner_src)
     check("typing and keys outline the focused field's frame (the old round glow is gone); a press or set_text and the pointer steps show the AI's cursor through the glide and the pointer posts",
           "case .type, .key:" in announce_src and "focusedElement()" in announce_src and "fx.outline(around: f)" in live_code
           and "FxRules.glowCentre(" in live_code and "glowFrontWindow" not in live_code and "showRing" not in live_code and "fx.glow(" not in live_code)
@@ -192,7 +205,7 @@ try:
           and "static func arrivalProblem(" in live_code and 'return "screen_changed"' in live_code)
     check("the request side hands every step its context: the checked hit (a click, drag or scroll's; for press and set_text what the point read), both for an immediate and for a queued step",
           "live.perform(op, context: context)" in re.sub(r"//.*", "", sources["BrokerLive.swift"])
-          and "live.perform(step.op, context: step.context)" in re.sub(r"//.*", "", sources["BrokerLive.swift"])
+          and re.search(r"context = step\.context\n\s*context\.answeredAt = answered\n\s*error = live\.perform\(step\.op, context: context\)", re.sub(r"//.*", "", sources["BrokerLive.swift"]))
           and "StepContext(point: target, expected: arrival" in sources["BrokerLive.swift"]
           and "arrival = target.flatMap { live.hitTest($0) }" in sources["BrokerLive.swift"])
     check("the cursor target of a pressed or filled element comes from the frame from the last look: announce never sends the element a message or changes its timeout (the step's own press or set-value call keeps the default)",
@@ -209,14 +222,6 @@ try:
           and re.search(r"bannerStopAction = \{ broker\.stopFromBanner\(\) \}", sources["main.swift"])
           and re.search(r'func stopFromBanner\(\)\s*\{\s*endAll\(reason: "banner_stop", personDenied: true\)\s*\}', sources["Broker.swift"])
           and "banner_stop" in sources["Broker.swift"].split("Why sessions last ended")[1].split("\n")[0])
-    off = re.search(r"#if SELFTEST\s+static var freeRunOffered = false\s+#else\s+static let freeRunOffered = false\s+#endif", sources["Policy.swift"])
-    check("\"don't ask each step\" is not offered: a constant false outside the self-test, read by the panel's box, the hint and the grant",
-          bool(off) and "model.verified && Limits.freeRunOffered" in sources["Panel.swift"] and "let free = Limits.freeRunOffered && live" in sources["Policy.swift"]
-          and "Limits.freeRunOffered && !freeRun" in sources["Live.swift"]
-          and not [n for n, t in sources.items() if not n.startswith("SelfTest") and re.search(r"freeRunOffered = true", t)])
-    page = (HERE / "web" / "computer_use.js").read_text(encoding="utf-8") + (HERE / "web" / "voice_mode.js").read_text(encoding="utf-8")
-    check("no text on the page promises that every important action asks, or a box that is not there",
-          not re.search(r"Every important action|every important action|You cannot turn that off|沒辦法關掉|不逐步問|ask each step", page))
     check("the free-run hint is a plain panel line (not a warning), counted per live session, and names the real checkbox label",
           "PanelLine(text: s.freeHintText, warn: false, hint: true)" in sources["BrokerLive.swift"]
           and "liveState.countPanel(session.id)" in sources["BrokerLive.swift"] and "panelCounts.removeAll()" in sources["BrokerLive.swift"]
@@ -296,7 +301,6 @@ try:
                      "test_step_banner_phrases_are_fixed_and_never_carry_the_ais_text",
                      "test_step_outline_lands_on_the_target_frame_only_when_it_is_on_a_display",
                      "test_free_run_hint_shows_from_the_third_panel_of_a_session",
-                     "test_free_run_is_not_offered_and_an_answer_with_minutes_gives_a_plain_session",
                      "test_banner_stop_ends_everything_like_the_stop_key_with_a_cooldown",
                      "test_settle_decides_from_frame_times_the_screen_has_stopped_moving",
                      "test_live_actions_carry_the_screen_after_them_and_it_becomes_the_look",
@@ -312,8 +316,9 @@ try:
     # ---- test_production_build_has_no_selftest -------------------------------
     # The self-test, the fake tmux mode and their marker file must not be in the product.
     pr_out = tmp / "prod-out"
-    r = subprocess.run([str(BUILD), str(pr_out)], capture_output=True, text=True, timeout=600)
+    r = subprocess.run([str(BUILD), str(pr_out)], capture_output=True, text=True, timeout=600, env={**os.environ, "SHELLFRAME_TESTS": "1"})
     check("test_production_build_has_no_selftest: the production build compiles and signs", r.returncode == 0, r.stdout + r.stderr)
+    check("a build in a test never uses the person's signing key", "signed: ad-hoc" in r.stdout and "local identity" not in r.stdout, r.stdout)
     if r.returncode == 0:
         exe = pr_out / EXE
         names = subprocess.run(["nm", "-a", str(exe)], capture_output=True, text=True).stdout
@@ -357,6 +362,10 @@ try:
             started = subprocess.run(["/bin/sh", "-c", f'"{fake_exe}" >/dev/null 2>&1 & echo $!'], capture_output=True, text=True, timeout=30)
             launcher_pid = int(started.stdout.strip() or 0)
             time.sleep(0.3)
+        # The note of a helper that crashed: this number belongs to another process now, so nothing is touched and it is dropped.
+        (sm_base / "page-names").write_text(json.dumps([{"pid": launcher_pid, "started": 1}]), encoding="utf-8")
+        # The same for the input source: "plain" names none that exists, so it cannot be the one that is on, and nothing is switched.
+        (sm_base / "input-source").write_text(json.dumps({"was": "test.none", "plain": "test.other", "at": time.time()}), encoding="utf-8")
         proc = subprocess.Popen([exe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         sock_path = sm_base / "helper.sock"
         for _ in range(100):
@@ -366,6 +375,8 @@ try:
                 break
             time.sleep(0.1)
         check("helper started and made its socket", sock_path.exists(), f"exit={proc.poll()}")
+        check("and settled the note a crashed helper left", not (sm_base / "page-names").exists())
+        check("…and the one about the input source", not (sm_base / "input-source").exists())
         if sock_path.exists():
             check("socket is 0600", (sock_path.stat().st_mode & 0o777) == 0o600, oct(sock_path.stat().st_mode))
             check("lock file and log folder are private",
@@ -452,8 +463,22 @@ try:
                 chain_ok = all(objs[i]["prev"] == hashlib.sha256(lines[i - 1].encode()).hexdigest() for i in range(1, len(objs)))
                 check("the log is a hash chain", len(objs) >= 4 and objs[0]["prev"] == "0" * 64 and chain_ok, lines[:2])
                 check("the log has the fixed fields and no free text",
-                      all({"time", "caller", "ai", "pane", "tool", "tier", "decision", "session", "approval", "app", "tmux", "prev"} == set(o)
-                          for o in objs))
+                      all({"time", "caller", "ai", "pane", "tool", "tier", "decision", "session", "approval", "app", "role", "title", "tmux", "prev"} == set(o)
+                          for o in objs) and all(o["role"] is None and o["title"] is None for o in objs))   # named by live steps only
+
+            # Told to quit: everything ends first, then exit 0 (a signal's default would skip it).
+            proc.terminate()
+            try:
+                term_code = proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                term_code = None
+            check("told to quit, it ends every session first and exits 0", term_code == 0 and not sock_path.exists() and any(
+                "terminated:sessions=" in p.read_text(encoding="utf-8") for p in (sm_base / "log").glob("*.jsonl")), term_code)
+            proc = subprocess.Popen([exe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for _ in range(100):
+                if sock_path.exists() or proc.poll() is not None:
+                    break
+                time.sleep(0.1)
 
             # The helper ends with ShellBot: kill the stand-in launcher and the helper follows, exit 0.
             if launcher_pid:

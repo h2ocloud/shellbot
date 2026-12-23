@@ -53,6 +53,15 @@ struct HitInfo: Equatable {
     /// The helper's own window (the effects' screen-edge frame) or macOS's see-through layer over a whole screen was on
     /// top, and the app underneath could not say what is at the point: the step asks, like a committing one (fail closed).
     var unread: Bool = false
+    /// The title is a bare text on the page, not a control's name (LiveRules.pressed): it decides, but is not logged.
+    var fromText: Bool = false
+    /// The names under the control's own (LiveRules.pressed): each is judged like the title.
+    var inner: [String] = []
+    var names: [String?] { [title] + inner }
+    /// The first characters of the focused field's value, to tell an address that runs code. Never logged or sent.
+    var valueHead: String = ""
+    /// A "Continue" on another service's sign-in page (LiveRules.isConsentPage): it hands out access.
+    var consent: Bool = false
 }
 
 /// What a step carries besides its op, from the request side (Broker): where it lands, the hit that was checked (or that the
@@ -65,6 +74,12 @@ struct StepContext: Equatable {
     var expected: HitInfo? = nil
     var appPid: Int32? = nil
     var appBundleID: String? = nil
+    /// What the AI says this step is for, already cleaned (StepNote.intent). Shown in the banner under "AI says"; decides nothing.
+    var intent: String? = nil
+    /// When the person allowed this step (system uptime); nil when it was not asked.
+    var answeredAt: TimeInterval? = nil
+    /// How typed text went in and whether it arrived: filled in by `perform` (LiveTyping.swift).
+    var typing = TypingNote()
 
     /// The app's name for the banner: from the pid the request side read, else from its bundle id; nil when neither names one.
     func appName(pidName: (Int32) -> String?, bundleName: (String) -> String?) -> String? {
@@ -143,7 +158,7 @@ enum LiveRules {
     /// The hint shows on the 3rd step panel of a session and every one after it, never in a free run, and only where the
     /// checkbox it names exists (the session request panel offers it to a verified AI only).
     static func showsFreeHint(panelNumber: Int, freeRun: Bool, verified: Bool) -> Bool {
-        Limits.freeRunOffered && !freeRun && verified && panelNumber >= freeHintFrom
+        !freeRun && verified && panelNumber >= freeHintFrom
     }
 
     /// Apps no live action may touch at all: the places where permissions, passwords and ShellBot's own decisions live.
@@ -235,7 +250,12 @@ enum LiveRules {
                              "com.raycast.macos", "com.runningwithcrayons.alfred", "com.apple.activitymonitor",
                              "com.microsoft.vscode", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.zed",
                              "com.jetbrains.", "com.apple.dt.xcode", "com.openai.chat", "com.openai.codex", "com.anthropic.",
-                             "ai.perplexity.mac"]
+                             "ai.perplexity.mac", "com.google.android.studio", "com.google.antigravity", "com.anysphere.", "com.meta.endo",
+                             // database clients: a line there changes or deletes data
+                             "org.jkiss.dbeaver", "com.neo4j.", "com.tinyapp.tableplus", "com.sequel-ace.", "com.sequelpro.",
+                             "com.oracle.workbench.mysqlworkbench", "com.oracle.sqldeveloper",
+                             // macOS's own questions (a permission, opening a downloaded app): always the person's
+                             "com.apple.usernotificationcenter", "com.apple.coreservices.uiagent", "com.apple.coreservicesuiagent"]
 
     static func category(bundleID: String?) -> Category {
         guard let id = bundleID?.lowercased() else { return .general }
@@ -257,10 +277,10 @@ enum LiveRules {
         if action != .read && !verified { return .L3 }
         if action != .read && menuItemClosesOrDeletes(role: role, title: title) { return .L3 }
         // "Don't ask each step": a step that asked only because of the app's kind (browser, file manager, chat,
-        // terminal) runs. Finance apps never get here (refused before the tier).
-        if free && action != .read && t == .L3
-            && !stillAsksWhenFree(category: category, title: title, keys: keys, commit: commit) {
-            return action == .coordinate ? .L2F : .L2
+        // terminal) runs, and the irreversible ones ask in every app. Finance apps never get here (refused before the tier).
+        if free && action != .read {
+            if stillAsksWhenFree(category: category, role: role, title: title, keys: keys, commit: commit) { return .L3 }
+            return t == .L3 ? (action == .coordinate ? .L2F : .L2) : t
         }
         return t
     }
@@ -299,19 +319,6 @@ enum LiveRules {
     static func underneath(appElement: HitInfo?, owner: Int32, bundleID: String?) -> HitInfo {
         if let e = appElement, e.pid == owner { return e }
         return HitInfo(role: "", title: "", pid: owner, bundleID: bundleID, unread: true)
-    }
-
-    /// The steps that still ask the person while "don't ask each step" is on: the irreversible ones. A title that
-    /// sends, deletes or pays; a key that commits (cmd+Enter, cmd+delete, cmd+q, Enter in a chat); a key that closes
-    /// (cmd+w, maybe unsaved); Enter in a terminal, script tool or AI app (a command; the AI's tab has its own shell);
-    /// the AI's own commit flag (also set for a window's close button and a drop on the Trash).
-    static func stillAsksWhenFree(category: Category, title: String?, keys: String?, commit: Bool) -> Bool {
-        // Terminals, script tools, launchers, editors with a terminal and AI apps: every step still asks. Enter is not
-        // the only way to run something there (ctrl+m, ctrl+j, a pasted line break, a Run button), and the AI's own tab
-        // already has a shell.
-        if category == .powerTool { return true }
-        return commit || CommitRules.titleIsCommit(title) || CommitRules.keysAreCommit(keys, category: category)
-            || closesOrDeletes(keys) || titleCloses(title)
     }
 
     /// A control whose title closes, quits, deletes, clears or empties (a browser tab's Close button, Remove, Clear ...):
@@ -393,6 +400,12 @@ enum LiveRules {
     static let quiet: TimeInterval = 1.0
     static func personActive(secondsSinceInput: TimeInterval, secondsSinceOwnPost: TimeInterval) -> Bool {
         secondsSinceInput < quiet && secondsSinceOwnPost > secondsSinceInput + 0.25
+    }
+
+    /// The person is typing right now, so the input source is not touched. The mouse does not count, and in a step the person allowed
+    /// nothing before the answer does: a click on Allow, or the key that pressed it, comes a moment before the step runs.
+    static func personTyping(secondsSinceKey: TimeInterval, secondsSinceOwnPost: TimeInterval, secondsSinceAnswer: TimeInterval?) -> Bool {
+        personActive(secondsSinceInput: secondsSinceKey, secondsSinceOwnPost: secondsSinceOwnPost) && secondsSinceKey < (secondsSinceAnswer ?? .infinity)
     }
 
     /// After the pointer has arrived: nil when the step may go on, "screen_changed" when what is at the target is no longer what
@@ -495,13 +508,22 @@ protocol LiveBackend: AnyObject {
     func frontWindowState() -> FrontWindow
     /// Every active display's bounds, in global points.
     func displays() -> [CGRect]
-    /// mac_type sends key events (a plain keyboard layout) rather than putting the text in directly (an input method).
-    func typesWithKeys() -> Bool
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement])
     func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)]
     func hitTest(_ p: CGPoint) -> HitInfo?
+    /// Waits until the approval window that was just answered is off the screen (HelperWindows.gone); false when it stays.
+    func approvalWindowGone() -> Bool
+    /// During a live session: when a browser that keeps its pages' elements closed is in front, have it open them. `wait`: the
+    /// first time, give it up to `RealLiveBackend.pageWait` until a page can be read.
+    func openPageNames(wait: Bool)
+    /// An app that is a web page inside (LiveRules.isWebApp).
+    func isWebApp(_ bundleID: String?) -> Bool
+    /// A listed element's role and name as they are now (nil: it is gone).
+    func reread(_ e: LiveElement) -> LiveElement?
     /// The front app's focused element (nil when there is none, or it belongs to another app).
     func focused() -> HitInfo?
+    /// Is this listed element a "Continue" on a sign-in page (`HitInfo.consent`)?
+    func consents(_ ref: AnyObject?) -> Bool
     func bundleID(pid: Int32) -> String?
     /// Performs the step: a pointer or element step first glides the pointer to `context.point` and checks the target once more.
     func perform(_ op: LiveOp, context: StepContext) -> String?
@@ -532,6 +554,8 @@ final class RealLiveBackend: LiveBackend {
     /// The AI's cursor, the field outline and the screen frame: the person sees whose pointer it is (Fx.swift).
     private let fx = FxOverlay()
     private let queue = DispatchQueue(label: "shellbot.computer.live")
+    let pages = PageNames()
+    let source = PlainKeys()
 
     var accessibility: Bool { AXIsProcessTrusted() }
     var screenRecording: Bool { CGPreflightScreenCaptureAccess() }
@@ -624,30 +648,10 @@ final class RealLiveBackend: LiveBackend {
         return LiveRules.frontWindowState(of: front.processIdentifier, in: windows)
     }
 
-    func typesWithKeys() -> Bool { LiveRules.keysTypeAsIs(inputSourceType: RealLiveBackend.inputSourceType()) }
-
     static func inputSourceType() -> String? {
         guard let src = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
               let raw = TISGetInputSourceProperty(src, kTISPropertyInputSourceType) else { return nil }
         return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
-    }
-
-    /// Puts text at the caret of the front app's focused field (its selected text), without key events.
-    static func insertIntoFocused(_ text: String) -> String? {
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &ref) == .success,
-              let r = ref, CFGetTypeID(r) == AXUIElementGetTypeID() else { return "input_method" }
-        let el = r as! AXUIElement  // swiftlint:disable:this force_cast
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(el, &pid) == .success, pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
-            return "input_method"
-        }
-        var settable = DarwinBoolean(false)
-        guard AXUIElementIsAttributeSettable(el, kAXSelectedTextAttribute as CFString, &settable) == .success, settable.boolValue,
-              AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute as CFString, text as CFString) == .success else {
-            return "input_method"
-        }
-        return nil
     }
 
     /// The display the AI sees: the one holding the front app's front window, so it sees what it acts on;
@@ -828,7 +832,7 @@ final class RealLiveBackend: LiveBackend {
         return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
     }
 
-    private static func string(_ el: AXUIElement, _ name: String) -> String {
+    static func string(_ el: AXUIElement, _ name: String) -> String {
         if let s = attr(el, name) as? String { return s }
         if let n = attr(el, name) as? NSNumber { return n.stringValue }
         return ""
@@ -862,9 +866,7 @@ final class RealLiveBackend: LiveBackend {
             let role = RealLiveBackend.string(el, kAXRoleAttribute)
             if RealLiveBackend.actionable.contains(role), let f = RealLiveBackend.frame(el), f.width >= 2, f.height >= 2,
                display.intersects(f) {
-                var label = RealLiveBackend.string(el, kAXTitleAttribute)
-                if label.isEmpty { label = RealLiveBackend.string(el, kAXDescriptionAttribute) }
-                if label.isEmpty { label = RealLiveBackend.string(el, "AXPlaceholderValue") }
+                let label = RealLiveBackend.label(el)
                 var value = ""
                 if role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox" || role == "AXSearchField"
                     || role == "AXCheckBox" || role == "AXSlider" {
@@ -930,7 +932,70 @@ final class RealLiveBackend: LiveBackend {
         return out
     }
 
+    /// How long a browser may take to open its pages (measured: 2.3 s).
+    static let pageWait: TimeInterval = 5
+
+    func openPageNames(wait: Bool) {
+        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication, LiveRules.opensOnRequest(bundleID: app.bundleIdentifier) else { return }
+        guard pages.open(app.processIdentifier), wait else { return }
+        let deadline = Date().addingTimeInterval(RealLiveBackend.pageWait)
+        while Date() < deadline && pages.active && !RealLiveBackend.showsPage(app.processIdentifier) { usleep(150_000) }
+    }
+
+    /// The front window has a page with something in it that can be read.
+    private static func showsPage(_ pid: pid_t) -> Bool {
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, 0.4)
+        guard let w = attr(root, kAXFocusedWindowAttribute) ?? attr(root, kAXMainWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() else { return false }
+        var queue = [w as! AXUIElement]  // swiftlint:disable:this force_cast
+        var visited = 0
+        while !queue.isEmpty && visited < 400 {
+            let el = queue.removeFirst()
+            visited += 1
+            let kids = attr(el, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            if string(el, kAXRoleAttribute) == "AXWebArea" && !kids.isEmpty { return true }
+            queue.append(contentsOf: kids.prefix(100))
+        }
+        return false
+    }
+
+    func isWebApp(_ bundleID: String?) -> Bool {
+        guard let id = bundleID, !id.isEmpty else { return false }
+        let at = NSRunningApplication.runningApplications(withBundleIdentifier: id).compactMap { $0.bundleURL }
+        return LiveRules.isWebApp(bundleID: id, frameworks: at.flatMap {
+            (try? FileManager.default.contentsOfDirectory(atPath: $0.path + "/Contents/Frameworks")) ?? []
+        })
+    }
+
+    func reread(_ e: LiveElement) -> LiveElement? {
+        guard let r = e.ref, CFGetTypeID(r) == AXUIElementGetTypeID() else { return nil }
+        let el = r as! AXUIElement  // swiftlint:disable:this force_cast
+        let role = RealLiveBackend.string(el, kAXRoleAttribute)
+        guard !role.isEmpty else { return nil }
+        return LiveElement(role: role, title: String(RealLiveBackend.label(el).prefix(80)), value: "", frame: e.frame, pid: e.pid, ref: r,
+                           subrole: RealLiveBackend.string(el, kAXSubroleAttribute))
+    }
+
+    private static func label(_ el: AXUIElement) -> String {
+        for name in [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue"] {
+            let s = string(el, name)
+            if !s.isEmpty { return s }
+        }
+        return ""
+    }
+
+    func approvalWindowGone() -> Bool { HelperWindows.gone() }
+
     func hitTest(_ p: CGPoint) -> HitInfo? {
+        let first = hitOnce(p)
+        guard LiveRules.category(bundleID: first?.bundleID) == .browser || isWebApp(first?.bundleID) else { return first }
+        return LiveRules.settled(first) {
+            usleep(LiveRules.settleGap)
+            return hitOnce(p)
+        }
+    }
+
+    private func hitOnce(_ p: CGPoint) -> HitInfo? {
         guard AXIsProcessTrusted() else { return nil }
         fx.hideOutlineNow()     // a field outline still fading from the last step must not be what the lookup finds
         let sys = AXUIElementCreateSystemWide()
@@ -968,11 +1033,46 @@ final class RealLiveBackend: LiveBackend {
         return LiveRules.underneath(appElement: appHit, owner: owner, bundleID: bundleID(pid: owner))
     }
 
+    /// The element at a point, or the control it is part of (LiveRules.pressed): read upwards only until one is found.
     private func info(_ e: AXUIElement, pid: pid_t) -> HitInfo {
-        var label = RealLiveBackend.string(e, kAXTitleAttribute)
-        if label.isEmpty { label = RealLiveBackend.string(e, kAXDescriptionAttribute) }
-        return HitInfo(role: RealLiveBackend.string(e, kAXRoleAttribute), title: String(label.prefix(120)), pid: pid,
-                       bundleID: bundleID(pid: pid), subrole: RealLiveBackend.string(e, kAXSubroleAttribute))
+        var chain: [AXNodeInfo] = []
+        var cur = e
+        while chain.count < LiveRules.climbLimit {
+            let role = RealLiveBackend.string(cur, kAXRoleAttribute)
+            if !chain.isEmpty && LiveRules.climbStops.contains(role) { break }
+            var title = RealLiveBackend.string(cur, kAXTitleAttribute)
+            if title.isEmpty { title = RealLiveBackend.string(cur, kAXDescriptionAttribute) }
+            chain.append(AXNodeInfo(role: role, title: String(title.prefix(120)), subrole: RealLiveBackend.string(cur, kAXSubroleAttribute),
+                                    text: role == "AXStaticText" ? String(RealLiveBackend.string(cur, kAXValueAttribute).prefix(120)) : ""))
+            if LiveRules.pressable.contains(role) || LiveRules.textEntry.contains(role) { break }
+            guard let p = RealLiveBackend.attr(cur, kAXParentAttribute), CFGetTypeID(p) == AXUIElementGetTypeID() else { break }
+            cur = p as! AXUIElement  // swiftlint:disable:this force_cast
+        }
+        let h = LiveRules.pressed(chain)
+        return HitInfo(role: h.role, title: h.title, pid: pid, bundleID: bundleID(pid: pid), subrole: h.subrole, fromText: h.fromText, inner: h.inner,
+                       consent: ([h.title] + h.inner).contains { RealLiveBackend.consents(cur, role: h.role, title: $0) })
+    }
+
+    /// The page's address is looked up only for a button that says "Continue" or the like, and only compared, never kept.
+    private static func consents(_ el: AXUIElement, role: String, title: String) -> Bool {
+        guard LiveRules.continues(role: role, title: title) else { return false }
+        var cur = el
+        for _ in 0..<80 {
+            guard let p = attr(cur, kAXParentAttribute), CFGetTypeID(p) == AXUIElementGetTypeID() else { return false }
+            cur = p as! AXUIElement  // swiftlint:disable:this force_cast
+            guard string(cur, kAXRoleAttribute) == "AXWebArea" else { continue }
+            let url = attr(cur, "AXURL")
+            return LiveRules.isConsentPage((url as? URL)?.absoluteString ?? (url as? String) ?? "")
+        }
+        return false
+    }
+
+    func consents(_ ref: AnyObject?) -> Bool {
+        guard let r = ref, CFGetTypeID(r) == AXUIElementGetTypeID() else { return false }
+        let el = r as! AXUIElement  // swiftlint:disable:this force_cast
+        var title = RealLiveBackend.string(el, kAXTitleAttribute)
+        if title.isEmpty { title = RealLiveBackend.string(el, kAXDescriptionAttribute) }
+        return RealLiveBackend.consents(el, role: RealLiveBackend.string(el, kAXRoleAttribute), title: title)
     }
 
     /// A ListedWindow for each on-screen window, front to back. The window list gives owners and bounds without any permission.
@@ -1012,15 +1112,18 @@ final class RealLiveBackend: LiveBackend {
         return el
     }
 
-    /// The front app's focused element, when it is one: what Enter or Space would press.
+    /// The front app's focused element, when it is one: what Enter or Space would press, and the field typing goes to. A
+    /// field without a title is named by its placeholder.
     func focused() -> HitInfo? {
         guard let el = RealLiveBackend.focusedElement() else { return nil }
         var pid: pid_t = 0
         guard AXUIElementGetPid(el, &pid) == .success else { return nil }
-        var label = RealLiveBackend.string(el, kAXTitleAttribute)
-        if label.isEmpty { label = RealLiveBackend.string(el, kAXDescriptionAttribute) }
-        return HitInfo(role: RealLiveBackend.string(el, kAXRoleAttribute), title: String(label.prefix(120)), pid: pid,
-                       bundleID: bundleID(pid: pid), subrole: RealLiveBackend.string(el, kAXSubroleAttribute))
+        let label = RealLiveBackend.label(el)
+        let role = RealLiveBackend.string(el, kAXRoleAttribute), subrole = RealLiveBackend.string(el, kAXSubroleAttribute)
+        let head = LiveRules.oneLineFields.contains(role) && subrole != "AXSecureTextField"
+            ? String(RealLiveBackend.string(el, kAXValueAttribute).prefix(32)) : ""
+        return HitInfo(role: role, title: String(label.prefix(120)), pid: pid, bundleID: bundleID(pid: pid), subrole: subrole, valueHead: head,
+                       consent: RealLiveBackend.consents(el, role: role, title: label))
     }
 
     // MARK: input
@@ -1071,27 +1174,18 @@ final class RealLiveBackend: LiveBackend {
                             wheelCount: 2, wheel1: Int32(-max(-50, min(50, dy))), wheel2: Int32(-max(-50, min(50, dx))), wheel3: 0)
             post(e)
         case .type(let text):
-            // 12/17: with Zhuyin on, every chunk became Zhuyin letters and nothing reached the document.
-            if !typesWithKeys() {
-                return RealLiveBackend.insertIntoFocused(text)
-            }
-            let src = CGEventSource(stateID: .combinedSessionState)
-            let units = Array(text.utf16)
-            var i = 0
-            while i < units.count {
-                var chunk = Array(units[i..<min(i + 16, units.count)])
-                // Never split a surrogate pair across two events.
-                if let last = chunk.last, UTF16.isLeadSurrogate(last), i + chunk.count < units.count {
-                    chunk.append(units[i + chunk.count])
-                }
-                for down in [true, false] {
-                    let e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down)
-                    chunk.withUnsafeBufferPointer { e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
-                    post(e)
-                }
-                i += chunk.count
-                usleep(12_000)
-            }
+            let front = bundleID(pid: NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
+            let category = LiveRules.category(bundleID: front)
+            let hands = RealTypingHands(readable: category != .powerTool, source: source, send: { [unowned self] in self.post($0) },
+                                        running: { [unowned self] in self.streaming },
+                                        busy: { [unowned self] in
+                LiveRules.personTyping(secondsSinceKey: CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown),
+                                       secondsSinceOwnPost: self.secondsSinceOwnPost(),
+                                       secondsSinceAnswer: context.answeredAt.map { ProcessInfo.processInfo.systemUptime - $0 })
+            })
+            let r = Typing.run(text, web: category == .browser || isWebApp(front), hands: hands)
+            context.typing.result = r
+            return r.error
         case .key(let flags, let code):
             let src = CGEventSource(stateID: .combinedSessionState)
             for down in [true, false] {
@@ -1139,12 +1233,17 @@ final class RealLiveBackend: LiveBackend {
     }
 
     /// Moves the real pointer from where it is to `target` in about 60 Hz steps, then checks that the same thing is still there.
-    /// Only with the cursor effect on. A warp makes no mouse-moved event, so nothing under the path is hovered; the pointer is
+    /// The glide only with the cursor effect on, the check always. A warp makes no mouse-moved event, so nothing under the path is hovered; the pointer is
     /// handed back to the person's mouse after every warp. With reduced motion it jumps, the overlay still shown.
     /// Returns an error code (nothing is done then): "person_active" when the person's own mouse or keyboard was used during
     /// the glide, "screen_changed" when the target is no longer what was checked.
     private func approach(_ target: CGPoint, context: StepContext) -> String? {
-        guard fx.cursorEnabled, RealLiveBackend.screenFrames().contains(where: { $0.contains(target) }) else { return nil }
+        /// What is at the target now must be what was checked: the glide took time, and so did the person's answer to a window.
+        /// Also without a glide (effect off, or the pointer is there already): a dialog may have opened right under it.
+        func changed() -> String? {
+            LiveRules.arrivalProblem(expected: context.expected, now: context.expected == nil ? nil : hitTest(target))
+        }
+        guard fx.cursorEnabled, RealLiveBackend.screenFrames().contains(where: { $0.contains(target) }) else { return changed() }
         let from = CGEvent(source: nil)?.location ?? target
         let duration = fx.reducedMotion() ? 0 : FxRules.glideDuration(distance: hypot(target.x - from.x, target.y - from.y))
         let steps = FxRules.glideSteps(duration: duration)
@@ -1160,7 +1259,7 @@ final class RealLiveBackend: LiveBackend {
         }
         guard steps > 0 else {
             warp(target)       // already there, or reduced motion: no travel, the overlay is shown
-            return nil
+            return changed()
         }
         for i in 1...steps {
             if personMoved() { return "person_active" }
@@ -1169,8 +1268,8 @@ final class RealLiveBackend: LiveBackend {
             if wait > 0 { usleep(UInt32(wait * 1_000_000)) }
         }
         if personMoved() { return "person_active" }
-        // the glide took time: what is at the target now must be what was checked
-        return LiveRules.arrivalProblem(expected: context.expected, now: context.expected == nil ? nil : hitTest(target))
+        let problem = changed()        // in a browser reading it takes a moment, so the person's own mouse is asked about after it
+        return personMoved() ? "person_active" : problem
     }
 
     // MARK: what a step shows
@@ -1184,7 +1283,7 @@ final class RealLiveBackend: LiveBackend {
         let zh = StepNote.isChinese(Locale.preferredLanguages)
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let phrase = StepNote.phrase(op.noteKind, app: stepAppName(op, context: context), zh: zh)
-            DispatchQueue.main.async { [banner = self.banner] in banner.note(phrase) }
+            DispatchQueue.main.async { [banner = self.banner] in banner.note(phrase, intent: context.intent) }
         }
         switch op {
         case .type, .key:
@@ -1254,6 +1353,14 @@ final class RealLiveBackend: LiveBackend {
 
     func setBanner(_ on: Bool) {
         fx.setActive(on)
+        // Synchronous when it ends: the helper may exit right after.
+        if on {
+            pages.begin()
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.openPageNames(wait: false) }
+        } else {
+            pages.end()
+            source.putBack()
+        }
         DispatchQueue.main.async { [banner = self.banner] in
             banner.hide()
             if on { banner.show() }
@@ -1273,8 +1380,10 @@ final class RealLiveBackend: LiveBackend {
 }
 
 /// The red banner: on every screen a click-through text panel with, at its right end, a small panel of its own holding the Stop
-/// button, so the bar reads as one. It is up for the whole live session, says an AI is acting, says for about two seconds what
-/// each step is (StepNote), and Stop ends every session like the stop key does.
+/// button, so the bar reads as one. It is up for the whole live session. First line, bold: that an AI is acting, or what the
+/// helper just did for it (StepNote), with the stop keys. Second line: what the AI says that step is for ("AI says"), until its
+/// next step, and never while a window of the helper is open. Stop ends every session like the stop key does.
+/// The bar has one size and one place whatever it says: no text of the AI can move the Stop button.
 /// Both panels are non-activating and on all spaces, so they never take focus from the person's app. Only the Stop panel takes
 /// clicks (the person's own clicks on whatever is under the text go through), and only it is a FloatingPanel: so only it is one
 /// of the helper's own panels that the AI's pointer steps are refused on (`stopPanels`). Main thread only.
@@ -1282,64 +1391,103 @@ final class LiveBanner: NSObject {
     private struct Item {
         let text: NSPanel
         let stop: FloatingPanel
-        let label: NSTextField
-        let button: NSButton
-        let screen: NSRect
+        let fact: NSTextField
+        let keys: NSTextField
+        let said: NSTextField
     }
 
-    private static let height: CGFloat = 24
+    static let height: CGFloat = 44
+    static let textWidth: CGFloat = 460
     private static let level = NSWindow.Level.statusBar
     private var items: [Item] = []
     private var generation = 0
-    private var normal = ""
+    private var zh = false
     /// The persistent "the AI is waiting" phrase while it is on (voice mode); a step's phrase takes over from it for good.
     private var waitingText: String?
 
     /// The Stop button panels, the only part of the banner that takes clicks.
     var stopPanels: [NSPanel] { items.map { $0.stop } }
 
-    private static func configure(_ p: NSPanel) {
+    /// The red ground of one panel, round only on the bar's outer side: the two panels meet in a straight line and read as one.
+    private final class Ground: NSView {
+        var roundLeft = true
+        override func draw(_ dirtyRect: NSRect) {
+            let r: CGFloat = 10, b = bounds
+            let whole = NSRect(x: roundLeft ? b.minX : b.minX - r, y: b.minY, width: b.width + r, height: b.height)
+            NSBezierPath(rect: b).addClip()
+            NSColor.systemRed.withAlphaComponent(0.88).setFill()
+            NSBezierPath(roundedRect: whole, xRadius: r, yRadius: r).fill()
+        }
+    }
+
+    private static func configure(_ p: NSPanel, roundLeft: Bool) {
         p.isOpaque = false
-        p.backgroundColor = NSColor.systemRed.withAlphaComponent(0.85)
+        p.backgroundColor = .clear
         p.level = level
         p.hasShadow = false
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        let ground = Ground(frame: p.contentView?.bounds ?? .zero)
+        ground.roundLeft = roundLeft
+        ground.autoresizingMask = [.width, .height]
+        p.contentView?.addSubview(ground)
     }
 
-    func show() {
+    private static func line(_ font: NSFont, _ frame: NSRect, right: Bool = false) -> NSTextField {
+        let l = NSTextField(labelWithString: "")
+        l.font = font
+        l.textColor = .white
+        l.lineBreakMode = .byTruncatingTail
+        l.alignment = right ? .right : .left
+        l.clipsToBounds = true                   // nothing a line holds is drawn outside it
+        l.frame = frame
+        return l
+    }
+
+    func show() { show(zh: StepNote.isChinese(Locale.preferredLanguages), screens: NSScreen.screens.map { $0.frame }) }
+
+    func show(zh chinese: Bool, screens: [NSRect]) {
         hide()
-        let zh = StepNote.isChinese(Locale.preferredLanguages)
-        normal = StepNote.normalText(zh: zh)
-        waitingText = nil
-        for screen in NSScreen.screens {
-            let t = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: LiveBanner.height),
+        zh = chinese
+        HelperWindows.onChange = { [weak self] in self?.windowsChanged() }
+        let h = LiveBanner.height
+        for screen in screens {
+            let t = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: h),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            LiveBanner.configure(t)
+            LiveBanner.configure(t, roundLeft: true)
             t.ignoresMouseEvents = true
-            let s = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 60, height: LiveBanner.height),
+            let s = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 60, height: h),
                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            LiveBanner.configure(s)
-            let label = NSTextField(labelWithString: normal)
-            label.font = .boldSystemFont(ofSize: 12)
-            label.textColor = .white
+            LiveBanner.configure(s, roundLeft: false)
             let button = FirstClickButton(title: StepNote.stopLabel(zh: zh), target: self, action: #selector(stopClicked))
             button.isBordered = false
             button.wantsLayer = true
             button.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.28).cgColor
-            button.layer?.cornerRadius = 4
+            button.layer?.cornerRadius = 6
             button.attributedTitle = NSAttributedString(string: button.title, attributes: [
                 .font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.white])
             button.keyEquivalent = ""
-            t.contentView?.addSubview(label)
+            // Every size and place is fixed here, once; what is said later changes neither.
+            let inner = min(LiveBanner.textWidth, (screen.width * 0.6).rounded(.down)), textW = 14 + inner + 12
+            let btnW = (button.attributedTitle.size().width + 18).rounded(.up), btnH: CGFloat = 24, stopW = btnW + 10
+            let small = NSFont.systemFont(ofSize: 11)
+            let keysW = min((StepNote.stopKeys(zh: zh) as NSString).size(withAttributes: [.font: small]).width.rounded(.up) + 6, inner / 2)
+            let fact = LiveBanner.line(.boldSystemFont(ofSize: 13), NSRect(x: 14, y: 0, width: inner - keysW - 8, height: 17))
+            let keys = LiveBanner.line(small, NSRect(x: 14 + inner - keysW, y: 0, width: keysW, height: 15), right: true)
+            let said = LiveBanner.line(.systemFont(ofSize: 13), NSRect(x: 14, y: 4, width: inner, height: 17))
+            keys.stringValue = StepNote.stopKeys(zh: zh)
+            [fact, keys, said].forEach { t.contentView?.addSubview($0) }
             s.contentView?.addSubview(button)
-            let item = Item(text: t, stop: s, label: label, button: button, screen: screen.frame)
-            items.append(item)
-            layout(item, text: normal)
+            button.frame = NSRect(x: 0, y: (h - btnH) / 2, width: btnW, height: btnH)
+            let x = (screen.midX - (textW + stopW) / 2).rounded(), y = screen.maxY - h - 30
+            t.setFrame(NSRect(x: x, y: y, width: textW, height: h), display: false)
+            s.setFrame(NSRect(x: x + textW, y: y, width: stopW, height: h), display: false)
+            items.append(Item(text: t, stop: s, fact: fact, keys: keys, said: said))
             t.orderFrontRegardless()
             s.orderFrontRegardless()
         }
+        say(StepNote.normalText(zh: zh))
     }
 
     func hide() {
@@ -1349,16 +1497,36 @@ final class LiveBanner: NSObject {
         items = []
     }
 
-    /// Says `text` for `StepNote.seconds`, then the normal text again. A newer step replaces it and restarts the time.
-    func note(_ text: String) {
+    /// The only place that puts words in the bar.
+    private func say(_ fact: String, intent: String? = nil) {
+        let words = HelperWindows.open == 0 ? intent : nil
+        for item in items {
+            item.fact.stringValue = fact
+            item.said.stringValue = words.map { StepNote.said($0, zh: zh) } ?? ""
+            item.said.isHidden = words == nil
+            let up: CGFloat = words == nil ? (LiveBanner.height - 17) / 2 : 22       // one line: in the middle of the bar
+            item.fact.setFrameOrigin(NSPoint(x: item.fact.frame.minX, y: up))
+            item.keys.setFrameOrigin(NSPoint(x: item.keys.frame.minX, y: up + 1))
+        }
+    }
+
+    /// A window of the helper opened: the AI's words go at once, and they do not come back when it closes.
+    private func windowsChanged() {
+        guard HelperWindows.open > 0, let item = items.first, !item.said.isHidden else { return }
+        say(item.fact.stringValue)
+    }
+
+    /// Shows a step: `fact` is what the helper did, `intent` what the AI says it is for (already cleaned). A newer step replaces
+    /// both and restarts the time; without words of the AI the normal text is back after `StepNote.seconds`.
+    func note(_ fact: String, intent: String? = nil) {
         guard !items.isEmpty else { return }
         generation += 1
         let mine = generation
         waitingText = nil
-        items.forEach { layout($0, text: text) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + StepNote.seconds) { [weak self] in
+        say(fact, intent: intent)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (intent == nil ? StepNote.seconds : StepNote.intentSeconds)) { [weak self] in
             guard let self = self, self.generation == mine else { return }
-            self.items.forEach { self.layout($0, text: self.normal) }
+            self.say(StepNote.normalText(zh: self.zh))
         }
     }
 
@@ -1368,27 +1536,16 @@ final class LiveBanner: NSObject {
         if let t = text {
             generation += 1                      // a step phrase's pending return to the normal text must not undo this
             waitingText = t
-            items.forEach { layout($0, text: t) }
+            say(t)
         } else if waitingText != nil {
             waitingText = nil
-            items.forEach { layout($0, text: normal) }
+            say(StepNote.normalText(zh: zh))
         }
     }
 
-    /// The text panel is as wide as its text; the Stop panel sits against its right edge, and the pair is centred at the top of
-    /// the screen. A new text width moves both.
-    private func layout(_ item: Item, text: String) {
-        item.label.stringValue = text
-        let size = item.label.fittingSize
-        let h = LiveBanner.height
-        let textW = 14 + size.width + 8
-        let btnW = item.button.attributedTitle.size().width + 16, btnH: CGFloat = 18
-        let stopW = btnW + 8
-        let x = item.screen.midX - (textW + stopW) / 2, y = item.screen.maxY - h - 30
-        item.label.frame = NSRect(x: 14, y: (h - size.height) / 2, width: size.width, height: size.height)
-        item.button.frame = NSRect(x: 0, y: (h - btnH) / 2, width: btnW, height: btnH)
-        item.text.setFrame(NSRect(x: x, y: y, width: textW, height: h), display: true)
-        item.stop.setFrame(NSRect(x: x + textW, y: y, width: stopW, height: h), display: true)
+    /// What the banner says and where it is, for the self-test.
+    var shown: [(fact: String, keys: String, said: String?, text: NSRect, stop: NSRect)] {
+        items.map { ($0.fact.stringValue, $0.keys.stringValue, $0.said.isHidden ? nil : $0.said.stringValue, $0.text.frame, $0.stop.frame) }
     }
 
     @objc func stopClicked() { bannerStopAction?() }

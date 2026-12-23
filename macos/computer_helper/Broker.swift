@@ -9,6 +9,8 @@ struct Reply {
     /// Not sent to the caller: what the audit log says instead of the status, and the tmux image it saw.
     var logNote: String?
     var tmux: String?
+    /// Not sent either: the app and control a live step acted on, for the audit log.
+    var target: AuditTarget?
 
     static func fail(_ id: Any?, _ status: String, _ message: String) -> Reply {
         Reply(id: id, ok: false, status: status, result: nil, error: message)
@@ -167,11 +169,13 @@ final class Broker {
         if refusal == "not_in_tab", let note = caller.refusalNote { refusal = note }
         if let note = reply.logNote { refusal = note }
         var decision = reply.ok ? reply.status : "refused:" + refusal
-        if reply.ok, let via = reply.result?["via"] as? String { decision += ":via=" + via }
+        // typed text: how it went in and whether it arrived, one word each, for a step that failed too
+        decision += TypingResult.logged(reply.result)
         // a step that ran without a panel only because the person chose "don't ask each step"
         if reply.ok, reply.result?["auto"] as? Bool == true { decision = "auto:" + decision }
         // asked because the target under the pointer could not be read (screen edge): a fixed word
         if reply.ok, reply.result?["unread"] as? Bool == true { decision += ":unread" }
+        if reply.ok, reply.result?["no_name"] as? Bool == true { decision += ":no_name" }
         if reply.ok, tool == "voice", let action = reply.result?["action"] as? String { decision = "voice:" + action }   // a fixed word
         // "switched" adds the session id (matched to a pattern) and the score (a number): never the tab's name, which is free text
         if reply.ok, tool == "voice", reply.result?["action"] as? String == "switched" {
@@ -184,7 +188,7 @@ final class Broker {
         // voice mode reads the state once a second while it listens: a read decides nothing, so it is not an audit line
         if reply.ok, tool == "voice", reply.result?["action"] as? String == "state" { return reply }
         log?.record(caller: caller, tool: logTool, tier: tier?.description, decision: decision,
-                    session: session, approval: approval, apps: apps, tmux: reply.tmux)
+                    session: session, approval: approval, apps: apps, tmux: reply.tmux, target: reply.target)
         return reply
     }
 
@@ -239,7 +243,10 @@ final class Broker {
         if caller.ai == .unknown {
             return refuse("unknown_ai", "The helper could not recognise the AI program in this tab.")
         }
-        guard let rawApps = args["apps"] as? [Any], !rawApps.isEmpty, rawApps.count <= Broker.maxApps else {
+        let wantsLive = (args["live"] as? Bool) == true
+        // A live request may name no app: it is then for the whole computer, and the window says so.
+        guard let rawApps = args["apps"] as? [Any] ?? (wantsLive && args["apps"] == nil ? [] : nil),
+              wantsLive || !rawApps.isEmpty, rawApps.count <= Broker.maxApps else {
             return refuse("bad_args", "\"apps\" must be a list of 1 to \(Broker.maxApps) bundle ids.")
         }
         var apps: [String] = []
@@ -252,7 +259,6 @@ final class Broker {
         if liveState.hasPending() {
             return refuse("busy", "A step is waiting for the person. Try again later.", apps)
         }
-        let wantsLive = (args["live"] as? Bool) == true
         var reason = ""
         if let r = args["reason"] {
             guard let s = r as? String else { return refuse("bad_args", "\"reason\" must be a string.", apps) }

@@ -101,14 +101,13 @@ check("unsupported reasons", VM.why_unsupported(15, "/x/ffmpeg", True) == "unsup
       and VM.why_unsupported(26, "/x/ffmpeg", False) == "no_speech" and VM.why_unsupported(27, "/x/ffmpeg", True) == "")
 first, later = VM.intro("zh"), VM.payload("打開記事本", "zh")
 check("the instructions: a message of their own (tag, live session once, mac_watch, approvals stay clicks, how to turn off)",
-      first.startswith(VM.TAG["zh"]) and "mac_request" in first and "live: true" in first and "不逐步問" not in first and "commit: true" in first and "即時模式" in first
+      first.startswith(VM.TAG["zh"]) and "mac_request" in first and "live: true" in first and "不逐步問" in first
       and "mac_watch" in first and "「允許」不算允許" in first and "sfctl voice off" in first and "指令：" not in first, first)
 check("…a sentence: the tag and the words only", later == VM.TAG["zh"] + " 指令：打開記事本")
 check("one line: no newline (where there is no bracketed paste a newline would be an Enter)",
       "\n" not in first and "\r" not in first and "\n" not in VM.payload("打開\n記事本\r", "en") and "\n" not in VM.intro("en"))
 check("English and Japanese interfaces get the English text", VM.payload("x", "ja") == VM.payload("x", "en")
-      and VM.intro("ja") == VM.intro("en") and "mac_watch" in VM.intro("en") and "sfctl voice off" in VM.intro("en")
-      and "ask each step" not in VM.intro("en") and "commit: true" in VM.intro("en"))
+      and VM.intro("ja") == VM.intro("en") and "mac_watch" in VM.intro("en") and "sfctl voice off" in VM.intro("en"))
 check("「關閉聲控」 and the like turn voice mode off", all(VM.is_off(t) for t in (
     "關閉聲控", "關掉聲控。", "停止聲控", "聲控關掉", "結束聲控模式", "請你停一下聲控的功能", "voice mode off", "Please turn off voice mode now")))
 check("…not with 「不要」 before the word, nor a long sentence, nor without 聲控", not any(VM.is_off(t) for t in (
