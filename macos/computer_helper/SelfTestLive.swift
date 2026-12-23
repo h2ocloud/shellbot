@@ -54,8 +54,8 @@ final class FakeLive: LiveBackend {
     func frontApp() -> RunningApp? { front }
     var frontWindow: FrontWindow = .on(CGRect(x: 100, y: 100, width: 600, height: 400))
     func frontWindowState() -> FrontWindow { frontWindow }
-    var keysOK = true
-    func typesWithKeys() -> Bool { keysOK }
+    let hands = FakeHands()
+    var keysOK: Bool { get { hands.plainLayout } set { hands.plainLayout = newValue } }
     func displays() -> [CGRect] { [CGRect(x: 0, y: 0, width: 1600, height: 1000), CGRect(x: 1600, y: 0, width: 1080, height: 1920)] }
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement]) { ("Untitled", elems) }
     func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)] { [("hello", CGRect(x: 160, y: 100, width: 160, height: 20))] }
@@ -105,6 +105,11 @@ final class FakeLive: LiveBackend {
             if let problem = LiveRules.arrivalProblem(expected: context.expected, now: hitOnArrival ?? hit) { return problem }
         }
         _performed.append(op.kindName)
+        if case .type(let text) = op {
+            let r = Typing.run(text, hands: hands)
+            context.typing.result = r
+            return r.error
+        }
         return nil
     }
     func secondsSinceInput() -> TimeInterval { input }
@@ -1104,7 +1109,7 @@ extension SelfTest {
         try expect(c.status == "done" && c.result?["via"] == nil, "a key has no via: \(String(describing: c.result))")
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".jsonl") }
         let text = files.first.flatMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) } ?? ""
-        try expect(text.contains("\"done:via=keys\"") && text.contains("\"done:via=insert\""), "the audit log says how: \(text.suffix(400))")
+        try expect(text.contains("\"done:via=keys:typed=in_field\"") && text.contains("\"done:via=insert:typed=in_field\""), "the audit log says how: \(text.suffix(400))")
         try expect(!text.contains("hello"), "never the text itself")
         // a step the person allows: the panel's log line and the wait result say it too
         let pi = callerIn(paneB, ai: .pi)

@@ -607,16 +607,18 @@ extension Broker {
         let previousTarget = liveState.lastTarget(session.id)
         if let b = bundle { liveState.setLastTarget(session.id, b) }
         if tier < .L3 {
-            var via: String? = nil
-            if case .type = op { via = live.typesWithKeys() ? "keys" : "insert" }
             let context = StepContext(point: target, expected: arrival, appPid: hit?.pid, appBundleID: bundle, intent: intent)
             stepStarting(live)
             let before = live.latest()
-            if let err = live.perform(op, context: context) { return refuse(err, "The step could not be done.") }
+            if let err = live.perform(op, context: context) {
+                var no = refuse(err, "The step could not be done.")
+                no.0.result = context.typing.result?.facts
+                return no
+            }
             var result: [String: Any] = ["done": true, "step": op.kindName]
             if session.freeRun && askedWithoutFree { result["auto"] = true }
-            // how the text went in (key events, or put in directly past an input method): in the reply and the audit log
-            if let v = via { result["via"] = v }
+            // how the text went in (key events, or put in directly past an input method) and whether it arrived: in the reply and the audit log
+            for (k, v) in context.typing.result?.facts ?? [:] { result[k] = v }
             if let h = hit { result["hit"] = ["role": h.role, "title": h.title, "app": h.bundleID ?? ""] }
             if case .open(let app) = op {
                 // "done" only says the app was opened. Say whether it is in front, so nothing is typed into another app.
@@ -720,7 +722,7 @@ extension Broker {
         liveState.queue.async { [weak self] in
             guard let self = self else { return }
             var error: String?
-            var via: String?
+            var typed: TypingResult?
             var screen: [String: Any] = [:]
             var found: (at: String, hit: HitInfo?)?        // what was at the target instead, for the log
             if let live = self.live {
@@ -737,10 +739,10 @@ extension Broker {
                     error = "screen_changed"
                     found = ("before", now)
                 } else {
-                    if case .type = step.op { via = live.typesWithKeys() ? "keys" : "insert" }
                     self.stepStarting(live)
-                    let before = live.latest()
-                    error = live.perform(step.op, context: step.context)
+                    let before = live.latest(), context = step.context
+                    error = live.perform(step.op, context: context)
+                    typed = context.typing.result
                     if error == "screen_changed", let p = step.point { found = ("arrival", live.hitTest(p)) }
                     if error == nil {
                         self.attachScreenAfter(&screen, pane: step.pane, sessionId: step.sessionId, live: live, spec: step.after,
@@ -752,7 +754,7 @@ extension Broker {
             }
             // logged before the AI's `wait` can see the result, so the audit line never trails what it reports
             self.log?.record(caller: caller, tool: "panel", tier: "L3",
-                             decision: error.map { "approved:failed:" + $0 } ?? ("approved:done" + (via.map { ":via=" + $0 } ?? "")),
+                             decision: (error.map { "approved:failed:" + $0 } ?? "approved:done") + (typed.map { ":via=\($0.via):typed=\($0.typed.rawValue)" } ?? ""),
                              session: step.sessionId, approval: stepId, apps: [], target: step.audit)
             if let f = found {
                 let ms = Int((ProcessInfo.processInfo.systemUptime - answered) * 1000)
@@ -766,7 +768,7 @@ extension Broker {
                 } else {
                     s.state = .done
                     s.result = ["done": true, "step": s.op.kindName]
-                    if let v = via { s.result["via"] = v }
+                    for (k, v) in typed?.facts ?? [:] { s.result[k] = v }
                     for (k, v) in screen where s.result[k] == nil { s.result[k] = v }
                 }
             }

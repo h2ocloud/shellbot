@@ -205,7 +205,7 @@ try:
           and "static func arrivalProblem(" in live_code and 'return "screen_changed"' in live_code)
     check("the request side hands every step its context: the checked hit (a click, drag or scroll's; for press and set_text what the point read), both for an immediate and for a queued step",
           "live.perform(op, context: context)" in re.sub(r"//.*", "", sources["BrokerLive.swift"])
-          and "live.perform(step.op, context: step.context)" in re.sub(r"//.*", "", sources["BrokerLive.swift"])
+          and re.search(r"context = step\.context\n\s*error = live\.perform\(step\.op, context: context\)", re.sub(r"//.*", "", sources["BrokerLive.swift"]))
           and "StepContext(point: target, expected: arrival" in sources["BrokerLive.swift"]
           and "arrival = target.flatMap { live.hitTest($0) }" in sources["BrokerLive.swift"])
     check("the cursor target of a pressed or filled element comes from the frame from the last look: announce never sends the element a message or changes its timeout (the step's own press or set-value call keeps the default)",

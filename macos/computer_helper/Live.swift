@@ -76,6 +76,8 @@ struct StepContext: Equatable {
     var appBundleID: String? = nil
     /// What the AI says this step is for, already cleaned (StepNote.intent). Shown in the banner under "AI says"; decides nothing.
     var intent: String? = nil
+    /// How typed text went in and whether it arrived: filled in by `perform` (LiveTyping.swift).
+    var typing = TypingNote()
 
     /// The app's name for the banner: from the pid the request side read, else from its bundle id; nil when neither names one.
     func appName(pidName: (Int32) -> String?, bundleName: (String) -> String?) -> String? {
@@ -498,8 +500,6 @@ protocol LiveBackend: AnyObject {
     func frontWindowState() -> FrontWindow
     /// Every active display's bounds, in global points.
     func displays() -> [CGRect]
-    /// mac_type sends key events (a plain keyboard layout) rather than putting the text in directly (an input method).
-    func typesWithKeys() -> Bool
     func elements(within display: CGRect, limit: Int) -> (title: String, items: [LiveElement])
     func ocr(_ frame: LiveFrame) -> [(text: String, rect: CGRect)]
     func hitTest(_ p: CGPoint) -> HitInfo?
@@ -639,30 +639,10 @@ final class RealLiveBackend: LiveBackend {
         return LiveRules.frontWindowState(of: front.processIdentifier, in: windows)
     }
 
-    func typesWithKeys() -> Bool { LiveRules.keysTypeAsIs(inputSourceType: RealLiveBackend.inputSourceType()) }
-
     static func inputSourceType() -> String? {
         guard let src = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
               let raw = TISGetInputSourceProperty(src, kTISPropertyInputSourceType) else { return nil }
         return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
-    }
-
-    /// Puts text at the caret of the front app's focused field (its selected text), without key events.
-    static func insertIntoFocused(_ text: String) -> String? {
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &ref) == .success,
-              let r = ref, CFGetTypeID(r) == AXUIElementGetTypeID() else { return "input_method" }
-        let el = r as! AXUIElement  // swiftlint:disable:this force_cast
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(el, &pid) == .success, pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
-            return "input_method"
-        }
-        var settable = DarwinBoolean(false)
-        guard AXUIElementIsAttributeSettable(el, kAXSelectedTextAttribute as CFString, &settable) == .success, settable.boolValue,
-              AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute as CFString, text as CFString) == .success else {
-            return "input_method"
-        }
-        return nil
     }
 
     /// The display the AI sees: the one holding the front app's front window, so it sees what it acts on;
@@ -843,7 +823,7 @@ final class RealLiveBackend: LiveBackend {
         return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
     }
 
-    private static func string(_ el: AXUIElement, _ name: String) -> String {
+    static func string(_ el: AXUIElement, _ name: String) -> String {
         if let s = attr(el, name) as? String { return s }
         if let n = attr(el, name) as? NSNumber { return n.stringValue }
         return ""
@@ -1185,27 +1165,11 @@ final class RealLiveBackend: LiveBackend {
                             wheelCount: 2, wheel1: Int32(-max(-50, min(50, dy))), wheel2: Int32(-max(-50, min(50, dx))), wheel3: 0)
             post(e)
         case .type(let text):
-            // 12/17: with Zhuyin on, every chunk became Zhuyin letters and nothing reached the document.
-            if !typesWithKeys() {
-                return RealLiveBackend.insertIntoFocused(text)
-            }
-            let src = CGEventSource(stateID: .combinedSessionState)
-            let units = Array(text.utf16)
-            var i = 0
-            while i < units.count {
-                var chunk = Array(units[i..<min(i + 16, units.count)])
-                // Never split a surrogate pair across two events.
-                if let last = chunk.last, UTF16.isLeadSurrogate(last), i + chunk.count < units.count {
-                    chunk.append(units[i + chunk.count])
-                }
-                for down in [true, false] {
-                    let e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down)
-                    chunk.withUnsafeBufferPointer { e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
-                    post(e)
-                }
-                i += chunk.count
-                usleep(12_000)
-            }
+            let front = bundleID(pid: NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
+            let hands = RealTypingHands(readable: LiveRules.category(bundleID: front) != .powerTool, send: { [unowned self] in self.post($0) }, running: { [unowned self] in self.streaming })
+            let r = Typing.run(text, hands: hands)
+            context.typing.result = r
+            return r.error
         case .key(let flags, let code):
             let src = CGEventSource(stateID: .combinedSessionState)
             for down in [true, false] {

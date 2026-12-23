@@ -298,7 +298,7 @@ enum SelfTest {
     static func run() -> Int32 {
         var passed = 0
         var failed = 0
-        for (name, body) in tests + liveTests + webTests {
+        for (name, body) in tests + liveTests + webTests + typingTests {
             do {
                 try body()
                 print("ok \(name)")
