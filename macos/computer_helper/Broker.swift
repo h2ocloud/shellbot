@@ -526,6 +526,12 @@ final class Broker {
             return (Reply(id: id, ok: true, status: "handed_back", result: ["handoff_id": handoffId], error: nil), .L0, nil, handoffId, [])
         case .cancelled:
             return (Broker.cancelledReply(id), .L0, nil, handoffId, [])
+        case .stopped:
+            return (Broker.stoppedReply(id, handoff: true), .L0, nil, handoffId, [])
+        case .ended:
+            var r = Reply.fail(id, "expired", "The session ended while the person had this tab (time, a screen lock, sleep, or ShellBot or the tab closed). They did not hand it back.")
+            r.result = ["handoff_over": true]
+            return (r, .L0, nil, handoffId, [])
         }
     }
 
@@ -624,10 +630,10 @@ final class Broker {
                                             "NSWorkspaceSessionDidResignActiveNotification"]
     static func endReason(notice: String) -> String { sleepNotices.contains(notice) ? "sleep" : notice }
 
-    /// What `wait` says of a request or a step the person's stop ended: denied, with "stopped" so the AI is told which.
-    static func stoppedReply(_ id: Any?) -> Reply {
+    /// What `wait` says of a request, a step or a hand-over the person's stop ended: denied, with "stopped" so the AI is told which.
+    static func stoppedReply(_ id: Any?, handoff: Bool = false) -> Reply {
         var r = Reply.fail(id, "denied", "The person stopped it (the stop key, a Stop button or by voice). Stop; do not try another way.")
-        r.result = ["stopped": true]
+        r.result = handoff ? ["stopped": true, "handoff_over": true] : ["stopped": true]
         return r
     }
 

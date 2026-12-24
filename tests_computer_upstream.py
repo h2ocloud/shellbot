@@ -432,6 +432,30 @@ else:
     r = u.call("wait", {"handoff_id": "h-1"})
     check("test_ask_human_gateway_mapping: handed_back is not an error; it says to read the screen again before acting",
           r["isError"] is False and "handed this tab back" in text_of(r) and "read it again" in text_of(r) and json_of(r)["status"] == "handed_back", text_of(r))
+    # an older helper ignores focus_only and answers with the window: its titles and field contents must not reach the AI
+    mail = {"bundle_id": "com.apple.mail"}
+    for name, res in (("the old shape", {"background": True, "app": mail, "frame": {"seq": 3, "elements": [{"id": 1, "role": "AXRow", "title": "ROW-TITLE", "value": "FIELD-TEXT"}]}}),
+                      ("marked, yet with a list", {"background": True, "focus_only": True, "app": mail, "elements": [{"title": "ROW-TITLE"}]}),
+                      ("marked, a focus with a title", {"focus_only": True, "focus": {"role": "AXTextField", "title": "ROW-TITLE"}}),
+                      ("marked, an app with a title", {"focus_only": True, "app": {**mail, "window": "ROW-TITLE"}}),
+                      ("marked with a word", {"focus_only": "true", "app": mail, "note": "FIELD-TEXT"}), ("no result", None)):
+        live_u = up(H, settings={"enabled": True, "live": True})
+        H.replies["look"] = {"ok": True, "status": "ok", **({"result": res} if res is not None else {})}
+        r = live_u.call("look", {"app": "com.apple.mail", "focus_only": True})
+        said = json.dumps(r)
+        check(f"focus_only, answered by an older helper ({name}): thrown away, an error that says why",
+              r["isError"] is True and "ROW-TITLE" not in said and "FIELD-TEXT" not in said and "older version" in said and len(r["content"]) == 1, said)
+    H.replies["look"] = {"ok": True, "status": "ok", "result": {"background": True, "focus_only": True, "app": mail, "focus": {"role": "AXWebArea", "editable": True}}}
+    r = live_u.call("look", {"app": "com.apple.mail", "focus_only": True})
+    check("focus_only, answered by this version's helper: the focus is said", r["isError"] is False and "an editable web area" in text_of(r), text_of(r))
+    H.replies["look"] = {"ok": False, "status": "bad_args", "error": "x"}
+    r = live_u.call("look", {"app": "com.apple.mail", "focus_only": True})
+    check("focus_only refused by the helper: its own reason, not the older-version one", r["isError"] is True and cu.SENTENCES["bad_args"] in text_of(r), text_of(r))
+    for stopped, status, says in ((True, "denied", "stopped this session"), (False, "expired", "The session ended while")):
+        H.replies["wait"] = {"ok": False, "status": status, "error": "x", "result": {"handoff_over": True, **({"stopped": True} if stopped else {})}}
+        r = u.call("wait", {"handoff_id": "h-1"})
+        check(f"a hand-over the person did not hand back ({status}): the AI is not told that they finished",
+              says in text_of(r) and "did not hand it back" in text_of(r) and "The person finished" not in text_of(r), text_of(r))
     H.replies["status"] = {"ok": True, "status": "ok", "result": {"caller": {"ai": "claude", "verified": True}, "session": {"id": "s-1"}, "pending_handoff": "h-1"}}
     r = u.call("status", {})
     check("test_ask_human_gateway_mapping: mac_status names an open hand-over and says to do nothing until handed_back",

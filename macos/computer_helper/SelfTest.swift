@@ -2181,7 +2181,7 @@ enum SelfTest {
         let w = rig.broker.handle(line: req("wait", ["approval_id": approvalId]), caller: b)
         try expect(w.status == "expired", "the cancelled approval reads as not answered, not as a no: \(w.status)")
         let hw = rig.broker.handle(line: req("wait", ["handoff_id": handoffId]), caller: a)
-        try expect(hw.ok && hw.status == "handed_back", "the hand-over reads as handed back: \(hw.status)")
+        try expect(!hw.ok && hw.status == "expired" && hw.result?["handoff_over"] as? Bool == true, "the hand-over is over, and nobody handed it back: \(hw.status)")
         try expect(rig.policy.activeLimit(for: paneA) == nil && rig.policy.activeLimit(for: paneB) == nil, "no cooldown, no lock-out")
         let again = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: b)
         try expect(again.status == "waiting_for_person", "the next request is not refused: \(again.status)")
@@ -2317,6 +2317,27 @@ enum SelfTest {
     }
 
     static func testAskHumanEndsWithoutCooldown() throws {
+        // Only the person's own click (or closing the window) is "handed back"; whatever else ends it says so, by status and by mark.
+        for (label, want, stopped, end) in [
+            ("the button", "handed_back", false, { (r: Rig, h: String) in r.services.results[h]?(.handBack) }),
+            ("the stop key", "denied", true, { r, _ in r.broker.endAll(reason: "stop_key", personDenied: true) }),
+            ("the banner's Stop", "denied", true, { r, _ in r.broker.stopFromBanner() }),
+            ("a stop by voice", "denied", true, { r, _ in r.broker.endAll(reason: "voice_stop", personDenied: false) }),
+            ("the screen lock", "expired", false, { r, _ in r.broker.endAll(reason: "screen_locked", personDenied: false) }),
+            ("sleep", "expired", false, { r, _ in r.broker.endAll(reason: "sleep", personDenied: false) }),
+            ("ShellBot closing", "expired", false, { r, _ in r.broker.shellBotGone() }),
+            ("the tab gone", "expired", false, { r, _ in _ = r.broker.endPane(paneA) }),
+        ] as [(String, String, Bool, (Rig, String) -> Void)] {
+            let r = Rig(), c = callerIn(paneA)
+            guard r.grant(c) != nil, let h = handoff(r, c).result?["handoff_id"] as? String else { throw TestFailure(message: "\(label): no hand-over") }
+            end(r, h)
+            let w = r.broker.handle(line: req("wait", ["handoff_id": h]), caller: c)
+            try expect(w.status == want && (w.result?["stopped"] as? Bool == true) == stopped && (w.result?["handoff_over"] as? Bool == true) == (want != "handed_back"),
+                       "a hand-over ended by \(label): \(w.status) \(String(describing: w.result))")
+            r.services.results[h]?(.handBack)
+            try expect(r.broker.handle(line: req("wait", ["handoff_id": h]), caller: c).status == want, "\(label): a late click changes nothing")
+            try expect(r.policy.activeLimit(for: paneA) == nil, "\(label): no cooldown")
+        }
         // closing the panel
         var rig = Rig()
         var a = callerIn(paneA)
@@ -2332,7 +2353,8 @@ enum SelfTest {
         rig.clock.t += 901
         rig.broker.tick()
         try expect(rig.services.dismissed.contains(id), "the panel is closed when the session runs out")
-        try expect(rig.broker.handle(line: req("wait", ["handoff_id": id]), caller: a).status == "handed_back", "the session ending is handed back")
+        let out = rig.broker.handle(line: req("wait", ["handoff_id": id]), caller: a)
+        try expect(out.status == "expired" && out.result?["handoff_over"] as? Bool == true, "the session ran out: not handed back: \(out.status)")
         try expect(rig.policy.activeLimit(for: paneA) == nil, "no cooldown after an expiry")
         // the stop tool
         rig = Rig(); a = callerIn(paneA)
@@ -2348,7 +2370,8 @@ enum SelfTest {
         id = handoff(rig, a).result?["handoff_id"] as? String ?? ""
         rig.broker.endAll(reason: "stop_key", personDenied: true)
         try expect(rig.services.dismissed.contains(id), "the stop key closes the panel")
-        try expect(rig.broker.handle(line: req("wait", ["handoff_id": id]), caller: a).status == "handed_back", "the stop key is handed back")
+        let key = rig.broker.handle(line: req("wait", ["handoff_id": id]), caller: a)
+        try expect(key.status == "denied" && key.result?["stopped"] as? Bool == true && key.result?["handoff_over"] as? Bool == true, "the stop key: stopped, not handed back: \(key.status)")
         try expect(rig.policy.activeLimit(for: paneA) == nil, "and starts no cooldown")
         let again = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a)
         try expect(again.status == "waiting_for_person", "the next session request is allowed: \(again.status)")

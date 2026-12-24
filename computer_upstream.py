@@ -124,6 +124,12 @@ SOURCE_LEFT = ("Tell the person first: the keyboard is still on the plain layout
 STOPPED = ("The person stopped this (the stop key, a Stop button or by voice) while it was waiting for them, so it was not done. "
            "Stop, tell the person, and do not try another way or ask again unless they want it.")
 
+# "handoff_over": the person had the tab (mac_ask_human) and did not hand it back. The AI was told that they had finished.
+HANDOFF_STOPPED = ("The person stopped this session (the stop key, a Stop button or by voice) while they had the tab. They did not hand it back, "
+                   "and whether they did the step is not known. Stop, tell the person, and do not ask again unless they want it.")
+HANDOFF_ENDED = ("The session ended while the person had the tab (the time ran out, the screen locked, the Mac slept, or ShellBot or the tab closed). "
+                 "They did not hand it back, and whether they did the step is not known. Tell the person; ask for a new session only if they want it.")
+
 # "expired" with "cancelled": the AI's own mac_stop ended what was waiting. Without the mark the AI was told that the person refused.
 CANCELLED = ("You ended this yourself with mac_stop before the person answered, so it is void and was not done. Nobody said no: do not tell "
              "the person that they refused. Ask again only if the task still needs it and they want it.")
@@ -488,6 +494,8 @@ class MacUpstream(Upstream):
             reply = self._ask({"id": str(uuid.uuid4()), "tool": HELPER_TOOL.get(tool, tool), "args": args})
         except _Failure as e:
             return _text_result(e.text, True)
+        if tool == "look" and args.get("focus_only") is True and reply.get("ok") is True and not _focus_reply(reply.get("result")):
+            return _text_result(FOCUS_OLD, True)
         return self._result(tool, reply)
 
     # -- the socket -----------------------------------------------------------
@@ -578,6 +586,8 @@ class MacUpstream(Upstream):
             rest = {k: v for k, v in step.items() if k != "input_source"}
             return SOURCE_LEFT + self._sentence(tool, {**reply, "result": {**res, "action": rest} if step is not res else rest})
         if reply.get("ok") is not True and status not in NOT_ERRORS:
+            if res.get("handoff_over") is True:
+                return HANDOFF_STOPPED if res.get("stopped") is True else HANDOFF_ENDED
             if status == "denied" and res.get("stopped") is True:
                 return STOPPED
             if status == "expired" and res.get("cancelled") is True:
@@ -809,6 +819,19 @@ def _after_result(sentence: str, reply: dict, frame: dict, holder: dict) -> dict
     picture = [{"type": "image", "data": frame["jpeg_b64"], "mimeType": "image/jpeg"}] if isinstance(frame.get("jpeg_b64"), str) else []
     return {"content": picture + [{"type": "text", "text": sentence + "\n" + text},
                                   {"type": "text", "text": json.dumps(shown, ensure_ascii=False)}], "isError": False}
+
+
+FOCUS_OLD = ("The helper does not know focus_only (an older version is running), so what it sent back was thrown away unread. "
+             "Do not look at that app without focus_only instead. Tell the person: ShellBot Computer has to be updated or started again.")
+_FOCUS_KEYS = {"background", "focus_only", "app", "focus"}
+
+
+def _focus_reply(res) -> bool:
+    """Is this really the answer to a focus_only look? An older helper ignores the argument and answers with the whole window."""
+    if not isinstance(res, dict) or res.get("focus_only") is not True or not set(res) <= _FOCUS_KEYS:
+        return False
+    app, focus = res.get("app", {}), res.get("focus", {})
+    return isinstance(app, dict) and set(app) <= {"bundle_id"} and isinstance(focus, dict) and set(focus) <= {"role", "editable"}
 
 
 def _look_result(reply: dict, res: dict, frame: dict, status: str) -> dict:

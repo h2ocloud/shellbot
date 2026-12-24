@@ -297,6 +297,10 @@ struct Handoff {
     var open: Bool
     /// Closed by the AI's own mac_stop, not handed back.
     var cancelled: Bool = false
+    /// The person stopped everything while it was open (the stop key, a Stop button, by voice): not handed back.
+    var stopped: Bool = false
+    /// Its session ended under it (time, screen lock, sleep, ShellBot closed, the tab gone): nobody handed it back.
+    var ended: Bool = false
 }
 
 enum HandoffRequest {
@@ -310,6 +314,8 @@ enum HandoffWait {
     case stillWaiting
     case handedBack
     case cancelled
+    case stopped
+    case ended
 }
 
 struct Limits {
@@ -587,7 +593,7 @@ final class PolicyEngine {
             expireLocked(now())
             guard let h = handoffs[id] else { return .notFound }
             guard let pane = pane, h.pane == pane else { return .forbidden }
-            if !h.open { return h.cancelled ? .cancelled : .handedBack }
+            if !h.open { return h.cancelled ? .cancelled : h.stopped ? .stopped : h.ended ? .ended : .handedBack }
             let remaining = deadline.timeIntervalSinceNow
             if remaining <= 0 { return .stillWaiting }
             _ = cond.wait(until: Date().addingTimeInterval(min(remaining, 1.0)))
@@ -632,6 +638,7 @@ final class PolicyEngine {
         for (id, var h) in handoffs where h.pane == pane && h.open {
             h.open = false
             h.cancelled = byCaller
+            h.ended = !byCaller
             handoffs[id] = h
         }
         return had
@@ -661,9 +668,11 @@ final class PolicyEngine {
             approvals[id] = a
             denied += 1
         }
-        // A hand-over ends as handed back. It never starts a cooldown: nobody said no.
+        // An open hand-over is over, and was not handed back. It never starts a cooldown: it is no request.
         for (id, var h) in handoffs where h.open {
             h.open = false
+            h.stopped = PolicyEngine.stopsByPerson(reason, personDenied: personDenied)
+            h.ended = !h.stopped
             handoffs[id] = h
         }
         return (s, denied)
@@ -699,6 +708,7 @@ final class PolicyEngine {
             events.append(.sessionExpired(s.id))
             for (id, var h) in handoffs where h.pane == pane && h.open {
                 h.open = false
+                h.ended = true
                 handoffs[id] = h
                 events.append(.handoffEnded(id))
             }
