@@ -125,6 +125,13 @@ extension LiveRules {
         "移除成員", "移除協作者", "移除使用者",
         "设为管理员", "变更权限", "更改角色", "转移所有权", "授予访问权", "移除成员", "移除协作者", "移除用户",
         "管理者にする", "権限を変更", "所有権を移転", "アクセスを管理", "メンバーを削除",
+        // Missed words (12/24 review, later): access by other words (the consent words alone count on a button only), ownership in
+        // its traditional form, promoting, taking people out of an organization, and deleting a member or a user: that asked as a
+        // delete, but it is access.
+        "grant access", "allow access", "允許存取", "允许访问", "轉移所有權", "移轉所有權",
+        "promote to admin", "promote to owner", "make owner", "升級為管理員", "升级为管理员", "設為擁有者", "设为所有者", "设为拥有者",
+        "踢出", "移出成員", "移出成员", "從組織移除", "從組織中移除", "从组织移除", "从组织中移除",
+        "delete member", "delete user", "remove from org", "刪除成員", "删除成员",
     ]
     /// Consent words, on a button only (in running text they are everywhere): an OAuth page, a permission question.
     static let consentWords: Set<String> = ["grant", "allow"]

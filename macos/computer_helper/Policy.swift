@@ -72,8 +72,11 @@ enum CommitRules {
         "續訂", "續費", "升級", "提領", "提款", "提現", "申購", "贖回", "認購", "扣款", "刷卡", "預訂", "訂房", "出價",
         "续订", "续费", "升级", "提现", "申购", "赎回", "认购", "预订", "订房", "出价",
         "アップグレード", "今すぐ予約", "予約する", "入札", "引き出",
-        // A free trial in Chinese and Japanese, as "free trial" in English: it turns into a charge.
-        "免費試用", "免費體驗", "免费试用", "免费体验", "無料体験", "無料トライアル",
+        // A free trial in Chinese, Japanese and Korean, as "free trial" in English: it turns into a charge.
+        "免費試用", "免費體驗", "免费试用", "免费体验", "無料体験", "無料トライアル", "무료 체험", "무료체험", "무료 평가판", "무료평가판",
+        // Changing the plan moves money: an upgrade charges, a downgrade may too (12/24 review, later). Here, not with the account
+        // words: it asks in every mode, as the other money words do; nothing ends.
+        "change your plan", "change plan", "change my plan", "變更方案", "更改方案", "变更方案", "更改套餐", "プランを変更", "プラン変更",
     ]
     /// Short money words matched as whole words only: as substrings they are in "current", "parent" and "forbidden".
     static let wholeWords: Set<String> = ["rent", "bid"]

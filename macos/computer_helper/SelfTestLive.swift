@@ -1636,22 +1636,41 @@ extension SelfTest {
         }
         // Letting people in, and ending an account, a subscription or a repository (12/24 review, second round): asked in
         // every app kind and on every control while steps are not asked one by one.
-        for title in ["Invite", "Invite people", "Add collaborator", "Add people", "Add member", "Add user", "Add team member",
+        let access = ["Invite", "Invite people", "Add collaborator", "Add people", "Add member", "Add user", "Add team member",
                       "邀請成員", "新增成員", "新增協作者", "加入成員", "新增使用者", "邀请", "添加成员", "添加协作者", "添加用户",
                       "招待する", "メンバーを追加", "ユーザーを追加",
-                      "Deactivate account", "Close account", "Close my account", "Delete repository", "Delete this repository",
-                      "Cancel subscription", "停用帳號", "關閉帳戶", "刪除儲存庫", "取消訂閱", "停用账号", "删除仓库", "取消订阅",
-                      "アカウントを停止", "リポジトリを削除", "解約する",
                       // the third round: roles and access, the listed words' variants, and taking people out
                       "Make admin", "設為管理員", "Change role", "變更權限", "移轉擁有權", "Manage access", "Add to team", "授予存取權",
-                      "Add a collaborator", "加入協作者", "Disable account", "停用帐号", "Cancel plan", "End subscription",
-                      "Remove member", "移除成員", "Transfer ownership"] {
+                      "Add a collaborator", "加入協作者", "Remove member", "移除成員", "Transfer ownership",
+                      // later: access by other words, ownership in its traditional form, promoting, taking people out of an
+                      // organization, and deleting a member or a user (that asked as a delete; it is access)
+                      "Grant access", "Allow access", "允許存取", "允许访问", "轉移所有權", "移轉所有權",
+                      "Promote to admin", "Promote to owner", "Make owner", "升級為管理員", "升级为管理员", "設為擁有者", "设为所有者",
+                      "设为拥有者", "踢出", "踢出成員", "踢出成员", "移出成員", "移出成员", "從組織移除", "从组织移除",
+                      "Delete member", "Delete user", "Remove from organization", "Remove from org", "刪除成員", "删除成员",
+                      "從組織中移除", "从组织中移除", "メンバーを削除"]
+        let ending = ["Deactivate account", "Close account", "Close my account", "Delete repository", "Delete this repository",
+                      "Cancel subscription", "停用帳號", "關閉帳戶", "刪除儲存庫", "取消訂閱", "停用账号", "删除仓库", "取消订阅",
+                      "アカウントを停止", "リポジトリを削除", "解約する",
+                      "Disable account", "停用帐号", "Cancel plan", "End subscription"]
+        // Changing the plan moves money (an upgrade charges, a downgrade too at times), and a free trial in Korean: money words,
+        // asked in every mode.
+        let money = ["Change your plan", "Change plan", "Change my plan", "變更方案", "更改方案", "变更方案", "更改套餐", "プランを変更",
+                     "プラン変更", "무료 체험", "무료 체험 시작", "무료체험", "무료 평가판", "무료평가판"]
+        let roles = ["AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXStaticText"]
+        var missed: [String] = []
+        for title in access + ending + money {
             for category in [Category.general, .communication, .browser, .fileManager] {
-                for role in ["AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXStaticText"] {
-                    try expect(LiveRules.stillAsksWhenFree(category: category, role: role, title: title, keys: nil, commit: false),
-                               "\(title) (\(role), \(category)) asks while steps are not asked one by one")
+                for role in roles where !LiveRules.stillAsksWhenFree(category: category, role: role, title: title, keys: nil, commit: false) {
+                    missed.append("\(title) (\(role), \(category)) does not ask")
                 }
             }
+        }
+        // access on every control, also where a delete, a removal or a money word in it asks anyway
+        for title in access { for role in roles where !LiveRules.titleGrants(role: role, title: title) { missed.append("\(title) is no access on \(role)") } }
+        for title in money where !CommitRules.titleIsCommit(title) { missed.append("\(title) is no money word") }
+        try expect(missed.isEmpty, missed.joined(separator: "; "))
+        for title in access + ending + money {
             fake.hit = HitInfo(role: "AXButton", title: title, pid: 505, bundleID: "com.google.Chrome")
             try asks("click", ["x": 400, "y": 300], "a \(title) button in Chrome", line: { $0.freeStillAsks })
             fake.hit = HitInfo(role: "AXLink", title: "Next", pid: 505, bundleID: "com.google.Chrome", inner: [title])
