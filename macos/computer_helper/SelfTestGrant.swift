@@ -34,6 +34,7 @@ extension SelfTest {
         ("test_a_grant_stays_on_screen_keeps_the_helper_and_ends_with_its_ai_program_leaving_a_summary", testGrantLife),
         ("test_a_grant_left_running_by_a_helper_that_ended_comes_back_as_a_summary_and_never_as_a_grant", testGrantJournal),
         ("test_site_paths_with_semicolons_or_backslashes_never_count_and_exclusions_are_prefixes", testSitePaths),
+        ("test_a_screen_plugged_in_gets_the_badge_and_the_banner_with_what_they_said_and_a_hidden_one_stays_hidden", testScreensChange),
         ("test_a_background_step_window_names_the_window_and_in_a_browser_the_site", testBackgroundWindowAndSite),
         ("test_a_delete_only_background_grant_closes_a_window_by_its_close_button_without_asking", testDeleteGrantClosesInBackground),
         ("test_background_only_when_asked_and_ticked_reads_a_named_apps_own_window_without_a_picture", testBackgroundMade),
@@ -754,6 +755,47 @@ extension SelfTest {
     /// 必改 3 (甲): a running grant has its badge on the screen with or without a session and keeps the helper from its idle
     /// exit; it ends when its AI program does, with its summary and its grant_end line; the summary is kept on disk until
     /// the person closes it, and an open one keeps the helper too.
+    /// The system's own notice that screens changed, posted for real: the badge and the red banner are built again on the
+    /// screens there are now (all far off every real screen here), say what they said, count one per screen, and stay away
+    /// once hidden.
+    static func testScreensChange() throws {
+        func changed() {
+            NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        let a = NSRect(x: -40000, y: -40000, width: 1440, height: 900), b = NSRect(x: -60000, y: -40000, width: 1280, height: 800)
+        let inside = { (r: NSRect, screens: [NSRect]) in screens.contains { $0.contains(r) } }
+        // the badge
+        let badge = GrantBadge()
+        badge.screensNow = { [(a, a)] }
+        badge.set(text: "交辦中 · 剩 42 分 · 刪除 · 1 個分頁", stopTitle: "停止")
+        let before = badge.shown
+        badge.screensNow = { [(a, a), (b, b)] }
+        changed(); changed()
+        let after = badge.shown
+        try expect(before.count == 1 && after.count == 2 && after.allSatisfy { $0.head == before[0].head && $0.rest == before[0].rest }
+                   && a.contains(after[0].frame) && b.contains(after[1].frame),
+                   "the badge: one per screen, same lines, on its own screen (\(before.map { $0.head }) → \(after.map { $0.head }))")
+        badge.set(text: nil, stopTitle: "停止")
+        changed()
+        try expect(badge.shown.isEmpty, "a badge taken away does not come back when screens change")
+        // the red banner: what it said and what it waits for are kept
+        for waits in [false, true] {
+            let bar = LiveBanner()
+            bar.screensNow = { [a] }
+            bar.show(zh: true, screens: [a])
+            if waits { bar.waiting("等你決定") } else { bar.note("正在讀畫面") }
+            let said = bar.shown.map { $0.fact }
+            bar.screensNow = { [a, b] }
+            changed(); changed()
+            try expect(bar.shown.count == 2 && bar.shown.allSatisfy { $0.fact == said[0] && inside($0.text, [a, b]) && inside($0.stop, [a, b]) },
+                       "the banner on two screens says \(said) (\(bar.shown.map { $0.fact }))")
+            bar.hide()
+            changed()
+            try expect(bar.shown.isEmpty, "a hidden banner stays hidden when screens change")
+        }
+    }
+
     static func testGrantLife() throws {
         let dir = testDir("grant-life"), logDir = testDir("grant-life-log")
         defer { try? FileManager.default.removeItem(atPath: dir); try? FileManager.default.removeItem(atPath: logDir) }

@@ -364,6 +364,12 @@ final class GrantBadge: NSObject {
     private var shownWidth: CGFloat = 0
     private var shownText: String?
     private var screenObserver: NSObjectProtocol?
+    /// The screens it is built on (each screen's frame and visible frame); a self-test puts them far off every real screen.
+    var screensNow: () -> [(frame: NSRect, visible: NSRect)] = { NSScreen.screens.map { ($0.frame, $0.visibleFrame) } }
+    /// What each badge shows and where, one per screen (for the self-test).
+    var shown: [(head: String, rest: String, frame: NSRect)] {
+        zip(panels, labels).map { ($1.0.stringValue, $1.1.stringValue, $0.frame) }
+    }
 
     func set(text: String?, stopTitle: String) {
         shownText = text
@@ -430,9 +436,8 @@ final class GrantBadge: NSObject {
         panels = []; labels = []
         shownStop = stopTitle
         shownWidth = width
-        for screen in NSScreen.screens {
-            let v = screen.visibleFrame
-            let w = max(180, min(width, GrantBadge.room(on: screen.frame, visible: v)))
+        for (frame, v) in screensNow() {
+            let w = max(180, min(width, GrantBadge.room(on: frame, visible: v)))
             let p = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: GrantBadge.height),
                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             p.isOpaque = false

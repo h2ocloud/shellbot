@@ -1532,6 +1532,8 @@ final class LiveBanner: NSObject {
     static let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
     private var screenObserver: NSObjectProtocol?
     private var items: [Item] = []
+    /// The screens it is built on again when they change; a self-test puts them far off every real screen.
+    var screensNow: () -> [NSRect] = { NSScreen.screens.map { $0.frame } }
     private var generation = 0
     private var zh = false
     /// The persistent "the AI is waiting" phrase while it is on (voice mode); a step's phrase takes over from it for good.
@@ -1628,7 +1630,7 @@ final class LiveBanner: NSObject {
                 forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self = self, let fact = self.items.first?.fact.stringValue else { return }
                 let waiting = self.waitingText
-                self.show(zh: self.zh, screens: NSScreen.screens.map { $0.frame })
+                self.show(zh: self.zh, screens: self.screensNow())
                 if let w = waiting { self.waiting(w) } else { self.say(fact) }
             }
         }
