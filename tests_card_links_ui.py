@@ -51,7 +51,7 @@ EVIL = task(66, BAD + "示範壞標題", "todo", "eng" + BAD, "chief" + BAD, "re
 EVIL_DONE = task(67, BAD + "示範壞標題，做完的", "done", "eng" + BAD, "user", "", BAD + "示範壞下一步", None, 90000)
 OPEN = [x for x in H.T_OPEN if x["id"] != 32] + [D32, EVIL]
 TASKS = {"success": True, "decisions": [D32], "stuck": [], "open": OPEN}
-CARDS = {str(x["id"]): x for x in OPEN + [D32, DONE, FAR, EVIL_DONE]}
+CARDS = {str(x["id"]): x for x in OPEN + [D32, DONE, FAR, EVIL_DONE, task(88, "示範：洪水後面的那張", "todo", "eng", "user", "", "看一下", None, 900)]}
 for k in ("66", "67"):
     CARDS[k] = {**CARDS[k], "detail": BAD, "events": [{"id": 1, "task_id": int(k), "ts": NOW - 60, "actor": "eng" + BAD, "kind": "note", "text": BAD + "示範壞歷程"}]}
 WORDS = "還在等你：樣本（#32）、做完的 #486、後面的 #77、沒有的 #9999、[Image #32]"
@@ -226,6 +226,34 @@ def run(browser, base, engine):
         b = a.bounding_box()
         return {"x": b["x"] + b["width"] / 2, "y": b["y"] + b["height"] / 2}
     evil(page, on_link, f"{tag} chat")
+    # not an address: nothing for ⌘-click, the middle button or a drag to take anywhere
+    got = page.evaluate("[...document.querySelectorAll('#chat-list .sf-card-link')].map(a => [a.hasAttribute('href'), a.getAttribute('role'), a.tabIndex])")
+    check("a link has no href, and is still a link to the keyboard and a screen reader", got and all(x == [False, "link", 0] for x in got), got)
+    here = page.url
+    p = on_link("#32")
+    page.mouse.click(p["x"], p["y"], button="middle")
+    page.wait_for_timeout(300)
+    check("the middle button opens nothing", not page.evaluate("SFOffice.isOpen()") and len(page.context.pages) == 1 and page.url == here)
+    page.keyboard.down("Meta")
+    page.mouse.click(p["x"], p["y"])
+    page.keyboard.up("Meta")
+    check("⌘-click opens the card, like a click, and no new page", "出樣本" in wait_card(page, 32) and len(page.context.pages) == 1 and page.url == here)
+    close_board(page)
+    # thousands of numbers (the chat view shows a long message's first part; "Show all" or many messages show the rest):
+    # one redraw asks about a few, the newest first, and what comes back does not start another round
+    page.evaluate("""() => { const b = document.createElement('div'); b.id = 'flood'; b.style.display = 'none';
+      b.innerHTML = '<div class="cm-bubble"></div><div class="cm-bubble"></div>';
+      b.children[0].textContent = Array.from({ length: 3000 }, (_, i) => '#' + (100000 + i)).join(' '); b.children[1].textContent = '最後是 #88';
+      document.body.appendChild(b); window.__asked = []; SFCardLinks.decorate(b); }""")
+    page.wait_for_function("[...document.querySelectorAll('#flood .sf-card-link')].some(a => a.textContent === '#88')", timeout=8000)
+    page.wait_for_timeout(1200)
+    n = page.evaluate("window.__asked.length")
+    check("3000 numbers: one redraw asks about 40 at most, and the newest is a link", 1 <= n <= 40, n)
+    page.evaluate("SFCardLinks.decorate(document.querySelector('#flood'))")
+    page.wait_for_timeout(1200)
+    m = page.evaluate("window.__asked.length")
+    check("…the next redraw goes on with others, 40 at most", n < m <= n + 40 and page.evaluate("new Set(window.__asked).size") == m, (n, m))
+    page.evaluate("document.querySelector('#flood').remove()")
     # the same words from a paired computer: its numbers are its own board's
     page.evaluate("() => { __sfHost.sessions()[__sfHost.active()].isRemote = true; __turns = __turns.map(t => ({ ...t, text: t.text + ' ' })); }")
     page.evaluate("document.querySelector('#chat-list').dataset.before = '1'; window.__rev = 'r2'")
