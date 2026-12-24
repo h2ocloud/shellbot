@@ -37,8 +37,13 @@ def _other_names(role: str, entry: dict) -> list:
     return [label_of(role, entry)] + [str(n) for n in ((entry or {}).get("former_names") or []) if str(n).strip()]
 
 
+def _is_clone(entry) -> bool:
+    return bool(((entry or {}).get("bot") or {}).get("clone_of"))
+
+
 def bot_tab(role: str, roster: dict, tabs: list, bindings: dict) -> str:
-    """The live tab that is this bot's, or ""."""
+    """The live tab that is this bot's, or "". A clone's is the one bound to it and no other: any tab can be given a title,
+    and a clone may do no more than its original."""
     if role not in (roster or {}):
         return ""
     live = {t["sid"]: t for t in tabs}
@@ -46,6 +51,8 @@ def bot_tab(role: str, roster: dict, tabs: list, bindings: dict) -> str:
     for sid, row in bindings.items():
         if sid in live and (row or {}).get("bot") == role and not (row or {}).get("plain"):
             return sid
+    if _is_clone(roster[role]):
+        return ""
     names = {role, label_of(role, roster[role])}
     for want in (names, {_fold(n) for n in names}):
         for t in tabs:
@@ -60,7 +67,7 @@ def bot_tab(role: str, roster: dict, tabs: list, bindings: dict) -> str:
 
 def role_of_tab(sid: str, roster: dict, tabs: list, bindings: dict, only=None) -> str:
     """The bot a tab belongs to, or "": its binding, else a title that is a bot's name or
-    label. `only(role, entry)` narrows which roster entries count (e.g. bots with memory)."""
+    label (not a clone's, see bot_tab). `only(role, entry)` narrows which roster entries count (e.g. bots with memory)."""
     roster, bindings = roster or {}, bindings or {}
     row = bindings.get(sid) or {}
     if row.get("plain"):
@@ -74,7 +81,7 @@ def role_of_tab(sid: str, roster: dict, tabs: list, bindings: dict, only=None) -
         return ""
     for exact in (True, False):
         for role, entry in roster.items():
-            if not ok(role):
+            if not ok(role) or _is_clone(entry):
                 continue
             names = (role, label_of(role, entry))
             if any((title == n) if exact else (_fold(title) == _fold(n)) for n in names):
@@ -111,7 +118,7 @@ def resolve(name: str, roster: dict, tabs: list, bindings: dict, aliases: dict =
 
     if SID_RE.match(raw) and raw in live:
         return of_tab(raw, "sid")
-    hit = pick([r for r in roster if _fold(r) == want], of_role, "name")
+    hit = pick([r for r, e in roster.items() if _fold(r) == want or (_is_clone(e) and _fold(label_of(r, e)) == want)], of_role, "name")
     if hit:
         return hit
     titled = [t["sid"] for t in tabs if _fold(t.get("title")) == want]
@@ -143,7 +150,7 @@ def resolve(name: str, roster: dict, tabs: list, bindings: dict, aliases: dict =
             role = role_of_tab(t["sid"], roster, tabs, bindings)
             targets[("role", role) if role else ("tab", t["sid"])] = role or f"{t.get('title')} ({t['sid']})"
     for r in [k for kind, k in targets if kind == "role"]:        # "eng" means the bot, not its clone "engineer clone 1"
-        original = str(((roster[r] or {}).get("bot") or {}).get("clone_of") or "")
+        original = str((roster[r].get("bot") or {}).get("clone_of")) if _is_clone(roster[r]) else ""
         if original and ("role", original) in targets:
             del targets[("role", r)]
     if len(targets) == 1:

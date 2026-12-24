@@ -324,13 +324,13 @@ is kept in its folder as `.base/`, to compare with later.
   command where that cannot be told for sure makes no clone (`launch_cmd.new_conversation`).
 - When it is made and each time it wakes (its card, a task handed to it), it starts with the very command its original's open tab runs (`api_bot_clones.own_command`), so it is allowed what the
   original is, no more. Where that command cannot be taken over as it is, no clone is made.
-- A tab started another way than the original is not made the clone's: not bound to it, nor given its name
-  (`_clones_tab_refused`). An awake clone keeps what it was started with until it is closed.
+- A clone's tab is the one bound to it; a title never makes one (`bot_names.bot_tab`), and a new clone takes no name an open
+  tab has. A tab started another way than the original is not bound to a clone, nor given its name (`_clones_tab_refused`). An awake clone keeps what it was started with until it is closed.
 - `clone_of` is never taken from the page. Renaming the original carries its clones along; deleting it leaves them as
   ordinary bots.
 - That a clone writes only in its own folder is said in its brief, not enforced: the same as between any two bots.
 
-**Merging** (`api_bot_clones.MERGE_OPEN`, closed in this version; the comparison can be looked at). `bot_clones.differences`
+**Merging** (`api_bot_clones.MERGE_OPEN`; False closes it and leaves the comparison). `bot_clones.differences`
 lists the lines the clone added, changed or dropped against `.base/` and the original's memory now. Each has
 an id made from its content: a tick stands for that line, and if it is not there any more when the person merges, nothing is
 written and they look again. A line that looks like a password or a key is counted, never shown or carried (no filter finds

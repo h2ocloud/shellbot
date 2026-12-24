@@ -28,7 +28,7 @@ from sf_log import _dlog, _swallow
 
 _ = sf_lang.pick
 
-MERGE_OPEN = False          # the merge itself is closed until its review is done; the comparison can be looked at
+MERGE_OPEN = True           # False closes the merge itself, here and in the window; the comparison can still be looked at
 MAX_CLONES = 2              # of one bot, asleep ones too: a third only after one is put away
 TASK_MAX = 8000
 UNDO_SHOWN = 40             # lines listed before an undo; the rest are counted
@@ -146,7 +146,7 @@ class BotClonesApiMixin:
                 return full
             if self._clones_writing(role, cfg):
                 return _fail("writing", "It is writing its memory; try again in a moment", "它正在寫記憶，等一下再開")
-            name = bot_clones.free_name(bots.label_of(role, entry), lambda n: self._bot_name_taken(n, cfg))
+            name = bot_clones.free_name(bots.label_of(role, entry), lambda n: self._bot_name_taken(n, cfg) or self._clones_name_on_a_tab(n, cfg))
             new = bot_clones.entry_for(role, entry, name)
             tab = self.sessions.get(self._clone_tab(role, cfg))
             new["cmd"] = own_command(str(new.get("cmd") or ""), getattr(tab, "cmd", "") or "", role)
@@ -222,6 +222,12 @@ class BotClonesApiMixin:
         return _fail("other_start", f'This tab was started another way than "{of}", so it cannot be the tab of its clone; wake the clone instead',
                      f"這個分頁的啟動方式跟本尊「{of}」不一樣，不能當它分身的分頁；請直接叫醒分身")
 
+    def _clones_name_on_a_tab(self, name: str, cfg: dict) -> bool:
+        """Has an open tab this title, or is one still bound to a bot of this name? A new clone takes neither, and a clone
+        whose binding was lost is not merged or removed while its tab runs."""
+        want, bound = name.casefold(), cfg.get("bots_sessions") or {}
+        return any(want in (str(t["title"]).strip().casefold(), str((bound.get(t["sid"]) or {}).get("bot") or "").casefold()) for t in self._name_tabs())
+
     def _clones_forget(self, name):
         def _mut(c):
             (c.get("agent_roster") or {}).pop(name, None)
@@ -283,7 +289,7 @@ class BotClonesApiMixin:
         original, bad = self._clones_find(role, cfg)
         if bad:
             return "", bad
-        if self._clone_tab(role, cfg):
+        if self._clones_name_on_a_tab(role, cfg):
             return "", _fail("awake", "Close it first: it writes its memory as it closes", "先把分身關掉：關閉時它會寫下記憶")
         if self._clones_writing(original, cfg):
             return "", _fail("writing", f'"{original}" is writing its memory; try again in a moment', f"「{original}」正在寫記憶，等一下再試")
@@ -351,7 +357,7 @@ class BotClonesApiMixin:
         folder under the original's `clones/`. The original's memory is not touched."""
         cfg = _cfg()
         original, bad = self._clones_find(role, cfg)
-        if not bad and self._clone_tab(role, cfg):
+        if not bad and self._clones_name_on_a_tab(role, cfg):
             bad = _fail("awake", "Close it first", "先把分身關掉")
         if bad:
             return json.dumps(bad, ensure_ascii=False)

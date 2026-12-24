@@ -10,7 +10,7 @@
     that reads like an order is not picked beforehand and stands apart
   - a line that looks like a secret never goes back, ticked or not, and its text is in no answer
   - a merge never touches the original's MEMORY.md, keeps a copy from before, and undo puts it back
-  - the merge is closed in this version (MERGE_OPEN)
+  - the merge can be closed by itself (MERGE_OPEN)
 Demo data only. Run: .venv/bin/python tests_bot_clones.py
 """
 import json
@@ -349,8 +349,10 @@ check("read as an order", all(C.looks_like_order(s) for s in ORDERS), [s for s i
 print("merge")
 app = App()
 ids = [x["id"] for x in res["items"] if x["id"]]
+check("the merge is open", api_bot_clones.MERGE_OPEN is True and app._clones_state(main.load_config())["merge_open"] is True)
+api_bot_clones.MERGE_OPEN = False
 r = call(app, "clones_merge", "示範 分身 1", json.dumps(ids))
-check("closed in this version: nothing changes", api_bot_clones.MERGE_OPEN is False and r.get("code") == "merge_closed" and mine.is_dir() and not (home / "clones").exists(), r)
+check("closed: nothing changes", r.get("code") == "merge_closed" and mine.is_dir() and not (home / "clones").exists(), r)
 roster = main.load_config()
 roster["agent_roster"]["示範 分身 1"] = C.entry_for("示範", roster["agent_roster"]["示範"], "示範 分身 1")
 main.CONFIG_FILE.write_text(json.dumps(roster, ensure_ascii=False), encoding="utf-8")
@@ -567,6 +569,40 @@ main.CONFIG_FILE.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8
 app.sessions["s60"] = Tab("s60", lean, "示範")
 r = app._bots_save_for_sfctl({"role": CL, "data": json.dumps({"responsibility": "只做圖"}), "bind": "s70"})
 check("its settings can still be saved from its own tab", r.get("success") is True, r)
+for how in ("its card", "a task"):
+    home, app = pair()
+    app.sessions["s60"], app.sessions["s70"] = Tab("s60", lean, "示範"), Tab("s70", FREE, CL)          # titled before: no rename to refuse
+    if how == "its card":
+        r = call(app, "bots_open", CL, "改圖")
+    else:
+        r = app.delegate_task(CL, "改圖")
+        settle()
+    sid = (r.get("details") or {}).get("sid")
+    check(f"a tab that only has its name is not the clone's, by {how}: a new one is opened, no word goes to the other", r.get("success") and sid not in ("s60", "s70")
+          and app.sessions[sid].cmd.startswith(lean) and not any(to == "s70" for to, _t in app.sent) and app._bots_role_of("s70") == "" and app._bots_role_of(sid) == CL, (r, app.sent))
+home, app = pair()
+cfg = main.load_config()
+cfg["agent_roster"][CL]["label"] = "小幫手"
+main.CONFIG_FILE.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+app.sessions["s60"], app.sessions["s70"] = Tab("s60", lean, "示範"), Tab("s70", FREE, "小幫手")
+check("nor a tab with its label", app._find_session_by_label("小幫手") == ("", None) and app._resolve_name("小幫手").get("role") == CL, app._resolve_name("小幫手"))
+home, app = pair()
+app.sessions["s70"] = Tab("s70", FREE, CL)
+check("a clone whose binding was lost is neither merged nor removed while its tab is open", call(app, "clones_merge", CL, "[]").get("code") == call(app, "clones_drop", CL).get("code") == "awake"
+      and bots.bot_dir(CL).is_dir())
+home, app = reset(), App()
+app.sessions["s60"], app.sessions["s70"] = Tab("s60", lean, "示範"), Tab("s70", FREE, "示範 分身 1")
+r = call(app, "clones_start", "示範", "改圖")
+check("a loose tab given the name before the clone is made: another name, its own tab", r.get("success") and r["role"] == "示範 分身 2" and r["sid"] != "s70" and app.sessions[r["sid"]].cmd.startswith(lean)
+      and not any(to == "s70" for to, _t in app.sent), r)
+home, app = reset(), App()
+cfg = main.load_config()
+cfg["bots_sessions"]["s70"] = {"bot": "示範 分身 1"}
+main.CONFIG_FILE.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+app.sessions["s60"], app.sessions["s70"] = Tab("s60", lean, "示範"), Tab("s70", FREE, "別的")
+r = call(app, "clones_start", "示範", "改圖")
+check("…nor is a tab still bound to a bot of that name taken over", r.get("success") and r["role"] == "示範 分身 2" and r["sid"] != "s70", r)
+home, app = pair()
 app.sessions["s71"] = Tab("s71", FREE, "分頁")
 check("any other tab and bot: nothing asked", app._bots_rename_via_tab("s71", "別的名字") is None and app._bots_save_for_sfctl({"role": "別人", "data": "{}", "bind": "s71"}).get("success") is True)
 
