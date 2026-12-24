@@ -116,7 +116,8 @@ enum Typing {
     }
 
     /// A character AppKit reads as a command when it starts an event, dropping the rest of the event (measured 12/23 off screen: Tab,
-    /// back-tab, backspace, Escape, Delete, the arrow and function keys; some other controls go in as text either way).
+    /// back-tab, backspace, Escape, Delete, the arrow and function keys; some other controls go in as text either way). A step's text
+    /// brings only Tab here now (`type` refuses the others: LiveRules.typable); the rest stays as a second guard.
     static func leadsAlone(_ ch: Character) -> Bool {
         guard let s = ch.unicodeScalars.first else { return false }
         return s.properties.generalCategory == .control || (0xF700...0xF8FF).contains(s.value)

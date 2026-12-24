@@ -175,6 +175,7 @@ extension SelfTest {
         ("test_free_run_covers_only_the_listed_apps", testFreeRunScope),
         ("test_free_run_consent_sharing_and_system_questions_ask", testFreeRunConsentAndSharing),
         ("test_free_run_password_script_address_and_developer_tools_ask", testFreeRunInputs),
+        ("test_type_refuses_control_and_function_key_characters", testTypeRefusesKeyCharacters),
         ("test_typing_or_putting_in_a_key_asks_anywhere", testSecretsAsk),
         ("test_continue_on_a_sign_in_page_asks", testConsentPage),
         ("test_allow_says_what_it_gives", testAllowTitle),
@@ -517,9 +518,13 @@ extension SelfTest {
         try expect(try go("set_text", ["element": 2, "text": "x"], secret) == "done", "another field runs, wherever the caret is")
         let put = try go("set_text", ["element": 2, "text": "javascript:alert(1)"], nil)
         try expect(put == "waiting_for_person", "a script address put in asks: \(put)")
-        for t in ["javascript:alert(1)", " JavaScript:alert(1)", "java\u{01}script:x", "data:text/html,<b>x</b>"] {
+        for t in ["javascript:alert(1)", " JavaScript:alert(1)", "data:text/html,<b>x</b>"] {
             try expect(try go("type", ["text": t], bar) == "waiting_for_person", "\(t.debugDescription) in the address bar asks")
         }
+        // a control character in it: `type` refuses it (a key is no text), and put in it is still the address that runs code
+        try expect(try go("type", ["text": "java\u{01}script:x"], bar).hasPrefix("bad_args"), "a control character is not typed")
+        try expect(try go("set_text", ["element": 2, "text": "java\u{01}script:x"], nil) == "waiting_for_person" && LiveRules.isScriptURL("java\u{01}script:x"),
+                   "put in with a control character it asks")
         try expect(try go("type", ["text": "script:alert(1)"], field("Address and search bar", value: "java")) == "waiting_for_person", "typed in two parts")
         try expect(try go("key", ["keys": "return"], field("Address and search bar", value: "javascript:alert(1)")) == "waiting_for_person", "Enter on one already there")
         try expect(try go("type", ["text": "github.com/settings\n"], bar) == "done", "a normal address runs")
@@ -532,6 +537,43 @@ extension SelfTest {
         try expect(!freeAsks(.general, "", "", keys: "cmd+v"), "a paste elsewhere runs")
         for k in ["cmd+c", "cmd+t", "cmd+l", "cmd+shift+t", "f5"] { try expect(try go("key", ["keys": k], bar) == "done", "\(k) runs") }
         try expect(freeAsks(.browser, "AXMenuItem", "Developer Tools") && freeAsks(.browser, "AXMenuItem", "檢查") && !freeAsks(.browser, "AXLink", "檢查報告"), "from the menu too")
+    }
+
+    /// `type` takes visible characters, Tab and line breaks. Any other control character, and the characters AppKit reads as function
+    /// keys (U+F700 to U+F8FF: the arrows, F1 to F35, Delete ...), are refused before anything is asked or posted: a key goes through
+    /// mac_key and its questions (12/24 review: the F12 character went into a Chrome field unasked, while key f12 asks).
+    static func testTypeRefusesKeyCharacters() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 505, active: true)
+        fake.bundles[505] = "com.google.Chrome"
+        fake.focusedHit = HitInfo(role: "AXTextField", title: "Search", pid: 505, bundleID: "com.google.Chrome")
+        func go(_ text: String) throws -> Reply {
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            let r = rig.broker.handle(line: req("type", ["text": text, "seq": seq]), caller: callerIn(paneA))
+            if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+            return r
+        }
+        func hex(_ v: UInt32) -> String { "U+" + String(v, radix: 16, uppercase: true) }
+        var bad: [String] = []
+        for v: UInt32 in [0x00, 0x01, 0x03, 0x07, 0x08, 0x0B, 0x0C, 0x1B, 0x1F, 0x7F, 0x80, 0x85, 0x9F, 0xF700, 0xF704, 0xF70F, 0xF728, 0xF8FF] {
+            let c = String(Character(Unicode.Scalar(v)!))
+            for text in [c, "abc" + c + "def", "line\n" + c] {
+                let before = fake.performed.count, asked = rig.services.presented.count
+                let r = try go(text)
+                if r.status != "bad_args" || !(r.error ?? "").contains("mac_key") || fake.performed.count != before || rig.services.presented.count != asked {
+                    bad.append("\(hex(v)) in \(text.unicodeScalars.count) characters: \(r.status) \(r.error ?? "")")
+                }
+            }
+        }
+        // what stays: visible characters, Tab, the line breaks, and the characters right outside the refused ranges
+        for text in ["weather", "a\tb", "\t", "a\nb", "a\rb", "a\r\nb", "\n", "\r\n", "中文 テキスト", "e\u{301}", "👩‍💻", " ", "~", "\u{A0}",
+                     "\u{F6FF}", "\u{F900}", "\u{2028}", "\u{200B}"] {
+            let r = try go(text)
+            if r.status == "bad_args" { bad.append("\(text.debugDescription) is refused: \(r.error ?? "")") }
+        }
+        try expect(bad.isEmpty, bad.joined(separator: "; "))
     }
 
     /// The samples are put together here, so no key-like string stands in the source.

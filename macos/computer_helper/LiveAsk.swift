@@ -230,6 +230,16 @@ extension LiveRules {
         return re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
     }
 
+    /// What `type` takes: visible characters, Tab and line breaks ("\n", "\r", "\r\n"). The other control characters (C0, DEL, C1)
+    /// and the characters AppKit reads as function keys (U+F700 to U+F8FF: the arrows, F1 to F35, Delete ...) are keys, and a key
+    /// typed as text would skip the questions mac_key asks (the F12 character in a browser: 12/24 review). They are refused.
+    static func typable(_ text: String) -> Bool {
+        !text.unicodeScalars.contains { s in
+            let v = s.value
+            return (v < 0x20 && v != 0x09 && v != 0x0A && v != 0x0D) || (0x7F...0x9F).contains(v) || (0xF700...0xF8FF).contains(v)
+        }
+    }
+
     /// Characters that act as Enter when typed.
     static func isBreak(_ s: Unicode.Scalar) -> Bool { [0x03, 0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029].contains(s.value) }
 

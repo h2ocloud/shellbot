@@ -172,6 +172,8 @@ check("look's max_edge is 512..1600, watch's timeout 1..20, type's text 1..2000"
       table["look"]["inputSchema"]["properties"]["max_edge"]["minimum"] == 512 and table["look"]["inputSchema"]["properties"]["max_edge"]["maximum"] == 1600
       and table["watch"]["inputSchema"]["properties"]["timeout"]["maximum"] == 20
       and table["type"]["inputSchema"]["properties"]["text"]["maxLength"] == 2000)
+check("type says it takes visible characters, Tab and line breaks only, and that other keys go through mac_key (the helper refuses them)",
+      "Tab and line breaks only" in table["type"]["description"] and "mac_key" in table["type"]["description"], table["type"]["description"])
 req_off = next(t for t in up(settings=ON).list_tools() if t["name"] == "request")
 req_on = next(t for t in up().list_tools() if t["name"] == "request")
 check("mac_request: live off, no `live` argument and apps is required; live on, `live` exists and apps may be left out",

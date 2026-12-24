@@ -479,6 +479,10 @@ extension Broker {
             guard let text = args["text"] as? String, !text.isEmpty, text.count <= LiveRules.maxText else {
                 return refuse("bad_args", "\"text\" must be 1 to \(LiveRules.maxText) characters.")
             }
+            guard LiveRules.typable(text) else {
+                return refuse("bad_args", "\"text\" takes visible characters, Tab and line breaks only. Press any other key "
+                              + "(Escape, Delete, the arrows, F1 to F12 ...) with mac_key.")
+            }
             op = .type(text)
             action = .key
             // A line break types Enter: in a chat that sends.

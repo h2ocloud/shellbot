@@ -266,6 +266,7 @@ LIVE_TOOLS = [
            "dx": {"type": "integer", "description": "Lines, positive is right."}, **_INTENT, **_AFTER}, required=["intent", "x", "y", "seq"]),
     _tool("type", "L2", "Type text",
           "Live session: type text into the focused field of the front app (1 to 2000 characters). Click or press the field first. "
+          "Visible characters, Tab and line breaks only: press any other key with mac_key. "
           "The person sees the whole text if they are asked. " + _RESULT,
           {"text": {"type": "string", "minLength": 1, "maxLength": 2000}, **_INTENT, **_AFTER}, required=["intent", "text"]),
     _tool("key", "L2", "Press keys",

@@ -76,7 +76,7 @@ is on, these are offered too. They need a live session of the tab (see "Live vie
 | `mac_look` | L1 | The screen as a picture with a `seq`, the front app, and the interface elements with ids (`ocr: true` adds the text the picture shows) |
 | `mac_watch` | L1 | Waits (1 to 20 s) until the screen changes after the frame at the end of this tab's last action or its last look (the newer of the two), then the same as `mac_look`; `unchanged` if it did not. Not needed after an action |
 | `mac_click`, `mac_drag`, `mac_scroll` | L2F | Pointer actions at x, y in pixels of the frame with that `seq` |
-| `mac_type`, `mac_key` | L2 | Text (1 to 2000 characters) or keys (`cmd+t`, `return`) to the focused field of the front app |
+| `mac_type`, `mac_key` | L2 | Text (1 to 2000 characters) or keys (`cmd+t`, `return`) to the focused field of the front app. `mac_type` takes visible characters, Tab and line breaks only; any other control character or function-key character (U+F700 to U+F8FF) is refused with `bad_args`: press that key with `mac_key` |
 | `mac_press`, `mac_set_text` | L2 | Press an element or set its text by the id from the last look: no pointer, no coordinates |
 | `mac_open` | L2 | Bring an app forward by bundle id |
 
