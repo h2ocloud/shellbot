@@ -178,6 +178,7 @@ Every text a person reads is `{"en": "…", "zh": "…"}` (both required). `regi
 
 ```jsonc
 { "schema": 1, "id": "<id>", "name": T, "icon": "<icon key>", "summary": T,
+  "flag": "experimental_<name>",               // optional: listed, and can be started, only while this setting is on
   "adapter": "connectors.services.<id>",       // optional; the default. No such module = no adapter (built-in actions only)
   "scopes": [ {"id": "read", "label": T, "required": true} ],
   "routes": [ route, … ],                      // the first is recommended unless one says "recommended": true
@@ -208,7 +209,8 @@ step = { "id", "title": T, "how": [T], "url": "https://…", "see": T, "note": T
          "check":   {"id", "on": "enter" | "done", "gate": bool, "pass": ["ok"], "states": {"<code>": {"tone", "text": T, "hint": T}}},
          "actions": [ {"id", "label": T, "builtin": "cli_add" | "cli_remove" | "cli_check" | "secret_set" | null,
                        "after": "check" | null,
-                       "input": {"label": T, "placeholder": T},   // secret_set only: a password field beside the button; its value is sent once, the field emptied at once
+                       "input": {"label": T, "placeholder": T, "plain": true},   // secret_set only: a password field beside the button (`plain`: what is typed can be seen, for an address); its value is sent once, the field emptied at once
+                       "secret": "address",                      // secret_set only: which of the route's `secrets` it is (default: the first)
                        "results": {"<code>": {"tone", "text": T, "poll": "<action id of this step>"}}} ],   // poll: see below
          "options": [ {"id", "label": T, "default": bool} ],
          "stuck":   [ {"id", "q": T, "a": T, "links": [{"label": T, "url" | "step"}]} ],
@@ -223,7 +225,8 @@ How a step moves:
   (the check was only information).
 - An action runs, and its result (`state` code, shown with the tone and text of `results[state]`) is kept apart
   from the check's. `"after": "check"` runs the step's check right after the action; if it passes the step is done.
-  The built-ins `cli_add` and `secret_set` finish their step when they work.
+  The built-ins `cli_add` and `secret_set` finish their step when they work. An adapter's `accepts` ({name: fn(value)}) looks
+  at a pasted value first: one it does not take is not saved (result `refused`), and what was saved before stays.
 - `cli_add` adds the route's `mcp` to every AI program that has `"via": "mcp"` and that ShellBot can set up. The ones it
   cannot (`manual`: Cursor Agent) are listed on the step (`view.step.manual`) with what to enter: the command, the plain env, and
   only the *names* of values that come from the key store. OpenCode is set up by writing its `opencode.json` (no command);
@@ -335,6 +338,13 @@ from a script in its own process. More services can be mounted on the gateway as
 (session 3 s, listing 5 s) so a stuck GitHub shows as `shellbot_status` inside an AI program's own start-up limit; every tool
 result has the token's exact value taken out before it leaves the gateway. The add step only offers the AIs that are installed,
 and lists what to enter for the manual one (Cursor Agent); an old Pi (before 1.0) is said to need an update.
+
+`teamskills` is a team's own skill library, on the same gateway entry. It has a `flag` (`experimental_team_skills`, off by
+default): a description with a `flag` is listed, and can be started, only while that setting is on. The person pastes the
+library's MCP address and their own key; both go to the key store, the address too, because an AI can edit config.json and a
+changed address would send the key to somebody else. https only (http for this computer), no user name, no query, no redirect
+followed. The AIs get three tools for reading, by a list of names in `teamskills_upstream.py`; the library's own "read-only"
+marks are not asked, and installing or reporting is never an AI's. The test is one search ShellBot makes itself.
 
 | id | Name | Way | Other AI programs | Checked |
 |---|---|---|---|---|

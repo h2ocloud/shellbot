@@ -1119,6 +1119,8 @@ window.SF_JA = {
   "Saving…": "保存中…",
   "Say something below to start. If nothing shows up here after it answers, its record could not be read: switch to the terminal to see it.": "下の入力欄からメッセージを送ると会話が始まります。返信があってもここに表示されない場合は、会話の履歴を読み取れていません。ターミナルに切り替えると確認できます。",
   "Search apps": "アプリを検索",
+  "Team skill library (experimental)": "チームのスキルライブラリ（実験的）",
+  "For a team that runs its own library of skills. Turned on, it is listed above: connect it, and your AIs can look skills up there. Off by default.": "自分たちのスキルライブラリを運用しているチーム向けです。オンにすると上の一覧に出ます。接続すると、AI がそこでスキルを調べられます。既定ではオフです。",
   "Search name, job, latest line": "名前・担当業務・直近の発言で検索",
   "Searching": "検索中",
   "Secret": "チャネルシークレット",

@@ -72,6 +72,7 @@ class ConnectApiMixin:
                 if eng is None:
                     eng = eng_mod.Engine(clis=clis_mod.Clis(env=self._connect_cli_env, win=sys.platform == "win32"),
                                          ctx_factory=self._connect_ctx, config_set=self._connect_config_set)
+                    eng.registry.flag_on = lambda flag: (main.load_config().get("settings") or {}).get(flag) is True
                     self._connect_engine = eng
         return eng
 

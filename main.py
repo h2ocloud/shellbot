@@ -271,6 +271,7 @@ DEFAULT_CONFIG = {
         # rewrite them from the work it was given (`sfctl bots-self --job`). Off = it never touches its 執掌.
         "bot_role_review": True,
         "experimental_bot_clones": False,
+        "experimental_team_skills": False,
         "ai_skill_autoinstall": True,
         "tg_reactions": False,
         "show_model_badge": True,

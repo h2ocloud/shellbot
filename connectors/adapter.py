@@ -56,6 +56,7 @@ class Adapter:
     engine understands (no health check = nothing to refresh, no test = the route cannot be tested)."""
     id = ""
     checks: dict = {}
+    accepts: dict = {}          # {a pasted value's name: fn(value) -> bool}: False = not saved (result "refused")
     actions: dict = {}
 
     def test(self, ctx: Ctx, route: str, handle: Optional[str] = None) -> dict:

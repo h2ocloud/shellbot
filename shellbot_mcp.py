@@ -3,9 +3,10 @@
 
 An AI program starts it (`<install>/.venv/bin/python <install>/shellbot_mcp.py`, absolute paths, added by the
 Connect page) and talks newline-delimited JSON-RPC 2.0 to it. Behind it sit "upstreams": a service ShellBot has
-connected, reached with the login ShellBot keeps in the system key store. This build has one, GitHub's own remote
+connected, reached with the login ShellBot keeps in the system key store. The first is GitHub's own remote
 MCP server (https://api.githubcopilot.com/mcp/, Streamable HTTP). Its tools come out with a `github_` prefix.
-On macOS a second one, `computer_upstream.MacUpstream`, carries the `mac_*` tools to the native helper.
+A second one, `teamskills_upstream.TeamSkillsUpstream`, reads a team's own skill library (`teamskills_`, off by default).
+On macOS another one, `computer_upstream.MacUpstream`, carries the `mac_*` tools to the native helper.
 
   * The token is read from the key store when the gateway starts (`connectors/secrets.py`, service "github",
     name "token"). It is never in an argument list, an environment, an AI program's settings file, a log or any
@@ -299,15 +300,15 @@ class Upstream:
         pass
 
 
-class GithubUpstream(Upstream):
-    name = "github"
+class RemoteUpstream(Upstream):
+    """A service's own remote MCP server, reached with the token ShellBot keeps for it (key store: service `name`, name
+    "token"). A subclass says what to send with it (`_headers`), which tools to offer (`_offer`) and the words (`why`)."""
 
-    def __init__(self, backend=None, url: str = GITHUB_URL, settings: dict = None, opener=None, timeout: float = CALL_TIMEOUT_S,
+    def __init__(self, backend=None, url: str = "", opener=None, timeout: float = CALL_TIMEOUT_S,
                  retry_s: float = 3.0, init_timeout: float = INIT_TIMEOUT_S, list_budget: float = LIST_BUDGET_S):
         from connectors import secrets
-        self._store = secrets.SecretStore("github", backend)
+        self._store = secrets.SecretStore(self.name, backend)
         self.url = url
-        self.settings = settings if settings is not None else github_settings()
         self.timeout = timeout
         self.init_timeout, self.list_budget = init_timeout, list_budget
         self._opener = opener
@@ -342,10 +343,14 @@ class GithubUpstream(Upstream):
         return self._token
 
     def _headers(self) -> dict:
-        h = {"Authorization": f"Bearer {self._token}", "X-MCP-Toolsets": self.settings["toolsets"]}
-        if self.settings["readonly"]:
-            h["X-MCP-Readonly"] = "true"
-        return h
+        return {"Authorization": f"Bearer {self._token}"}
+
+    def _offer(self, tools: list) -> list:
+        """Which of the server's tools an AI may have."""
+        return tools
+
+    def label(self) -> str:
+        return self.name
 
     def _get_client(self) -> HttpMcpClient:
         with self._lock:
@@ -364,7 +369,7 @@ class GithubUpstream(Upstream):
         return self._code
 
     def _run(self, method: str, params: dict = None, timeout: float = None):
-        """request() with one fresh read of the key store when GitHub says the token is wrong."""
+        """request() with one fresh read of the key store when the service says the token is wrong."""
         timeout = timeout or self.timeout
         try:
             return self._get_client().request(method, params, timeout=timeout)
@@ -391,20 +396,44 @@ class GithubUpstream(Upstream):
             cursor = res.get("nextCursor")
             if not cursor:
                 break
-        if self.settings["readonly"]:
-            tools = [t for t in tools if (t.get("annotations") or {}).get("readOnlyHint") is not False]
-        return tools
+        return self._offer(tools)
 
     def call(self, tool: str, arguments: dict) -> dict:
         try:
             res = self._run("tools/call", {"name": tool, "arguments": arguments if isinstance(arguments, dict) else {}})
         except UpstreamError as e:
             if e.kind == "rpc":
-                return _text_result(f"GitHub: {e}" + (f" (code {e.code})" if e.code is not None else ""), True)
+                return _text_result(f"{self.label()}: {e}" + (f" (code {e.code})" if e.code is not None else ""), True)
             if e.kind == "auth":
-                return _text_result("GitHub refused the token. " + self.why("auth"), True)
-            return _text_result(f"GitHub could not be reached: {e}", True)
+                return _text_result(f"{self.label()} refused the token. " + self.why("auth"), True)
+            return _text_result(f"{self.label()} could not be reached: {e}", True)
         return res if isinstance(res.get("content"), list) else _text_result(json.dumps(res, ensure_ascii=False), bool(res.get("isError")))
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
+
+
+class GithubUpstream(RemoteUpstream):
+    name = "github"
+
+    def __init__(self, backend=None, url: str = GITHUB_URL, settings: dict = None, **kw):
+        self.settings = settings if settings is not None else github_settings()
+        super().__init__(backend=backend, url=url, **kw)
+
+    def label(self) -> str:
+        return "GitHub"
+
+    def _headers(self) -> dict:
+        h = {**super()._headers(), "X-MCP-Toolsets": self.settings["toolsets"]}
+        if self.settings["readonly"]:
+            h["X-MCP-Readonly"] = "true"
+        return h
+
+    def _offer(self, tools: list) -> list:
+        if self.settings["readonly"]:
+            return [t for t in tools if (t.get("annotations") or {}).get("readOnlyHint") is not False]
+        return tools
 
     def why(self, code: str) -> str:
         where = _words("Open ShellBot, Settings → Connect → GitHub.", "請開 ShellBot 的 設定 → 連結 → GitHub。")
@@ -419,10 +448,6 @@ class GithubUpstream(Upstream):
                           f"GitHub 不接受存著的 token（過期、被收回或少了權限）。{where}重新建一個 token 貼上。")
         return _words(f"GitHub could not be reached just now. Try again in a moment. If it keeps happening, check this computer's network. {where}",
                       f"現在連不上 GitHub。稍後再試；一直這樣的話請檢查這台電腦的網路。{where}")
-
-    def close(self) -> None:
-        if self._client is not None:
-            self._client.close()
 
 
 class Gateway:
@@ -590,10 +615,16 @@ def _rpc_error(ident, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": message}}
 
 
-def build_gateway(backend=None, github_url: str = GITHUB_URL, settings: dict = None, opener=None, mac=None) -> Gateway:
+def build_gateway(backend=None, github_url: str = GITHUB_URL, settings: dict = None, opener=None, mac=None, team=None) -> Gateway:
     """The gateway as this computer is set up: the key store's token, config.json's settings. `mac`: an upstream
-    for operating this computer; None adds the real one on macOS (never while tests run), False adds none."""
+    for operating this computer; None adds the real one on macOS (never while tests run), False adds none. `team`: the
+    team's skill library; None adds it when its switch is on, False adds none."""
     ups = [GithubUpstream(backend=backend, url=github_url, settings=settings, opener=opener)]
+    if team is None:
+        import teamskills_upstream
+        team = teamskills_upstream.TeamSkillsUpstream(backend=backend, opener=opener) if teamskills_upstream.switched_on() else False
+    if team:
+        ups.append(team)
     if mac is None and sys.platform == "darwin":
         import sf_config
         if not sf_config._running_tests():
@@ -724,4 +755,5 @@ def main(argv=None, backend=None, github_url: str = GITHUB_URL, settings: dict =
 
 
 if __name__ == "__main__":
+    sys.modules["shellbot_mcp"] = sys.modules["__main__"]             # the upstreams in other files import this one, not a second copy
     sys.exit(main())

@@ -1,0 +1,616 @@
+{
+  "schema": 1,
+  "id": "teamskills",
+  "flag": "experimental_team_skills",
+  "name": {
+    "en": "Team skill library",
+    "zh": "團隊 skill 庫"
+  },
+  "icon": "book",
+  "summary": {
+    "en": "Let your AIs look things up in your team's own library of skills",
+    "zh": "讓 AI 查團隊自己的 skill 庫"
+  },
+  "category": {
+    "id": "development",
+    "name": {
+      "en": "Development",
+      "zh": "開發"
+    }
+  },
+  "platforms": [
+    "mac",
+    "windows"
+  ],
+  "adapter": "connectors.services.teamskills",
+  "scopes": [
+    {
+      "id": "read",
+      "label": {
+        "en": "Find and open skills, check installed ones for updates",
+        "zh": "找 skill、看內容、檢查已裝的有沒有更新"
+      },
+      "required": true
+    }
+  ],
+  "health": {
+    "ttl_s": 300
+  },
+  "routes": [
+    {
+      "id": "key",
+      "kind": "api_key",
+      "recommended": true,
+      "beta": true,
+      "minutes": 3,
+      "scopes": [
+        "read"
+      ],
+      "name": {
+        "en": "Use your personal key (every AI)",
+        "zh": "用個人金鑰（每種 AI 都能用）"
+      },
+      "blurb": {
+        "en": "ShellBot keeps the address and your key in this computer's key store and gives every AI program three tools for looking skills up.",
+        "zh": "ShellBot 把網址和你的金鑰存在這台電腦的系統鑰匙圈，給每個 AI 程式三個查 skill 的工具。"
+      },
+      "needs": [
+        {
+          "en": "The MCP address of your team's skill library",
+          "zh": "團隊 skill 庫的 MCP 網址"
+        },
+        {
+          "en": "Your own key for it",
+          "zh": "你自己的金鑰"
+        }
+      ],
+      "targets": "all",
+      "clis": {
+        "claude": {
+          "via": "mcp",
+          "note": {
+            "en": "ShellBot adds it for you to ~/.claude and to every Claude account folder it keeps.",
+            "zh": "ShellBot 幫你加到 ~/.claude 和它管理的每個 Claude 帳號資料夾。"
+          }
+        },
+        "codex": {
+          "via": "mcp",
+          "note": {
+            "en": "ShellBot adds it for you to ~/.codex and to every Codex account folder it keeps.",
+            "zh": "ShellBot 幫你加到 ~/.codex 和它管理的每個 Codex 帳號資料夾。"
+          }
+        },
+        "agy": {
+          "via": "mcp",
+          "note": {
+            "en": "ShellBot adds it for you (settings file: ~/.gemini/config/mcp_config.json).",
+            "zh": "ShellBot 幫你加（設定檔：~/.gemini/config/mcp_config.json）。"
+          }
+        },
+        "grok": {
+          "via": "mcp",
+          "note": {
+            "en": "ShellBot adds it for you (settings file: ~/.grok/config.toml).",
+            "zh": "ShellBot 幫你加（設定檔：~/.grok/config.toml）。"
+          }
+        },
+        "opencode": {
+          "via": "mcp",
+          "note": {
+            "en": "ShellBot adds it for you (settings file: ~/.config/opencode/opencode.json). If that file has comments, ShellBot leaves it alone and shows what to enter.",
+            "zh": "ShellBot 幫你加（設定檔：~/.config/opencode/opencode.json）。檔案有註解的話 ShellBot 不會動它，會列出要填的內容。"
+          }
+        },
+        "cursor": {
+          "via": "mcp",
+          "note": {
+            "en": "It has no add command: write the server into ~/.cursor/mcp.json yourself (ShellBot shows what), then run cursor-agent mcp enable shellbot-gateway.",
+            "zh": "它沒有 add 指令：自己把伺服器寫進 ~/.cursor/mcp.json（ShellBot 會列出內容），再跑 cursor-agent mcp enable shellbot-gateway。"
+          }
+        },
+        "pi": {
+          "via": "mcp",
+          "note": {
+            "en": "ShellBot adds it for you with pi mcp add (settings file: ~/.pi/agent/mcp.json). That needs Pi 1.0 or newer; for an older one ShellBot says so (update with pi update self).",
+            "zh": "ShellBot 用 pi mcp add 幫你加（設定檔：~/.pi/agent/mcp.json）。要 Pi 1.0 以上；更舊的版本 ShellBot 會告訴你（用 pi update self 更新）。"
+          }
+        }
+      },
+      "secrets": [
+        {
+          "id": "address",
+          "label": {
+            "en": "Library address",
+            "zh": "skill 庫網址"
+          }
+        },
+        {
+          "id": "token",
+          "label": {
+            "en": "Your key",
+            "zh": "你的金鑰"
+          }
+        }
+      ],
+      "mcp": {
+        "server": "shellbot-gateway",
+        "command": "{python}",
+        "args": [
+          "{gateway}"
+        ],
+        "win_command": [
+          "{python}",
+          "{gateway}"
+        ]
+      },
+      "detect": {
+        "packages": [
+          "teamskills_upstream.py"
+        ]
+      },
+      "test": {
+        "via": {
+          "en": "ShellBot's own check",
+          "zh": "ShellBot 自己查過一次"
+        },
+        "verdicts": {
+          "needs_auth": {
+            "text": {
+              "en": "The library did not accept the key.",
+              "zh": "skill 庫不接受這把金鑰。"
+            },
+            "next": {
+              "en": "It has run out, was revoked, or was not copied whole: make a new one and paste it. If the key is right, go back one step and check the address: some libraries answer the same way to a wrong one.",
+              "zh": "可能過期、被撤銷，或沒有複製完整：重新建一把貼上。金鑰沒錯的話，回上一步檢查網址，有些 skill 庫遇到錯的網址也會這樣回。"
+            }
+          },
+          "unreachable": {
+            "text": {
+              "en": "The library could not be reached.",
+              "zh": "連不上 skill 庫。"
+            },
+            "next": {
+              "en": "Check the address, and whether this computer has to be on your company's network or VPN.",
+              "zh": "檢查網址，以及這台電腦是不是要在公司網路或 VPN 裡。"
+            }
+          },
+          "not_library": {
+            "text": {
+              "en": "Something answered, but not as a skill library.",
+              "zh": "有回應，但不是 skill 庫。"
+            },
+            "next": {
+              "en": "The address is probably the web page's. Ask for the MCP address and save that one.",
+              "zh": "可能貼到網頁的網址。請改用 MCP 網址再存一次。"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "id": "t0",
+          "title": {
+            "en": "Where the library is",
+            "zh": "skill 庫在哪裡"
+          },
+          "how": [
+            {
+              "en": "Ask whoever runs your team's skill library for its MCP address, or copy it from the library's own page about connecting an AI.",
+              "zh": "向管理團隊 skill 庫的人要 MCP 網址，或從 skill 庫的「接上 AI」說明頁複製。"
+            },
+            {
+              "en": "Paste it and press \"Save address\". It has to start with https://.",
+              "zh": "貼進欄位，按「儲存網址」。要以 https:// 開頭。"
+            }
+          ],
+          "see": {
+            "en": "The card moves on to your key. Come back to this step to see which host is saved.",
+            "zh": "會自動進到貼金鑰那一步。想確認存的是哪個主機，回到這一步就看得到。"
+          },
+          "note": {
+            "en": "ShellBot sends your key to this address and to no other. It is kept in the key store with the key.",
+            "zh": "ShellBot 只會把你的金鑰送到這個網址。網址和金鑰一起存在鑰匙圈。"
+          },
+          "check": {
+            "id": "address",
+            "on": "done",
+            "gate": true,
+            "pass": [
+              "ok"
+            ],
+            "states": {
+              "ok": {
+                "tone": "good",
+                "text": {
+                  "en": "The address is saved ({host})",
+                  "zh": "網址已存（{host}）"
+                }
+              },
+              "missing": {
+                "tone": "warn",
+                "text": {
+                  "en": "No address is saved yet",
+                  "zh": "還沒有存網址"
+                },
+                "hint": {
+                  "en": "Paste it into the box and press \"Save address\".",
+                  "zh": "貼進欄位，按「儲存網址」。"
+                }
+              },
+              "unsupported": {
+                "tone": "bad",
+                "text": {
+                  "en": "This computer has no key store ShellBot can use",
+                  "zh": "這台電腦沒有 ShellBot 能用的鑰匙圈"
+                }
+              }
+            }
+          },
+          "actions": [
+            {
+              "id": "save_address",
+              "label": {
+                "en": "Save address",
+                "zh": "儲存網址"
+              },
+              "builtin": "secret_set",
+              "secret": "address",
+              "after": null,
+              "input": {
+                "label": {
+                  "en": "Library address",
+                  "zh": "skill 庫網址"
+                },
+                "placeholder": {
+                  "en": "https://…",
+                  "zh": "https://…"
+                },
+                "plain": true
+              },
+              "results": {
+                "saved": {
+                  "tone": "good",
+                  "text": {
+                    "en": "The address is saved in the key store.",
+                    "zh": "網址已存進鑰匙圈。"
+                  }
+                },
+                "empty": {
+                  "tone": "warn",
+                  "text": {
+                    "en": "Nothing was pasted.",
+                    "zh": "沒有貼任何內容。"
+                  }
+                },
+                "unsupported": {
+                  "tone": "bad",
+                  "text": {
+                    "en": "This computer has no key store ShellBot can use, so it cannot be kept.",
+                    "zh": "這台電腦沒有 ShellBot 能用的鑰匙圈，所以存不了。"
+                  }
+                },
+                "failed": {
+                  "tone": "bad",
+                  "text": {
+                    "en": "It could not be saved.",
+                    "zh": "存不進去。"
+                  }
+                },
+                "refused": {
+                  "tone": "bad",
+                  "text": {
+                    "en": "That address cannot be used, so it was not saved. It has to start with https:// and hold no user name, password, ? or #.",
+                    "zh": "這個網址不能用，沒有存。要以 https:// 開頭，裡面不能有帳號、密碼、? 或 #。"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "t1",
+          "title": {
+            "en": "Paste your key",
+            "zh": "貼上你的金鑰"
+          },
+          "how": [
+            {
+              "en": "Make a personal key in the library. A read-only one is enough.",
+              "zh": "在 skill 庫建立一把個人金鑰，唯讀的就夠用。"
+            },
+            {
+              "en": "Paste it and press \"Save key\". It goes to this computer's key store. It is not written into any AI's settings, ShellBot's settings or a log.",
+              "zh": "貼進欄位，按「儲存金鑰」。它會存進這台電腦的系統鑰匙圈，不會寫進任何 AI 的設定、ShellBot 的設定或記錄。"
+            }
+          ],
+          "see": {
+            "en": "The card moves on to adding it to your AIs.",
+            "zh": "會自動進到「加進你的 AI」。"
+          },
+          "check": {
+            "id": "token",
+            "on": "done",
+            "gate": true,
+            "pass": [
+              "ok"
+            ],
+            "states": {
+              "ok": {
+                "tone": "good",
+                "text": {
+                  "en": "The key is saved in the key store",
+                  "zh": "金鑰已存在鑰匙圈"
+                }
+              },
+              "missing": {
+                "tone": "warn",
+                "text": {
+                  "en": "No key is saved yet",
+                  "zh": "還沒有存金鑰"
+                },
+                "hint": {
+                  "en": "Paste it into the box and press \"Save key\".",
+                  "zh": "貼進欄位，按「儲存金鑰」。"
+                }
+              },
+              "unsupported": {
+                "tone": "bad",
+                "text": {
+                  "en": "This computer has no key store ShellBot can use",
+                  "zh": "這台電腦沒有 ShellBot 能用的鑰匙圈"
+                }
+              }
+            }
+          },
+          "actions": [
+            {
+              "id": "save",
+              "label": {
+                "en": "Save key",
+                "zh": "儲存金鑰"
+              },
+              "builtin": "secret_set",
+              "secret": "token",
+              "after": null,
+              "input": {
+                "label": {
+                  "en": "Your key",
+                  "zh": "你的金鑰"
+                }
+              },
+              "results": {
+                "saved": {
+                  "tone": "good",
+                  "text": {
+                    "en": "The key is saved in the key store.",
+                    "zh": "金鑰已存進鑰匙圈。"
+                  }
+                },
+                "empty": {
+                  "tone": "warn",
+                  "text": {
+                    "en": "Nothing was pasted.",
+                    "zh": "沒有貼任何內容。"
+                  }
+                },
+                "unsupported": {
+                  "tone": "bad",
+                  "text": {
+                    "en": "This computer has no key store ShellBot can use, so it cannot be kept.",
+                    "zh": "這台電腦沒有 ShellBot 能用的鑰匙圈，所以存不了。"
+                  }
+                },
+                "failed": {
+                  "tone": "bad",
+                  "text": {
+                    "en": "It could not be saved.",
+                    "zh": "存不進去。"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "t2",
+          "title": {
+            "en": "Add it to your AIs",
+            "zh": "加進你的 AI"
+          },
+          "how": [
+            {
+              "en": "ShellBot adds one server, \"shellbot-gateway\", to every AI program you leave ticked below. It is the same one GitHub uses: when it is already there, it stays as it is.",
+              "zh": "ShellBot 會把一個伺服器「shellbot-gateway」加進你留著勾選的每個 AI。GitHub 用的也是這一個，已經有的話就沿用。"
+            },
+            {
+              "en": "Your AIs then have three tools: find a skill, open it, and check for updates. They cannot install or change a skill. It takes effect the next time an AI starts.",
+              "zh": "AI 會多三個工具：找 skill、看內容、檢查更新，不能安裝或修改 skill。要等 AI 下次啟動才生效。"
+            }
+          ],
+          "see": {
+            "en": "Each AI ShellBot sets up shows as connected. A Pi older than 1.0 says it needs an update. For Cursor Agent the box lists what to enter.",
+            "zh": "ShellBot 設定好的 AI 都顯示已連結。Pi 版本低於 1.0 會說要更新。Cursor Agent 會在方框裡列出要填的內容。"
+          },
+          "options": [
+            {
+              "id": "cli_claude",
+              "label": {
+                "en": "Add to Claude Code",
+                "zh": "加進 Claude Code"
+              },
+              "default": true
+            },
+            {
+              "id": "cli_codex",
+              "label": {
+                "en": "Add to Codex",
+                "zh": "加進 Codex"
+              },
+              "default": true
+            },
+            {
+              "id": "cli_agy",
+              "label": {
+                "en": "Add to Antigravity",
+                "zh": "加進 Antigravity"
+              },
+              "default": true
+            },
+            {
+              "id": "cli_grok",
+              "label": {
+                "en": "Add to Grok Build",
+                "zh": "加進 Grok Build"
+              },
+              "default": true
+            },
+            {
+              "id": "cli_opencode",
+              "label": {
+                "en": "Add to OpenCode",
+                "zh": "加進 OpenCode"
+              },
+              "default": true
+            },
+            {
+              "id": "cli_cursor",
+              "label": {
+                "en": "Add to Cursor Agent",
+                "zh": "加進 Cursor Agent"
+              },
+              "default": true
+            },
+            {
+              "id": "cli_pi",
+              "label": {
+                "en": "Add to Pi",
+                "zh": "加進 Pi"
+              },
+              "default": true
+            }
+          ],
+          "actions": [
+            {
+              "id": "add",
+              "label": {
+                "en": "Add it for me",
+                "zh": "幫我加進去"
+              },
+              "builtin": "cli_add",
+              "after": null,
+              "results": {
+                "added": {
+                  "tone": "good",
+                  "text": {
+                    "en": "Added to your AIs.",
+                    "zh": "已加進你的 AI。"
+                  }
+                },
+                "replaced": {
+                  "tone": "good",
+                  "text": {
+                    "en": "Updated in your AIs.",
+                    "zh": "已在你的 AI 裡更新。"
+                  }
+                },
+                "manual": {
+                  "tone": "warn",
+                  "text": {
+                    "en": "These AIs need it added by hand: the box below shows what to enter.",
+                    "zh": "這些 AI 要自己加：下面的方框列出要填的內容。"
+                  }
+                },
+                "no_cli": {
+                  "tone": "warn",
+                  "text": {
+                    "en": "No AI program was found to add it to.",
+                    "zh": "找不到可以加進去的 AI 程式。"
+                  }
+                },
+                "failed": {
+                  "tone": "bad",
+                  "text": {
+                    "en": "At least one AI refused it. Press the button again, or open the AI yourself to see why.",
+                    "zh": "至少有一個 AI 沒加成功。再按一次，或自己開那個 AI 看原因。"
+                  }
+                }
+              }
+            }
+          ],
+          "stuck": [
+            {
+              "id": "failed",
+              "q": {
+                "en": "One of my AIs says it failed",
+                "zh": "有一個 AI 說失敗"
+              },
+              "a": {
+                "en": "Open that AI once yourself so it creates its settings, then press \"Add it for me\" again. It is safe to repeat: ShellBot removes its own entry and adds it again.",
+                "zh": "先自己開一次那個 AI，讓它建好設定，再按「幫我加進去」。重複按沒關係：ShellBot 會先移除自己的那一筆再重加。"
+              }
+            }
+          ]
+        },
+        {
+          "id": "t3",
+          "kind": "test",
+          "title": {
+            "en": "Test that it works",
+            "zh": "測試接通"
+          },
+          "intro": {
+            "en": "ShellBot asks the library for one search result itself. It opens no tab and asks no AI, and it does not read, keep or log what comes back.",
+            "zh": "ShellBot 自己向 skill 庫要一筆搜尋結果，不開分頁、不問 AI。回來的內容不讀、不存、不記錄。"
+          }
+        }
+      ]
+    }
+  ],
+  "faq": [
+    {
+      "id": "install",
+      "q": {
+        "en": "Can an AI install a skill?",
+        "zh": "AI 可以自己安裝 skill 嗎？"
+      },
+      "a": {
+        "en": "No. A skill changes how a bot works, so installing one is yours to do. An AI can only find it and tell you why it fits.",
+        "zh": "不行。skill 會改變 bot 的做事方式，所以由你決定要不要裝。AI 只能幫你找，告訴你為什麼適合。"
+      }
+    },
+    {
+      "id": "sent",
+      "q": {
+        "en": "What does ShellBot send to the library?",
+        "zh": "ShellBot 會送什麼給 skill 庫？"
+      },
+      "a": {
+        "en": "Your key, and what an AI searches for or opens. How often a skill is used is not reported.",
+        "zh": "你的金鑰，還有 AI 搜尋或打開了什麼。不會回報 skill 的使用次數。"
+      }
+    },
+    {
+      "id": "where-key",
+      "q": {
+        "en": "Where is my key kept?",
+        "zh": "我的金鑰存在哪？"
+      },
+      "a": {
+        "en": "In the system key store only, with the address. Turning the switch off keeps both; to remove them, disconnect here first.",
+        "zh": "只存在系統鑰匙圈，和網址一起。關掉開關時兩個都會留著；要移除，先在這裡斷開。"
+      }
+    }
+  ],
+  "problems": {
+    "revoked": {
+      "text": {
+        "en": "The address or the key is gone from the key store",
+        "zh": "鑰匙圈裡的網址或金鑰不見了"
+      },
+      "next": {
+        "en": "Paste them again.",
+        "zh": "重新貼上。"
+      }
+    }
+  }
+}

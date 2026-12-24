@@ -549,7 +549,7 @@ class Engine:
             return self._fail(service, "unknown_action")
         builtin = action.get("builtin")
         if builtin:
-            res = getattr(self, f"_b_{builtin}")(service, route, args)
+            res = getattr(self, f"_b_{builtin}")(service, route, {**args, "name": action["secret"]} if action.get("secret") else args)
         else:
             ad = self.registry.adapter(service)
             fn = (getattr(ad, "actions", None) or {}).get(action_id) if ad else None
@@ -710,6 +710,9 @@ class Engine:
         value = str(args.get("value") or "")
         if not value.strip():
             return {"state": "empty"}
+        vet = (getattr(self.registry.adapter(service), "accepts", None) or {}).get(name)
+        if vet and not vet(value):
+            return {"state": "refused"}                       # what was saved before stays
         try:
             self._secrets(service).set(name, value)
         except secrets.Unsupported:

@@ -148,6 +148,7 @@
     message: '<path d="M12 4.5c4.7 0 8.5 3 8.5 6.8s-3.8 6.7-8.5 6.7c-1 0-2-.1-2.9-.4L5 19.5l1.2-3.6c-1.7-1.2-2.7-2.8-2.7-4.6 0-3.8 3.8-6.8 8.5-6.8z"/>',
     checklist: '<path d="M4 6.5l1.6 1.6L8.5 5.2M4 12.5l1.6 1.6 2.9-2.9M4 18.5l1.6 1.6 2.9-2.9M11.5 7h8.5M11.5 13h8.5M11.5 19h8.5"/>',
     design: '<path d="M4.5 19.5l1-4.2L16.3 4.5a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8L8.7 18.5z"/><path d="M14 7l3 3"/>',
+    book: '<path d="M4.5 5.5A2 2 0 0 1 6.5 3.5h13v14h-13a2 2 0 0 0-2 2z"/><path d="M4.5 19.5a2 2 0 0 0 2 2h13v-4M8.5 7.5h7"/>',
     search: '<circle cx="10.5" cy="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',
   };
   const icon = key => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[key] || ICONS.plug}</svg>`;
@@ -295,7 +296,10 @@
         '<button type="button" class="cg-count" data-cg="connected"></button></span></div>' +
         '<p class="cn-intro"></p><p class="cg-detect" hidden><span></span> <button type="button" class="cn-link" data-cg="detect"></button></p>' +
         `<label class="cg-search">${icon('search')}<input type="search" autocomplete="off" spellcheck="false"></label>` +
-        '<div class="cg-pills" role="group"></div><div class="cg-body"></div>';
+        '<div class="cg-pills" role="group"></div><div class="cg-body"></div>' +
+        '<div class="sx-row cg-flag"><div class="sx-txt"><div class="sx-label"></div><div class="sx-hint"></div></div>' +
+        '<div class="sx-ctl"><button type="button" class="toggle-switch" id="setting-experimental-team-skills" role="switch" data-guide="team-skills"></button></div></div>';
+      panel.querySelector('.cg-flag .toggle-switch').addEventListener('click', flipTeamSkills);
       const box = panel.querySelector('.cg-search input');
       box.addEventListener('input', () => { C.q = box.value; C.why = ''; renderList(); });
       box.addEventListener('keydown', e => { if (e.key === 'Escape' && box.value) { e.preventDefault(); e.stopPropagation(); box.value = ''; C.q = ''; renderList(); } });
@@ -325,8 +329,24 @@
     }
     panel.querySelector('.cg-pills').innerHTML = pillsHtml();
     panel.querySelector('.cg-body').innerHTML = bodyHtml();
+    const flag = panel.querySelector('.cg-flag .toggle-switch');
+    flag.classList.toggle('on', teamSkillsOn());
+    flag.setAttribute('aria-checked', String(teamSkillsOn()));
+    flag.setAttribute('aria-label', panel.querySelector('.cg-flag .sx-label').textContent = t('Team skill library (experimental)', '團隊 skill 庫（實驗）'));
+    panel.querySelector('.cg-flag .sx-hint').textContent = t('For a team that runs its own library of skills. Turned on, it is listed above: connect it, and your AIs can look skills up there. Off by default.',
+      '給自己架了 skill 庫的團隊。打開後會列在上面，連結好 AI 就能去那裡查 skill。預設關閉。');
     const tab = doc.querySelector('#settings-tabs-bar [data-tab="connect"]');
     if (tab) tab.textContent = t('Connect', '連結') + (attention().length ? ' ●' : '');
+  }
+  const settings = () => { const c = host() && host().cfg && host().cfg(); return (c && c.settings) || null; };
+  const teamSkillsOn = () => !!settings() && settings().experimental_team_skills === true;
+  async function flipTeamSkills() {
+    const s = settings(), a = api();
+    if (!s || !a) return;
+    s.experimental_team_skills = !teamSkillsOn();
+    renderList();
+    await a.save_settings(json(s));
+    await showList();
   }
   function onCatalog(e) {
     const g = e.target.closest('[data-cg]');
@@ -481,7 +501,7 @@
       `data-act="opt" data-id="${esc(o.id)}"><i class="cn-box"></i><span>${esc(pick(o.label))}</span></button>`).join('');
     // An action with an `input` (a key or token to paste) gets a password field beside its button. The value lives only in
     const field = (step.actions || []).filter(a => a.input).map(a => `<label class="cn-field"><span>${esc(pick(a.input.label))}</span>` +
-      `<input type="password" autocomplete="off" spellcheck="false" data-secret="${esc(a.id)}" placeholder="${esc(a.input.placeholder ? pick(a.input.placeholder) : '')}"` +
+      `<input type="${a.input.plain ? 'text' : 'password'}" autocomplete="off" spellcheck="false" data-secret="${esc(a.id)}" placeholder="${esc(a.input.placeholder ? pick(a.input.placeholder) : '')}"` +
       `${S.busy ? ' disabled' : ''}></label>`).join('');
     const lead = checkTone(step) === 'ok' ? 'ghost' : 'primary';
     const acts = (step.actions || []).map(a => btn('do', S.busy === 'act:' + a.id ? t('Working…', '處理中…') : pick(a.label), lead, ` data-id="${esc(a.id)}"`)).join('');

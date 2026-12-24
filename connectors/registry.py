@@ -36,6 +36,7 @@ TONES = ("good", "warn", "bad", "info")
 BUILTINS = ("cli_add", "cli_remove", "cli_check", "secret_set")
 CHECK_ON = ("enter", "done")
 PLATFORMS = ("mac", "windows", "linux")
+FLAG = re.compile(r"^experimental_[a-z][a-z0-9_]{0,40}$")
 CATEGORY_ID = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f  ]")
 _MARK = re.compile(r"\[\[|\]\]")
@@ -163,6 +164,8 @@ def _validate_step(errs, w, st, route, ids, is_last):
             errs.append(f"{aw}: {b} needs the route's mcp")
         if b == "secret_set" and not route.get("secrets"):
             errs.append(f"{aw}: secret_set needs the route's secrets")
+        if a.get("secret") is not None and (b != "secret_set" or a["secret"] not in {x.get("id") for x in route.get("secrets") or [] if isinstance(x, dict)}):
+            errs.append(f"{aw}.secret: on a secret_set action, one of the route's secrets")
         if a.get("after") not in (None, "check"):
             errs.append(f"{aw}.after: 'check' or nothing")
         if a.get("input") is not None:
@@ -171,6 +174,8 @@ def _validate_step(errs, w, st, route, ids, is_last):
             else:
                 _check_text(errs, f"{aw}.input.label", a["input"].get("label"))
                 _check_text(errs, f"{aw}.input.placeholder", a["input"].get("placeholder"), optional=True)
+                if not isinstance(a["input"].get("plain", False), bool):
+                    errs.append(f"{aw}.input.plain: true (what is typed can be seen: an address) or false")
         _check_states(errs, f"{aw}.results", a.get("results") or {})
         for code, rs in (a.get("results") or {}).items():
             if isinstance(rs, dict) and "poll" in rs and rs["poll"] not in {x.get("id") for x in st.get("actions") or [] if isinstance(x, dict)}:
@@ -265,6 +270,8 @@ def _validate_catalog(errs, desc):
     for key in ("recommended", "local_app"):
         if key in desc and not isinstance(desc[key], bool):
             errs.append(f"{key}: true or false")
+    if "flag" in desc and not FLAG.match(str(desc["flag"] or "")):
+        errs.append("flag: the settings switch that shows it, experimental_…")
     plats = desc.get("platforms")
     if plats is not None and not (isinstance(plats, list) and plats and len(set(plats)) == len(plats)
                                   and all(p in PLATFORMS for p in plats)):
@@ -453,10 +460,12 @@ def builtin_dir() -> Path:
 
 
 class Registry:
-    """Descriptions by id, and their adapters. `dirs` are read once, in order; a later one wins an id."""
+    """Descriptions by id, and their adapters. `dirs` are read once, in order; a later one wins an id. A description with a
+    `flag` is there only while `flag_on(flag)` says so (the app sets it; without it: never)."""
 
-    def __init__(self, dirs=None):
+    def __init__(self, dirs=None, flag_on=None):
         self._lock = threading.RLock()
+        self.flag_on = flag_on
         self._desc = {}
         self._adapters = {}
         self.errors = {}
@@ -488,19 +497,23 @@ class Registry:
                 self._adapters.pop(desc["id"], None)
         return True
 
+    def _shown(self, desc) -> bool:
+        flag = (desc or {}).get("flag")
+        return bool(desc) and (not flag or bool(self.flag_on and self.flag_on(flag)))
+
     def ids(self) -> list:
         with self._lock:
-            return sorted(self._desc)
+            descs = dict(self._desc)
+        return sorted(i for i, d in descs.items() if self._shown(d))
 
     def get(self, service: str):
         with self._lock:
-            return self._desc.get(str(service))
+            desc = self._desc.get(str(service))
+        return desc if self._shown(desc) else None
 
     def catalog(self, platform: str = None) -> list:
         """`catalog_entry` of every service, in id order (the order `list` uses)."""
-        with self._lock:
-            descs = [self._desc[i] for i in sorted(self._desc)]
-        return [catalog_entry(d, platform) for d in descs]
+        return [catalog_entry(d, platform) for d in (self.get(i) for i in self.ids()) if d]
 
     def route(self, service: str, route_id: str = None):
         """The route `route_id` of a service; without an id, the recommended one (else the first)."""
