@@ -445,6 +445,15 @@ else:
         said = json.dumps(r)
         check(f"focus_only, answered by an older helper ({name}): thrown away, an error that says why",
               r["isError"] is True and "ROW-TITLE" not in said and "FIELD-TEXT" not in said and "older version" in said and len(r["content"]) == 1, said)
+    H.replies["look"] = {"ok": True, "status": "ok", "result": {"background": True, "app": mail, "elements": [{"title": "ROW-TITLE"}]}}
+    for value in ("true", 1, 1.0, "", None, [True], {"on": True}):
+        n = len(H.requests)
+        r = live_u.call("look", {"app": "com.apple.mail", "focus_only": value})
+        check(f"focus_only {value!r}: an error, not sent to the helper, nothing of the window",
+              r["isError"] is True and len(H.requests) == n and "ROW-TITLE" not in json.dumps(r) and "focus_only" in text_of(r), text_of(r))
+    n = len(H.requests)
+    live_u.call("look", {"app": "com.apple.mail", "focus_only": False})
+    check("focus_only false: a plain look, sent on", len(H.requests) == n + 1 and H.requests[-1]["args"]["focus_only"] is False, H.requests[-1:])
     H.replies["look"] = {"ok": True, "status": "ok", "result": {"background": True, "focus_only": True, "app": mail, "focus": {"role": "AXWebArea", "editable": True}}}
     r = live_u.call("look", {"app": "com.apple.mail", "focus_only": True})
     check("focus_only, answered by this version's helper: the focus is said", r["isError"] is False and "an editable web area" in text_of(r), text_of(r))
