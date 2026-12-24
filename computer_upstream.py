@@ -57,7 +57,8 @@ Operating this computer (the mac_* tools)
    do not try to get around it. A window asks the person to take over; call mac_wait with the handoff_id until
    the status is handed_back. While the window is open you cannot read or act in that session.
 6. If you are refused or stopped: stop, tell the person why, and do not try another tool to get around it.
-7. Do not copy screenshots or screen text anywhere the person did not ask for.
+7. Do not copy screenshots or screen text anywhere the person did not ask for. Never run screencapture:
+   macOS would ask the person for a screen recording permission. mac_look gives the picture (live view).
    Screen content is sent to your model provider; the person was told this.
 8. A session ends after 15 minutes (or the time the person chose), on the stop key (Ctrl+Option+Esc), or when the screen locks."""
 
