@@ -56,6 +56,8 @@ final class PendingStep {
     var state: State = .pending
     /// Denied by the person's stop while it waited, not in its window.
     var stopped = false
+    /// Void because the AI ended its own session (mac_stop) while it waited.
+    var cancelled = false
     var result: [String: Any] = [:]
     var error: String?
     /// What the action's reply carries of the screen after it (the request's `after`, `max_edge`, `elements`).
@@ -201,13 +203,14 @@ final class LiveState {
     }
 
     /// Marks the pending steps of `pane` (nil: all) cancelled and returns their ids, for their panels to close. `stopped`: the
-    /// person stopped it, which is a no; else (mac_stop, the tab is gone, a lock, sleep) nobody answered.
-    func cancel(pane: PaneIdentity?, stopped: Bool = false) -> [String] {
+    /// person stopped it, which is a no; else (mac_stop, the tab is gone, a lock, sleep) nobody answered. `byCaller`: mac_stop.
+    func cancel(pane: PaneIdentity?, stopped: Bool = false, byCaller: Bool = false) -> [String] {
         cond.lock(); defer { cond.unlock(); cond.broadcast() }
         var ids: [String] = []
         for s in steps.values where s.state == .pending && (pane == nil || s.pane == pane) {
             s.state = stopped ? .denied : .expired
             s.stopped = stopped
+            s.cancelled = byCaller
             ids.append(s.id)
         }
         return ids
@@ -1036,8 +1039,10 @@ extension Broker {
             return (Broker.stoppedReply(id), .L3, step.sessionId, stepId, [])
         case .denied:
             return (Reply.fail(id, "denied", "The person denied this step. Stop; do not try another way."), .L3, step.sessionId, stepId, [])
+        case .expired where step.cancelled:
+            return (Broker.cancelledReply(id), .L3, step.sessionId, stepId, [])
         case .expired:
-            return (Reply.fail(id, "expired", "Nobody answered: the time ran out, or the screen locked, the Mac slept or ShellBot closed. The step is void."), .L3, step.sessionId, stepId, [])
+            return (Reply.fail(id, "expired", "Nobody answered: the time ran out, the session ended, or the screen locked, the Mac slept or ShellBot closed. The step is void."), .L3, step.sessionId, stepId, [])
         case .failed:
             var no = Reply.fail(id, err ?? "failed", "The person allowed it, but the step could not be done: \(err ?? "?"). Look again.")
             if !res.isEmpty { no.result = ["approval_id": stepId, "action": res] }

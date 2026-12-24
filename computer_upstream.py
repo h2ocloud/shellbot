@@ -123,6 +123,10 @@ SOURCE_LEFT = ("Tell the person first: the keyboard is still on the plain layout
 STOPPED = ("The person stopped this (the stop key, a Stop button or by voice) while it was waiting for them, so it was not done. "
            "Stop, tell the person, and do not try another way or ask again unless they want it.")
 
+# "expired" with "cancelled": the AI's own mac_stop ended what was waiting. Without the mark the AI was told that the person refused.
+CANCELLED = ("You ended this yourself with mac_stop before the person answered, so it is void and was not done. Nobody said no: do not tell "
+             "the person that they refused. Ask again only if the task still needs it and they want it.")
+
 # One sentence per status the helper returns. Unknown codes are passed through.
 SENTENCES = {
     "ai_mismatch": "The AI program in this tab is not the one the session was given to. Stop and tell the person.",
@@ -131,7 +135,7 @@ SENTENCES = {
     "busy": "Another request is waiting for the person. Wait and ask again later; do not retry in a loop.",
     "cooldown": "The person denied your last request a moment ago. Do not ask again until the cooldown in the helper's message is over; tell the person.",
     "denied": "The person said no. Stop, tell the person, and do not try another way.",
-    "expired": "Nobody answered (the time ran out, or the screen locked, the Mac slept or ShellBot closed), so the request is void. Nobody said no. "
+    "expired": "Nobody answered (the time ran out, the session ended, or the screen locked, the Mac slept or ShellBot closed), so the request is void. Nobody said no. "
                "Tell the person; ask again only if they want it.",
     "foreground_not_allowed": "The person did not allow foreground mode in this session. Use background mode only.",
     "frozen": "An approval or a hand-over is waiting for the person, so everything is paused. Do not act until it is answered.",
@@ -573,6 +577,8 @@ class MacUpstream(Upstream):
         if reply.get("ok") is not True and status not in NOT_ERRORS:
             if status == "denied" and res.get("stopped") is True:
                 return STOPPED
+            if status == "expired" and res.get("cancelled") is True:
+                return CANCELLED
             return SENTENCES.get(status) or f"The helper refused with status \"{status}\"."
         if status == "waiting_for_person" and res.get("handoff_id"):
             return ("The person must do a step in a ShellBot window. Tell them in one sentence what you need, then call "

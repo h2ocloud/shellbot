@@ -399,6 +399,8 @@ final class Broker {
             return (Reply.fail(id, "denied", "The person denied the request. Stop; do not try another way."), .L0, nil, approvalId, [])
         case .stopped:
             return (Broker.stoppedReply(id), .L0, nil, approvalId, [])
+        case .cancelled:
+            return (Broker.cancelledReply(id), .L0, nil, approvalId, [])
         case .expired:
             return (Reply.fail(id, "expired", "Nobody answered: the time ran out, or the screen locked, the Mac slept or ShellBot closed. The request is void."), .L0, nil, approvalId, [])
         }
@@ -431,15 +433,15 @@ final class Broker {
         return (Reply(id: id, ok: true, status: "ok", result: ["apps": list], error: nil), .L1, session.id, nil, session.apps)
     }
 
-    /// Ends one pane's session and closes the panels of what it had open (approvals and hand-overs).
+    /// Ends one pane's session and closes the panels of what it had open (approvals and hand-overs). `byCaller`: its AI asked for it.
     @discardableResult
-    func endPane(_ pane: PaneIdentity) -> Bool {
+    func endPane(_ pane: PaneIdentity, byCaller: Bool = false) -> Bool {
         let pending = policy.pendingApprovals().filter { $0.pane == pane }
         let handoffs = policy.openHandoffs(for: pane)
-        let had = policy.stop(pane: pane)
+        let had = policy.stop(pane: pane, byCaller: byCaller)
         for a in pending { services.dismissPanel(panelId: a.id) }
         for h in handoffs { services.dismissPanel(panelId: h.id) }
-        for step in liveState.cancel(pane: pane) { services.dismissPanel(panelId: step) }
+        for step in liveState.cancel(pane: pane, byCaller: byCaller) { services.dismissPanel(panelId: step) }
         liveState.forget(pane: pane)
         syncStream()
         return had
@@ -522,6 +524,8 @@ final class Broker {
             return (Reply(id: id, ok: true, status: "still_waiting", result: ["handoff_id": handoffId], error: nil), .L0, nil, handoffId, [])
         case .handedBack:
             return (Reply(id: id, ok: true, status: "handed_back", result: ["handoff_id": handoffId], error: nil), .L0, nil, handoffId, [])
+        case .cancelled:
+            return (Broker.cancelledReply(id), .L0, nil, handoffId, [])
         }
     }
 
@@ -530,7 +534,7 @@ final class Broker {
             return (Reply.fail(id, "not_in_tab", "This request does not come from a ShellBot tab."), .L0, nil, nil, [])
         }
         let sid = policy.session(for: pane)?.id
-        let had = endPane(pane)
+        let had = endPane(pane, byCaller: true)
         if had { noteEnd("stopped") }
         return (Reply(id: id, ok: true, status: "stopped", result: ["had_session": had], error: nil), .L0, sid, nil, [])
     }
@@ -624,6 +628,14 @@ final class Broker {
     static func stoppedReply(_ id: Any?) -> Reply {
         var r = Reply.fail(id, "denied", "The person stopped it (the stop key, a Stop button or by voice). Stop; do not try another way.")
         r.result = ["stopped": true]
+        return r
+    }
+
+    /// What `wait` says of a request, a step or a hand-over the AI's own mac_stop ended: void, with "cancelled". Its status is the
+    /// one for "nobody answered", which a gateway that does not know the mark words rightly too: nobody said no.
+    static func cancelledReply(_ id: Any?) -> Reply {
+        var r = Reply.fail(id, "expired", "You ended this yourself with mac_stop before the person answered, so it is void. Nobody said no.")
+        r.result = ["cancelled": true]
         return r
     }
 

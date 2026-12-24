@@ -1935,6 +1935,26 @@ enum SelfTest {
         _ = rig.broker.handle(line: req("stop"), caller: a)
         try expect(rig.services.dismissed.contains(pid), "panel closed")
         try expect(!rig.policy.hasAnyPending, "nothing pending after stop")
+        // ... and the wait on it says who ended it: the AI itself, not the person
+        let w = rig.broker.handle(line: req("wait", ["approval_id": pid]), caller: a)
+        try expect(w.status == "expired" && w.result?["cancelled"] as? Bool == true && w.result?["stopped"] == nil && w.error?.contains("mac_stop") == true,
+                   "a request the AI's own mac_stop ended: \(w.status) \(w.error ?? "")")
+        // the same for a hand-over: not "the person finished and handed it back"
+        for byAI in [true, false] {
+            let r = Rig()
+            guard r.grant(a) != nil else { throw TestFailure(message: "no session for a hand-over") }
+            guard let h = r.broker.handle(line: req("ask_human", ["reason": "log in"]), caller: a).result?["handoff_id"] as? String else { throw TestFailure(message: "no hand-over") }
+            if byAI { _ = r.broker.handle(line: req("stop"), caller: a) } else { r.services.results[h]?(.handBack) }
+            let done = r.broker.handle(line: req("wait", ["handoff_id": h]), caller: a)
+            try expect(byAI ? done.status == "expired" && done.result?["cancelled"] as? Bool == true : done.ok && done.status == "handed_back",
+                       "a hand-over ended by \(byAI ? "mac_stop" : "the person"): \(done.status)")
+        }
+        // the session ended for another reason (the app came to the front, the tab is gone): nobody answered, and it was not the AI
+        let r2 = Rig()
+        guard let other = r2.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a).result?["approval_id"] as? String else { throw TestFailure(message: "no request") }
+        r2.broker.endPane(paneA)
+        let o = r2.broker.handle(line: req("wait", ["approval_id": other]), caller: a)
+        try expect(o.status == "expired" && o.result?["cancelled"] as? Bool != true, "a request that ended with its session: \(o.status) \(String(describing: o.result))")
         let again = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a)
         try expect(again.status == "waiting_for_person", "stop is not a deny: \(again.status)")
     }
@@ -2319,8 +2339,9 @@ enum SelfTest {
         guard rig.grant(a) != nil else { throw TestFailure(message: "no session") }
         id = handoff(rig, a).result?["handoff_id"] as? String ?? ""
         _ = rig.broker.handle(line: req("stop"), caller: a)
-        try expect(rig.services.dismissed.contains(id) && rig.broker.handle(line: req("wait", ["handoff_id": id]), caller: a).status == "handed_back",
-                   "stop hands it back and closes the panel")
+        try expect(rig.services.dismissed.contains(id) && rig.broker.handle(line: req("wait", ["handoff_id": id]), caller: a).status == "expired",
+                   "the AI's own stop voids it (nobody handed it back) and closes the panel")
+        try expect(rig.policy.activeLimit(for: paneA) == nil, "no cooldown after the AI's own stop")
         // the stop key (it counts as a deny for approvals, never for a hand-over)
         rig = Rig(); a = callerIn(paneA)
         guard rig.grant(a) != nil else { throw TestFailure(message: "no session") }

@@ -63,7 +63,7 @@ They come with the gateway (`shellbot_mcp.py`) as `mac_<tool>`, and from a termi
 | `mac_request` | L0 | Ask the person for a session on named apps (the person answers in a ShellBot window) |
 | `mac_wait` | L0 | Wait up to 30 s for that answer (`approval_id`) or for a hand-back (`handoff_id`) |
 | `mac_ask_human` | L0 | "Please take over": ask the person to do a step (a login, a CAPTCHA, a payment) and hand the tab back |
-| `mac_stop` | L0 | End this tab's session |
+| `mac_stop` | L0 | End this tab's session. What was waiting for the person is void; a `mac_wait` on it says that the AI ended it (`expired`, `"cancelled": true`), not that the person refused |
 | `mac_apps` | L1 | The running apps the session may use |
 
 When the feature is off, only `mac_status` is offered, and it tells the person how to turn it on.
@@ -99,7 +99,7 @@ and one button, 「我做完了，交還給 AI」 / "Done, hand it back to the A
   apps). Other tabs' sessions are not touched.
 - The button takes a real mouse click only, with the same checks as Allow: the click must be a hardware event inside the
   button, and the whole window must have been uncovered for a second before the press, during it and at the release.
-- Closing the window, the session running out, `mac_stop` or the stop key count as handed back. None of them starts a
+- Closing the window, the session running out or the stop key count as handed back; the AI's own `mac_stop` voids it. None of them starts a
   cooldown: it is not a session request and counts toward no limit.
 - One hand-over at a time per tab. While it is open the tab cannot ask for a session.
 

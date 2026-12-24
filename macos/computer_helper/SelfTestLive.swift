@@ -1338,6 +1338,7 @@ extension SelfTest {
             let w = rig.broker.handle(line: req("wait", ["approval_id": id]), caller: pi)
             try expect(!w.ok && w.status == want && rig.services.dismissed.contains(id), "a step waiting at \(label): \(want), its window closed: \(w.status)")
             try expect((w.result?["stopped"] as? Bool == true) == (want == "denied"), "\(label): marked as stopped only when the person did: \(String(describing: w.result))")
+            try expect((w.result?["cancelled"] as? Bool == true) == (label == "mac_stop"), "\(label): marked as cancelled only when the AI did: \(String(describing: w.result))")
             rig.services.results[id]?(.allow(foreground: true))
             Thread.sleep(forTimeInterval: 0.05)
             try expect(fake.performed.isEmpty && rig.broker.handle(line: req("wait", ["approval_id": id]), caller: pi).status == want, "\(label): a late Allow does nothing")

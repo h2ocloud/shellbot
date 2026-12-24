@@ -231,6 +231,12 @@ t = up()._result("wait", {"ok": False, "status": "denied", "error": "x"})["conte
 check("an answer of Deny keeps its own sentence", t == cu.SENTENCES["denied"], t)
 t = up()._result("wait", {"ok": False, "status": "expired", "result": {"stopped": True}, "error": "x"})["content"][0]["text"]
 check("only a denial can be a stop", t == cu.SENTENCES["expired"], t)
+t = up()._result("wait", {"ok": False, "status": "expired", "result": {"cancelled": True}, "error": "x"})
+check("what the AI's own mac_stop ended: says that the AI did it and nobody said no, never that the person refused",
+      t["isError"] is True and t["content"][0]["text"] == cu.CANCELLED and "You ended this yourself with mac_stop" in cu.CANCELLED
+      and "Nobody said no" in cu.CANCELLED and "The person said no" not in cu.CANCELLED, t["content"][0]["text"])
+t = up()._result("wait", {"ok": False, "status": "denied", "result": {"cancelled": True}, "error": "x"})["content"][0]["text"]
+check("a denial stays one whatever else it carries", t == cu.SENTENCES["denied"], t)
 for editable, says in ((True, "Focus in that app: AXWebArea, an editable web area."), (False, "Focus in that app: AXWebArea, not an editable web area.")):
     t = cu._look_text({**bg["result"], "focus": {"role": "AXWebArea", "editable": editable}}, bg["result"]["frame"], "ok")
     check(f"a background look in a mail app says where the focus is, by its kind (editable: {editable})", says in t, t)
