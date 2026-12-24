@@ -432,6 +432,21 @@
       }
     },
     {
+      "id": "card-link",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.75.6",
+      "title": {
+        "en": "Card numbers in a reply",
+        "zh": "回覆裡的便利貼編號"
+      },
+      "body": {
+        "en": "When a reply mentions a card such as #12, point at the number to see what the card is about, and click it to open that card on the whiteboard. Works in the terminal and the chat view.",
+        "zh": "回覆裡提到 #12 這種編號時，滑鼠移上去就看得到那張便利貼在講什麼，點一下直接在白板上打開它。終端機和對話畫面都可以。"
+      }
+    },
+    {
       "id": "pending",
       "surfaces": [
         "desktop"

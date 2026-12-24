@@ -388,6 +388,17 @@ body.sf-chat-style #sidebar-sessions .sb-item[data-section="local"] .sb-model { 
 
 .cm-path { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .cm-path:hover { color: #7aa2f7; }
+/* "#520" in a conversation: a card on the board (card_links.js); the tip serves the terminal too */
+.sf-card-link { color: #ffe066; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.sf-card-link:hover, .sf-card-link:focus-visible { text-decoration-style: solid; }
+.cm-user .cm-bubble .sf-card-link { color: #fff; }
+.sf-card-tip { position: fixed; z-index: 9998; max-width: min(380px, calc(100vw - 16px)); box-sizing: border-box; padding: 9px 12px; border-radius: 8px; pointer-events: none;
+  background: #2a2e44; color: #dfe4fb; border: 1px solid #4a5178; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); font: 13px/1.5 -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif; overflow-wrap: anywhere; }
+.sf-card-tip[hidden] { display: none; }
+.sf-card-tip .ct-head { color: #ffe066; font-weight: 600; }
+.sf-card-tip .ct-title, .sf-card-tip .ct-next { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.sf-card-tip .ct-next { margin-top: 3px; color: #b8c0e6; -webkit-line-clamp: 3; }
+.sf-card-tip .ct-how { margin-top: 5px; color: #9aa3cf; font-size: 12px; }
 .cm-thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .cm-thumb, .cm-pic { border-radius: 12px; }
 .cm-thumb { display: block; box-sizing: border-box; max-width: min(240px, 100%); max-height: 320px; border: 1px solid var(--cm-line); cursor: zoom-in; }

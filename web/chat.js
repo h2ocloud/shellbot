@@ -654,6 +654,7 @@
       const keep = scroller.scrollTop;
       list.innerHTML = html;
       decoratePaths(list);
+      if (root.SFCardLinks && !remoteOf(sid) && !isExt(sid)) root.SFCardLinks.decorate(list);      // their #numbers are another board's
       listHtml = sid + html;
       if (root.SFChatImages) root.SFChatImages.hydrate(list);
       if (atBottom) scroller.scrollTop = scroller.scrollHeight;

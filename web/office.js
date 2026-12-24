@@ -158,6 +158,13 @@
       try { return await source.call('task_detail', String(id)); }
       catch (e) { return { success: false, message: String(e) }; }
     },
+    // a card that is on none of the board's lists (closed, or past the first hundred): the row the board draws, or null
+    async card(id) {
+      const r = await boardHost.detail(id), x = r && r.success && r.task;
+      if (!x) return null;
+      const shut = x.status === 'done' || x.status === 'dropped';
+      return boardRows({ [!shut && x.kind === 'decision' && x.owner === 'user' ? 'decisions' : 'open']: [shut ? Object.assign({}, x, { due_at: 0 }) : x] })[0] || null;
+    },
     async act(id, action, text) {
       try {
         const r = JSON.parse(await api().task_user_act(String(id), String(action), String(text || '')));
