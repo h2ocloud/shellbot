@@ -1549,7 +1549,11 @@ extension SelfTest {
                       "招待する", "メンバーを追加", "ユーザーを追加",
                       "Deactivate account", "Close account", "Close my account", "Delete repository", "Delete this repository",
                       "Cancel subscription", "停用帳號", "關閉帳戶", "刪除儲存庫", "取消訂閱", "停用账号", "删除仓库", "取消订阅",
-                      "アカウントを停止", "リポジトリを削除", "解約する"] {
+                      "アカウントを停止", "リポジトリを削除", "解約する",
+                      // the third round: roles and access, the listed words' variants, and taking people out
+                      "Make admin", "設為管理員", "Change role", "變更權限", "移轉擁有權", "Manage access", "Add to team", "授予存取權",
+                      "Add a collaborator", "加入協作者", "Disable account", "停用帐号", "Cancel plan", "End subscription",
+                      "Remove member", "移除成員", "Transfer ownership"] {
             for category in [Category.general, .communication, .browser, .fileManager] {
                 for role in ["AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXStaticText"] {
                     try expect(LiveRules.stillAsksWhenFree(category: category, role: role, title: title, keys: nil, commit: false),

@@ -95,7 +95,10 @@ enum CommitRules {
                                "delete repository", "delete this repository", "cancel subscription", "cancel my subscription",
                                "停用帳號", "停用帳戶", "關閉帳號", "關閉帳戶", "刪除儲存庫", "取消訂閱",
                                "停用账号", "停用账户", "关闭账号", "关闭账户", "删除仓库", "删除存储库", "取消订阅",
-                               "アカウントを停止", "アカウントを閉じる", "リポジトリを削除", "解約"]
+                               "アカウントを停止", "アカウントを閉じる", "リポジトリを削除", "解約",
+                               // the third round of the review
+                               "disable account", "disable my account", "cancel plan", "cancel my plan", "end subscription",
+                               "end my subscription", "停用帐号", "停用帐户", "关闭帐号", "关闭帐户", "結束訂閱", "结束订阅", "取消方案"]
 
     static func endsAccount(_ title: String?) -> Bool {
         guard let t = title?.lowercased(), !t.isEmpty else { return false }

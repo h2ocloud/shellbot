@@ -118,6 +118,13 @@ extension LiveRules {
         "invite", "add collaborator", "add people", "add member", "add user", "add team member",
         "邀請", "新增成員", "新增協作者", "加入成員", "新增使用者", "邀请", "添加成员", "添加协作者", "添加用户",
         "招待", "メンバーを追加", "ユーザーを追加",
+        // Changing who may do what, and taking people out (12/24 review, third round): roles, admins, ownership, access, teams.
+        "make admin", "change role", "manage access", "add to team", "add a collaborator", "transfer ownership",
+        "remove member", "remove collaborator", "remove user", "remove from team",
+        "設為管理員", "變更權限", "變更角色", "移轉擁有權", "轉移擁有權", "授予存取權", "加入協作者",
+        "移除成員", "移除協作者", "移除使用者",
+        "设为管理员", "变更权限", "更改角色", "转移所有权", "授予访问权", "移除成员", "移除协作者", "移除用户",
+        "管理者にする", "権限を変更", "所有権を移転", "アクセスを管理", "メンバーを削除",
     ]
     /// Consent words, on a button only (in running text they are everywhere): an OAuth page, a permission question.
     static let consentWords: Set<String> = ["grant", "allow"]
