@@ -267,8 +267,9 @@
         b.disabled = true;
         let res = await call('clones_undo', main, '');
         if (res.code === 'confirm') {
-          const more = res.count - res.lines.length, list = [...res.files.map(f => t(`file ${f}`, `檔案 ${f}`)), ...res.lines.map(bare)];
-          const sure = await SFDialog.confirm(`${res.message}\n\n${list.map(x => '• ' + x).join('\n')}${more > 0 ? '\n' + t(`…and ${more} more lines`, `…還有 ${more} 行`) : ''}`,
+          const part = (title, rows, all) => rows.length ? `\n\n${title}\n${rows.map(x => '• ' + x).join('\n')}${all > rows.length ? '\n' + t(`…and ${all - rows.length} more`, `…還有 ${all - rows.length} 條`) : ''}` : '';
+          const gone = [...res.files.map(f => t(`file ${f}`, `檔案 ${f}`)), ...res.lines.map(bare)];
+          const sure = await SFDialog.confirm(res.message + part(t('Taken out:', '會移走：'), gone, res.files.length + res.count) + part(t('Put back:', '會放回：'), res.back.map(bare), res.back_count),
             { title: t(`Undo the merge into ${q(nameOf(main))}?`, `退回${q(nameOf(main))}的這次合併？`), ok: t('Undo', '退回') });
           if (!sure) { b.disabled = false; return; }
           res = await call('clones_undo', main, res.state);

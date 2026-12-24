@@ -62,7 +62,7 @@ def stub(merge_open, clones):
     out = H.STUB.replace(dump(H.STATE), dump(st))
     cases = """case 'clones_preview': return R(window.__prev);
       case 'clones_merge': return R(window.__merge);
-      case 'clones_undo': return R(args[1] === 'st-2' ? {success:true, message:'記憶已回到合併前', saved:'/x'} : {success:false, code:'confirm', message:'會移走 42 行', state:'st-2', count:42, files:['memory/own.md'], lines:['- 本尊自己寫的', '- <img src=x onerror=window.__bad=1>']});
+      case 'clones_undo': return R(args[1] === 'st-2' ? {success:true, message:'記憶已回到合併前', saved:'/x'} : {success:false, code:'confirm', message:'會移走 42 行', state:'st-2', count:42, files:['memory/own.md'], lines:['- 本尊自己寫的', '- <img src=x onerror=window.__bad=1>'], back:['- 本尊後來刪掉的'], back_count:3});
       case 'bots_state':"""
     assert out.count("case 'bots_state':") == 1 and "window.__calls = [];" in out
     return out.replace("case 'bots_state':", cases).replace("window.__calls = [];", f"window.__calls = []; window.__prev = {dump(first)}; window.__merge = {{success:false, code:'changed', message:'你看完之後，兩邊的記憶有一邊變了'}};")
@@ -126,7 +126,7 @@ with sync_playwright() as p:
         page.click('[data-act="undo"]')
         page.wait_for_selector(".sf-dialog-msg")
         said = page.inner_text(".sf-dialog-msg")
-        check("undo first lists what it takes out, as text", all(x in said for x in ("會移走 42 行", "memory/own.md", "• 本尊自己寫的", "<img src=x", "還有 40 行")) and not page.evaluate("window.__bad"), said)
+        check("undo first lists what it takes out, as text", all(x in said for x in ("會移走 42 行", "memory/own.md", "• 本尊自己寫的", "<img src=x", "還有 40 條", "會放回", "• 本尊後來刪掉的", "還有 2 條")) and not page.evaluate("window.__bad"), said)
         shot(page, f"{engine}-undo.png")
         page.click(".sf-dialog .btn-ghost")
         page.wait_for_timeout(150)

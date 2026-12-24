@@ -2407,6 +2407,10 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         sid, session = self._find_session_by_label(label)
         created = False
         if not session:
+            refused = self._clones_follow(resolved_role, load_config())       # a clone starts the way its original does now
+            if refused:
+                return refused
+            entry = self._agent_roster_config(load_config()).get(resolved_role) or entry
             sid = self.new_session(
                 self._bots_launch_cmd(resolved_role, entry, entry.get("cmd", "claude")),
                 200,
@@ -2416,7 +2420,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             )
             renamed = json.loads(self.rename_session(sid, label, manual=True))
             if not renamed.get("success"):
-                return {"success": False, "message": f"Created {sid} but rename to {label} failed"}
+                self.close_session(sid, reason="bot-failed")
+                return {"success": False, "message": f"A tab was opened but could not be named {label}, so it was closed again"}
             session = self.sessions.get(sid)
             created = True
         if not session:

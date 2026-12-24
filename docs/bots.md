@@ -322,8 +322,10 @@ is kept in its folder as `.base/`, to compare with later.
   process and the tab it runs in (`caller_tab.py`), not from `$SF_SID`; where that cannot be read, it is refused.
 - It always starts a new conversation: whatever takes an old one up (`-c`, `--resume`, `resume --last` …) is left out, and a
   command where that cannot be told for sure makes no clone (`launch_cmd.new_conversation`).
-- When it is made and each time it wakes, it starts with the very command its original's open tab runs (`api_bot_clones.own_command`), so it is allowed what the
+- When it is made and each time it wakes (its card, a task handed to it), it starts with the very command its original's open tab runs (`api_bot_clones.own_command`), so it is allowed what the
   original is, no more. Where that command cannot be taken over as it is, no clone is made.
+- A tab started another way than the original is not made the clone's: not bound to it, nor given its name
+  (`_clones_tab_refused`). An awake clone keeps what it was started with until it is closed.
 - `clone_of` is never taken from the page. Renaming the original carries its clones along; deleting it leaves them as
   ordinary bots.
 - That a clone writes only in its own folder is said in its brief, not enforced: the same as between any two bots.
@@ -337,7 +339,8 @@ judged as it would be written, with its heading and file name, which go inside t
 original's `MEMORY.md`: the ticked lines go into one file, `memory/00-<time>-<clone>.md`, as quotes under a heading that says
 they are data and not instructions; the original reads it, keeps what is useful and deletes it. Before that its memory is
 copied to `clones/<time>-<clone>/before/`, and the clone's whole folder moves beside it. Undo first lists
-everything it would take out (also what the original wrote itself since), then puts the copy back and keeps what was there.
+everything else it would take out (what the original wrote itself since) and put back (what it took out since), then puts the
+copy back and keeps what was there.
 
 ## Primary bot and A2A
 

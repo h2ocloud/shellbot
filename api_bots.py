@@ -21,6 +21,7 @@ import time
 import agent_model
 import agent_status
 import api_bots_primary
+import bot_clones
 import bot_memory
 import bot_names
 import bots
@@ -590,6 +591,9 @@ class BotsApiMixin:
             if not bots.is_memory_bot(e):
                 return json.dumps({"success": False, "message": _(f'"{role}" is not a bot this tab can be',
                                                                   f"「{role}」不是這個分頁能當的 bot")})
+            refused = self._clones_tab_refused(role, sid, _cfg())
+            if refused:
+                return json.dumps(refused, ensure_ascii=False)
             label = bots.label_of(role, e)
         self._bots_bind(sid, role)
         if label and getattr(s, "_custom_label", None) != label:
@@ -615,6 +619,9 @@ class BotsApiMixin:
         cmd = str(data.get("cmd") or (getattr(tab, "cmd", "") if tab else "") or "claude").strip()
         had = (_cfg().get("agent_roster") or {}).get(name)
         had = had if isinstance(had, dict) else {}
+        refused = self._clones_tab_refused(name, bind_sid, _cfg()) if tab else None
+        if refused:
+            return json.dumps(refused, ensure_ascii=False)
         if "model" in data:                  # picked or typed: a model ShellBot does not know is never saved
             refused = self._model_refusal(str(data.get("cmd") or had.get("cmd") or cmd), data.get("model"),
                                           self._model_had(had), str(had.get("cmd") or ""))
@@ -793,6 +800,11 @@ class BotsApiMixin:
         if not self._bots_enabled():
             return None
         cfg = _cfg()
+        for clone, e in (cfg.get("agent_roster") or {}).items():            # a title names a bot's tab, a clone's too
+            if bot_clones.clone_of(e) and bots.clean_name(name).casefold() in (clone.casefold(), bots.label_of(clone, e).casefold()):
+                refused = self._clones_tab_refused(clone, sid, cfg)
+                if refused:
+                    return json.dumps(refused, ensure_ascii=False)
         row = (cfg.get("bots_sessions") or {}).get(sid) or {}
         role = "" if row.get("plain") else str(row.get("bot") or "")
         entry = (cfg.get("agent_roster") or {}).get(role) if role else None
@@ -1247,7 +1259,9 @@ class BotsApiMixin:
         launch = self._bots_launch_cmd(role, entry, cmd)
         sid = self.new_session(launch, 200, 50, source="bot", handoff=False)
         try:
-            self.rename_session(sid, label, manual=True)
+            named = json.loads(self.rename_session(sid, label, manual=True) or "{}")
+            if named.get("success") is False:
+                raise RuntimeError(named.get("message") or _("Its tab could not be named", "分頁沒辦法命名"))
             self._bots_bind(sid, role)
         except Exception:                               # a tab that is nobody's yet does not stay
             self.close_session(sid, reason="bot-failed")
