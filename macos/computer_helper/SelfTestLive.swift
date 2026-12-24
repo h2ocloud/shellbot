@@ -95,7 +95,8 @@ final class FakeLive: LiveBackend {
     var pids: [String: Int32] = [:]
     func pid(bundleID: String) -> Int32? { pids[bundleID] }
     var openedPids: [Int32] = []
-    func appElements(pid: Int32, limit: Int) -> (title: String, items: [LiveElement]) { ("Inbox", appElems[pid] ?? []) }
+    var appReads = 0
+    func appElements(pid: Int32, limit: Int) -> (title: String, items: [LiveElement]) { appReads += 1; return ("Inbox", appElems[pid] ?? []) }
     var appFocuses: [Int32: (role: String, editable: Bool)] = [:]
     func appFocus(pid: Int32) -> (role: String, editable: Bool)? { appFocuses[pid] }
     func openPageNames(pid: Int32, wait: Bool) { openedPids.append(pid) }

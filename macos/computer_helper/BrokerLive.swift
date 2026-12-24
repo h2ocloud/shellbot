@@ -319,8 +319,16 @@ extension Broker {
         case .frozen: return refuse("frozen", "An approval, a step or a hand-over is waiting for the person.", session.id)
         case .refuse(let why): return refuse(why, "Refused.", session.id)
         }
+        // "focus_only" asks for less than a look: never answer it with more (a picture, a list), so it is refused where it cannot be kept.
+        var focusOnly = false
+        if let v = args["focus_only"] {
+            guard let on = v as? Bool, session.background || !on else {
+                return refuse("bad_args", "\"focus_only\" is true or false, and true only for mac_look with \"app\" in a background session.", session.id)
+            }
+            focusOnly = on
+        }
         if isRead && session.background {
-            return backgroundLook(id, pane, session, live, args)
+            return backgroundLook(id, pane, session, live, args, focusOnly: focusOnly)
         }
         if isRead {
             guard live.screenRecording else {
@@ -359,7 +367,10 @@ extension Broker {
     // MARK: background mode
 
     /// A background look: one named app's own window, by its elements, wherever it is and whatever covers it. No picture.
-    private func backgroundLook(_ id: Any?, _ pane: PaneIdentity, _ session: Session, _ live: LiveBackend, _ args: [String: Any]) -> Out {
+    /// `focusOnly`: the kind of the field that has that app's focus and nothing else. The window's title and elements are not read,
+    /// and the tab's last look stays as it was (there is nothing here to act on).
+    private func backgroundLook(_ id: Any?, _ pane: PaneIdentity, _ session: Session, _ live: LiveBackend, _ args: [String: Any],
+                                focusOnly: Bool) -> Out {
         func refuse(_ code: String, _ msg: String) -> Out { (Reply.fail(id, code, msg), .L1, session.id, nil, []) }
         guard let app = args["app"] as? String, app.range(of: Broker.bundleIDPattern, options: .regularExpression) != nil,
               LiveRules.inScope(bundleID: app, apps: session.apps) else {
@@ -370,6 +381,14 @@ extension Broker {
         guard let pid = live.pid(bundleID: app) else { return refuse("app_not_found", "That app is not running. Ask the person to open it.") }
         if live.frontApp()?.pid == pid { return backgroundStop(pane, refuse) }
         if LiveRules.category(bundleID: app) == .browser { live.openPageNames(pid: pid, wait: true) }
+        if focusOnly {
+            var only: [String: Any] = ["background": true, "focus_only": true, "app": ["bundle_id": app]]
+            if let f = live.appFocus(pid: pid), LiveRules.isRole(f.role) {
+                // whether it can be edited is read for a web area only; for any other kind it is not said
+                only["focus"] = f.role == "AXWebArea" ? ["role": f.role, "editable": f.editable] as [String: Any] : ["role": f.role]
+            }
+            return (Reply(id: id, ok: true, status: "ok", result: only, error: nil), .L1, session.id, nil, [])
+        }
         liveState.setBackgroundApp(pane, (pid, app))
         var result: [String: Any] = [:]
         backgroundList(&result, pane: pane, pid: pid, bundle: app, live: live)

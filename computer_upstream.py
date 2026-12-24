@@ -263,7 +263,9 @@ _RESULT = "The result includes the screen after the action (picture, new seq): n
 LIVE_TOOLS = [
     _tool("look", "L1", "Look at the screen",
           "Live session: the screen as a picture (seq, size), the front app, and the interface elements with ids, one per line. "
-          "Look first: the seq you get is what the action's coordinates refer to. After that each action's result carries the next frame.", _LOOK, read_only=True),
+          "Look first: the seq you get is what the action's coordinates refer to. After that each action's result carries the next frame.",
+          {**_LOOK, "focus_only": {"type": "boolean", "description": "Background session, with \"app\": only the kind of field that has that app's focus. "
+                                   "No window title, no elements, no seq (default false)."}}, read_only=True),
     _tool("watch", "L1", "Wait for the screen to change",
           "Live session: wait until the screen changes after your last action or look (up to timeout seconds), then the same as mac_look. "
           "Not needed after an action (its result already shows the screen): use it only to wait for something slower, such as a page loading. "
@@ -632,6 +634,13 @@ class MacUpstream(Upstream):
                     + (" The person chose not to be asked each step (free_run): steps run without a panel, except ones that"
                        " send, delete, pay, close, publish or grant, type a password or a key, and every step in terminal and AI apps, in a browser other than Chrome or in an app you did not name; finance apps are refused. Do not ask"
                        " the person about small steps." if s.get("live") and s.get("free_run") else ""))
+        if tool == "look" and res.get("focus_only") is True:
+            focus = res.get("focus") if isinstance(res.get("focus"), dict) else None
+            if not focus:
+                return "Where that app's focus is could not be read. Nothing else of the app was read."
+            return (f"Focus in that app: {_clip(focus.get('role'), 40)}"
+                    + (", an editable web area" if focus.get("editable") is True else ", not an editable web area" if focus.get("editable") is False else "")
+                    + ". Nothing else of the app was read.")
         if tool in ACTIONS and res.get("done") is True:
             if res.get("background") is True and isinstance(res.get("frame"), dict):
                 return f"Done{_hit_text(res)}. That window's elements after the action are listed (no picture): act on the new seq, no mac_look needed."

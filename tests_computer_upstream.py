@@ -240,6 +240,14 @@ check("a denial stays one whatever else it carries", t == cu.SENTENCES["denied"]
 for editable, says in ((True, "Focus in that app: AXWebArea, an editable web area."), (False, "Focus in that app: AXWebArea, not an editable web area.")):
     t = cu._look_text({**bg["result"], "focus": {"role": "AXWebArea", "editable": editable}}, bg["result"]["frame"], "ok")
     check(f"a background look in a mail app says where the focus is, by its kind (editable: {editable})", says in t, t)
+for focus, says in (({"role": "AXWebArea", "editable": True}, "AXWebArea, an editable web area."), ({"role": "AXWebArea", "editable": False}, "AXWebArea, not an editable web area."),
+                    ({"role": "AXTextField"}, "AXTextField. "), (None, "could not be read")):
+    out = up()._result("look", {"ok": True, "status": "ok", "result": {"background": True, "focus_only": True, "app": {"bundle_id": "com.apple.mail"}, **({"focus": focus} if focus else {})}})
+    t = out["content"][0]["text"]
+    check(f"focus_only: says the focus and that nothing else was read ({focus})", out["isError"] is False and says in t and "Nothing else of the app was read" in t
+          and "seq" not in t and "Done" not in t, t)
+_look = next(t for t in cu.LIVE_TOOLS if t["name"] == "look")["inputSchema"]["properties"]
+check("only mac_look offers focus_only", _look["focus_only"]["type"] == "boolean" and not any("focus_only" in t["inputSchema"]["properties"] for t in cu.LIVE_TOOLS + cu.TOOLS if t["name"] != "look"))
 check("no focus reported: nothing said about it", "Focus in that app" not in cu._look_text(bg["result"], bg["result"]["frame"], "ok"))
 appr = {"ok": True, "status": "approved", "result": {"approval_id": "ap-1", "session": {"mode": "foreground", "seconds_left": 900, "live": True, "background": True}}}
 said = up()._sentence("wait", appr)

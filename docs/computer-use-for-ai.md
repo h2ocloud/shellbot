@@ -73,7 +73,7 @@ is on, these are offered too. They need a live session of the tab (see "Live vie
 
 | Tool | Tier | What it does |
 |---|---|---|
-| `mac_look` | L1 | The screen as a picture with a `seq`, the front app, and the interface elements with ids (`ocr: true` adds the text the picture shows) |
+| `mac_look` | L1 | The screen as a picture with a `seq`, the front app, and the interface elements with ids (`ocr: true` adds the text the picture shows). In a background session: `app`, that app's own window by its elements, no picture; with `focus_only: true` only the kind of field that has its focus (a role, and for a web area whether it can be edited), no title and no elements |
 | `mac_watch` | L1 | Waits (1 to 20 s) until the screen changes after the frame at the end of this tab's last action or its last look (the newer of the two), then the same as `mac_look`; `unchanged` if it did not. Not needed after an action |
 | `mac_click`, `mac_drag`, `mac_scroll` | L2F | Pointer actions at x, y in pixels of the frame with that `seq` |
 | `mac_type`, `mac_key` | L2 | Text (1 to 2000 characters) or keys (`cmd+t`, `return`) to the focused field of the front app. `mac_type` takes visible characters, Tab and line breaks only; any other control character or function-key character (U+F700 to U+F8FF) is refused with `bad_args`: press that key with `mac_key` |
