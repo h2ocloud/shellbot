@@ -316,9 +316,12 @@ with `bot.clone_of` = the original's key, so waking, closing, A2A, the board and
 original's program, model, job, face and skills and a copy of `MEMORY.md`, `memory/` and the newest summary; the same copy
 is kept in its folder as `.base/`, to compare with later.
 
-- At most two awake per bot (making one, waking a closed one and `delegate` all check); a clone makes no clones.
-- Its command never allows more than the tab its original runs in (`api_bot_clones.no_freer`); where that cannot be said
-  for a CLI, no clone is made.
+- At most two per bot, closed ones too, counted where the roster is written. A third only after one is put away: its tab
+  closed, its roster entry gone, its folder and a file of what it learned (`handback.md`) kept under the original's `clones/`.
+- A clone makes no clones, and a bot clones only itself (a primary bot, any). Who asks is read from the waiting `sfctl`
+  process and the tab it runs in (`caller_tab.py`), not from `$SF_SID`; where that cannot be read, it is refused.
+- It starts with the very command its original's open tab runs (`api_bot_clones.own_command`), so it is allowed what the
+  original is, no more. Where that command cannot be taken over as it is, no clone is made.
 - `clone_of` is never taken from the page. Renaming the original carries its clones along; deleting it leaves them as
   ordinary bots.
 - That a clone writes only in its own folder is said in its brief, not enforced: the same as between any two bots.

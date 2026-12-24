@@ -64,3 +64,4 @@
 .sfc-foot .sfc-drop { color: #f7768e; }
 .sfc-foot .btn:disabled { opacity: .5; cursor: not-allowed; }
 .joining .sfc-pair .sfc-face:first-child { transform: translateX(46px); opacity: .2; transition: all .6s; }
+.sfc-start .btn:disabled { opacity: .45; cursor: default; }

@@ -2407,9 +2407,6 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         sid, session = self._find_session_by_label(label)
         created = False
         if not session:
-            blocked = self._clones_wake_block(resolved_role, entry, load_config())
-            if blocked:
-                return {"success": False, "message": blocked}
             sid = self.new_session(
                 self._bots_launch_cmd(resolved_role, entry, entry.get("cmd", "claude")),
                 200,

@@ -436,8 +436,8 @@ procedure you have done twice or more becomes (or updates) `skills/<name>/SKILL.
 
 **Clones (`experimental_bot_clones`, off by default; Settings → Bots).** The person can make a clone of a bot: a bot of
 its own with the same job, program and model and a copy of the memory folder as it is at that moment, working in its own
-tab beside the original (at most two at a time). `sfctl bots-clone --task "…"` in your own tab makes one of yourself and
-hands it that task; a primary bot may name another bot (`sfctl bots-clone <bot> --task "…"`). Do it when the user asked
+tab beside the original (at most two per bot, closed ones too). `sfctl bots-clone --task "…"` in your own tab makes one of yourself and
+hands it that task (ShellBot sees which tab the command runs in; outside a bot's tab it is refused); a primary bot may name another bot (`sfctl bots-clone <bot> --task "…"`). Do it when the user asked
 for it or the work really splits in two: each clone is one more conversation and uses the user's quota. A clone makes no
 clones. If you are a clone (your brief says so): write only in your own folder, never in the original's; in a git
 repository use a branch and worktree of your own; ask the original before touching what it is working on; when the task is
@@ -960,7 +960,7 @@ Voice mode: when the person speaks to your tab through voice mode (messages tagg
 | No new commands: Settings → Connect has a Grok Bot card (its routine webhook, a reply switch, off by default, and a connection test); with the switch on, Grok Bot answers over Tailscale (`POST /v1/a2a/reply`, its own reply token, only for an id this computer sent it in the last 24 h). Every external bot's message, hand-off and result now says 「外部 bot」 / "external bot" in its header, and `[[`/`]]` in its words are full-width. Dot and Muse cards say they are not available yet | 0.73.0 |
 | `sfctl deliver judge <id> keep or skip "<reason>"` (§4.11): a suggestion for a candidate deliverable, asked for by the person's 「一鍵判讀」 button (one message to the first primary bot; the clean-up of duplicates and vanished files is done without you); the person applies the suggestions with 「照建議處理」 | 0.74.0 |
 | `sfctl pi-sync [--provider NAME ...] [--prune] [--dry-run] [--json]` (§4.13): rebuilds the model list of pi's `models.json` from each provider's gateway (the app need not be running); pi's model picker lists one row per (provider, id), key `provider/id`, and an older bare-id pin keeps working. No other new commands: `config.json` and the logs are private to the account (0600), the debug log rotates, and `sfctl list` and the other read-only commands no longer write a log line | 0.75.0 |
-| `sfctl bots-clone [bot] [--task "…"]`: a clone of a bot, with a copy of its memory, working beside it (`experimental_bot_clones`, off by default; at most two at a time; the merge opens later) | next |
+| `sfctl bots-clone [bot] [--task "…"]`: a clone of a bot, with a copy of its memory, working beside it (`experimental_bot_clones`, off by default; at most two per bot; the merge opens later) | next |
 
 When a feature is newer than the running build, the command simply does not
 exist and you get `ERR Unknown command`. Report that; do not fall back to

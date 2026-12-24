@@ -1488,8 +1488,8 @@
       </div>
       <div class="sx-row" id="sfb-clones" style="display:none">
         <div class="sx-txt"><div class="sx-label">${t('Clones of a bot (experimental)', 'Bot 分身（實驗）')}</div>
-          <div class="sx-hint">${t('A button on each bot makes a copy of it: same job, a copy of its memory, working beside it in a tab of its own (two at a time). Later, compare what it learned and merge that back. Each clone is one more conversation and uses your quota.',
-            '每個 Bot 上會多一顆「開分身」：複製出一個同樣執掌、帶著它記憶的分身，在自己的分頁裡分頭做事（同時最多兩個）。不忙的時候再比對它多記了什麼、合併回本尊。每個分身都是多一段對話，會用掉額度。')}</div></div>
+          <div class="sx-hint">${t('A button on each bot makes a copy of it: same job, a copy of its memory, working beside it in a tab of its own (at most two per bot). Later, compare what it learned and merge that back. Each clone is one more conversation and uses your quota.',
+            '每個 Bot 上會多一顆「開分身」：複製出一個同樣執掌、帶著它記憶的分身，在自己的分頁裡分頭做事（每個 bot 最多兩個）。不忙的時候再比對它多記了什麼、合併回本尊。每個分身都是多一段對話，會用掉額度。')}</div></div>
         <div class="sx-ctl"><button class="toggle-switch" id="setting-experimental-bot-clones" data-guide="bot-clones"></button></div>
       </div>
       <div class="sx-row">

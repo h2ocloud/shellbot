@@ -903,6 +903,9 @@ class BotsApiMixin:
         unpin = model is not None and not str(model).strip()
         data = {}
         if cli and cli != current:
+            if (entry.get("bot") or {}).get("clone_of"):
+                return fail("is_clone", "A clone runs what its original runs; make a new one from an original on the other CLI",
+                            "分身用的程式跟本尊一樣，不能單獨換；請換本尊的，再開新的分身")
             spec = next((c for c in _cli_choices() if c["key"] == cli), None)
             if not spec or not spec["installed"]:
                 return fail("bad_cli", f"{cli} is not installed here", f"這台沒有裝 {cli}")
@@ -1038,6 +1041,9 @@ class BotsApiMixin:
                     f'"{role}" already has a tab ({other[0]}); a bot has one tab at a time',
                     f"「{role}」已經有分頁 {other[0]}；一個 bot 同時只有一個分頁")}
         entry = (cfg.get("agent_roster") or {}).get(role) or {}
+        if "cmd" in data and str((entry.get("bot") or {}).get("clone_of") or ""):
+            return {"success": False, "message": _("A clone starts the way its original does; its command is not changed from here",
+                                                  "分身的啟動方式跟本尊一樣，不能從這裡改")}
         prev = entry.get("bot") if isinstance(entry.get("bot"), dict) else {}
         merged = {k: prev[k] for k in ("avatar", "skills", "memory", "primary", "external") if k in prev}
         merged.update(data)
@@ -1225,9 +1231,6 @@ class BotsApiMixin:
                                    "details": {"sid": sid, "existed": True}})
             _dlog("bots", f"open role={role!r}: its tab {sid} is gone (process or tmux session); closing it and opening a new one")
             self.close_session(sid, reason="bot-dead")
-        blocked = self._clones_wake_block(role, entry, cfg)
-        if blocked:
-            return json.dumps({"success": False, "message": blocked}, ensure_ascii=False)
         roster = self._agent_roster_config(cfg)
         cmd = launch_cmd.without_session((roster.get(role) or {}).get("cmd") or entry.get("cmd") or "claude") or "claude"
         pin = agent_model.pinned(str(entry.get("cmd") or ""), entry.get("model"))

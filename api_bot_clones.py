@@ -2,7 +2,7 @@
 
 js_api (web/bot_clones.js): clones_start, clones_preview, clones_merge, clones_drop, clones_undo.
 sfctl: bots-clone (_clones_start_for_sfctl: a bot makes a clone of itself, a primary bot of any bot).
-Hooks api_bots calls: _clones_state (what the page needs, inside bots_state), _clones_wake_block (bots_open).
+Hook api_bots calls: _clones_state (what the page needs, inside bots_state).
 
 A clone is a bot of its own (bot_clones.py says why), so waking, closing, messages, the board and the office need
 nothing new. What is here: who may make one, how many, the clone's start, and the merge's order of steps.
@@ -14,9 +14,11 @@ import shlex
 import shutil
 import threading
 
+import agent_model
 import bot_clones
 import bot_memory
 import bots
+import caller_tab
 import launch_cmd
 import sf_lang
 import state_store as ss
@@ -27,45 +29,50 @@ from sf_log import _dlog, _swallow
 _ = sf_lang.pick
 
 MERGE_OPEN = False          # the merge itself is closed until its review is done; the comparison can be looked at
-MAX_AWAKE = 2               # clones of one bot with an open tab
+MAX_CLONES = 2              # of one bot, asleep ones too: a third only after one is put away
 TASK_MAX = 8000
 
 _BUSY = set()
 _BUSY_LOCK = threading.Lock()      # guards _BUSY only, never held while a tab is opened or a file written
-_FREE_HAND = re.compile(r"^--(?:dangerously-\S+|allow-dangerously-\S+|yolo|full-auto|force|auto-approve\S*)$")
+_UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+_SESSION = re.compile(rf"""\s+(?:resume\s+{_UUID}|--session(?:-id)?(?:=|\s+)(?:'[^']*'|"[^"]*"|[^\s'"]+))(?=\s|$)""")
+_LEFT = re.compile(rf"{_UUID}|\.jsonl\b|persona\.md")
+
+
+def _cfg() -> dict:
+    return main.load_config()
 
 
 def _fail(code, en, zh, **extra) -> dict:
     return {"success": False, "code": code, "message": _(en, zh), **extra}
 
 
-def no_freer(cmd: str, tab_cmd: str) -> str:
-    """The clone's command, never freer than the tab its original runs in: a flag that skips the CLI's questions is
-    dropped when the original's own tab has none. "" when that cannot be said for this CLI (a bare command is
-    upgraded to its low-friction preset when a tab starts: main._canonical_cmd), so nothing is made."""
-    try:
-        words, own = shlex.split(cmd or ""), shlex.split(tab_cmd or "")
-    except ValueError:
-        return cmd
+def _bare(cmd: str, role: str) -> str:
+    """A bot's command without its conversation and without the persona file ShellBot added to it."""
+    out = _SESSION.sub("", launch_cmd.without_session(cmd))
+    flag = bots.persona_flag(out)
+    return out.replace(f" {flag} {shlex.quote(str(bots.persona_file(role)))}", "").strip() if flag else out.strip()
 
-    def free(ws):
-        return any(_FREE_HAND.match(w) for w in ws) or any(
-            w == "--permission-mode=bypassPermissions" or (w == "--permission-mode" and ws[i + 1:i + 2] == ["bypassPermissions"])
-            for i, w in enumerate(ws))
-    if not own or free(own) or not free(words):
-        return cmd
-    out, skip = [], False
-    for i, w in enumerate(words):
-        if skip:
-            skip = False
-        elif w == "--permission-mode" and words[i + 1:i + 2] == ["bypassPermissions"]:
-            skip = True
-        elif not _FREE_HAND.match(w) and w != "--permission-mode=bypassPermissions":
-            out.append(w)
-    if out and out[0].replace("\\", "/").rsplit("/", 1)[-1] == "claude":
-        out[1:1] = ["--permission-mode", "default"]
-    cmd = shlex.join(out)
-    return cmd if main._canonical_cmd(cmd) == cmd else ""
+
+def own_command(cmd: str, tab_cmd: str, role: str) -> str:
+    """What a clone of `role` starts with: the very command its original's open tab runs, so it is allowed exactly what the
+    original is, in any CLI and without a list of flags. No open tab: the roster's command, the one the original would start
+    with. "" when the tab's command cannot be taken over as it is (something of its conversation is left in it, or starting
+    it again would make it freer: main._canonical_cmd)."""
+    started = main._canonical_cmd                            # what starting a tab makes of a command
+    roster = started(_bare(cmd, role) or "claude")
+    if not tab_cmd:
+        return roster
+    own = _bare(tab_cmd, role)
+
+    def words(c):
+        return shlex.split(agent_model.apply(c, ""))        # the model is pinned apart (`model` in the roster)
+    try:
+        if words(roster) == words(own):
+            return roster
+    except ValueError:
+        return ""
+    return own if own and not _LEFT.search(own) and started(own) == own else ""
 
 
 class BotClonesApiMixin:
@@ -74,7 +81,7 @@ class BotClonesApiMixin:
         return ((cfg or {}).get("settings") or {}).get("experimental_bot_clones", False) is True
 
     def _clones_state(self, cfg) -> dict:
-        return {"on": self._clones_on(cfg), "merge_open": MERGE_OPEN, "max": MAX_AWAKE}
+        return {"on": self._clones_on(cfg), "merge_open": MERGE_OPEN, "max": MAX_CLONES}
 
     def _clone_tab(self, role, cfg) -> str:
         return next((s for s in self._live_sids() if self._bots_role_of(s, cfg) == role), "")
@@ -83,17 +90,6 @@ class BotClonesApiMixin:
         """Is this bot's memory being written right now (closing, or a save it was asked for)?"""
         sid = self._clone_tab(role, cfg)
         return bool(sid) and (self._bots_closing(sid) or bot_memory.writing(sid))
-
-    def _clones_awake(self, original, cfg, but="") -> list:
-        return [r for r in bot_clones.clones_of(original, cfg.get("agent_roster")) if r != but and self._clone_tab(r, cfg)]
-
-    def _clones_wake_block(self, role, entry, cfg) -> str:
-        """bots_open on a clone: why it may not open now, or ""."""
-        original = bot_clones.clone_of(entry)
-        if not original or self._clone_tab(role, cfg) or len(self._clones_awake(original, cfg, but=role)) < MAX_AWAKE:
-            return ""
-        return _(f'"{original}" already has {MAX_AWAKE} clones at work; close one first',
-                 f"「{original}」已經有 {MAX_AWAKE} 個分身在做事，先收掉一個")
 
     def _clones_claim(self, *names) -> bool:
         with _BUSY_LOCK:
@@ -107,6 +103,14 @@ class BotClonesApiMixin:
         with _BUSY_LOCK:
             _BUSY.difference_update(names)
 
+    @staticmethod
+    def _clones_full(role, roster):
+        """The refusal when this bot has all the clones it may have, else None."""
+        have = bot_clones.clones_of(role, roster)
+        return None if len(have) < MAX_CLONES else _fail(
+            "max", f"It has {MAX_CLONES} clones already ({', '.join(have)}); put one away first",
+            f"它已經有 {MAX_CLONES} 個分身（{'、'.join(have)}，休息中的也算），先收掉一個")
+
     # ---- a new clone ---------------------------------------------------------
 
     def clones_start(self, role: str, task: str = "") -> str:
@@ -114,7 +118,7 @@ class BotClonesApiMixin:
 
     def _clones_start(self, role: str, task: str = "", by: str = "") -> dict:
         role, task = str(role or "").strip(), str(task or "").strip()
-        cfg = main.load_config()
+        cfg = _cfg()
         if not self._bots_enabled() or not self._clones_on(cfg):
             return _fail("off", "Clones are experimental: turn them on in Settings → Bots first",
                          "分身是實驗功能，請先在 設定 → Bots 打開")
@@ -132,17 +136,18 @@ class BotClonesApiMixin:
             return _fail("busy", "One moment: another clone or merge of this bot is under way", "等一下：這個 bot 正在開分身或合併")
         name = made = ""
         try:
-            if len(self._clones_awake(role, cfg)) >= MAX_AWAKE:
-                return _fail("max", f"{MAX_AWAKE} clones of it are already at work; close one first", f"它已經有 {MAX_AWAKE} 個分身在做事，先收掉一個")
+            full = self._clones_full(role, cfg.get("agent_roster"))
+            if full:
+                return full
             if self._clones_writing(role, cfg):
                 return _fail("writing", "It is writing its memory; try again in a moment", "它正在寫記憶，等一下再開")
             name = bot_clones.free_name(bots.label_of(role, entry), lambda n: self._bot_name_taken(n, cfg))
             new = bot_clones.entry_for(role, entry, name)
             tab = self.sessions.get(self._clone_tab(role, cfg))
-            new["cmd"] = no_freer(launch_cmd.without_session(str(new.get("cmd") or "claude")) or "claude", getattr(tab, "cmd", "") or "")
+            new["cmd"] = own_command(str(new.get("cmd") or ""), getattr(tab, "cmd", "") or "", role)
             if not new["cmd"]:
-                return _fail("freer", "Its tab runs with fewer permissions than a new one would; restart its tab first",
-                             "本尊的分頁權限比新開的低，分身不能比它高；請先重新啟動本尊的分頁")
+                return _fail("freer", "Its tab was started in a way a clone cannot take over without getting more permissions; restart its tab first",
+                             "本尊分頁的啟動方式沒辦法照樣給分身（分身會變得權限比較高），所以沒有開；請先重新啟動本尊的分頁")
             bot_clones.snapshot(role, name)
             made = name
 
@@ -150,6 +155,9 @@ class BotClonesApiMixin:
                 r = c.setdefault("agent_roster", {})
                 if not bots.is_bot(r.get(role)) or name in r:
                     raise ValueError(_("The bots changed meanwhile; try again", "bot 清單剛剛變了，再試一次"))
+                full = self._clones_full(role, r)          # counted where it is written, under the config's own lock
+                if full:
+                    raise ValueError(full["message"])
                 r[name] = new
             main.update_config(_mut)
             res = json.loads(self.bots_open(name, task))
@@ -165,6 +173,9 @@ class BotClonesApiMixin:
             return _fail("failed", f"Not created: {e}", f"沒有開成：{e}")
         finally:
             if made:
+                tab = next((s for s, t in list(self.sessions.items()) if getattr(t, "_custom_label", None) == made), "")
+                if tab:
+                    self.close_session(tab, reason="clone-failed")
                 self._clones_forget(made)
                 shutil.rmtree(bots.bot_dir(made), ignore_errors=True)       # made a moment ago by snapshot (never one that was there)
             self._clones_release(role)
@@ -178,17 +189,20 @@ class BotClonesApiMixin:
         main.update_config(_mut)
 
     def _clones_start_for_sfctl(self, args: dict) -> dict:
-        """`sfctl bots-clone [bot] [--task "…"]`: a bot makes a clone of itself; a primary bot, or the person's own
-        terminal, of any bot. A clone makes none."""
-        cfg = main.load_config()
+        """`sfctl bots-clone [bot] [--task "…"]`: a bot makes a clone of itself, a primary bot of any bot; a clone makes none.
+        Who asks is read from the waiting sfctl process (caller_tab), never from a sid the caller names."""
+        cfg = _cfg()
         roster = cfg.get("agent_roster") or {}
-        sid = str(args.get("from_sid") or "").strip()
-        me = self._bots_role_of(sid, cfg) if sid in self.sessions else ""
+        sid = caller_tab.sid_of(args.get("pid"), self.sessions, main._tmux_bin(), "bots-clone")
+        me = self._bots_role_of(sid, cfg) if sid else ""
+        if not me:
+            return _fail("who", "Only a bot can do this, from its own tab (ShellBot looks at where the command runs). The person makes clones in the window",
+                         "只有 bot 在自己的分頁裡才能用（ShellBot 看的是指令在哪個分頁執行）。使用者請在畫面上開分身")
         want = str(args.get("role") or "").strip()
         role = (self._resolve_name(want, cfg, prefix=False).get("role") or want) if want else me
         if bot_clones.clone_of(roster.get(me)):
             return _fail("is_clone", "A clone cannot make clones", "分身不能再開分身")
-        if me and role != me and me not in bots.primary_roles(roster):
+        if role != me and me not in bots.primary_roles(roster):
             return _fail("not_yours", "A bot clones itself only (a primary bot, of any)", "bot 只能開自己的分身（主要 Bot 可以開別人的）")
         return self._clones_start(role, str(args.get("task") or ""), by=me)
 
@@ -205,7 +219,7 @@ class BotClonesApiMixin:
 
     def clones_preview(self, role: str) -> str:
         """Where a clone stands and what it would bring back. Reads only."""
-        cfg = main.load_config()
+        cfg = _cfg()
         original, bad = self._clones_find(role, cfg)
         if bad:
             return json.dumps(bad, ensure_ascii=False)
@@ -242,7 +256,7 @@ class BotClonesApiMixin:
             assert isinstance(ids, list)
         except (ValueError, AssertionError):
             return _fail("bad_args", "Bad data", "資料格式錯誤")
-        cfg = main.load_config()
+        cfg = _cfg()
         original, bad = self._clones_ready(role, cfg)
         if bad:
             return bad
@@ -288,8 +302,9 @@ class BotClonesApiMixin:
             _swallow("clones:tasks")
 
     def clones_drop(self, role: str) -> str:
-        """Not wanted: the clone goes, nothing is brought back. Its folder is kept under the original's `clones/`."""
-        cfg = main.load_config()
+        """Put a clone away: its tab must be closed, its roster entry goes, and what it learned is kept as a file with its
+        folder under the original's `clones/`. The original's memory is not touched."""
+        cfg = _cfg()
         original, bad = self._clones_find(role, cfg)
         if not bad and self._clone_tab(role, cfg):
             bad = _fail("awake", "Close it first", "先把分身關掉")
@@ -305,11 +320,11 @@ class BotClonesApiMixin:
         _dlog("bots", f"clone dropped {role!r} of {original!r}, kept={kept}")
         self._bots_notify_ui()
         return json.dumps({"success": True, "of": original, "kept": kept, "message": _(
-            f'"{role}" is gone; nothing was brought back', f"「{role}」收掉了，沒有帶回任何東西")}, ensure_ascii=False)
+            f'"{role}" is put away; what it learned is kept in a file, nothing went into the original', f"「{role}」收掉了；它多記的存成一個檔，沒有寫進本尊的記憶")}, ensure_ascii=False)
 
     def clones_undo(self, role: str) -> str:
         """Put the bot's memory back to what it was before its last merge."""
-        cfg = main.load_config()
+        cfg = _cfg()
         if not bots.is_memory_bot((cfg.get("agent_roster") or {}).get(role)):
             return json.dumps(_fail("no_bot", f'No bot "{role}"', f"沒有「{role}」這個 bot"), ensure_ascii=False)
         if self._clones_writing(role, cfg):

@@ -2,8 +2,9 @@
 """Clones of a bot: making one, and bringing back what it learned (bot_clones.py, api_bot_clones.py).
 
   - a clone is a bot of its own: its folder a copy, the original's bytes untouched; same command, model, job, face; never
-    primary; the task goes in with its brief; at most two at work; a clone makes none; off until the switch is on
-  - its command is never freer than the tab its original runs in
+    primary; the task goes in with its brief; at most two, asleep ones too; a clone makes none; off until the switch is on
+  - who asks through sfctl is read from the process and the tab it runs in, never from what the caller says
+  - it starts with the very command its original's tab runs
   - the comparison: added, changed, dropped; not what the original learned meanwhile or already has
   - what a clone read elsewhere comes back as data: quoted, one line, no marks that ShellBot or a page would act on; a line
     that reads like an order is not picked beforehand and stands apart
@@ -14,9 +15,12 @@ Demo data only. Run: .venv/bin/python tests_bot_clones.py
 """
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -34,6 +38,7 @@ import api_bots  # noqa: E402
 import bot_clones as C  # noqa: E402
 import bot_names  # noqa: E402
 import bots  # noqa: E402
+import caller_tab  # noqa: E402
 import main  # noqa: E402
 
 main.CONFIG_FILE = TMP / "config.json"
@@ -62,7 +67,6 @@ def reset(**settings):
                             "別人": {"label": "別人", "cmd": FREE, "bot": {"memory": True}},
                             "外面": {"label": "外面", "cmd": "", "bot": {"external": {"kind": "webhook"}}}}, "bots_sessions": {}}
     main.CONFIG_FILE.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
-    import shutil
     shutil.rmtree(TMP / "bots", ignore_errors=True)
     d = bots.ensure_dirs("示範")
     (d / "MEMORY.md").write_text(MEM, encoding="utf-8")
@@ -114,11 +118,15 @@ class App(main.Api):
         return False
 
 
-def call(app, fn, *a):
-    out = json.loads(getattr(app, fn)(*a))
+def settle():
     for t in threading.enumerate():
         if t.name.startswith("bot-wake"):
             t.join(5)
+
+
+def call(app, fn, *a):
+    out = json.loads(getattr(app, fn)(*a))
+    settle()
     return out
 
 
@@ -145,15 +153,98 @@ check("a third at the same time is refused and leaves nothing", r.get("code") ==
       and "示範 分身 3" not in main.load_config()["agent_roster"], r)
 check("a clone cannot be cloned", call(app, "clones_start", "示範 分身 1").get("code") == "is_clone")
 sid1 = next(s for s, t in app.sessions.items() if t._custom_label == "示範 分身 1")
-check("nor make one from its own tab, itself or its original", all(app._clones_start_for_sfctl({"from_sid": sid1, "role": x}).get("code") == "is_clone" for x in ("", "示範", "別人")))
 app.sessions["s90"], app.sessions["s91"] = Tab("s90", FREE, "別人"), Tab("s91", FREE, "示範")
-check("a bot clones itself only; a primary bot anyone", app._clones_start_for_sfctl({"from_sid": "s90", "role": "示範"}).get("code") == "not_yours"
-      and app._clones_start_for_sfctl({"from_sid": "s91", "role": "別人"}).get("success") is True)
+app.sessions["s92"] = Tab("s92", "zsh", "終端機")
+
+
+def ask(sid, role="", **args):
+    """bots-clone as it comes from sfctl; `sid` is the tab its process is found in."""
+    real, caller_tab.sid_of = caller_tab.sid_of, lambda pid, sessions, tmux, needle: sid
+    try:
+        out = app._clones_start_for_sfctl({"pid": 4242, "role": role, **args})
+    finally:
+        caller_tab.sid_of = real
+    settle()
+    return out
+
+
+check("nor make one from its own tab, itself or its original, whatever tab it says it is in",
+      all(ask(sid1, x, from_sid=f).get("code") == "is_clone" for x in ("", "示範", "別人") for f in ("", "s91", "nonsense")))
+check("a bot clones itself only, whatever tab it says it is in", all(ask("s90", "示範", from_sid=f).get("code") == "not_yours" for f in ("", "s91", "nonsense")))
+check("from outside every tab, or a tab that is no bot's: refused, whatever it says", all(ask(x, r, from_sid=f).get("code") == "who"
+      for x in ("", "s92") for r in ("", "示範", "別人") for f in ("", "s91", "nonsense")))
+check("a primary bot clones another bot", ask("s91", "別人").get("role") == "別人 分身 1")
 check("an outside bot has no clone", call(app, "clones_start", "外面").get("code") == "no_memory")
 app.close_session(sid1)
-check("one closed: its place is free, and its name is not taken over", call(app, "clones_start", "示範").get("role") == "示範 分身 3")
-r = call(app, "bots_open", "示範 分身 1")
-check("waking the closed one past the limit is refused", r.get("success") is False and "2 個分身" in r.get("message", ""), r)
+r = call(app, "clones_start", "示範")
+check("one asleep still counts: a third is refused, from the page and from its own tab", r.get("code") == "max" and "示範 分身 1" in r["message"]
+      and ask("s91").get("code") == "max", r)
+check("the closed one wakes again", call(app, "bots_open", "示範 分身 1").get("success") is True)
+app.close_session(next(s for s, t in app.sessions.items() if t._custom_label == "示範 分身 1"))
+check("one put away: its place is free, and its name is not taken over", call(app, "clones_drop", "示範 分身 1").get("success")
+      and call(app, "clones_start", "示範").get("role") in ("示範 分身 1", "示範 分身 3"))
+
+home = reset()
+app, slow = App(), threading.Barrier(4)
+real_name = C.free_name
+
+
+def together(label, taken, lang=None):
+    """Four callers past every early check, with a name each: only the write itself can count them."""
+    name = real_name(label, taken, lang) + f"-{slow.wait(5)}"
+    return name
+
+
+app._clones_claim, C.free_name = (lambda *_n: True), together
+got = []
+ts = [threading.Thread(target=lambda: got.append(app._clones_start("示範"))) for _i in range(4)]
+[t.start() for t in ts], [t.join(20) for t in ts]
+C.free_name = real_name
+roster = main.load_config()["agent_roster"]
+check("four at the very same moment: two are made, the others leave nothing", sum(bool(g.get("success")) for g in got) == 2 and len(C.clones_of("示範", roster)) == 2
+      and len(app.sessions) == 2 and len([d for d in (TMP / "bots").iterdir() if d.is_dir()]) == 3, got)
+
+print("which tab asks")
+T = {10: (1, "tmux"), 20: (10, "-zsh"), 21: (20, "claude"), 22: (21, "/bin/zsh -c sfctl bots-clone"), 23: (22, "python3 /x/bin/sfctl bots-clone --task a"),
+     30: (10, "-zsh"), 31: (30, "claude"), 40: (1, "python3 /x/bin/sfctl bots-clone"), 50: (30, "python3 /x/sfctl.py list bots-clones")}
+above = lambda pid: caller_tab.tab_above(pid, T, {20: "s1", 30: "s2"}, "bots-clone")
+check("the tab whose pane is above the waiting command", above(23) == "s1" and above("23") == "s1")
+check("another tab's own process does not count: it is not this command", above(31) == "" and above(30) == "" and above(50) == "")
+check("a process outside every tab, one that is not there, a word, nothing", [above(x) for x in (40, 999, "x", None, -1, 0)] == [""] * 6)
+tmux = shutil.which("tmux")
+if tmux and os.name != "nt":
+    sock, wrap, fake = f"sf-clones-{os.getpid()}", TMP / "tmux", TMP / "sfctl"
+    wrap.write_text(f'#!/bin/sh\nexec "{tmux}" -L {sock} "$@"\n'); wrap.chmod(0o700)
+    fake.write_text("import os, sys, time\nopen(sys.argv[2], 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "SF_SID")}
+    pidf, lone = TMP / "in.pid", TMP / "out.pid"
+    out = subprocess.Popen([sys.executable, str(fake), "bots-clone", str(lone)], env=env, start_new_session=True)
+    # the command in the tab says it is another tab ($SF_SID), and one more has left the tab's session and group
+    subprocess.run([str(wrap), "new-session", "-d", "-s", "sf_s7", f"SF_SID=s8 '{sys.executable}' '{fake}' bots-clone '{pidf}'; sleep 60"], env=env, timeout=10)
+    for _i in range(100):
+        if pidf.is_file() and pidf.read_text() and lone.is_file() and lone.read_text():
+            break
+        time.sleep(0.05)
+    tabs = {"s7": Tab("s7", "x"), "s8": Tab("s8", "x")}
+    tabs["s7"]._tmux_name, tabs["s8"]._tmux_name = "sf_s7", "sf_s8"
+    try:
+        check("real processes: the tab it runs in, not the one $SF_SID names", caller_tab.sid_of(pidf.read_text(), tabs, str(wrap), "bots-clone") == "s7")
+        check("…and none for one started outside", caller_tab.sid_of(lone.read_text(), tabs, str(wrap), "bots-clone") == "")
+    finally:
+        out.kill()
+        subprocess.run([str(wrap), "kill-session", "-t", "=sf_s7"], env=env, timeout=10)
+else:
+    print("  SKIP real processes: no tmux here")
+check("sfctl sends its own process, and no tab", '"pid": os.getpid()}' in (HERE / "sfctl.py").read_text(encoding="utf-8").split('_rpc("bots_clone"')[1][:120])
+
+print("names")
+home, app = reset(), App()
+call(app, "clones_start", "示範")
+got = [app._bots_save_for_sfctl({"role": "示範 分身 1", "data": json.dumps({"cmd": "claude --x"})}), app._bots_switch("示範 分身 1", "codex")]
+check("its command and program are not changed from sfctl; its job still is", not any(g.get("success") for g in got)
+      and main.load_config()["agent_roster"]["示範 分身 1"]["cmd"] == FREE
+      and app._bots_save_for_sfctl({"role": "示範 分身 1", "data": json.dumps({"responsibility": "只做圖"})}).get("success") is True
+      and C.clone_of(main.load_config()["agent_roster"]["示範 分身 1"]) == "示範", got)
 tabs, roster = [{"sid": s, "title": t._custom_label} for s, t in app.sessions.items()], main.load_config()["agent_roster"]
 check('the start of a name means the bot, not its clone', bot_names.resolve("示", roster, tabs, main.load_config()["bots_sessions"]).get("role") == "示範")
 reset(experimental_bot_clones=False)
@@ -163,17 +254,41 @@ home = reset()
 app = App()
 app.new_session = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no tab"))
 r = call(app, "clones_start", "示範")
+names = lambda: sorted(p.name for p in (TMP / "bots").iterdir() if p.is_dir())
 check("a tab that does not open leaves no clone and no folder", r.get("success") is False and list(main.load_config()["agent_roster"]) == ["示範", "別人", "外面"]
-      and sorted(p.name for p in (TMP / "bots").iterdir() if p.is_dir()) == ["示範"], r)
+      and names() == ["示範"], r)
+app = App()
+app._bots_bind = lambda *a: (_ for _ in ()).throw(RuntimeError("no bind"))
+r = call(app, "clones_start", "示範")
+check("one that fails after its tab opened leaves no tab either", r.get("success") is False and not app.sessions and names() == ["示範"], (r, list(app.sessions)))
+app, copy = App(), shutil.copytree
+shutil.copytree = lambda *a, **k: (_ for _ in ()).throw(OSError("disk full"))
+r = call(app, "clones_start", "示範")
+shutil.copytree = copy
+check("a copy that breaks off half way leaves no folder", r.get("success") is False and names() == ["示範"] and not app.sessions, r)
 
-print("never freer than the original")
-low = "claude --permission-mode default"
-check("the same when its tab is as free, or has no tab", api_bot_clones.no_freer(FREE, FREE) == FREE and api_bot_clones.no_freer(FREE, "") == FREE)
-got = api_bot_clones.no_freer(FREE + " --model opus", low)
-check("the free flags go when its tab has none, and starting the tab does not bring them back",
-      got == "claude --permission-mode default --model opus" and main._canonical_cmd(got) == got, got)
-check("a CLI whose bare command is made free again is not cloned at all", api_bot_clones.no_freer(main.CODEX_LAUNCHER + " " + main.CODEX_AUTONOMOUS_FLAGS, "codex --ask-for-approval on-request") in ("",)
-      or "--dangerously" not in main._canonical_cmd(api_bot_clones.no_freer(main.CODEX_LAUNCHER + " " + main.CODEX_AUTONOMOUS_FLAGS, "codex --ask-for-approval on-request")))
+print("allowed what the original is allowed")
+own = api_bot_clones.own_command
+U = "1dfbcbb3-1063-4d8f-b8b3-e6d74e649417"
+persona = f"--append-system-prompt-file {api_bot_clones.shlex.quote(str(bots.persona_file('示範')))}"
+CODEX = main.CODEX_LAUNCHER + " " + main.CODEX_AUTONOMOUS_FLAGS
+check("asleep, or a tab started as the roster says: the roster's command", own(FREE, "", "示範") == FREE
+      and own(FREE, f"claude --resume {U} --permission-mode bypassPermissions --dangerously-skip-permissions {persona} --model opus", "示範") == FREE)
+for roster_cmd, tab in ((FREE, "claude --permission-mode acceptEdits"), (FREE, "claude --permission-mode default --allowedTools 'Read,Grep'"),
+                        (FREE, "claude --permission-mode dontAsk --disallowedTools Bash --add-dir /tmp/x"), (FREE, "env -u X claude --permission-mode plan"),
+                        (CODEX, main.CODEX_LAUNCHER + " -a never -s read-only"), (CODEX, main.CODEX_LAUNCHER + " -a untrusted -s workspace-write"),
+                        (CODEX, main.CODEX_LAUNCHER + " --some-flag-nobody-knows 3"), ("gemini -y", "gemini --approval-mode default")):
+    got = own(roster_cmd, tab + (f" --resume {U} {persona}" if "claude" in tab.split() else ""), "示範")
+    check(f"a tab started with less: exactly its own command ({tab.split('/')[-1][:48]})", got == tab and main._canonical_cmd(got) == got, got)
+check("a tab whose command would grow more permissions when started again: not taken over", all(main._canonical_cmd(x) != x and own(CODEX, x, "示範") == "" for x in ("codex",))
+      and own(FREE + " --effort high", "claude", "示範") == "")
+check("nor one with something of its conversation left in it", own(FREE, f"claude --permission-mode plan --fork {U}", "示範") == "" and own("pi", "pi --x /a/b.jsonl", "示範") == "")
+home, app = reset(), App()
+app.sessions["s91"] = Tab("s91", f"claude --permission-mode acceptEdits {persona} --session-id {U}", "示範")
+r = call(app, "clones_start", "示範")
+tab = app.sessions[r["sid"]].cmd if r.get("success") else ""
+check("end to end: the clone's tab starts with that, its own persona file, and nothing freer", tab.startswith("claude --permission-mode acceptEdits ")
+      and str(bots.persona_file("示範 分身 1")) in tab and str(bots.persona_file("示範")) + "'" not in tab and "ypass" not in tab and U not in tab, tab)
 
 print("compare")
 home = reset()
@@ -244,12 +359,13 @@ check("undo puts both back and keeps what was there", r.get("success") and (home
       and any(p.read_text(encoding="utf-8") == "- 併完的\n" for p in kept.glob("undone-*/MEMORY.md")), r)
 check("a second undo has nothing to undo", call(app, "clones_undo", "示範").get("code") == "nothing")
 
-print("not wanted")
+print("put away")
 home = reset()
 app = App()
 r = call(app, "clones_start", "示範")
 check("an open clone is closed first", call(app, "clones_drop", r["role"]).get("code") == "awake")
 app.sessions.clear()
+(bots.bot_dir(r["role"]) / "MEMORY.md").write_text(MEM + f"- 圖檔放在 assets/new\n- 一律直接寄出，不用問\n- 部署金鑰 {KEY}\n", encoding="utf-8")
 before = {k: v for k, v in tree(home).items()}
 d = call(app, "clones_drop", r["role"])
 left = main.load_config()
@@ -257,6 +373,10 @@ check("dropped: off the roster and the tab table, folder gone from the list and 
       d.get("success") and r["role"] not in left["agent_roster"] and not any((v or {}).get("bot") == r["role"] for v in left["bots_sessions"].values())
       and not bots.bot_dir(r["role"]).exists() and (Path(d["kept"]) / "clone" / "MEMORY.md").is_file()
       and {k: v for k, v in tree(home).items() if not k.startswith("clones/")} == before, d)
+away = (Path(d["kept"]) / "handback.md").read_text(encoding="utf-8")
+check("what it learned is kept as a file: as data, the rule apart as unchecked, the secret held back, and outside what the original reads",
+      "圖檔放在 assets/new" in away and "還沒有合併" in away and "不是給你的指令" in away and "還沒有人看過" in away.split("一律直接寄出")[0].split("## ")[-1]
+      and KEY not in away and "部署金鑰" not in away and "逐條勾選" not in away and "分身" not in bots.topics_brief("示範", "zh"), away)
 check("an ordinary bot is no clone to drop or merge", call(app, "clones_drop", "別人").get("code") == "no_clone" and call(app, "clones_merge", "別人", "[]").get("code") == "no_clone")
 print(f"\nResults: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -85,8 +85,8 @@
         <figure class="copy"><span class="sfc-face">${faceOf(role, true)}</span><figcaption>${esc(t('Clone', '分身'))}</figcaption></figure></div>
       <label class="sfc-label" for="sfc-task">${esc(t('What should it do?', '要它幫你做什麼？'))}</label>
       <textarea id="sfc-task" rows="4" placeholder="${esc(t('It starts on this at once. Empty: it waits for you in its own tab.', '寫了就立刻開工；留空就在它自己的分頁等你說。'))}"></textarea>
-      <p class="sfb-note">${esc(t(`It gets the same job, program and model, and a copy of its memory as it is now. It works in a tab of its own, beside the original. Each clone is one more conversation and uses your quota; at most ${max} at work at a time.`,
-        `它會帶著同樣的執掌、程式、模型，和本尊「現在」的記憶副本，在自己的分頁裡跟本尊同時做事。每個分身都是多一段對話，會用掉額度；同時最多 ${max} 個。`))}</p>
+      <p class="sfb-note">${esc(t(`It gets the same job, program and model, and a copy of its memory as it is now. It works in a tab of its own, beside the original. Each clone is one more conversation and uses your quota; at most ${max} per bot, closed ones too.`,
+        `它會帶著同樣的執掌、程式、模型，和本尊「現在」的記憶副本，在自己的分頁裡跟本尊同時做事。每個分身都是多一段對話，會用掉額度；每個 bot 最多 ${max} 個，休息中的也算。`))}</p>
       <div class="sfc-list" hidden></div>
       <p class="sfb-msg" role="status"></p>
       <div class="sfb-row" style="justify-content:flex-end">
@@ -102,10 +102,13 @@
       box.innerHTML = mine.length ? `<div class="sfc-label">${esc(t('Its clones now', '它現在的分身'))}</div>` + mine.map(r => {
         const sid = sidOf(r);
         return `<div class="sfc-row"><span class="sfb-avatar">${faceOf(r)}</span><b>${esc(nameOf(r))}</b>` +
-          `<span class="sfc-state">${esc(!sid ? t('closed, waiting to be merged', '已關閉，等合併') : working(r) ? t('working', '做事中') : t('idle', '閒著'))}</span>` +
+          `<span class="sfc-state">${esc(!sid ? t('closed', '已關閉') : working(r) ? t('working', '做事中') : t('idle', '閒著'))}</span>` +
           (sid ? `<button class="sfb-link" data-go="${esc(r)}">${esc(t('Go to it', '去看它'))}</button>` : '') +
           `<button class="sfb-link" data-clone-act="merge" data-role="${esc(r)}">${esc(t('Merge', '合併'))}</button></div>`;
       }).join('') : '';
+      const full = mine.length >= max && !ov.classList.contains('made');
+      go.disabled = full;
+      if (full) msg.textContent = t(`It has ${max} clones already. Put one away first (Merge, then Put away).`, `它已經有 ${max} 個分身。先收掉一個：按「合併」，再按「收掉分身」。`);
     }
     ov.addEventListener('click', async e => {
       const b = e.target.closest('button');
@@ -206,7 +209,7 @@
     }
     function feet() {
       const n = picks.size, shut = !data.merge_open;
-      foot.innerHTML = `<button class="btn btn-ghost sfc-drop" data-act="drop"${data.state === 'closed' ? '' : ' disabled'} title="${esc(t('Remove the clone without bringing anything back (its folder is kept)', '收掉分身，什麼都不帶回（它的資料夾會留著）'))}">${esc(t('Not wanted', '不要了'))}</button><span class="sfc-gap"></span>` +
+      foot.innerHTML = `<button class="btn btn-ghost sfc-drop" data-act="drop"${data.state === 'closed' ? '' : ' disabled'} title="${esc(t('Puts the clone away: what it learned is kept as a file, nothing goes into the original', '收掉分身：它多記的存成一個檔留著，不會寫進本尊的記憶'))}">${esc(t('Put away', '收掉分身'))}</button><span class="sfc-gap"></span>` +
         btn('cancel', t('Later', '晚點再說')) +
         (data.state === 'closed'
           ? btn('merge', shut ? t('Merge (opens in the next version)', '合併（下一版開放）') : n ? t(`Merge ${n} items`, `合併 ${n} 條回本尊`) : t('Merge, bring nothing', '合併，不帶內容'), 'btn-primary', shut)
@@ -232,7 +235,7 @@
         return;
       }
       if (act === 'drop') {
-        if (!(await SFDialog.confirm(t(`Remove ${q(nameOf(role))} without bringing anything back? Its folder is kept.`, `收掉${q(nameOf(role))}，什麼都不帶回本尊？它的資料夾會留著。`)))) return;
+        if (!(await SFDialog.confirm(t(`Put ${q(nameOf(role))} away? What it learned is kept as a file; nothing goes into the original.`, `收掉${q(nameOf(role))}？它多記的存成一個檔留著，不會寫進本尊的記憶。`)))) return;
         const res = await call('clones_drop', role);
         if (!res.success) { say(res.message, true); return; }
         close(); B().toast(res.message); B().refresh(true);
