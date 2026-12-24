@@ -20,7 +20,13 @@
  * Shift+Enter send the CURRENT sheet's filled rows only (host.answerAll takes {id, text, action}); drafts of the other sheets stay
  * (boardDrafts), and so do the rows' actions (boardActs) and the last sheet (boardSheet), like the view mode.
  *
- * The pure parts (parseOptions, groupRows, relationsOf, waitedWords, idleWords) are exported for node: tests_board_table.js.
+ * Old questions: on 等你決定 every row has a 「不用管」 (Not needed) pick, and a bar above the table fills 「不用管」 into every empty box of
+ * the questions asked longer ago than the days chosen (3 / 7 / 14 days or all; 'boardSkipDays'), with a button that takes those fills
+ * back. Nothing closes until 送出: then each is an ordinary reply (the person's own hand, the rule the tidy keeps), and the askers of
+ * several 「不用管」 hear it in ONE line each (skipGroups), not a line per question.
+ *
+ * The pure parts (parseOptions, groupRows, relationsOf, waitedWords, idleWords, skipCandidates, isSkip, skipGroups) are exported for
+ * node: tests_board_table.js.
  */
 (function (root) {
   'use strict';
@@ -124,7 +130,27 @@
     const done = own ? String((d && d.done_when) || r.done_when || '') : '', detail = own ? String((d && d.detail) || '') : '';
     return { own, bud, over: budN != null && !!r.budget_over, done, detail, any: !!(done || detail) };
   }
-  const pure = { parseOptions, groupRows, relationsOf, waitedWords, idleWords, clip, cardBits };
+  const SKIP_DAYS = [3, 7, 14, 0], SKIP_WORDS = ['不用管', 'Not needed', '対応不要'];   // what the pick writes in each language (web/i18n_ja.js for the last)
+  const isSkip = text => SKIP_WORDS.includes(String(text || '').trim());
+  // The questions asked at least `days` days ago (0: all), oldest first: what the bar fills 「不用管」 into.
+  function skipCandidates(rows, data, days, nowS) {
+    const at = r => askedAt(r, data && data.get(r.id));
+    return rows.filter(r => !days || nowS - at(r) >= days * 86400).sort((a, b) => at(a) - at(b) || a.id - b.id).map(r => r.id);
+  }
+  // Items answered 「不用管」 that would tell the same asker, grouped by where the line goes (a tab's sid or a bot's key): a group of two
+  // or more is told in one line, on its first item. Answers that are not 「不用管」, and an asker with one, stay as they are.
+  function skipGroups(items, plans) {
+    const by = new Map();
+    for (const it of items) {
+      const p = plans.get(it.id);
+      if (it.action !== 'reply' || !isSkip(it.text) || !p || !p.line) continue;
+      const k = p.sid ? 'sid:' + p.sid : p.key ? 'key:' + p.key : '';
+      if (!k) continue;
+      (by.get(k) || by.set(k, []).get(k)).push(it);
+    }
+    return [...by.values()].filter(g => g.length > 1);
+  }
+  const pure = { parseOptions, groupRows, relationsOf, waitedWords, idleWords, clip, cardBits, skipCandidates, isSkip, skipGroups, SKIP_DAYS };
   if (typeof module !== 'undefined' && module.exports) module.exports = pure;
   if (typeof document === 'undefined') return;
 
@@ -160,6 +186,25 @@
     function saveActs() { const a = acts(); env.store.set('boardActs', Object.keys(a).length ? a : null); }
     const draftOf = id => String(drafts()[id] || '');
 
+    const skipWord = () => tr('Not needed', '不用管');
+    const skipDays = () => { const v = Number(env.store.get('boardSkipDays', 7)); return SKIP_DAYS.includes(v) ? v : 7; };
+    const daysWord = d => (d ? tr(`asked ${d}+ days ago`, `問了 ${d} 天以上`) : tr('all of them', '全部'));
+    const skipLive = c => liveOf(c);
+    function skipState(c) {
+      const live = skipLive(c), cand = skipCandidates(live, st.data, skipDays(), env.nowS()), ids = new Set(cand);
+      const empty = live.filter(r => ids.has(r.id) && !draftOf(r.id).trim()).length, filled = live.filter(r => isSkip(draftOf(r.id))).length;
+      return { cand: cand.length, empty, filled };
+    }
+    function skipBarHtml(c) {
+      const s = skipState(c), d = skipDays();
+      const opt = v => `<option value="${v}"${v === d ? ' selected' : ''}>${esc(daysWord(v))}</option>`;
+      return `<div class="btskip" role="group" data-guide="board-skip" aria-label="${esc(tr('Clear old questions', '清掉舊題目'))}">` +
+        `<span class="btskl">${esc(tr('Old questions:', '舊題目：'))}</span>` +
+        `<select class="btskd" data-act="btskipdays" aria-label="${esc(tr('Which questions', '哪些題目'))}">${SKIP_DAYS.map(opt).join('')}</select>` +
+        `<button type="button" class="wa" data-act="btskipfill"${s.empty ? '' : ' disabled'}>${esc(!s.empty ? tr('No empty box to fill', '沒有空格可填') : s.empty === 1 ? tr('Fill “Not needed” into 1 question', '這 1 題填「不用管」') : tr(`Fill “Not needed” into ${s.empty} questions`, `這 ${s.empty} 題填「不用管」`))}</button>` +
+        `<button type="button" class="wa" data-act="btskipundo"${s.filled ? '' : ' disabled'}>${esc(tr(`Take back “Not needed” (${s.filled})`, `收回「不用管」（${s.filled}）`))}</button>` +
+        `<span class="btskh">${esc(tr('Nothing closes until you send; boxes you already wrote in are left alone.', '按「送出」才會關掉；已經寫了字的格子不會被蓋掉。'))}</span></div>`;
+    }
     const sheetLabel = key => (key === 'ask' ? tr('Waiting for you', '等你決定') : '');
     function sheets() {
       const lanes = env.sheets ? env.sheets() : [], by = new Map(lanes.map(l => [l.p, l]));
@@ -250,8 +295,9 @@
       const key = c.key, ask = key === 'ask', d = dataOf(r.id), q = (d && d.title) || r.title || '', next = (d && d.next_step) || r.next_step || '', sent = st.sent.has(r.id);
       const cb = cardBits(r, d, tr), msg = st.msgs.get(r.id), notes = (d && d.notes) || [], chips = rel.get(r.id) || [], dis = st.busy || sent ? ' readonly' : '';
       const opts = ask ? parseOptions(q + '\n' + next).slice(0, 12) : [], m = c.meta.get(r.id);
-      const picks = opts.length ? `<div class="btpicks" role="group" aria-label="${esc(tr('Quick picks from the question', '問題裡列的選項'))}">` +
-        opts.map((o, i) => `<button type="button" class="btpick" data-act="btpick" data-id="${r.id}" data-i="${i}" tabindex="-1" title="${esc(o.insert)}">${esc(o.label + (o.text ? ' ' + clip(o.text, 14) : ''))}</button>`).join('') + '</div>' : '';
+      const picks = ask ? `<div class="btpicks" role="group" aria-label="${esc(tr('Quick picks from the question', '問題裡列的選項'))}">` +
+        opts.map((o, i) => `<button type="button" class="btpick" data-act="btpick" data-id="${r.id}" data-i="${i}" tabindex="-1" title="${esc(o.insert)}">${esc(o.label + (o.text ? ' ' + clip(o.text, 14) : ''))}</button>`).join('') +
+        `<button type="button" class="btpick btskip1" data-act="btpick" data-id="${r.id}" data-i="skip" tabindex="-1" title="${esc(tr('This question no longer matters: it closes when you send', '這題已經不需要了：送出後就關掉'))}">${esc(skipWord())}</button></div>` : '';
       const head = ask ? `<span class="nid">#${r.id}</span><span class="btwait" data-id="${r.id}">${esc(waitedWords(ago(r), env.isZh(), tr))}</span>`
         : `<span class="nid">#${r.id}</span>${m && m.why ? `<span class="btrsn">${esc(m.why)}</span>` : ''}<span class="btst">${esc(env.statusLabel(r))}</span>` +
           (cb.own ? `<span class="btmine">${esc(tr('Opened by you', '你開的'))}</span>` : '') +
@@ -295,11 +341,13 @@
         `<div class="btfr">${ask ? `<button type="button" class="wa" data-act="btrel"${rs.off ? ' disabled' : ''} title="${esc(rs.off ? rs.why : tr(`Ask ${rs.name} to find questions that depend on each other`, `請 ${rs.name} 找出互相牽動的題目`))}">${SFIcons.html('sparkle')}${esc(tr('Ask the main bot to mark related questions', '請主要 bot 標出相關題目'))}</button>` : ''}` +
         `<button type="button" class="wa ok" data-act="btsend"${st.busy || !f ? ' disabled' : ''}>${esc(sendLabel(f, c.key))}</button></div></div>`;
     }
+    // 等你決定's count is the real number: when the list the page got was cut, it says how many are shown of how many.
+    const countOf = s => { const t = s.key === 'ask' && env.totals ? Number((env.totals() || {}).decisions) || 0 : 0; return t > s.rows.length ? `${s.rows.length}/${t}` : String(s.rows.length); };
     function tabsHtml(sh, c) {
       return `<div class="btsheets" role="tablist" aria-label="${esc(tr('Sheets of the table', '表格的分頁'))}">` + sh.map(s => {
         const on = s === c, f = on ? 0 : filledOf(s);
         return `<button type="button" role="tab" class="btsheet${on ? ' on' : ''}" id="bt-tab-${s.key}" data-act="btsheet" data-sheet="${s.key}" aria-selected="${on}" aria-controls="bt-panel" tabindex="${on ? 0 : -1}"${s.key === 'p1' ? ` title="${esc(tr('Overdue tasks. The questions waiting for you are on the first sheet, not counted here.', '逾期的任務。等你決定的題目在第一頁，不重複算在這裡。'))}"` : ''}>` +
-          `<span class="btsn">${esc(s.label)}</span><b class="cnt">${s.rows.length}</b>` +
+          `<span class="btsn">${esc(s.label)}</span><b class="cnt">${esc(countOf(s))}</b>` +
           (f ? `<span class="btfl2" title="${esc(tr(`${f} filled`, `已填 ${f}`))}">${esc(tr(`${f} filled`, `已填 ${f}`))}</span>` : '') + '</button>';
       }).join('') + '</div>';
     }
@@ -321,12 +369,13 @@
       }).join('');
       const cap = ask ? tr('Questions waiting for your decision', '等你決定的題目') : c.label;
       const th = ask ? [tr('Question', '問題'), tr('Your answer', '你的回答')] : [tr('Task', '任務'), tr('Your note', '你的留言')];
-      return panel(`<table class="bttable"><caption class="sr">${esc(cap)}</caption><thead><tr><th scope="col">${esc(th[0])}</th><th scope="col">${esc(th[1])}</th></tr></thead>${body}</table>`, footHtml(sh, c));
+      return panel((ask ? skipBarHtml(c) : '') + `<table class="bttable"><caption class="sr">${esc(cap)}</caption><thead><tr><th scope="col">${esc(th[0])}</th><th scope="col">${esc(th[1])}</th></tr></thead>${body}</table>`, footHtml(sh, c));
     }
     function sig() {
       const sh = sheets(), c = cur(sh), rs = relState();
       const rows = c.key === 'ask' ? c.rows.map(r => r.id + ':' + r.updated_at + ':' + (r.requester_key || r.requester)) : c.rows.map(r => r.id + ':' + r.updated_at + ':' + actOf(r, c.key));
-      return ['t', st.ver, c.key, sh.map(s => s.key + s.rows.length).join(','), rows.join(','), env.all().length, st.busy, st.sent.size, elsewhere(sh, c),
+      const sk = c.key === 'ask' ? skipState(c) : null;
+      return ['t', st.ver, c.key, sh.map(s => s.key + countOf(s)).join(','), sk ? [skipDays(), sk.cand, sk.empty, sk.filled].join(':') : '', rows.join(','), env.all().length, st.busy, st.sent.size, elsewhere(sh, c),
         rs.off, st.rel.msg, st.result ? st.result.text : '', env.lang ? env.lang() : ''].join('#');
     }
     const hold = () => st.composing;
@@ -367,10 +416,11 @@
 
     function pick(body, id, i) {
       const r = env.rows().find(x => x.id === id), d = dataOf(id); if (!r) return;
-      const o = parseOptions(((d && d.title) || r.title || '') + '\n' + ((d && d.next_step) || r.next_step || ''))[i]; if (!o) return;
+      const opts = parseOptions(((d && d.title) || r.title || '') + '\n' + ((d && d.next_step) || r.next_step || ''));
+      const o = i === 'skip' ? { insert: skipWord() } : opts[Number(i)]; if (!o) return;
       const ta = body.querySelector(`textarea.btbox[data-id="${id}"]`); if (!ta || ta.readOnly) return;
-      const cur0 = ta.value, all = parseOptions(((d && d.title) || r.title || '') + '\n' + ((d && d.next_step) || r.next_step || '')).map(x => x.insert);
-      ta.value = !cur0.trim() || all.includes(cur0.trim()) ? o.insert : cur0.replace(/\s+$/, '') + '\n' + o.insert;
+      const cur0 = ta.value, all = opts.map(x => x.insert);
+      ta.value = i === 'skip' || !cur0.trim() || all.includes(cur0.trim()) || isSkip(cur0) ? o.insert : cur0.replace(/\s+$/, '') + '\n' + o.insert;
       drafts()[id] = ta.value; saveDrafts(); grow(ta); syncFoot(body);
       try { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) {}
     }
@@ -390,6 +440,25 @@
       const m = body.querySelector(`.btmsg[data-id="${id}"]`); if (m) { m.textContent = ''; m.className = 'btmsg'; }
       syncFoot(body);
     }
+    function skipFill(body) {
+      const c = cur(); if (!c || c.key !== 'ask' || st.busy) return;
+      const ids = new Set(skipCandidates(skipLive(c), st.data, skipDays(), env.nowS())); let n = 0;
+      for (const r of skipLive(c)) if (ids.has(r.id) && !draftOf(r.id).trim()) { drafts()[r.id] = skipWord(); n++; }
+      saveDrafts(); bump(); env.render(true);
+      env.toast(n ? tr(`Filled “Not needed” into ${n}. Check them, then send.`, `已在 ${n} 題填「不用管」。看過再按送出。`) : tr('Nothing to fill.', '沒有可以填的。'));
+    }
+    function skipUndo(body) {
+      const c = cur(); if (!c || c.key !== 'ask' || st.busy) return; let n = 0;
+      for (const r of skipLive(c)) if (isSkip(draftOf(r.id))) { delete drafts()[r.id]; n++; }
+      saveDrafts(); bump(); env.render(true);
+      env.toast(tr(`Took back ${n}.`, `已收回 ${n} 題。`));
+    }
+    function skipLine(group) {
+      const shown = group.slice(0, 40), more = group.length - shown.length, zh = env.isZh();
+      const list = shown.map(it => `#${it.id}${zh ? '「' : ' “'}${clip(it.row.title || '', 30)}${zh ? '」' : '”'}`).join(zh ? '、' : '; ');
+      const tail = more ? tr(` and ${more} more`, `，另外 ${more} 題`) : '';
+      return tr(`(Board) I marked these ${group.length} as not needed; they are closed: ${list}${tail}`, `（看板）這 ${group.length} 題我標成「不用管」，已關：${list}${tail}`);
+    }
     const OK_WORDS = { note: () => tr('Note added.', '已留言。'), done: () => tr('Marked done.', '已標成做好了。') };
     async function sendAll(body) {
       if (st.busy) return;
@@ -400,6 +469,10 @@
       for (const ta of body.querySelectorAll('textarea.btbox')) ta.readOnly = true;
       syncFoot(body); const rs = body.querySelector('.btres'); if (rs) rs.textContent = tr('Sending…', '送出中…');
       const plans = new Map(items.map(it => [it.id, env.tellPlan ? env.tellPlan(it.row, it.text, it.action) : null]));
+      for (const g of skipGroups(items, plans)) {
+        const head = plans.get(g[0].id); plans.set(g[0].id, Object.assign({}, head, { line: skipLine(g), group: g.length }));
+        for (const it of g.slice(1)) plans.set(it.id, { grouped: g[0].id, name: head.name });
+      }
       let r; try { r = await h.answerAll(items.map(x => { const p = plans.get(x.id), o = { id: x.id, text: x.text, action: x.action }; if (p && p.sid) o.tell = { sid: p.sid, line: p.line }; return o; })); } catch (e) { r = { success: false, message: String(e) }; }
       r = r || { success: false };
       const by = new Map((r.results || []).map(x => [Number(x.id), x]));
@@ -412,9 +485,10 @@
           else st.msgs.set(it.id, { text: OK_WORDS[it.action](), ok: true });
           const p = plans.get(it.id);
           let t = null;
-          if (p && p.sid) t = { told: !!x.told, name: p.name };
+          if (p && p.grouped) t = null;
+          else if (p && p.sid) t = { told: !!x.told, name: p.name };
           else if (p && !p.line) t = { told: p.told, name: p.name };
-          else { try { t = await env.tellAsker(it.row, it.text, it.action); } catch (e) { t = { told: false, name: '' }; } }
+          else { try { t = await env.tellAsker(it.row, it.text, it.action, p && p.group ? p.line : ''); } catch (e) { t = { told: false, name: '' }; } }
           if (t && t.told) told++; else if (t && t.told === false) noTell.push(t.name || String(it.row.requester || it.row.owner || ''));
         } else if (x && x.code !== 'empty') st.msgs.set(it.id, { text: x.message || tr('It did not work.', '沒有成功。'), bad: true });
         else if (!x) st.msgs.set(it.id, { text: r.message || tr('It did not work. Try again later.', '沒有成功，稍後再試一次。'), bad: true });
@@ -453,13 +527,19 @@
       body.addEventListener('click', ev => {
         const b = ev.target.closest('[data-act^="bt"]'); if (!b || !body.contains(b)) return;
         const a = b.dataset.act;
-        if (a === 'btpick') pick(body, Number(b.dataset.id), Number(b.dataset.i));
+        if (a === 'btpick') pick(body, Number(b.dataset.id), b.dataset.i === 'skip' ? 'skip' : Number(b.dataset.i));
+        else if (a === 'btskipfill') skipFill(body);
+        else if (a === 'btskipundo') skipUndo(body);
         else if (a === 'btgo') go(body, Number(b.dataset.id));
         else if (a === 'btsend') sendAll(body);
         else if (a === 'btrel') askRelated(body);
         else if (a === 'btsheet') showSheet(body, b.dataset.sheet, true);
       });
-      body.addEventListener('change', ev => { const t = ev.target; if (t && t.dataset && t.dataset.act === 'btact' && t.checked) chooseAct(body, Number(t.dataset.id), t.value); });
+      body.addEventListener('change', ev => {
+        const t = ev.target; if (!t || !t.dataset) return;
+        if (t.dataset.act === 'btact' && t.checked) chooseAct(body, Number(t.dataset.id), t.value);
+        else if (t.dataset.act === 'btskipdays') { const v = Number(t.value); env.store.set('boardSkipDays', SKIP_DAYS.includes(v) && v !== 7 ? v : null); bump(); env.render(true); }
+      });
       body.addEventListener('input', ev => {
         const ta = ev.target.closest && ev.target.closest('textarea.btbox'); if (!ta) return;
         drafts()[ta.dataset.id] = ta.value; saveDrafts(); grow(ta); syncFoot(body);

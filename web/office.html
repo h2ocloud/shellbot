@@ -2471,7 +2471,8 @@ const boardHost = () => (HOST ? (HOST.board || null) : (typeof DEMO_BOARD !== 'u
 const listOf = v => (Array.isArray(v) ? v.filter(x => x && x.id != null) : []);
 function setBoard(b) {
   const ti = b && b.tidy && Number(b.tidy.at) > 0 ? { at: Number(b.tidy.at), to: String(b.tidy.to || ''), count: Number(b.tidy.count) || 0 } : null;
-  const nb = { decisions: listOf(b && b.decisions), stuck: listOf(b && b.stuck), open: listOf(b && b.open), tidy: ti };
+  const tot = b && b.totals && typeof b.totals === 'object' ? { decisions: Number(b.totals.decisions) || 0, open: Number(b.totals.open) || 0 } : null;
+  const nb = { decisions: listOf(b && b.decisions), stuck: listOf(b && b.stuck), open: listOf(b && b.open), tidy: ti, totals: tot };
   nb.all = nb.decisions.concat(nb.stuck, nb.open);
   if (vstate.tidy && ((ti && ti.at >= vstate.tidy.at - 5) || nowS() - vstate.tidy.seen > 8)) vstate.tidy = null;
   const j = JSON.stringify(nb); if (j === M.boardJson) return;
@@ -2905,14 +2906,14 @@ function tableSheets() {
 const BT = !APP && window.SFBoardTable ? window.SFBoardTable.create({
   tr, esc, nowS, isZh, hhmm, actorName, store, host: boardHost, whoBtn, lang: window.__sfLang,
   rows: () => (M.board ? M.board.all.filter(isQuestion) : []), all: () => (M.board ? M.board.all : []), loaded: () => !!M.board,
-  sheets: tableSheets, canDone, idleOf: t => idleOf(t, M.board), statusLabel: t => (ST_EN[t.status] ? tr(ST_EN[t.status], ST_ZH[t.status]) : String(t.status || '')),
+  sheets: tableSheets, totals: () => (M.board && M.board.totals) || null, canDone, idleOf: t => idleOf(t, M.board), statusLabel: t => (ST_EN[t.status] ? tr(ST_EN[t.status], ST_ZH[t.status]) : String(t.status || '')),
   primaryName: () => { const pe = M.primaryId ? M.ents.get('b:' + M.primaryId) : null; return pe && !pe.gone ? pe.who.name : ''; },
   toast: m => toast(m), openCard: id => openDetail(id), render: force => renderView(!!force),
   tellPlan: tableTellPlan,
-  async tellAsker(row, text, mode) {
+  async tellAsker(row, text, mode, line) {
     const p = tableTellPlan(row, text, mode);
     if (!p.line) return { told: p.told, name: p.name };
-    let q = null; try { q = await tellChat().send(p.key || '', p.line, false); } catch (err) { q = null; }
+    let q = null; try { q = await tellChat().send(p.key || '', line || p.line, false); } catch (err) { q = null; }
     return { told: !!(q && q.success !== false), name: p.name };
   },
 }) : null;

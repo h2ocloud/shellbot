@@ -240,6 +240,19 @@ print("the overview and the page method")
 app = App()
 ov = json.loads(app.tasks_overview())
 check("tasks_overview: tidy is null before any request", ov["success"] and ov["tidy"] is None, ov.get("tidy"))
+n_open = len(ss.listing(limit=10000))
+check("tasks_overview carries the real totals (decisions waiting for the person, every open task) and the most a list holds",
+      ov["totals"] == {"decisions": 1, "open": n_open, "max": api_tasks.BOARD_MAX} and len(ov["decisions"]) == 1 and len(ov["open"]) == n_open, ov.get("totals"))
+for i in range(55):
+    ss.add(f"示範：等你決定 {i}", actor="示範秘書長", owner=ss.USER, requester="示範秘書長", status="waiting", kind="decision", now=NOW - 2 * 3600)
+ov2 = json.loads(app.tasks_overview())
+check("…more than 50 questions waiting: all of them come (the list used to stop at 50 and the board said 50)",
+      len(ov2["decisions"]) == 56 and ov2["totals"]["decisions"] == 56, (len(ov2["decisions"]), ov2["totals"]))
+ss_ids = [t["id"] for t in ov2["decisions"] if t["title"].startswith("示範：等你決定 ")]
+for i in ss_ids:
+    ss.update(i, actor="示範秘書長", status="dropped")
+check("the tidy's how-to: no note on a question only to say it still waits; suggest 「不用管」 once instead",
+      all(w in App()._tidy_text([dict(ss.get(T_DEC, events=False), idle_s=4 * DAY)], 3) for w in ("不要只為了說「還在等」就留言", "整理：建議不用管")))
 r = json.loads(app.task_tidy())
 check("task_tidy() answers JSON {success, code, message, count, to}", r["success"] and r["code"] == "sent" and r["count"] == 4
       and r["to"] == "示範秘書長" and set(r) == {"success", "code", "message", "count", "to"}, r)

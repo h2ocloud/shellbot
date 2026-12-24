@@ -295,11 +295,11 @@ def run(browser, engine):
     print(f"[{engine}] quick picks")
     page = new_page(browser, errors, prefs={"boardView": "table"})
     fr = open_board(page, table=True)
-    pk = lambda i: fr.evaluate("(i) => [...document.querySelectorAll(`#bt-row-${i} .btpick`)].map(b => b.textContent.trim())", i)
+    pk = lambda i: fr.evaluate("(i) => [...document.querySelectorAll(`#bt-row-${i} .btpick:not(.btskip1)`)].map(b => b.textContent.trim())", i)   # 不用管 (every row): tests_board_skip_ui.py
     check("①② in one line: two buttons", pk(41) == ["① 週四", "② 週五"], pk(41))
     check("(1) (2) on lines: two buttons", pk(42) == ["1 帶上", "2 先不要"], pk(42))
     check("A. B.: two buttons", pk(43) == ["A 正式版", "B 輕鬆版"], pk(43))
-    check("plain text has none (and neither the long question)", pk(44) == [] and pk(45) == [] and fr.evaluate("document.querySelectorAll('#bt-row-44 .btpicks').length") == 0
+    check("plain text has none (and neither the long question): only the 不用管 every question has", pk(44) == [] and pk(45) == [] and fr.evaluate("[...document.querySelectorAll('#bt-row-44 .btpick')].map(b => b.textContent.trim()).join()") == "不用管"
           and pk(41) != [], (pk(44), pk(45)))
     fr.click('#bt-row-41 .btpick >> nth=0')
     check("a pick puts the option into the box", val(fr, 41) == "① 週四", val(fr, 41))

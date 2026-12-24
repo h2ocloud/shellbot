@@ -384,7 +384,7 @@
       tasksAt = Date.now();
       try {
         const r = await source.call('tasks_overview');
-        if (r && r.success) { tasks = { open: r.open || [], stuck: r.stuck || [], decisions: r.decisions || [], tidy: r.tidy || null }; if (root.SFBoard) { root.SFBoard.note(tasks.decisions.length, tasks.decisions); if (root.SFBoard.noteDeliv) root.SFBoard.noteDeliv(r.deliverables); } noteDeliv(r.deliverables); }
+        if (r && r.success) { tasks = { open: r.open || [], stuck: r.stuck || [], decisions: r.decisions || [], tidy: r.tidy || null, totals: r.totals || null }; if (root.SFBoard) { root.SFBoard.note(tasks.decisions.length, tasks.decisions); if (root.SFBoard.noteDeliv) root.SFBoard.noteDeliv(r.deliverables); } noteDeliv(r.deliverables); }
       } catch (_) {}
     }
     // as the local tasks, never on the 3 s tick; the answer is the host's own (it caches what it read from the other computers).

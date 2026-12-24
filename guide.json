@@ -434,6 +434,21 @@
       }
     },
     {
+      "id": "board-skip",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.75.6",
+      "title": {
+        "en": "Clear old questions",
+        "zh": "清掉舊題目"
+      },
+      "body": {
+        "en": "On the table's Waiting for you sheet, each question has a Not needed pick; the bar above fills it into the empty boxes of questions asked 3, 7 or 14+ days ago, or all. Nothing closes until you send; Take back clears them. The count is the real number waiting.",
+        "zh": "表格的「等你決定」每題都有「不用管」快選；上面那條可以把問了 3、7、14 天以上（或全部）的題目，空著的格子一次填「不用管」。按「送出」才會關掉，「收回」可以把這些格子清回空白。頁籤上的數字是真正在等你的題數。"
+      }
+    },
+    {
       "id": "board-new-card",
       "surfaces": [
         "desktop"

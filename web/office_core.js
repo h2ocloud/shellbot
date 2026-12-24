@@ -95,6 +95,11 @@
     const o = x && typeof x === 'object' ? x : null, at = o ? Number(o.at) : 0;
     return at > 0 ? { at, to: clip(o.to, 60), count: Math.max(0, Number(o.count) || 0) } : null;
   }
+  // How many there really are (tasks_overview `totals`): the board says shown/total when a list was cut.
+  function totalsOf(x) {
+    const o = x && typeof x === 'object' ? x : null;
+    return o ? { decisions: Math.max(0, Number(o.decisions) || 0), open: Math.max(0, Number(o.open) || 0) } : null;
+  }
   function slotsOf(s) {
     const o = s && typeof s === 'object' ? s : {}, iv = Number(o.interval);
     const cal = (Array.isArray(o.calendar) ? o.calendar : []).slice(0, 200).map(c => {
@@ -209,7 +214,7 @@
     for (const tab of tabs) if (tab.loop && !tab.role && tab.kind !== 'temp') loopOn(tab, '', String(tab.label || tab.sid));
     const who = whoOf(roles, roster, tabs);
     for (const b of bots) { delete b.sid; }
-    return { bots, temps, peers, helpers, handoffs: [], board: Object.assign(boardOf(I.tasks, who, now), { tidy: tidyOf(I.tasks && I.tasks.tidy) }), loops };
+    return { bots, temps, peers, helpers, handoffs: [], board: Object.assign(boardOf(I.tasks, who, now), { tidy: tidyOf(I.tasks && I.tasks.tidy), totals: totalsOf(I.tasks && I.tasks.totals) }), loops };
   }
 
   const EV_KIND = { working: 'work', decision: 'decision', stuck: 'stuck', done: 'done', idle: 'idle', asleep: 'sleep' };

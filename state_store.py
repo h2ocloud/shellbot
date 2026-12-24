@@ -288,6 +288,20 @@ def listing(*, owner=None, requester=None, status="open", kind=None, limit: int 
         con.close()
 
 
+def count(*, owner=None, kind=None, path=None) -> int:
+    """How many open tasks there are (of this owner and kind when given): the board says it when its lists are cut."""
+    where, args = [f"status IN ({','.join('?' * len(OPEN))})"], list(OPEN)
+    for col, val in (("owner", owner), ("kind", kind)):
+        if val is not None:
+            where.append(f"{col}=?")
+            args.append(val)
+    con = _open(path)
+    try:
+        return int(con.execute("SELECT COUNT(*) FROM tasks WHERE " + " AND ".join(where), args).fetchone()[0])
+    finally:
+        con.close()
+
+
 def question_context(ids, *, keep: int = 60, path=None) -> dict:
     """What the board's table needs about some tasks that a list row does not carry: the whole task row
     (created_at, the full next_step), its parent, children and what it depends on, and `note_events`: its `keep`

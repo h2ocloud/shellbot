@@ -2140,5 +2140,22 @@ window.SF_JA = {
   "It has {} clones already. Put one away first (Merge, then Put away).": "すでに分身が{}つあります。先に1つ片付けてください（「統合」から「片付ける」）。",
   "Done: {} items handed to {}, which reads them and folds them into its memory. Its memory from before is kept.": "統合しました：{}件を{}に渡しました。本体が読んで自分の記憶に取り込みます。統合前の記憶は残してあります。",
   "closed": "終了",
-  "closed, waiting to be merged": "終了、統合待ち"
+  "closed, waiting to be merged": "終了、統合待ち",
+  "Clear old questions": "古い質問を片付ける",
+  "Fill “Not needed” into 1 question": "この 1 件に「対応不要」を入れる",
+  "Fill “Not needed” into {} questions": "この {} 件に「対応不要」を入れる",
+  "No empty box to fill": "入れられる空欄はありません",
+  "Not needed": "対応不要",
+  "Nothing closes until you send; boxes you already wrote in are left alone.": "「送信」するまで閉じません。すでに書いた欄はそのままです。",
+  "Nothing to fill.": "入れるものはありません。",
+  "Old questions:": "古い質問：",
+  "This question no longer matters: it closes when you send": "この質問はもう対応不要：送信すると閉じます",
+  "Which questions": "対象の質問",
+  "all of them": "すべて",
+  "asked {}+ days ago": "{} 日以上前の質問",
+  "Take back “Not needed” ({})": "「対応不要」を取り消す（{}）",
+  "Filled “Not needed” into {}. Check them, then send.": "{} 件に「対応不要」を入れました。確認してから送信してください。",
+  "Took back {}.": "{} 件を取り消しました。",
+  " and {} more": "、ほか {} 件",
+  "(Board) I marked these {} as not needed; they are closed: {}{}": "（ボード）この {} 件は「対応不要」にして閉じました：{}{}"
 };

@@ -85,5 +85,21 @@ check('zh: just now, minutes, hours, days', T.idleWords(10, true) === '剛剛動
 check('en: just now, minutes, hours, days', T.idleWords(10, false) === 'moved just now' && T.idleWords(600, false) === 'idle 10 min' && T.idleWords(7300, false) === 'idle 2 h' && T.idleWords(86400, false) === 'idle 1 d');
 check('a negative or missing age is just now', T.idleWords(-5, true) === '剛剛動過' && T.idleWords(undefined, false) === 'moved just now');
 
+// 「不用管」: which questions the bar fills, the words it recognises, and the askers told in one line.
+{
+  const D = 86400, now = 100 * D;
+  const rows = [{ id: 1, updated_at: now - 10 * D }, { id: 2, updated_at: now - 2 * D }, { id: 3, updated_at: now - 8 * D }, { id: 4, updated_at: now - 1 }];
+  const data = new Map([[2, { created_at: now - 20 * D }]]);
+  check('skip: asked 7+ days ago, oldest first; the asked time (created_at) wins over the row\'s', JSON.stringify(T.skipCandidates(rows, data, 7, now)) === '[2,1,3]');
+  check('skip: 0 days = all of them', JSON.stringify(T.skipCandidates(rows, null, 0, now)) === '[1,3,2,4]');
+  check('skip: only the exact words, trimmed', T.isSkip(' 不用管\n') && T.isSkip('Not needed') && T.isSkip('対応不要') && !T.isSkip('不用管，先放著') && !T.isSkip('不要') && !T.isSkip(''));
+  const items = [1, 2, 3, 4, 5].map(id => ({ id, text: id === 4 ? '先不要' : '不用管', action: 'reply' })).concat([{ id: 6, text: '不用管', action: 'note' }]);
+  const plans = new Map([[1, { sid: 's1', line: 'x' }], [2, { sid: 's1', line: 'x' }], [3, { key: 'b:a', line: 'x' }], [4, { sid: 's1', line: 'x' }], [5, { key: 'b:a', line: 'x' }], [6, { sid: 's1', line: 'x' }]]);
+  const g = T.skipGroups(items, plans).map(x => x.map(i => i.id).join(','));
+  check('skip: one group per asker, 「不用管」 replies only (not the typed answer, not a note)', JSON.stringify(g) === '["1,2","3,5"]');
+  check('skip: one alone, or no line to send, is no group', T.skipGroups(items.slice(0, 1), plans).length === 0 && T.skipGroups(items, new Map([[1, { told: false }]])).length === 0);
+}
+
 console.log(fails ? `\n${fails} failed` : '\nALL PASS');
 process.exit(fails ? 1 : 0);
+
