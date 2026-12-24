@@ -135,6 +135,23 @@
       }
     },
     {
+      "id": "bot-clones",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.75.6",
+      "flag": "experimental_bot_clones",
+      "open": "settings:bots",
+      "title": {
+        "en": "Clones of a bot",
+        "zh": "Bot 分身"
+      },
+      "body": {
+        "en": "Much work for one bot? Make a clone of it: same job, a copy of its memory, working beside it in its own tab (two at a time). When things are quieter, press Merge on its row to see what it learned that the original does not have. Off by default.",
+        "zh": "很多事都想找同一個 bot？按「開分身」複製一個：同樣執掌、帶著它的記憶，在自己的分頁分頭做事（同時最多兩個）。不忙的時候按分身那列的「合併」，看它比本尊多記了什麼。預設關閉。"
+      }
+    },
+    {
       "id": "chat-view",
       "surfaces": [
         "desktop"

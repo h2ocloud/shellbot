@@ -209,6 +209,7 @@ class BotsApiMixin:
             "primary": bots.primary_role(raw),
             "primaries": bots.primary_roles(raw),
             "memory_root": str(bots.memory_root()),
+            "clones": self._clones_state(cfg),
         }, ensure_ascii=False)
 
     def _bots_list_for_sfctl(self) -> dict:
@@ -1152,6 +1153,9 @@ class BotsApiMixin:
             table = cfg.get("bots_sessions") or {}
             for sid in [k for k, v in table.items() if (v or {}).get("bot") == role]:
                 table.pop(sid, None)
+            for other in roster.values():          # a clone whose original goes is a bot like any other
+                if bots.is_bot(other) and other["bot"].get("clone_of") == role:
+                    other["bot"].pop("clone_of")
         _update(_mut)
         if out.get("missing"):
             return json.dumps({"success": False, "message": _(f'"{role}" is not a bot', f"「{role}」不是 bot")})
@@ -1181,8 +1185,8 @@ class BotsApiMixin:
                                   with_ack=with_ack, autosave=autosave, topics=bots.topics_brief(role),
                                   tasks=getattr(self, "_tasks_brief", lambda _r: "")(role))
 
-    def bots_open(self, role: str) -> str:
-        """Wake a bot: focus its tab if it has one, else open one and hand it its brief."""
+    def bots_open(self, role: str, task: str = "") -> str:
+        """Wake a bot: focus its tab if it has one, else open one and hand it its brief (and `task` with it)."""
         cfg = _cfg()
         raw = cfg.get("agent_roster") or {}
         entry = raw.get(role)
@@ -1204,14 +1208,14 @@ class BotsApiMixin:
                 return json.dumps({"success": False, "message": _(
                     f'"{label}" is still being woken; try again in a moment', f"「{label}」還在叫醒中，等一下再試")})
         try:
-            return self._bots_open_claimed(role, _cfg(), entry, label)
+            return self._bots_open_claimed(role, _cfg(), entry, label, task)
         finally:
             with _OPENING_LOCK:
                 if _OPENING.get(role) is mine:
                     del _OPENING[role]
             mine.set()
 
-    def _bots_open_claimed(self, role: str, cfg: dict, entry: dict, label: str) -> str:
+    def _bots_open_claimed(self, role: str, cfg: dict, entry: dict, label: str, task: str = "") -> str:
         """bots_open's check and open, run by the one caller that holds the role's slot (a later caller finds its tab)."""
         for sid in list(self.sessions):
             if self._bots_role_of(sid, cfg) != role:
@@ -1221,6 +1225,9 @@ class BotsApiMixin:
                                    "details": {"sid": sid, "existed": True}})
             _dlog("bots", f"open role={role!r}: its tab {sid} is gone (process or tmux session); closing it and opening a new one")
             self.close_session(sid, reason="bot-dead")
+        blocked = self._clones_wake_block(role, entry, cfg)
+        if blocked:
+            return json.dumps({"success": False, "message": blocked}, ensure_ascii=False)
         roster = self._agent_roster_config(cfg)
         cmd = launch_cmd.without_session((roster.get(role) or {}).get("cmd") or entry.get("cmd") or "claude") or "claude"
         pin = agent_model.pinned(str(entry.get("cmd") or ""), entry.get("model"))
@@ -1234,13 +1241,13 @@ class BotsApiMixin:
         self._bots_bind(sid, role)
         bots.ensure_dirs(role)
         if bots.is_memory_bot(entry) or launch == cmd:
-            threading.Thread(target=self._bots_wake, args=(sid, role), daemon=True,
+            threading.Thread(target=self._bots_wake, args=(sid, role, task) if task else (sid, role), daemon=True,
                              name=f"bot-wake-{sid}").start()
         _dlog("bots", f"open role={role!r} sid={sid}")
         return json.dumps({"success": True, "message": _(f'Waking "{label}"', f"叫醒「{label}」"),
                            "details": dict({"sid": sid}, **({"model_warning": warn} if warn else {}))}, ensure_ascii=False)
 
-    def _bots_wake(self, sid: str, role: str):
+    def _bots_wake(self, sid: str, role: str, task: str = ""):
         if not self._wait_until_ready(sid, timeout=90):
             _dlog("bots", f"wake {sid}: never became ready; brief not sent")
             return
@@ -1250,7 +1257,9 @@ class BotsApiMixin:
         if not s or not bots.is_bot(entry):
             return
         s._startup_trust_pending = False
-        text = self._bots_brief(role, entry, raw) if bots.is_memory_bot(entry) else bots.persona_text(role, entry)
+        text = self._bots_brief(role, entry, raw, with_ack=not task) if bots.is_memory_bot(entry) else bots.persona_text(role, entry)
+        if task:
+            text += "\n\n---\n\n" + task
         self._send_text_to_session(s, text, submit=True)
 
     def _bots_first_prompt(self, sid: str, role: str, prompt: str) -> str:

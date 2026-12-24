@@ -142,6 +142,10 @@ def resolve(name: str, roster: dict, tabs: list, bindings: dict, aliases: dict =
         if _fold(t.get("title")).startswith(want):
             role = role_of_tab(t["sid"], roster, tabs, bindings)
             targets[("role", role) if role else ("tab", t["sid"])] = role or f"{t.get('title')} ({t['sid']})"
+    for r in [k for kind, k in targets if kind == "role"]:        # "eng" means the bot, not its clone "engineer clone 1"
+        original = str(((roster[r] or {}).get("bot") or {}).get("clone_of") or "")
+        if original and ("role", original) in targets:
+            del targets[("role", r)]
     if len(targets) == 1:
         (kind, key), = targets
         return of_role(key, "prefix") if kind == "role" else of_tab(key, "prefix")

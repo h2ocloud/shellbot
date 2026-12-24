@@ -40,7 +40,7 @@
     const eye = x => `<rect class="eye" x="${x - 4}" y="${cy - 7.5}" width="8" height="15" rx="4"/>`;
     const arc = (x, y1, y2) => `M${x - 4.5} ${cy + y1}Q${x} ${cy + y2} ${x + 4.5} ${cy + y1}`;
     const cls = ['sfb', a.color === 'ink' ? 'ink' : '', opts.primary ? 'is-primary' : '',
-                 opts.asleep ? 'is-asleep' : '', opts.writing ? 'is-writing' : ''].join(' ').trim();
+                 opts.asleep ? 'is-asleep' : '', opts.writing ? 'is-writing' : '', opts.clone ? 'is-clone' : ''].join(' ').trim();
     return `<svg class="${cls}" viewBox="0 0 100 100" data-shape="${a.shape}" ` +
       `style="--c:${colorOf(a.color)};--t:${ph}ms" aria-hidden="true"><g class="rig">${S.body}` +
       `<g class="eyes">${eye(L)}${eye(R)}</g>` +
@@ -62,6 +62,7 @@
   const botName = role => (rosterEntry(role) && rosterEntry(role).label) || role;
   const primaries = () => (Array.isArray(st.primaries) ? st.primaries : (st.primary ? [st.primary] : [])).filter(isBot).slice(0, 2);
   const isPrimary = role => !!role && primaries().includes(role);
+  const isClone = role => !!(isBot(role) && rosterEntry(role).bot.clone_of);
   const FULL_WORDS = () => t('There are already two primary bots; take one off its card first', '已經有兩個主要 Bot 了，要先拿掉其中一個');
 
   function runsLine(role) {
@@ -140,7 +141,7 @@
       return `<span class="sfb-term" title="${esc(t('Terminal', '終端機'))}">&gt;_</span>`;
     }
     const role = botOf(sid);
-    return faceSvg(avatarFor(sid), { seed: sid, primary: isPrimary(role),
+    return faceSvg(avatarFor(sid), { seed: sid, primary: isPrimary(role), clone: isClone(role),
                                      writing: isClosing(sid) });
   }
 
@@ -216,17 +217,18 @@
       if (!s || !lab || lab.classList.contains('sfb-two')) return;
       const role = botOf(sid);
       const temp = !role && kindOf(sid) === 'temp' && !(st.sessions[sid] || {}).plain;
-      const tag = role && memOn(role)
+      const tag = role && memOn(role) && !isClone(role)
         ? `<span class="sfb-tag" title="${esc(t('Bot: has its own memory and writes it before closing', 'Bot：有自己的記憶，關閉前會先寫記憶'))}">${t(...SFJa.source('botBadge'))}</span>`
         : '';
       const tempMark = temp ? `<span class="sfb-temp" title="${esc(t('A temporary bot: it forgets when it closes. Keep it to make it a bot with memory', '臨時 bot：關掉就忘了。按「記住」讓它變成有記憶的 bot'))}">${esc(t('temp', '臨時'))}</span>` : '';
       const keep = temp ? `<button class="sfb-keep" data-keep="${esc(sid)}">${esc(t('Keep', '記住'))}</button>` : '';   // outside the name: never cut off
       const edit = role ? editButton(role) : '';
+      const clone = role ? SFClones.pill(role) : '';
       lab.classList.add('sfb-two');
       const shown = window.SFChat && SFChat.label ? SFChat.label(sid, s.label) : s.label;
-      lab.innerHTML = `<span class="sfb-top"><span class="sfb-name">${esc(shown)}${tag}</span>${keep}` +
+      lab.innerHTML = `<span class="sfb-top"><span class="sfb-name">${esc(shown)}${tag}</span>${keep}${clone}` +
         `<span class="sfb-ago">${esc(agoText(sid))}</span></span>` +
-        `<span class="sfb-sub">${tempMark}<span class="sfb-pv">${esc(subText(sid, temp))}</span></span>${edit}`;
+        `<span class="sfb-sub">${tempMark}${role ? SFClones.mark(role) : ''}<span class="sfb-pv">${esc(subText(sid, temp))}</span></span>${edit}`;
       if (edit) lab.classList.add('has-edit');
       const dot = row.querySelector('.busy-dot');
       if (dot) dot.title = t('Right-click: face and bot settings. Click: change the expression by hand (the next turn takes over)',
@@ -628,10 +630,10 @@
       row.dataset.sfbRole = role;
       row.title = ext ? t('External bot: click to see how to reach it', '外部 bot：點一下看怎麼跟它往來')
                       : t('Click to wake: opens a tab and hands it its memory', '點一下叫醒：開一個分頁並帶入它的記憶');
-      row.innerHTML = `<span class="sfb-avatar">${faceSvg(e.bot.avatar, { seed: role, asleep: !ext })}</span>` +
+      row.innerHTML = `<span class="sfb-avatar">${faceSvg(e.bot.avatar, { seed: role, asleep: !ext, clone: isClone(role) })}</span>` +
         `<span class="sfb-two" style="flex:1;margin-left:9px"><span class="sfb-top"><span class="sfb-name">${esc(botName(role))}` +
-        `${ext ? `<span class="sfb-tag">${t('external', '外部')}</span>` : ''}</span>${editButton(role)}</span>` +
-        `<span class="sfb-sub">${ext ? t('outside ShellBot', '在 ShellBot 外面') : t('asleep', '休息中')}` +
+        `${ext ? `<span class="sfb-tag">${t('external', '外部')}</span>` : ''}</span>${SFClones.pill(role)}${editButton(role)}</span>` +
+        `<span class="sfb-sub">${ext ? t('outside ShellBot', '在 ShellBot 外面') : isClone(role) ? SFClones.mark(role) + esc(t('closed, waiting to be merged', '已關閉，等合併')) : t('asleep', '休息中')}` +
         `${e.responsibility ? ' · ' + esc(e.responsibility) : ''}</span></span>` +
         `<span class="sfb-wake">${ext ? t('Talk', '往來') : t('Wake', '叫醒')}</span>`;
       frag.appendChild(row);
@@ -667,7 +669,7 @@
       `data-drop-label="${esc(drop)}" data-swap-label="${esc(swap)}" title="${esc(t(`Click: ${how}. ${away}`, `點一下：${how}。${away}`))}">` +
       `<span class="sfb-avatar busy-dot ${cls}" style="--sfb-size:var(--sfb-size-card);cursor:pointer">` +
       `${faceSvg(e.bot.avatar, { seed: role, primary: true, asleep: !sid && !ext, writing: sid && isClosing(sid) })}</span>` +
-      `<div class="sfb-card-name">${esc(botName(role))}</div><div class="sfb-card-sub">${esc(sub)}</div>${tg}${editBtn}${closeBtn}</div>`;
+      `<div class="sfb-card-name">${esc(botName(role))}</div><div class="sfb-card-sub">${esc(sub)}</div>${tg}${editBtn}${SFClones.cardButton(role)}${closeBtn}</div>`;
   }
 
   function renderPrimary() {
@@ -826,7 +828,7 @@
           `<button class="btn btn-ghost" data-act="edit">${t('Edit bot…', '編輯 Bot…')}</button>` +
           (primary ? `<span class="sfb-chip">${SFIcons.html('star')} ${t('Primary bot', '主要 Bot')}</span>`
                    : `<button class="btn btn-ghost" data-act="primary">${t('Make primary', '設為主要 Bot')}</button>`) +
-          `<button class="btn btn-ghost" data-act="folder">${t('Memory folder', '記憶資料夾')}</button>` +
+          `<button class="btn btn-ghost" data-act="folder">${t('Memory folder', '記憶資料夾')}</button>` + SFClones.settingsButton(role) +
           `<button class="btn btn-ghost" data-act="unbot" title="${esc(t("This tab stops being the bot's tab; the bot and its memory stay",
             '這個分頁不再是 bot 的分頁；bot 和它的記憶都保留'))}" style="color:#f7768e">${t('Not a bot any more', '不再當 Bot')}</button></div></div>`;
       } else {
@@ -1484,6 +1486,12 @@
             '每天第一次存記憶時，順便請 Bot 對照實際交給它的工作看自己的執掌：還沒寫的寫第一版，跟實際有落差的改寫（舊的記在它資料夾的 role-history.md），常做的固定流程寫成它自己的 skill。不會接手別的 Bot 的事。關掉：執掌只由你改。')}</div></div>
         <div class="sx-ctl"><button class="toggle-switch" id="setting-bot-role-review"></button></div>
       </div>
+      <div class="sx-row" id="sfb-clones" style="display:none">
+        <div class="sx-txt"><div class="sx-label">${t('Clones of a bot (experimental)', 'Bot 分身（實驗）')}</div>
+          <div class="sx-hint">${t('A button on each bot makes a copy of it: same job, a copy of its memory, working beside it in a tab of its own (two at a time). Later, compare what it learned and merge that back. Each clone is one more conversation and uses your quota.',
+            '每個 Bot 上會多一顆「開分身」：複製出一個同樣執掌、帶著它記憶的分身，在自己的分頁裡分頭做事（同時最多兩個）。不忙的時候再比對它多記了什麼、合併回本尊。每個分身都是多一段對話，會用掉額度。')}</div></div>
+        <div class="sx-ctl"><button class="toggle-switch" id="setting-experimental-bot-clones" data-guide="bot-clones"></button></div>
+      </div>
       <div class="sx-row">
         <div class="sx-txt"><div class="sx-label">${t('A2A: bots message each other by name (experimental)', 'A2A：bot 之間用名字互相傳話（實驗）')}</div>
           <div class="sx-hint">${t('The AI in a tab can send work or a note to another bot by its name (sfctl a2a-send, [[SF:TO:name|…]]), here or on a paired computer, and hand off a task that reports back. Off by default.',
@@ -1529,6 +1537,8 @@
     memCompact.addEventListener('click', () => saveSettings({ bot_memory_compact: !memCompact.classList.contains('on') }));
     const roleReview = panel.querySelector('#setting-bot-role-review');
     roleReview.addEventListener('click', () => saveSettings({ bot_role_review: !roleReview.classList.contains('on') }));
+    const clones = panel.querySelector('#setting-experimental-bot-clones');
+    clones.addEventListener('click', async () => { await SFClones.turnOn(!clones.classList.contains('on')); syncSettings(); });
     const a2a = panel.querySelector('#setting-experimental-a2a');
     a2a.addEventListener('click', async () => {
       const cfg = host() && host().cfg();
@@ -1570,6 +1580,11 @@
       rBox.style.display = enabled ? '' : 'none';
       const set = (cfg && cfg.settings) || {};
       document.getElementById('setting-bot-role-review').classList.toggle('on', set.bot_role_review !== false);
+    }
+    const kBox = document.getElementById('sfb-clones');
+    if (kBox) {
+      kBox.style.display = enabled ? '' : 'none';
+      document.getElementById('setting-experimental-bot-clones').classList.toggle('on', !!(cfg && cfg.settings && cfg.settings.experimental_bot_clones === true));
     }
     const root = document.getElementById('sfb-settings-root');
     if (root) root.textContent = st.memory_root ? t('Memory folder: ', '記憶資料夾：') + st.memory_root : '';
@@ -1793,7 +1808,7 @@
     faceSvg, defaultAvatar, SHAPES, PALETTE, STATES,
     enabled: () => enabled, setEnabled,
     newBot: () => openEditor(null, { primary: true }),
-    editBot: role => openEditor(role), openGuideDot,
+    editBot: role => openEditor(role), openGuideDot, sidOfBot, running, waitAndSwitch, closePop, toast,
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => boot(0));
   else boot(0);

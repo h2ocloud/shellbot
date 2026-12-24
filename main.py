@@ -94,6 +94,7 @@ from api_tmux import TmuxApiMixin
 from api_bots import BotsApiMixin
 from api_bots_external import BotsExternalApiMixin
 from api_bots_primary import BotsPrimaryApiMixin
+from api_bot_clones import BotClonesApiMixin
 from api_bot_memory import BotMemoryApiMixin
 from api_tab_model import TabModelApiMixin
 from api_chat import ChatApiMixin, ensure_ui_style
@@ -269,6 +270,7 @@ DEFAULT_CONFIG = {
         "bot_memory_compact": True,
         # rewrite them from the work it was given (`sfctl bots-self --job`). Off = it never touches its 執掌.
         "bot_role_review": True,
+        "experimental_bot_clones": False,
         "ai_skill_autoinstall": True,
         "tg_reactions": False,
         "show_model_badge": True,
@@ -2061,7 +2063,7 @@ def _ends_manifest_hold(fn):
 class Api(HistoryApiMixin, SchedulesApiMixin,
           AccountsApiMixin, BridgesApiMixin, DesktopApiMixin, ExtensionsApiMixin,
           LinkApiMixin, RemoteApiMixin, StatusApiMixin,
-          UpdateApiMixin, VoiceApiMixin, SttModelsApiMixin, VoiceControlApiMixin, VoiceModeApiMixin, TmuxApiMixin, BotsApiMixin, BotsExternalApiMixin, BotsPrimaryApiMixin, BotMemoryApiMixin, ChatApiMixin, PushApiMixin,
+          UpdateApiMixin, VoiceApiMixin, SttModelsApiMixin, VoiceControlApiMixin, VoiceModeApiMixin, TmuxApiMixin, BotsApiMixin, BotsExternalApiMixin, BotsPrimaryApiMixin, BotMemoryApiMixin, BotClonesApiMixin, ChatApiMixin, PushApiMixin,
           ConnectApiMixin, TabModelApiMixin, GuideApiMixin, OfficeApiMixin, OfficeObjectsApiMixin, OpsApiMixin, EvenApiMixin, ComputerApiMixin, GrokLinkApiMixin, DeliverablesApiMixin, TasksApiMixin, MentionsApiMixin):
     """JS <-> Python bridge."""
 
@@ -2405,6 +2407,9 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         sid, session = self._find_session_by_label(label)
         created = False
         if not session:
+            blocked = self._clones_wake_block(resolved_role, entry, load_config())
+            if blocked:
+                return {"success": False, "message": blocked}
             sid = self.new_session(
                 self._bots_launch_cmd(resolved_role, entry, entry.get("cmd", "claude")),
                 200,

@@ -1,0 +1,66 @@
+/* Clones of a bot (web/bot_clones.js): the tag, the buttons on rows and cards, the windows for a new clone and for the merge.
+   Nothing here moves but the line while a clone is being made, once. */
+.sfc-mark { color: #7dcfff; font-weight: 600; }
+.sfc-mark::after { content: ' · '; color: #6b7089; }
+.sfb.is-clone .body { fill-opacity: .55; stroke: var(--c); stroke-width: 3; stroke-dasharray: 7 4; }
+.sfc-pill { flex: none; align-self: center; display: inline-flex; align-items: center; gap: 3px; margin-left: 5px; padding: 0 6px; border-radius: 9px;
+  cursor: pointer; font-size: 9.5px; line-height: 1.5; color: #7dcfff; background: #7dcfff14; border: 1px solid #7dcfff55; }
+.sfc-pill:hover, .sfc-pill:focus-visible { background: #7dcfff33; outline: none; }
+.sfc-pill.calm { color: #16161e; background: #7dcfff; }
+.sfc-pill.start { display: none; padding: 1px 4px; color: #7aa2f7; background: #7aa2f714; border-color: #7aa2f755; }
+.sfc-pill.start:hover { background: #7aa2f733; }
+.sb-item:hover .sfc-pill.start, .sb-item.active .sfc-pill.start, .sfb-sleeper:hover .sfc-pill.start, .sfc-pill.start:focus-visible { display: inline-flex; }
+.sfc-pill .sfi { width: 12px; height: 12px; }
+.sfc-card-btn { position: absolute; top: 27px; left: 4px; border: 0; background: none; cursor: pointer; padding: 2px 3px; line-height: 1; color: #7aa2f7; opacity: .75; }
+.sfc-card-btn:hover, .sfc-card-btn:focus-visible { opacity: 1; outline: none; }
+.sfc-card-btn .sfi { width: 15px; height: 15px; vertical-align: -3px; }
+
+.sfc-modal h2 { display: flex; align-items: center; gap: 6px; }
+.sfc-modal .btn .sfi { width: 13px; height: 13px; vertical-align: -2px; }
+.sfc-face { display: inline-block; width: 40px; height: 40px; }
+.sfc-stage { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 6px 0 10px; padding: 14px 0 10px; border-radius: 10px;
+  background: #1a1b26; border: 1px solid #292e42; }
+.sfc-stage figure { margin: 0; width: 64px; text-align: center; font-size: 11px; color: #8a90ad; }
+.sfc-stage .sfc-face { width: 44px; height: 44px; }
+.sfc-stage .copy { opacity: .45; transition: opacity .3s; }
+.sfc-line { position: relative; width: 120px; height: 2px; margin-bottom: 18px; border-radius: 1px; overflow: visible; background: #3b4261; }
+.sfc-line::after { content: ''; position: absolute; left: 0; top: 0; height: 100%; width: 0; border-radius: 1px; background: #7aa2f7; }
+.sfc-line small { position: absolute; left: 0; right: 0; bottom: 6px; text-align: center; font-size: 10.5px; color: #8a90ad; white-space: nowrap; }
+.making .sfc-line::after { width: 90%; transition: width 1.6s ease-out; }
+.made .sfc-line::after { width: 100%; }
+.made .sfc-stage .copy { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .making .sfc-line::after, .sfc-stage .copy { transition: none; } }
+.sfc-label { display: block; margin: 8px 0 4px; font-size: 12px; font-weight: 600; color: #c0caf5; }
+.sfc-modal textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 7px 9px; border-radius: 7px; border: 1px solid #3b4261;
+  background: #16161e; color: #c0caf5; font: inherit; font-size: 13px; line-height: 1.5; }
+.sfc-row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; font-size: 12px; color: #a9b1d6; }
+.sfc-row .sfb-avatar { width: 22px; height: 22px; flex: none; }
+.sfc-row b { color: #c0caf5; font-weight: 600; }
+.sfc-row .sfc-state { flex: 1; color: #787c99; font-size: 11px; }
+
+.sfc-pair { display: flex; align-items: center; gap: 8px; }
+.sfc-pair h2 { flex: 1; margin: 0 0 0 6px; }
+.sfc-arrow { color: #7dcfff; font-size: 18px; }
+.sfc-body { max-height: 52vh; overflow: auto; margin: 10px 0 4px; padding-right: 4px; }
+.sfc-step { padding: 8px 10px; margin-bottom: 8px; border-radius: 7px; background: #7dcfff14; border: 1px solid #7dcfff44; color: #c0caf5; font-size: 12px; line-height: 1.5; }
+.sfc-body h3 { margin: 10px 0 4px; font-size: 12.5px; color: #c0caf5; }
+.sfc-body h3 small { color: #787c99; font-weight: 400; }
+.sfc-body section > .sfb-note { margin: 0 0 5px; }
+.sfc-item { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; margin-bottom: 4px; border-radius: 7px; background: #24283b; cursor: pointer; }
+.sfc-item input { flex: none; margin: 3px 0 0; }
+.sfc-item span { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.sfc-item b { font-weight: 400; color: #c0caf5; }
+.sfc-item i { font-style: normal; font-size: 10px; margin-right: 6px; padding: 0 5px; border-radius: 3px; color: #9ece6a; background: #9ece6a1a; }
+.sfc-item.k-change i { color: #e0af68; background: #e0af681a; }
+.sfc-item.k-drop i { color: #f7768e; background: #f7768e1a; }
+.sfc-item em { font-style: normal; font-size: 11px; color: #787c99; margin-right: 6px; }
+.sfc-item s { display: block; color: #787c99; font-size: 12px; }
+.sfc-item.order { box-shadow: inset 2px 0 0 #e0af68; }
+.sfc-held { margin: 8px 0; font-size: 12px; color: #e0af68; }
+.sfc-held .sfi { width: 1em; height: 1em; vertical-align: -.14em; }
+.sfc-none { padding: 18px 8px; text-align: center; color: #a9b1d6; font-size: 12.5px; line-height: 1.6; }
+.sfc-foot { align-items: center; }
+.sfc-foot .sfc-gap { flex: 1; }
+.sfc-foot .sfc-drop { color: #f7768e; }
+.sfc-foot .btn:disabled { opacity: .5; cursor: not-allowed; }
+.joining .sfc-pair .sfc-face:first-child { transform: translateX(46px); opacity: .2; transition: all .6s; }

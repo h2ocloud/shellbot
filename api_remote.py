@@ -1338,6 +1338,8 @@ class RemoteApiMixin:
             return self._bots_save_for_sfctl(args)
         elif cmd == "bots_self":
             return self._bots_self(args)
+        elif cmd == "bots_clone":
+            return self._clones_start_for_sfctl(args)
         elif cmd == "bots_delete":
             return self._bots_delete_for_sfctl(args)
         elif cmd == "bots_link":

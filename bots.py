@@ -280,6 +280,8 @@ def normalize_bot(raw, previous=None) -> dict:
         out["external"] = normalize_external(raw.get("external"), prev.get("external"))
     if prev.get("created_by_bots") or raw.get("created_by_bots"):
         out["created_by_bots"] = True
+    if prev.get("clone_of"):                       # bot_clones.py: which bot this one is a clone of; never set from the page
+        out["clone_of"] = str(prev["clone_of"])
     return out
 
 
@@ -332,6 +334,9 @@ def rename_in_config(cfg: dict, old: str, new: str) -> list:
     entry["label"] = new
     entry["former_names"] = formers
     cfg["agent_roster"] = {(new if r == old else r): e for r, e in roster.items()}
+    for e in roster.values():                      # its clones go back to it by its new name
+        if is_bot(e) and e["bot"].get("clone_of") == old:
+            e["bot"]["clone_of"] = new
     for row in (cfg.get("bots_sessions") or {}).values():
         if isinstance(row, dict) and row.get("bot") == old:
             row["bot"] = new
@@ -920,10 +925,33 @@ _NO_RESP = {"en": "(not written yet: ask the user what you should look after)",
             "zh": "（還沒寫：問使用者你該負責什麼）"}
 
 
+_CLONE = {
+    "en": ("You are a clone of \"{main}\", opened to work beside it: same job, and a copy of its memory from the moment you were "
+           "opened. Write what you learn into your own folder only, never into {maindir}: when the user merges you, the lines you "
+           "added or changed are compared with the original's memory and handed back. {main} and other clones may be working at the "
+           "same time: in a git repository use a branch and worktree of your own, and ask {main} (`sfctl a2a-send`) before touching "
+           "what it is working on (`sfctl peek \"{main}\"` shows it). When your task is done, say so in one line and tell the user "
+           "you can be merged."),
+    "zh": ("你是「{main}」的分身，開來跟它同時做事：執掌一樣，帶著開分身當下它的記憶副本。學到的只寫進你自己的資料夾，"
+           "不要寫進 {maindir}；使用者把你合併時，會拿你新增、改寫的行跟本尊的記憶比對，再帶回去。本尊和其他分身可能同時在做事："
+           "在 git 專案裡用你自己的分支和 worktree；要動本尊正在做的東西，先問它（`sfctl a2a-send`；`sfctl peek \"{main}\"` "
+           "看它在做什麼）。交辦的事做完，用一行說做完了，並告訴使用者可以合併。"),
+}
+
+
+def clone_note(entry, lang=None) -> str:
+    """What a clone is told about being one ("" for any other bot)."""
+    main = str((entry.get("bot") or {}).get("clone_of") or "") if is_bot(entry) else ""
+    lang = "zh" if (lang or sf_lang.prompt_lang()) == "zh" else "en"
+    return _CLONE[lang].format(main=main, maindir=bot_dir(main)) if main else ""
+
+
 def persona_text(role, entry, lang=None) -> str:
     lang = "zh" if (lang or sf_lang.prompt_lang()) == "zh" else "en"
     resp = str((entry or {}).get("responsibility") or "").strip()[:RESP_MAX]
-    return _PERSONA[lang].format(label=label_of(role, entry), resp=resp or _NO_RESP[lang], dir=bot_dir(role))
+    text = _PERSONA[lang].format(label=label_of(role, entry), resp=resp or _NO_RESP[lang], dir=bot_dir(role))
+    note = clone_note(entry, lang)
+    return text + "\n" + note if note else text
 
 
 def persona_file(role) -> Path:
@@ -979,6 +1007,8 @@ def compose_brief(role, entry, roster, *, memory="", last="", last_name="", skil
     label = label_of(role, entry)
     resp = str((entry or {}).get("responsibility") or "").strip()[:RESP_MAX]
     lines = [T["head"].format(label=label), T["job"].format(resp=resp or T["no_job"])]
+    if clone_note(entry, lang):
+        lines.append(clone_note(entry, lang))
     if is_primary:
         lines.extend(PRIMARY_PLAYBOOK[lang])
         other = [r for r in primary_roles(roster) if r != role]

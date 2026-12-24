@@ -197,6 +197,12 @@ def last_saved(role, sid) -> float:
     return max([_mtime(bots.memory_file(role)), done] + sums)
 
 
+def writing(sid) -> bool:
+    """Was this tab asked to save its memory and is still at it?"""
+    with _lock:
+        return sid in _flight
+
+
 def _session_file(role, sid):
     """Where this conversation's summary goes: the file the last request used, while it is still in
     the bot's folder, else a new one."""
