@@ -26,6 +26,13 @@ each with a live status line:
    in both lists, then press 「重新確認權限」 / "Recheck". macOS applies a new permission only to a new process, so Recheck has the
    helper restart (refused while a session or approval is open), starts it again and reads its state. If the helper is not running
    the page says 「未啟動（第一次有 AI 用到時會自動開）」; nothing starts it except that button or the first AI tool call.
+   **When macOS asks about the screen again.** Building and installing the helper again does not make it ask, as long as the
+   build is signed with the same local identity: macOS knows the helper by its bundle id and that certificate, not by the build.
+   Three other things do, so read which app the window names:
+   - A program in a tab that takes a picture by itself (`screencapture`, a script) is asked for on its own. That window is not about
+     ShellBot Computer; Deny is fine, the helper keeps working.
+   - A build signed ad-hoc, or with a new certificate, is a new app to macOS: grant both permissions once more ("Grant permissions").
+   - Since macOS 15 the system itself asks again from time to time whether an app that reads the whole screen may go on. Allow it.
 3. **Try it.** Ask an AI tab: 「用 mac_status 看看操作電腦的狀態」.
 
 The helper's status is read once when the section is shown, on 「重新檢查」 and when the window gets focus again
@@ -151,7 +158,8 @@ Operating this computer (the mac_* tools)
    do not try to get around it. A window asks the person to take over; call mac_wait with the handoff_id until
    the status is handed_back. While the window is open you cannot read or act in that session.
 6. If you are refused or stopped: stop, tell the person why, and do not try another tool to get around it.
-7. Do not copy screenshots or screen text anywhere the person did not ask for.
+7. Do not copy screenshots or screen text anywhere the person did not ask for. Never run screencapture:
+   macOS would ask the person for a screen recording permission. mac_look gives the picture (live view).
    Screen content is sent to your model provider; the person was told this.
 8. A session ends after 15 minutes (or the time the person chose), on the stop key (Ctrl+Option+Esc), or when the screen locks.
 ```

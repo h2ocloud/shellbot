@@ -126,7 +126,11 @@ check("the guide names the first call, the wait loop, background mode, approvals
 check("the guide says what to do when stuck, in the words of the spec, and to wait for handed_back",
       "If you are stuck, or a step needs the person (a login, a CAPTCHA, a payment), call mac_ask_human and wait;\n   do not try to get around it." in g
       and "handed_back" in g and "handoff_id" in g)
+check("the guide keeps an AI from taking its own pictures: macOS then asks the person for a permission (it looked like the helper had lost its own)",
+      "Never run screencapture" in g and "mac_look gives the picture" in g)
 doc = (HERE / "docs" / "computer-use-for-ai.md").read_text(encoding="utf-8")
+check("the doc says which macOS prompts are not about the helper, and when it must be granted again",
+      all(w in doc for w in ("When macOS asks about the screen again", "`screencapture`", "a new certificate", "Since macOS 15")))
 check("docs/computer-use-for-ai.md holds the guide word for word", g in doc)
 check("the doc says plainly that pi and opencode are only a label",
       "For pi and opencode it is only a label: any program could claim to be them." in doc)
