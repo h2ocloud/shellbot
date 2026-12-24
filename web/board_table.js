@@ -132,11 +132,12 @@
   }
   const BOT = -1, SKIP_DAYS = [BOT, 3, 7, 14, 0], SKIP_WORDS = ['不用管', 'Not needed', '対応不要'];   // what the pick writes in each language (web/i18n_ja.js for the last)
   const isSkip = text => SKIP_WORDS.includes(String(text || '').trim());
-  // The questions asked at least `days` days ago (0: all; BOT: the ones a bot suggested 「不用管」 for, data's skip_hint), oldest first:
-  // what the bar fills 「不用管」 into.
+  // The questions asked at least `days` days ago (0: all; BOT: the ones a bot suggested 「不用管」 for, data's skip_hint), oldest first,
+  // never one marked urgent: what the bar fills 「不用管」 into.
   function skipCandidates(rows, data, days, nowS) {
     const at = r => askedAt(r, data && data.get(r.id)), hinted = r => { const d = data && data.get(r.id); return !!(d && d.skip_hint); };
-    return rows.filter(r => (days === BOT ? hinted(r) : !days || nowS - at(r) >= days * 86400)).sort((a, b) => at(a) - at(b) || a.id - b.id).map(r => r.id);
+    return rows.filter(r => r.urgency !== 'urgent' && (days === BOT ? hinted(r) : !days || nowS - at(r) >= days * 86400))
+      .sort((a, b) => at(a) - at(b) || a.id - b.id).map(r => r.id);
   }
   // Items answered 「不用管」 that would tell the same asker, grouped by where the line goes (a tab's sid or a bot's key): a group of two
   // or more is told in one line, on its first item. Answers that are not 「不用管」, and an asker with one, stay as they are.
@@ -163,7 +164,7 @@
   function create(env) {
     const { tr, esc } = env;
     const format = (key, ...values) => SFJa.fill(tr(...SFJa.source(key)), values);
-    const st = { data: new Map(), fetching: false, tryAt: 0, drafts: null, acts: null, msgs: new Map(), openBg: new Set(), sent: new Set(), busy: false,
+    const st = { skipAsk: 0, data: new Map(), fetching: false, tryAt: 0, drafts: null, acts: null, msgs: new Map(), openBg: new Set(), sent: new Set(), busy: false,
                  result: null, rel: { busy: false, last: null, msg: '', bad: false, until: 0 }, ver: 0, composing: false, compEndAt: 0, hl: 0, focusTab: '' };
     const bump = () => { st.ver++; };
     const host = () => env.host();
@@ -216,7 +217,7 @@
         `<select class="btskd" data-act="btskipdays" aria-label="${esc(tr('Which questions', '哪些題目'))}">${SKIP_DAYS.map(opt).join('')}</select>` +
         `<button type="button" class="wa" data-act="btskipfill"${s.empty ? '' : ' disabled'}>${esc(fillWord(s.empty))}</button>` +
         `<button type="button" class="wa" data-act="btskipundo"${s.filled ? '' : ' disabled'}>${esc(undoWord(s.filled))}</button>` +
-        `<span class="btskh">${esc(tr('Nothing closes until you send; boxes you already wrote in are left alone.', '按「送出」才會關掉；已經寫了字的格子不會被蓋掉。'))}</span></div>`;
+        `<span class="btskh">${esc(tr('Nothing closes until you send; boxes you already wrote in, and questions marked urgent, are left alone.', '按「送出」才會關掉；已經寫了字的格子、標緊急的題目不會被填。'))}</span></div>`;
     }
     const sheetLabel = key => (key === 'ask' ? tr('Waiting for you', '等你決定') : '');
     function sheets() {
@@ -346,7 +347,9 @@
     function footHtml(sh, c) {
       const ask = c.key === 'ask', rs = ask ? relState() : null, live = liveOf(c).length, f = filledOf(c), res = st.result;
       const status = st.busy ? tr('Sending…', '送出中…') : res ? res.text : '';
-      return `<div class="btfoot" role="group" aria-label="${esc(tr('Send', '送出'))}"><div class="btfl"><div class="btl1"><span class="btcount" role="status">${esc(tr(`Filled ${f} / ${live}`, `已填 ${f}／${live}`))}</span>` +
+      const ask2 = st.skipAsk && !st.busy ? `<div class="btask" role="alertdialog" aria-label="${esc(tr('Send these?', '確定送出？'))}"><span>${esc(tr(`${st.skipAsk} of these are “Not needed”: they close, and nothing is done about them. Send?`, `這次有 ${st.skipAsk} 題是「不用管」：送出後就關掉，維持現狀、不會有人去做。確定送出？`))}</span>` +
+        `<button type="button" class="wa ok" data-act="btskipyes">${esc(tr('Send', '確定送出'))}</button><button type="button" class="wa" data-act="btskipno">${esc(tr('Not yet', '先不要'))}</button></div>` : '';
+      return ask2 + `<div class="btfoot" role="group" aria-label="${esc(tr('Send', '送出'))}"><div class="btfl"><div class="btl1"><span class="btcount" role="status">${esc(tr(`Filled ${f} / ${live}`, `已填 ${f}／${live}`))}</span>` +
         `<span class="btkeys">${esc(keysText(c.key))}</span></div>` +
         `<span class="btelse" role="status">${esc(elseText(elsewhere(sh, c)))}</span>` +
         `<span class="btres${res && res.bad ? ' bad' : ''}" role="status">${esc(status)}</span>` +
@@ -389,7 +392,7 @@
       const rows = c.key === 'ask' ? c.rows.map(r => r.id + ':' + r.updated_at + ':' + (r.requester_key || r.requester)) : c.rows.map(r => r.id + ':' + r.updated_at + ':' + actOf(r, c.key));
       const sk = c.key === 'ask' ? [skipDays(), skipCandidates(skipLive(c), st.data, skipDays(), env.nowS()).length].join(':') : '';   // never the typed text (syncSkip)
       return ['t', st.ver, c.key, sh.map(s => s.key + countOf(s)).join(','), sk, rows.join(','), env.all().length, st.busy, st.sent.size, elsewhere(sh, c),
-        rs.off, st.rel.msg, st.result ? st.result.text : '', env.lang ? env.lang() : ''].join('#');
+        rs.off, st.rel.msg, st.result ? st.result.text : '', st.skipAsk || 0, env.lang ? env.lang() : ''].join('#');
     }
     const hold = () => st.composing;
 
@@ -471,13 +474,18 @@
       const shown = group.slice(0, 40), more = group.length - shown.length, zh = env.isZh();
       const list = shown.map(it => `#${it.id}${zh ? '「' : ' “'}${clip(it.row.title || '', 30)}${zh ? '」' : '”'}`).join(zh ? '、' : '; ');
       const tail = more ? tr(` and ${more} more`, `，另外 ${more} 題`) : '';
-      return tr(`(Board) I marked these ${group.length} as not needed; they are closed: ${list}${tail}`, `（看板）這 ${group.length} 題我標成「不用管」，已關：${list}${tail}`);
+      return tr(`(Board) I marked these ${group.length} as not needed; they are closed: ${list}${tail}. That means: leave things as they are; do nothing because of it.`,
+        `（看板）這 ${group.length} 題我標成「不用管」，已關：${list}${tail}。意思是這些不做、維持現狀，不要因此動手。`);
     }
     const OK_WORDS = { note: () => tr('Note added.', '已留言。'), done: () => tr('Marked done.', '已標成做好了。') };
-    async function sendAll(body) {
+    async function sendAll(body, sure) {
       if (st.busy) return;
       const c = cur(), key = c.key, rows = liveOf(c), items = rows.map(r => ({ id: r.id, text: draftOf(r.id).trim(), action: actOf(r, key), row: r })).filter(x => x.text || x.action === 'done');
       if (!items.length) { env.toast(key === 'ask' ? tr('Fill in at least one answer first.', '先填好至少一題的回答。') : tr('Fill in at least one row first.', '先填好至少一列。')); return; }
+      // Two or more 「不用管」 in one round are asked about once more (a Shift+Enter in one box sends every filled one): the person says yes.
+      const nSkip = items.filter(x => x.action === 'reply' && isSkip(x.text)).length;
+      if (nSkip >= 2 && !sure) { st.skipAsk = nSkip; bump(); env.render(true); const y = body.querySelector('[data-act="btskipyes"]'); if (y) { try { y.focus({ preventScroll: true }); } catch (e) {} } return; }
+      st.skipAsk = 0;
       const h = host(); if (!h || typeof h.answerAll !== 'function') return;
       st.busy = true; st.result = null; st.msgs.clear();
       for (const ta of body.querySelectorAll('textarea.btbox')) ta.readOnly = true;
@@ -547,6 +555,8 @@
         const a = b.dataset.act;
         if (a === 'btpick') pick(body, Number(b.dataset.id), b.dataset.i === 'skip' ? 'skip' : Number(b.dataset.i));
         else if (a === 'btskipfill') skipFill(body);
+        else if (a === 'btskipyes') sendAll(body, true);
+        else if (a === 'btskipno') { st.skipAsk = 0; bump(); env.render(true); }
         else if (a === 'btskipundo') skipUndo(body);
         else if (a === 'btgo') go(body, Number(b.dataset.id));
         else if (a === 'btsend') sendAll(body);

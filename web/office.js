@@ -211,7 +211,8 @@
     },
     lineOf(mode, id, title, text) {
       const ttl = String(title || '').slice(0, 40), body = String(text || '');
-      return mode === 'reply' ? `（看板）#${id}「${ttl}」我的回覆：${body}` : `（看板）#${id}「${ttl}」${mode === 'done' ? '我做好了' : '留言'}${body ? '：' + body : ''}`;
+      const skip = ['不用管', 'Not needed', '対応不要'].includes(body.trim());      // the table's 「不用管」 (board_table.js SKIP_WORDS): say what it means
+      return mode === 'reply' ? `（看板）#${id}「${ttl}」我的回覆：${body}${skip ? '（＝這件不做、維持現狀；不是同意，不要因此動手）' : ''}` : `（看板）#${id}「${ttl}」${mode === 'done' ? '我做好了' : '留言'}${body ? '：' + body : ''}`;
     },
     askerOf(task) {
       const row = boardRows({ decisions: [task] })[0], k = row && row.requester_key;

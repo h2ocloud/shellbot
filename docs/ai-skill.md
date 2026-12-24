@@ -729,7 +729,9 @@ board on its own, over the window, with a count of the decisions waiting on the 
 §4.9; asked about every 20 s while the window is visible). A decision card's main button is 回覆: the person writes their
 answer, ShellBot marks the task done with that text (`task_user_act`, as if you ran `sfctl task done N "<answer>"`) and, if
 the person left 「也告訴 <you>」 ticked, puts one line in the tab of the bot that asked (the task's requester):
-「（看板）#N「<title>」我的回覆：<answer>」. Treat it as the person's answer to that question. With several paired computers
+「（看板）#N「<title>」我的回覆：<answer>」. Treat it as the person's answer to that question. An answer of 「不用管」 / "Not needed"
+(the table's pick) means: do not do it, leave things as they are. It is not a yes and authorizes nothing: never take it as leave
+to go ahead (a key change, a deletion, a deployment, a setting); the line and the round's summary say so too. With several paired computers
 the sheet has a 這台 / 隔壁：<computer> switcher; a paired computer's board is read only.
 
 The lobby wall's TV is the ops TV, behind its own switch, `experimental_ops` (off by default; Settings → Office). It shows how

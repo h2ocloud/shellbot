@@ -47,6 +47,10 @@ def card_fields(t: dict) -> dict:
             "due_at": t.get("due_at")}
 
 
+# The table's 「不用管」 pick, in each language it writes (web/board_table.js SKIP_WORDS), and what it means to a bot.
+SKIP_WORDS = ("不用管", "Not needed", "対応不要")
+SKIP_MEANS = ("“Not needed” means: do not do it, leave things as they are. It is not a yes and authorizes nothing.",
+              "「不用管」＝這件不做、維持現狀；不是同意，不授權任何動作。")
 _SKIP_HINT = re.compile(r"^\s*(?:整理\s*[：:]\s*)?建議不用管\s*[：:]\s*(.*)$|^\s*(?:tidy\s*:\s*)?suggest(?:ed)?\s+not\s+needed\s*:\s*(.*)$", re.I | re.S)
 
 
@@ -60,11 +64,13 @@ def table_rows(context: dict) -> dict:
     """state_store.question_context's answer in the shape the page reads: {"<id>": {...}}."""
     out = {}
     for tid, t in context.items():
-        related, seen, plain, hint = [], set(), [], None
+        related, seen, plain, hint, later = [], set(), [], None, False
         for e in t.get("note_events") or []:                       # newest first
-            why = skip_hint(e.get("text")) if e.get("kind") == "note" and hint is None else None
+            why = skip_hint(e.get("text")) if e.get("kind") == "note" and hint is None and not later else None
             if why is not None:
                 hint = {"why": why, "ts": e.get("ts"), "actor": e.get("actor") or ""}
+            elif hint is None and not parse_related(e.get("text")):
+                later = True            # a newer note (e.g. "still needed") than any suggestion: the suggestion no longer shows
             hit = parse_related(e.get("text")) if e.get("kind") == "note" else None
             if hit:
                 if hit[0] != tid and hit[0] not in seen and len(related) < RELATED_KEEP:
@@ -100,6 +106,7 @@ def answers_text(sent: list) -> str:
     def rows(items):
         return "；".join(f"#{i} {clip(q, QUESTION_CLIP)}" + (f" → {clip(a, ANSWER_CLIP)}" if a else "") for i, q, a in items)
     r, n, d = by["reply"], by["note"], by["done"]
+    skip = any(str(a or "").strip() in SKIP_WORDS for _i, _q, a in r)
     many = lambda k, one, more: one if k == 1 else more      # noqa: E731
     en = [f"The user answered {len(r)} {many(len(r), 'question', 'questions')} in one go: {rows(r)}" if r else "",
           f"{'Also left' if r else 'The user left'} {len(n)} {many(len(n), 'note', 'notes')}: {rows(n)}" if n else "",
@@ -107,11 +114,12 @@ def answers_text(sent: list) -> str:
     zh = [f"使用者一次回了 {len(r)} 題：{rows(r)}" if r else "",
           f"{'另外留言' if r else '使用者留言'} {len(n)} 則：{rows(n)}" if n else "",
           f"{'另外標成做好了' if r or n else '使用者標成做好了'} {len(d)} 件：{rows(d)}" if d else ""]
+    tail = _(" " + SKIP_MEANS[0], SKIP_MEANS[1]) if skip else ""
     if not (n or d):
         return _(f"(Board batch reply) {en[0]}. Please check whether these decisions affect each other, and whether anything needs adjusting or handing out again.",
-                 f"（看板批次回覆）{zh[0]}。請看這些決定之間有沒有互相影響、要不要調整或重新派工。")
+                 f"（看板批次回覆）{zh[0]}。請看這些決定之間有沒有互相影響、要不要調整或重新派工。") + tail
     return _("(Board batch reply) " + ". ".join(x for x in en if x) + ". Please check whether these affect each other, and whether anything needs adjusting or handing out again.",
-             "（看板批次回覆）" + "。".join(x for x in zh if x) + "。請看這些之間有沒有互相影響、要不要調整或重新派工。")
+             "（看板批次回覆）" + "。".join(x for x in zh if x) + "。請看這些之間有沒有互相影響、要不要調整或重新派工。") + tail
 
 
 def related_text(tasks: list) -> str:

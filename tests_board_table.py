@@ -148,12 +148,15 @@ check("parse_related takes both spellings, with ：: or none, and refuses other 
 DS = decision("示範：要不要寄給舊名單", 60)
 check("no bot suggested 「不用管」: skip_hint is null", json.loads(app.task_table_data(json.dumps([DS])))["tasks"][str(DS)]["skip_hint"] is None)
 ss.note(DS, "整理：建議不用管：客戶已改用新名單", actor="示範秘書長", now=NOW - 120)
-ss.note(DS, "整理：仍在等使用者", actor="示範秘書長", now=NOW - 60)
+ss.note(DS, "相關 #1：同一份名單", actor="示範秘書長", now=NOW - 90)
 h = json.loads(app.task_table_data(json.dumps([DS])))["tasks"][str(DS)]["skip_hint"]
-check("a bot's 「整理：建議不用管：…」 note comes back as skip_hint {why, actor, ts}, the newest such note, even under a later plain note",
+check("a bot's 「整理：建議不用管：…」 note comes back as skip_hint {why, actor, ts} (a related note after it does not hide it)",
       h and h["why"] == "客戶已改用新名單" and h["actor"] == "示範秘書長" and abs(h["ts"] - (NOW - 120)) < 2, h)
+ss.note(DS, "還需要，客戶下週會再確認", actor="user", now=NOW - 60)
+check("…a newer note (someone says it is still needed) hides it", json.loads(app.task_table_data(json.dumps([DS])))["tasks"][str(DS)]["skip_hint"] is None)
+
 ss.note(DS, "Tidy: suggest not needed: replaced by another card", actor="示範秘書長", now=NOW - 30)
-check("…the English form too, and the newest wins", json.loads(app.task_table_data(json.dumps([DS])))["tasks"][str(DS)]["skip_hint"]["why"] == "replaced by another card")
+check("…a newer suggestion shows again, the English form too", json.loads(app.task_table_data(json.dumps([DS])))["tasks"][str(DS)]["skip_hint"]["why"] == "replaced by another card")
 check("a related note or a plain one is no suggestion", board_table.skip_hint("相關 #3：同一件") is None and board_table.skip_hint("整理：仍在等") is None)
 ss.update(DS, actor="示範秘書長", status="dropped")
 many = json.loads(app.task_table_data(json.dumps(list(range(1, 400)))))
@@ -188,6 +191,10 @@ app = App()
 res = json.loads(app.task_answer_all(json.dumps({"answers": [{"id": i, "text": "不用管"} for i in BULK]})))
 check("「不用管」 on 130 questions in one round: all of them go through (a round used to stop at 100), one summary",
       res["sent"] == 130 and all(ss.get(i, events=False)["status"] == "done" for i in BULK) and len(app.sent) == 1, (res["sent"], len(app.sent)))
+
+txt = board_table.answers_text([(1, "示範：換金鑰", "不用管"), (2, "示範：上線時間", "週四")])
+check("the round's summary says what 「不用管」 means when there is one: not a yes, nothing to do", "不是同意，不授權任何動作" in txt or "authorizes nothing" in txt, txt)
+check("…and says nothing of it when there is none", "不授權" not in board_table.answers_text([(2, "示範：上線時間", "週四")]))
 
 print("the asker is told in the same call (closing the board mid-round loses nobody)")
 D9 = decision("示範：要不要加夜間備份", 30)

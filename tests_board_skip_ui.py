@@ -136,7 +136,18 @@ def run(browser, engine):
 
     print(f"[{engine}] sending")
     before = len(T.sent(page))
+    fr.focus("#bt-row-41 textarea")
+    page.keyboard.press("Shift+Enter")
+    fr.wait_for_selector('[data-act="btskipyes"]', timeout=5000)
+    ask = fr.evaluate("document.querySelector('.btask').textContent")
+    check("three 「不用管」 in one round: asked once more first (also from Shift+Enter in one box), with the count and what it means",
+          "這次有 3 題是「不用管」" in ask and "維持現狀" in ask and T.answer_calls(page) == [], ask)
+    fr.click('[data-act="btskipno"]')
+    page.wait_for_timeout(300)
+    check("先不要: nothing is sent, the answers stay", T.answer_calls(page) == [] and T.val(fr, 41) == "不用管" and not fr.query_selector(".btask"))
     fr.click('[data-act="btsend"]')
+    fr.wait_for_selector('[data-act="btskipyes"]', timeout=5000)
+    fr.click('[data-act="btskipyes"]')
     fr.wait_for_function("!document.querySelector('[data-act=btsend]') || document.querySelector('.btres').textContent.includes('已送出')", timeout=8000)
     page.wait_for_timeout(600)
     calls = T.answer_calls(page)
@@ -145,9 +156,10 @@ def run(browser, engine):
           got == {41: "不用管", 42: "先不要，等下週", 43: "不用管", 44: "不用管"} and all(r["action"] == "reply" for r in calls[0]), calls)
     lines = [ln for _, ln in T.sent(page)[before:]]
     l41 = [ln for ln in lines if "#41" in ln]
-    check("the asker of 41 and 43 hears ONE line naming both", len(l41) == 1 and "#43" in l41[0] and "這 2 題我標成「不用管」" in l41[0]
+    check("the asker of 41 and 43 hears ONE line naming both, and that it means: nothing to do", len(l41) == 1 and "#43" in l41[0] and "這 2 題我標成「不用管」" in l41[0]
+          and "維持現狀，不要因此動手" in l41[0]
           and not [ln for ln in lines if "#43" in ln and ln is not l41[0]], lines)
-    check("an asker with one 「不用管」 hears the usual reply line", any("#44" in ln and "我的回覆：不用管" in ln for ln in lines), lines)
+    check("an asker with one 「不用管」 hears the usual reply line, with what it means", any("#44" in ln and "我的回覆：不用管（＝這件不做、維持現狀；不是同意，不要因此動手）" in ln for ln in lines), lines)
     check("two lines for the three 「不用管」, not three (42's asker has no open tab in this stand-in)", len(lines) == 2, lines)
     shot(page, "sent", shoot)
     check("no page error", not errors, errors[:5])
@@ -162,10 +174,12 @@ def run(browser, engine):
     page.evaluate("window.__fail = {41: '#41 已經結束了。'}")
     before = len(T.sent(page))
     fr.click('[data-act="btsend"]')
+    fr.wait_for_selector('[data-act="btskipyes"]', timeout=5000)
+    fr.click('[data-act="btskipyes"]')
     fr.wait_for_function("document.querySelector('.btres') && document.querySelector('.btres').textContent.includes('沒成功')", timeout=8000)
     page.wait_for_timeout(600)
     lines = [ln for _, ln in T.sent(page)[before:]]
-    check("41 failed: its asker is still told about 43, in the usual line, and 41 is not called closed", any("#43" in ln and "我的回覆：不用管" in ln for ln in lines)
+    check("41 failed: its asker is still told about 43, in the usual line, and 41 is not called closed", any("#43" in ln and "我的回覆：不用管（" in ln for ln in lines)
           and not any("#41" in ln for ln in lines), lines)
     check("…and 41 says why under it", "已經結束了" in fr.evaluate("document.querySelector('.btmsg[data-id=\"41\"]').textContent"))
     check("no page error (a failure)", not errors, errors[:5])
@@ -178,6 +192,8 @@ def run(browser, engine):
     for i in range(1000, 1130):
         t = T.H.task(i, f"示範：舊題目 {i}", "waiting", "user", "eng", "user", "等你決定", None, 300, "decision")
         t["created_at"] = T.NOW - 20 * D
+        if i == 1007:
+            t["urgency"] = "urgent"
         many.append(t)
         extra[str(i)] = {"id": i, "title": t["title"], "next_step": "等你決定", "status": "waiting", "created_at": T.NOW - 20 * D, "updated_at": t["updated_at"],
                          "parent_id": None, "children": [], "depends_on": [], "notes": [], "related": []}
@@ -192,15 +208,19 @@ def run(browser, engine):
     page.wait_for_timeout(800)
     n = fr.evaluate("[...document.querySelectorAll('textarea.btbox')].filter(t => t.value === '不用管').length")
     kept = len([k for k, v in (T.prefs(page).get("boardDrafts") or {}).items() if v == "不用管"])
-    check("all 131 filled, and every draft is kept (none dropped for being old)", n == 131 and kept == 131, (n, kept))
+    check("130 filled (the one marked urgent is left alone), and every draft is kept (none dropped for being old)",
+          n == 130 and kept == 130 and T.val(fr, 1007) == "", (n, kept))
     before = len(T.sent(page))
     fr.click('[data-act="btsend"]')
+    fr.wait_for_selector('[data-act="btskipyes"]', timeout=5000)
+    shot(page, "confirm", shoot)
+    fr.click('[data-act="btskipyes"]')
     fr.wait_for_function("document.querySelector('.btres') && document.querySelector('.btres').textContent.includes('已送出')", timeout=15000)
     page.wait_for_timeout(800)
     calls = T.answer_calls(page)
-    check("one round with all 131", len(calls) == 1 and len(calls[0]) == 131, [len(c) for c in calls])
+    check("one round with all 130", len(calls) == 1 and len(calls[0]) == 130, [len(c) for c in calls])
     lines = [ln for _, ln in T.sent(page)[before:]]
-    check("their one asker hears one line", len(lines) == 1 and "這 131 題我標成「不用管」" in lines[0] and "另外 91 題" in lines[0], [ln[:80] for ln in lines])
+    check("their one asker hears one line", len(lines) == 1 and "這 130 題我標成「不用管」" in lines[0] and "另外 90 題" in lines[0], [ln[:80] for ln in lines])
     shot(page, "many", shoot)
     check("no page error (long board)", not errors, errors[:5])
     page.close()
