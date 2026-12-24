@@ -22,6 +22,7 @@ import subprocess
 import sys
 
 import api_office
+import office_arcade
 import office_bookshelf
 import office_deliverables
 import office_objects
@@ -36,7 +37,7 @@ _ = sf_lang.pick
 
 
 def builtin_objects():
-    return [office_bookshelf.Bookshelf(), office_personnel.Personnel(), office_deliverables.Deliverables(), office_ops.Ops()]
+    return [office_bookshelf.Bookshelf(), office_personnel.Personnel(), office_deliverables.Deliverables(), office_ops.Ops(), office_arcade.Arcade()]
 
 
 class OfficeObjectsApiMixin:
@@ -88,7 +89,8 @@ class OfficeObjectsApiMixin:
             groups=lambda: api_office.read_prefs().get("groups") or {},
             pi_hosts=office_personnel.pi_provider_hosts,
             live_tabs=self._deliv_live_tabs, tab_labels=self._deliv_tab_labels, judge=self._deliv_judge,
-            task_note=lambda tid, text: ss.note(int(tid), text, actor=ss.USER))
+            task_note=lambda tid, text: ss.note(int(tid), text, actor=ss.USER),
+            team_skills=lambda: (main.load_config().get("settings") or {}).get("experimental_team_skills") is True)   # teamskills_upstream.FLAG, without its import
 
     @staticmethod
     def _oo_json(res: dict) -> str:

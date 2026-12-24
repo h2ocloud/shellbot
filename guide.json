@@ -527,6 +527,22 @@
       }
     },
     {
+      "id": "office-arcade",
+      "surfaces": [
+        "desktop"
+      ],
+      "since": "0.75.6",
+      "flag": "experimental_office",
+      "title": {
+        "en": "Skill machine",
+        "zh": "技能機"
+      },
+      "body": {
+        "en": "In the office lobby, the upright arcade machine (or the Skills button at the bottom right) is where your team's shared skills will show. Until a team skill library is connected in Settings → Connect, it says so.",
+        "zh": "辦公室大廳那台直立遊戲機（或右下角的「技能」鈕）之後會列出團隊共用的 skill。還沒在「設定 → 連結」接上團隊 skill 庫之前，點下去會照實說還沒接上。"
+      }
+    },
+    {
       "id": "office-arrange",
       "surfaces": [
         "desktop"

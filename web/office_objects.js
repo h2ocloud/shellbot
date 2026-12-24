@@ -170,6 +170,7 @@
           if (o.id === 'bookshelf') b.setAttribute('data-guide', 'office-bookshelf');
           else if (o.id === 'personnel') b.setAttribute('data-guide', 'office-personnel');
           else if (o.id === 'deliverables') b.setAttribute('data-guide', 'office-deliverables');
+          else if (o.id === 'arcade') b.setAttribute('data-guide', 'office-arcade');
           b.addEventListener('click', () => (S && S.id === o.id ? close() : open(o.id)));
           bar.insertBefore(b, anchor);
         }
