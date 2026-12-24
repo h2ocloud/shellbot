@@ -35,6 +35,7 @@ extension SelfTest {
         ("test_a_grant_left_running_by_a_helper_that_ended_comes_back_as_a_summary_and_never_as_a_grant", testGrantJournal),
         ("test_site_paths_with_semicolons_or_backslashes_never_count_and_exclusions_are_prefixes", testSitePaths),
         ("test_a_screen_plugged_in_gets_the_badge_and_the_banner_with_what_they_said_and_a_hidden_one_stays_hidden", testScreensChange),
+        ("test_while_a_grant_runs_typed_text_that_goes_on_after_a_line_break_asks_and_no_kind_covers_it", testTextAfterBreak),
         ("test_a_background_step_window_names_the_window_and_in_a_browser_the_site", testBackgroundWindowAndSite),
         ("test_a_delete_only_background_grant_closes_a_window_by_its_close_button_without_asking", testDeleteGrantClosesInBackground),
         ("test_background_only_when_asked_and_ticked_reads_a_named_apps_own_window_without_a_picture", testBackgroundMade),
@@ -111,7 +112,8 @@ extension SelfTest {
         let coverable: Set<AskReason> = [.sendTitle, .sendKey, .mailSend, .webSend, .formEnter, .deleteTitle, .closeTitle, .deleteKey, .closeKey,
                                          .quitKey, .closeButton, .trashDrop, .publishTitle, .sharesTitle]
         for r in [AskReason.powerTool, .moneyTitle, .mixedTitle, .closingOther, .permanent, .grantTitle, .makesKey, .devTools, .paste, .otherKey,
-                  .aiMarked, .unverified, .unread, .password, .scriptURL, .secret, .consent, .outside, .browserUnmeasured, .cannotRead] {
+                  .aiMarked, .unverified, .unread, .password, .scriptURL, .secret, .consent, .outside, .browserUnmeasured, .cannotRead,
+                  .textAfterBreak] {
             try expect(!r.covered(by: all) && !coverable.contains(r), "\(r) is never covered")
         }
         for r in coverable { try expect(r.covered(by: all), "\(r) can be covered") }
@@ -755,6 +757,30 @@ extension SelfTest {
     /// 必改 3 (甲): a running grant has its badge on the screen with or without a session and keeps the helper from its idle
     /// exit; it ends when its AI program does, with its summary and its grant_end line; the summary is kept on disk until
     /// the person closes it, and an open one keeps the helper too.
+    /// Typed text that goes on after a line break asks while a grant runs, whatever kinds are ticked; a line and its Return,
+    /// or text without a break, runs as before.
+    static func testTextAfterBreak() throws {
+        for (text, want) in [("abc", false), ("abc\n", false), ("abc\r\n", false), ("abc\r", false), ("", false),
+                             ("x\nsecond line", true), ("x\r\nsecond", true), ("\n\n", true), ("abc\n\t", true), ("\nabc", true),
+                             ("a\rb", true), ("line\n\n", true)] {
+            try expect(GrantRules.textAfterBreak(text) == want, "\(text.debugDescription): after a break \(want)")
+        }
+        let textEdit = "com.apple.TextEdit"
+        let rig = Rig()
+        let fake = FakeLive()
+        fake.front = RunningApp(name: "TextEdit", bundleID: textEdit, pid: 700, active: true)
+        fake.focusedHit = HitInfo(role: "AXTextArea", title: "", pid: 700, bundleID: textEdit)
+        _ = ask(rig, bound(), apps: [textEdit], grant: GrantChoice(hours: 1, kinds: [.send, .delete, .publish], sites: false), live: fake)
+        for text in ["x\nsecond line", "\n\n\n\n", "hello\r\nworld"] {
+            try asks(rig, bound(), fake, try step(rig, bound(), fake, "type", ["text": text, "intent": "write"]),
+                     "\(text.debugDescription) in TextEdit with every kind ticked")
+        }
+        for text in ["one line", "one line\n"] {
+            let r = try step(rig, bound(), fake, "type", ["text": text, "intent": "write"])
+            try expect(r.0.status == "done" && fake.performed.count == r.1 + 1, "\(text.debugDescription) runs as before: \(r.0.status) \(r.0.error ?? "")")
+        }
+    }
+
     /// The system's own notice that screens changed, posted for real: the badge and the red banner are built again on the
     /// screens there are now (all far off every real screen here), say what they said, count one per screen, and stay away
     /// once hidden.

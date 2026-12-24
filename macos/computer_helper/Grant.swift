@@ -179,6 +179,14 @@ enum GrantRules {
         return !inBrowser || siteListed
     }
 
+    /// Typed text that goes on after a line break (another break counts; "\r\n" is one): the Return may already have sent,
+    /// opened or run something, and what follows lands where nothing was read. While a grant is in play it asks, and no kind
+    /// covers it. Text with one break at its very end (a line, then Return) is judged by the other rules as before.
+    static func textAfterBreak(_ text: String?) -> Bool {
+        guard let t = text, let i = t.firstIndex(where: { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }) else { return false }
+        return t.index(after: i) < t.endIndex
+    }
+
     /// The kinds a set of reasons used: what the grant covered on a step that ran because of it.
     static func kinds(_ reasons: Set<AskReason>) -> Set<GrantKind> {
         Set(reasons.flatMap { $0.needs ?? [] })
@@ -302,7 +310,7 @@ enum AskReason: Hashable {
          permanent, grantTitle, makesKey, devTools, paste, sendKey, deleteKey, closeKey, quitKey, otherKey, mailSend
     // from what BrokerLive read about the step
     case aiMarked, unverified, closeButton, trashDrop, unread, webSend, formEnter, password, scriptURL, secret, consent,
-         outside, browserUnmeasured, cannotRead
+         outside, browserUnmeasured, cannotRead, textAfterBreak
 
     /// The kinds a grant must hold to cover it; nil: no grant covers it.
     var needs: Set<GrantKind>? {
@@ -312,7 +320,7 @@ enum AskReason: Hashable {
         case .publishTitle, .sharesTitle: return [.publish]
         case .powerTool, .moneyTitle, .mixedTitle, .closingOther, .permanent, .grantTitle, .makesKey, .devTools, .paste,
              .otherKey, .aiMarked, .unverified, .unread, .password, .scriptURL, .secret, .consent, .outside,
-             .browserUnmeasured, .cannotRead:
+             .browserUnmeasured, .cannotRead, .textAfterBreak:
             return nil
         }
     }

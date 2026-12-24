@@ -746,6 +746,8 @@ extension Broker {
             (outside, .outside), (browserUnmeasured, .browserUnmeasured),
             // Enter in a page's form field submits it: a "send" while a grant is in play (a plain free run: a later batch)
             (grant != nil && LiveRules.enterSubmits(category: category, keys: keys, typed: typedByKeys, focused: focus), .formEnter),
+            // text that goes on after a line break: asked while a grant is in play, never covered
+            (grant != nil && GrantRules.textAfterBreak(typedByKeys), .textAfterBreak),
         ]
         for (yes, r) in facts where yes { reasons.insert(r) }
         var tier = session.freeRun ? (reasons.isEmpty ? tierOf(free: true) : .L3) : tierOf(free: false)
