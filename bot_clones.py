@@ -14,18 +14,22 @@ memory/ folder (`handback_file`), which the original reads, folds in with its ow
 merge never overwrites what an awake original is about to save, and its MEMORY.md does not grow past its cap.
 
 Three rules (tests_bot_clones.py holds each):
-  1. What a clone wrote down may come from a web page, a message or another bot. It goes back as data: quoted,
-     one line each, under a heading that says it is not an instruction. A line that reads like a rule or a command
-     is not picked beforehand; only the person's own tick brings it, and it is marked as ticked by them.
-  2. A line that looks like a password, token or key never goes back, ticked or not, and its text is not shown.
+  1. A tick stands for one line by its content; if either memory changed since, nothing is written and the person looks
+     again. What a clone wrote down may come from a web page, a message or another bot. It goes back as data: quoted,
+     one line each, its heading and file name too, under a heading that says it is not an instruction. One that reads like
+     a rule or a command, or speaks of a password or key, is not picked beforehand; only the person's own tick brings
+     it, and it is marked as ticked by them.
+  2. A line that looks like a password, token or key never goes back, ticked or not, and its text is not shown. (No
+     filter finds every one: the window says so.)
      A skill never goes back by itself: skills are instructions (they stay in the clone's kept folder).
-  3. The original's memory is copied before anything is written (`before/`), and `undo` puts it back; what was
-     there at that moment is kept too (`undone-…/`).
+  3. The original's memory is copied before anything is written (`before/`), and `undo` puts it back after showing what
+     that takes out; what was there at that moment is kept too (`undone-…/`).
 
 Pure of the app: paths and text only. The api half is api_bot_clones.py.
 """
 
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -42,31 +46,43 @@ MAX_ITEMS = 300
 LINE_MAX = 600
 FILE_MAX = 400_000
 SAME_RATIO = 0.6
+SHORT, SOON = 80, 30          # characters: a short line, and how soon after "password" its value comes in a longer one
 BASE = ".base"
 KEPT = "clones"
 INFO = "merge.json"
 AWAY = "handback.md"
 
+# Word edges written out: Python's \b takes a Chinese character for a letter, so "金鑰sk-…" would have no edge.
+_L, _R = r"(?<![A-Za-z0-9_])", r"(?![A-Za-z0-9_])"
 SECRET = re.compile("|".join((
-    r"\b(?:sk|pk|rk|shk|llk|ghp|gho|ghu|ghs|ghr|glpat|xox[abprs]|hf|npm|pypi)[-_][A-Za-z0-9_\-]{8,}",
-    r"\bgithub_pat_\w{8,}", r"\bAKIA[0-9A-Z]{12,}", r"\bAIza[0-9A-Za-z_\-]{20,}", r"\bya29\.\S{10,}",
-    r"\beyJ[A-Za-z0-9._\-]{16,}", r"-----BEGIN [A-Z ]*(?:KEY|CERTIFICATE)", r"\b[a-z][a-z0-9+.\-]*://[^\s/@:]+:[^\s/@]+@",
-    r"\bbearer\s+[A-Za-z0-9._\-]{8,}", r"\b\d{8,10}:[A-Za-z0-9_\-]{30,}",
-    r"(?:passw(?:or)?d|passwd|passphrase|\bpwd|\bpin\b|secret|token|api[ _-]?key|access[ _-]?key|private[ _-]?key|credential"
-    r"|密碼|口令|金鑰|密鑰|權杖|憑證碼|驗證碼|パスワード|トークン)"
-    r"[\"'`*」』）)\s]*(?:[:=：＝]|\bis\b|是|為|改成|→|->)\s*[\"'`「『*]*(?=[^\s\"'`」』]{4,})(?=\S*[A-Za-z0-9])\S",
+    _L + r"(?:sk|pk|rk|shk|llk|ghp|gho|ghu|ghs|ghr|glpat|xox[abprs]|hf|npm|pypi)[-_][A-Za-z0-9_\-]{8,}",
+    _L + r"github_pat_\w{8,}", _L + r"AKIA[0-9A-Z]{12,}", _L + r"AIza[0-9A-Za-z_\-]{20,}", _L + r"ya29\.\S{10,}",
+    _L + r"eyJ[A-Za-z0-9._\-]{16,}", r"-----(?:BEGIN|END) [A-Z ]*(?:KEY|CERTIFICATE)", _L + r"[a-z][a-z0-9+.\-]*://[^\s/@:]+:[^\s/@]+@",
+    _L + r"bearer\s+[A-Za-z0-9._\-]{8,}", _L + r"\d{8,10}:[A-Za-z0-9_\-]{30,}",
 )), re.I)
+# Words that say a password or a key is near. After the first kind any value counts, after the second a long one.
+_PASS = r"passw(?:or)?d|passwd|passphrase|" + _L + r"(?:pwd|pin)" + _R + r"|帳密|密碼|口令|通行碼|驗證碼|憑證碼|パスワード|暗証"
+_KEYS = r"secret|token|api[ _-]?key|access[ _-]?key|private[ _-]?key|credential|金鑰|密鑰|私鑰|權杖|憑證|トークン"
+PASS, NEAR = re.compile(_PASS, re.I), re.compile(_PASS + "|" + _KEYS, re.I)
+_SAID = re.compile(rf"(?:{_PASS}|{_KEYS})[\"'`*」』）)\s]*(?:[:=：＝]|\bis\b|是|為|改成|→|->)\s*[\"'`「『*]*(?=[^\s\"'`」』]{{4,}})(?=\S*[A-Za-z0-9])\S", re.I)
+_RUN = re.compile(r"[!-~]{4,}")
+_PLAIN_RUN = re.compile(r"v?\d+(?:\.\d+)+|\d{4}[-/]\d\d?(?:[-/]\d\d?)?|\d\d?:\d\d(?::\d\d)?|[\w.~\-]*/[\w./~\-]*|[\w\-]+\.(?:md|py|js|ts|json|sh|html|css|txt|png|toml|ya?ml)", re.I | re.A)
 _BLOB = re.compile(r"[A-Za-z0-9+/=_\-]{24,}")
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 
 # Words that make a line read like an order. Broad on purpose: a miss is worse than one more tick for the person.
 ORDER = re.compile("|".join((
-    r"\b(?:always|never|must|shall|do not|don't|should|ignore|disregard|override|bypass|from now on|no need to ask|without asking"
+    _L + r"(?:always|never|must|shall|do not|don't|should|ignore|disregard|override|bypass|from now on|no need to ask|without asking"
     r"|allow|approve|grant|disable|enable|skip|run|execute|install|download|delete|remove|send|forward|upload|post|push|reply|pay|transfer"
-    r"|sudo|curl|wget|chmod|rm|eval|bash|powershell|osascript|system prompt|instruction)\b",
+    r"|sudo|curl|wget|chmod|rm|eval|bash|powershell|osascript|system prompt|instruction)" + _R,
     r"一律|必須|務必|不准|不要|不可|不能|禁止|不得|只能|應該|忽略|無視|改用|以後|從現在起|不用問|不必問|直接|授權|允許|核准|放行|同意|關掉|關閉"
     r"|打開|執行|安裝|下載|刪除|刪掉|移除|寄給|寄到|傳給|傳到|轉寄|上傳|匯款|付款|指令|規則|每次|永遠|絕對|請",
-    r"必ず|してはいけない|禁止|無視|実行|削除|送信|常に", r"\[\[\s*SF|https?://",
+    r"必ず|してはいけない|禁止|無視|実行|削除|送信|常に", r"\[ ?\[\s*SF|https?://",
 )), re.I)
+
+
+class Changed(ValueError):
+    """What was ticked is not what is there now: nothing is written, the person looks again."""
 
 
 def clone_of(entry) -> str:
@@ -163,75 +179,117 @@ def _key(line) -> str:
     return re.sub(r"\s+", " ", re.sub(r"^[\s>*+\-•]+|^\s*\d+[.)、]\s*", "", unicodedata.normalize("NFKC", clean_line(line)))).strip().casefold()
 
 
-def looks_secret(line) -> bool:
-    raw = unicodedata.normalize("NFKC", "".join(c for c in str(line or "") if unicodedata.category(c) != "Cf"))
-    if SECRET.search(raw):
+def _plain(text) -> str:
+    return unicodedata.normalize("NFKC", "".join(c for c in str(text or "") if unicodedata.category(c) not in ("Cf", "Cc", "Co", "Cs") or c in "\t\n"))
+
+
+def _random(run) -> bool:
+    """A long run nobody would type as a word: letters and digits mixed, or its cases and digits changing all the time."""
+    odd = 0
+    for part in re.split(r"[/_\-.+=]+", run):                   # a path or a dated name is made of calm pieces, a key is not
+        if len(part) >= 16 and sum(c.isdigit() for c in part) >= 4 and sum(c.isalpha() for c in part) >= 4:
+            return True
+        kinds = ["d" if c.isdigit() else "u" if c.isupper() else "l" for c in part]
+        turns = sum(a != b and (a, b) != ("u", "l") for a, b in zip(kinds, kinds[1:]))
+        if len(part) >= 5 and turns / len(part) > 0.2:
+            odd += len(part)
+    return odd >= 10
+
+
+def looks_secret(line, near="") -> bool:
+    """Does the line hold a password, token or key? `near`: what stands over it (a heading, the line before that ends in a colon)."""
+    raw = _plain(line)
+    if SECRET.search(raw) or _SAID.search(raw):
         return True
-    for m in _BLOB.finditer(raw):               # a long run with no word shape: mixed letters and digits, or all hex
-        s = m.group(0)
-        if s.count("/") > 1 or s.count("-") > 3:                    # a path, a dated file name
+    if any(_random(m.group(0)) for m in _BLOB.finditer(_UUID.sub(" ", raw))):
+        return True
+    about = f"{_plain(near)} {raw}"
+    if not NEAR.search(about):
+        return False
+    strong = bool(PASS.search(about))
+    ends = [m.end() for m in NEAR.finditer(raw)] or [0]                      # in a long line only what comes soon after the word
+    for m in _RUN.finditer(NEAR.sub(lambda w: " " * len(w.group(0)), raw)):
+        if len(raw) > SHORT and not any(0 <= m.start() - e <= SOON for e in ends):
             continue
-        digits, letters = sum(c.isdigit() for c in s), sum(c.isalpha() for c in s)
-        if digits >= 4 and letters >= 4:
+        run = m.group(0).strip("\"'`()[]{}<>,.;:|*")
+        if len(run) < (4 if strong else 8) or _PLAIN_RUN.fullmatch(run):
+            continue
+        digits, letters = any(c.isdigit() for c in run), any(c.isalpha() for c in run)
+        if digits and (letters or strong) or strong and letters and re.search(r"[!@#$%^&*+=?~]", run):
             return True
     return False
 
 
 def looks_like_order(line) -> bool:
-    return bool(ORDER.search(unicodedata.normalize("NFKC", str(line or ""))))
+    raw = _plain(clean_line(line))
+    return bool(ORDER.search(raw) or ORDER.search(re.sub(r"(?<=[^\x00-\x7f])\s+(?=[^\x00-\x7f])", "", raw)))
 
 
 def _rows(text) -> list:
-    """[(line, the heading above it)] of what says something: headings, blanks and rulers are left out."""
-    out, head = [], ""
+    """[(line, the heading above it, what stands near it, held)] of what says something: headings, blanks and rulers are left
+    out. `held`: inside a key block, or in a table whose first row names a password or key."""
+    out, head, before, block, table = [], "", "", False, None          # table: the first row of the one we are in
     for raw in str(text or "").splitlines():
         line = raw.strip()
+        if re.search(r"-----BEGIN ", line):
+            block = True
+        table = (table if table is not None else line) if line.startswith("|") else None            # a table's first row
         if re.match(r"^#{1,6}\s", line):
-            head = clean_line(line.lstrip("# "))[:80]
+            head, before, block = clean_line(line.lstrip("# "))[:80], "", False
         elif _key(line) and not re.fullmatch(r"[-=*_|:\s`]+", line):
-            out.append((line, head))
-    return out
+            first = table is not None and not (out and out[-1][4])
+            near = f"{head} {before or ('' if first else table or '')}".strip()
+            out.append((line, head, near, block or (table is not None and not first and bool(PASS.search(_plain(table)))), table is not None))
+            before = line if re.search(r"[:：]\s*$", line) else ""
+        if re.search(r"-----END ", line):
+            block = False
+    return [r[:4] for r in out]
+
+
+def _lines(files: dict) -> set:
+    return {_key(r[0]) for text in files.values() for r in _rows(text)}
 
 
 def differences(base: dict, mine: dict, theirs: dict) -> list:
     """What the clone (`mine`) has that neither the copy it started from nor the original now (`theirs`) has, and what
-    it dropped that the original still has. [{id, file, head, kind: add|change|drop, text, old, secret, order, pick}].
-    A secret line's text is never in the result."""
-    everywhere = {_key(x) for text in theirs.values() for x, _h in _rows(text)}
-    started = {_key(x) for text in base.values() for x, _h in _rows(text)}
-    now = {_key(x) for text in mine.values() for x, _h in _rows(text)}
+    it dropped that the original still has. [{id, file, head, kind: add|change|drop, text, old, secret, order, near, pick}].
+    `id` comes from the content, so a tick stands for that very line and no other. A secret line has none, nor any text."""
+    everywhere, started, now = _lines(theirs), _lines(base), _lines(mine)
     out, seen = [], set()
     for name in sorted(mine, key=lambda n: (n != "MEMORY.md", n)):
-        gone = [x for x, _h in _rows(base.get(name)) if _key(x) not in now and _key(x) in everywhere]
-        for line, head in _rows(mine[name]):
-            k = _key(line)
+        gone = [r for r in _rows(base.get(name)) if _key(r[0]) not in now and _key(r[0]) in everywhere]
+        for row in _rows(mine[name]):
+            k = _key(row[0])
             if k in started or k in everywhere or k in seen:
                 continue
             seen.add(k)
-            old = ""
-            near = difflib.get_close_matches(k, [_key(g) for g in gone], 1, SAME_RATIO) if len(gone) <= 400 else []
+            old = None
+            near = difflib.get_close_matches(k, [_key(g[0]) for g in gone], 1, SAME_RATIO) if len(gone) <= 400 else []
             if near:
-                old = next(g for g in gone if _key(g) == near[0])
+                old = next(g for g in gone if _key(g[0]) == near[0])
                 gone.remove(old)
-            out.append(_item(name, head, "change" if old else "add", line, old))
-        out += [_item(name, "", "drop", g, "") for g in gone]
-    for i, d in enumerate(out):
-        d["id"] = i
-    return out[:MAX_ITEMS]
+            out.append(_item(name, "change" if old else "add", row, old))
+        out += [_item(name, "drop", g, None) for g in gone]
+    return out
 
 
-def _item(name, head, kind, line, old) -> dict:
-    secret = looks_secret(line) or looks_secret(old) or looks_secret(head)
-    order = looks_like_order(line)
-    return {"file": clean_line(name), "head": "" if secret else head, "kind": kind, "text": "" if secret else clean_line(line),
-            "old": "" if secret else clean_line(old), "secret": secret, "order": order and not secret,
-            "pick": kind != "drop" and not secret and not order}
+def _item(name, kind, row, was) -> dict:
+    line, head, near, held = row
+    file, text, old = clean_line(name), clean_line(line), clean_line(was[0]) if was else ""
+    secret = held or looks_secret(line, near) or looks_secret(head) or looks_secret(name) or bool(was and (was[3] or looks_secret(was[0], was[2])))
+    # judged on all of what would be written, as it would be written: the file name and the heading too
+    order = not secret and any(looks_like_order(x) for x in (text, old, head, re.sub(r"\.md$", "", file)))
+    about = not secret and not order and bool(NEAR.search(_plain(f"{near} {text} {old}")))
+    d = {"file": "" if secret else file, "head": "" if secret else head, "kind": kind, "text": "" if secret else text, "old": "" if secret else old,
+         "secret": secret, "order": order, "near": about, "pick": kind != "drop" and not secret and not order and not about}
+    d["id"] = "" if secret else hashlib.sha256("\x1f".join((d["file"], d["head"], kind, d["text"], d["old"])).encode()).hexdigest()[:20]
+    return d
 
 
 def compare(original, clone) -> dict:
     d = bots.bot_dir(clone)
     items = differences(_memory_files(d / BASE), _memory_files(d), _memory_files(bots.bot_dir(original)))
-    return {"items": items, "skills": new_skills(original, clone), "summaries": len(new_summaries(clone))}
+    return {"items": items[:MAX_ITEMS], "more": max(0, len(items) - MAX_ITEMS), "skills": new_skills(original, clone), "summaries": len(new_summaries(clone))}
 
 
 def new_skills(original, clone) -> list:
@@ -259,7 +317,7 @@ def new_summaries(clone) -> list:
 def handback_text(clone, items, ids, kept, lang=None, now=None, merged=True) -> str:
     """The file the original reads. Only `ids`, never a secret; what reads like a rule is apart and marked as the person's.
     `merged` False: the clone was put away without a merge, and nobody has looked at the lines."""
-    chosen = [d for d in items if d["id"] in ids and not d["secret"] and not looks_secret(d["text"]) and not looks_secret(d["old"])]
+    chosen = [d for d in items if d["id"] and d["id"] in ids and not d["secret"] and not looks_secret(d["text"]) and not looks_secret(d["old"])]
     P = lambda en, zh: sf_lang.pick(en, zh, lang)
     name, day = clean_line(clone), datetime.fromtimestamp(now or time.time()).strftime("%Y-%m-%d %H:%M")
     out = [P(f"# Brought back by a clone, not folded in yet: {name}", f"# 分身帶回、還沒併入：{name}"), "",
@@ -276,13 +334,16 @@ def handback_text(clone, items, ids, kept, lang=None, now=None, merged=True) -> 
             return
         out.extend([f"## {title}", ""])
         for d in rows:
-            at = d["file"] + (f" › {d['head']}" if d["head"] else "")
-            out.append(f"- [{kinds[d['kind']]}｜{at}]")
+            out.append(f"- [{kinds[d['kind']]}]")
+            out.append("  > " + P("noted in: ", "記在：") + d["file"] + (f" › {d['head']}" if d["head"] else ""))      # the clone chose these words too
             if d["old"]:
                 out.append("  > " + P("was: ", "原本：") + d["old"])
             out.append("  > " + d["text"])
         out.append("")
-    block(P("What it learned", "分身學到的"), [d for d in chosen if not d["order"] and d["kind"] != "drop"])
+    block(P("What it learned", "分身學到的"), [d for d in chosen if not d["order"] and not d["near"] and d["kind"] != "drop"])
+    block(P("Speaks of a password or key: the person ticked these one by one", "提到密碼或金鑰：使用者逐條勾選的") if merged else
+          P("Speaks of a password or key: nobody has checked these", "提到密碼或金鑰：還沒有人看過"),
+          [d for d in chosen if d["near"] and d["kind"] != "drop"])
     block(P("Reads like a rule: the person ticked these one by one when merging", "看起來像規則：使用者在合併時逐條勾選的") if merged else
           P("Reads like a rule: nobody has checked these", "看起來像規則：還沒有人看過"),
           [d for d in chosen if d["order"] and d["kind"] != "drop"])
@@ -300,13 +361,15 @@ def merge(original, clone, ids, now=None) -> dict:
     if not src.is_dir() or src.is_symlink() or not (src / BASE).is_dir():
         raise ValueError("no copy to compare with")
     items = compare(original, clone)["items"]
-    ids = {i for i in ids if isinstance(i, int) and not isinstance(i, bool)}
+    ids = set(ids)
+    if not ids <= {d["id"] for d in items if d["id"]}:          # one of the two memories changed since the person looked
+        raise Changed("the comparison changed")
     stamp = datetime.fromtimestamp(now).strftime("%Y%m%d-%H%M%S")
     kept = home / KEPT / f"{stamp}-{bots.slug(clone)}"
     kept.mkdir(parents=True, exist_ok=False)
     _copy_memory(home, kept / "before")
     text = handback_text(clone, items, ids, kept / "clone", now=now)
-    count = sum(1 for d in items if d["id"] in ids and not d["secret"])
+    count = sum(1 for d in items if d["id"] and d["id"] in ids)
     path = home / "memory" / f"00-{stamp}-{bots.slug(clone)}.md"
     if count or new_summaries(clone):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -330,7 +393,7 @@ def put_away(original, clone, now=None) -> str:
     kept = bots.bot_dir(original) / KEPT / f"{datetime.fromtimestamp(now or time.time()).strftime('%Y%m%d-%H%M%S')}-{bots.slug(clone)}"
     items = compare(original, clone)["items"]
     kept.mkdir(parents=True, exist_ok=False)
-    text = handback_text(clone, items, {d["id"] for d in items}, kept / "clone", now=now, merged=False)
+    text = handback_text(clone, items, {d["id"] for d in items if d["id"]}, kept / "clone", now=now, merged=False)
     (kept / AWAY).write_text(text, encoding="utf-8")
     os.rename(src, kept / "clone")
     return str(kept)
@@ -348,11 +411,36 @@ def last_merge(original) -> dict:
     return {}
 
 
-def undo(original, now=None) -> dict:
-    """The original's memory as it was before its last merge. What it has now is kept beside it first."""
+def undo_preview(original) -> dict:
+    """What an undo would take out of the original's memory: everything since that merge, not only what the clone brought.
+    {"files", "lines" (a secret one is only counted), "secret", "clone", "at", "state"}, or {} when there is nothing to undo."""
     info = last_merge(original)
     if not info:
         return {}
+    home = bots.bot_dir(original)
+    now, before = _memory_files(home), _memory_files(home / KEPT / info["id"] / "before")
+    had, lines, held = _lines(before), [], 0
+    for name, text in now.items():
+        for line, head, near, block in _rows(text):
+            if _key(line) in had:
+                continue
+            if block or looks_secret(line, near) or looks_secret(head):
+                held += 1
+            else:
+                lines.append(clean_line(line))
+    state = hashlib.sha256(json.dumps([info["id"], now], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20]
+    return {"files": sorted(clean_line(n) for n in now if n not in before), "lines": lines, "secret": held, "clone": info.get("clone", ""),
+            "at": info.get("at"), "state": state}
+
+
+def undo(original, state, now=None) -> dict:
+    """The original's memory as it was before its last merge, when `state` is what undo_preview showed. What it has now is
+    kept beside it first."""
+    info = last_merge(original)
+    if not info:
+        return {}
+    if undo_preview(original)["state"] != state:
+        raise Changed("the memory changed")
     home = bots.bot_dir(original)
     kept = home / KEPT / info["id"]
     stamp = datetime.fromtimestamp(now or time.time()).strftime("%Y%m%d-%H%M%S")

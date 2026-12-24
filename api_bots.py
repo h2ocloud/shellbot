@@ -1231,6 +1231,12 @@ class BotsApiMixin:
                                    "details": {"sid": sid, "existed": True}})
             _dlog("bots", f"open role={role!r}: its tab {sid} is gone (process or tmux session); closing it and opening a new one")
             self.close_session(sid, reason="bot-dead")
+        if (entry.get("bot") or {}).get("clone_of"):
+            bad = self._clones_follow(role, cfg)
+            if bad:
+                return json.dumps(bad, ensure_ascii=False)
+            cfg = _cfg()
+            entry = (cfg.get("agent_roster") or {}).get(role) or entry
         roster = self._agent_roster_config(cfg)
         cmd = launch_cmd.without_session((roster.get(role) or {}).get("cmd") or entry.get("cmd") or "claude") or "claude"
         pin = agent_model.pinned(str(entry.get("cmd") or ""), entry.get("model"))
@@ -1240,8 +1246,12 @@ class BotsApiMixin:
                           f"the CLI may ignore it or refuse to start")
         launch = self._bots_launch_cmd(role, entry, cmd)
         sid = self.new_session(launch, 200, 50, source="bot", handoff=False)
-        self.rename_session(sid, label, manual=True)
-        self._bots_bind(sid, role)
+        try:
+            self.rename_session(sid, label, manual=True)
+            self._bots_bind(sid, role)
+        except Exception:                               # a tab that is nobody's yet does not stay
+            self.close_session(sid, reason="bot-failed")
+            raise
         bots.ensure_dirs(role)
         if bots.is_memory_bot(entry) or launch == cmd:
             threading.Thread(target=self._bots_wake, args=(sid, role, task) if task else (sid, role), daemon=True,

@@ -31,6 +31,10 @@ _ = sf_lang.pick
 MERGE_OPEN = False          # the merge itself is closed until its review is done; the comparison can be looked at
 MAX_CLONES = 2              # of one bot, asleep ones too: a third only after one is put away
 TASK_MAX = 8000
+UNDO_SHOWN = 40             # lines listed before an undo; the rest are counted
+
+NOT_PASSED_ON = ("The way its original was started cannot be passed on to a clone: the clone would have more permissions, or go on in the same conversation. Restart the original's tab first",
+                 "本尊的啟動方式沒辦法照樣給分身（分身會變得權限比較高，或接到本尊的對話），所以沒有開；請先重新啟動本尊的分頁")
 
 _BUSY = set()
 _BUSY_LOCK = threading.Lock()      # guards _BUSY only, never held while a tab is opened or a file written
@@ -145,8 +149,7 @@ class BotClonesApiMixin:
             tab = self.sessions.get(self._clone_tab(role, cfg))
             new["cmd"] = own_command(str(new.get("cmd") or ""), getattr(tab, "cmd", "") or "", role)
             if not new["cmd"]:
-                return _fail("freer", "The way it was started cannot be passed on to a clone: the clone would have more permissions, or go on in the same conversation. Restart its tab first",
-                             "本尊的啟動方式沒辦法照樣給分身（分身會變得權限比較高，或接到本尊的對話），所以沒有開；請先重新啟動本尊的分頁")
+                return _fail("freer", *NOT_PASSED_ON)
             bot_clones.snapshot(role, name)
             made = name
 
@@ -178,6 +181,29 @@ class BotClonesApiMixin:
                 self._clones_forget(made)
                 shutil.rmtree(bots.bot_dir(made), ignore_errors=True)       # made a moment ago by snapshot (never one that was there)
             self._clones_release(role)
+
+    def _clones_follow(self, role: str, cfg: dict):
+        """Before a clone wakes: it starts the way its original does now (program, permissions), not the way it did when the
+        clone was made. None, or why it is not woken. A clone whose original is gone is an ordinary bot."""
+        roster = cfg.get("agent_roster") or {}
+        mine, of = roster.get(role) or {}, bot_clones.clone_of(roster.get(role))
+        original = roster.get(of)
+        if not of or not bots.is_bot(original):
+            return None
+        tab = self.sessions.get(self._clone_tab(of, cfg))
+        cmd = own_command(str(original.get("cmd") or ""), getattr(tab, "cmd", "") or "", of)
+        if not cmd:
+            return _fail("freer", *NOT_PASSED_ON)
+        if cmd != mine.get("cmd"):
+            def _mut(c):
+                e = (c.get("agent_roster") or {}).get(role)
+                if bot_clones.clone_of(e) == of:
+                    if agent_model.provider_of(cmd) != agent_model.provider_of(str(e.get("cmd") or "")):
+                        e["model"] = original.get("model") or ""
+                    e["cmd"] = cmd
+            main.update_config(_mut)
+            _dlog("bots", f"clone {role!r} now starts the way {of!r} does")
+        return None
 
     def _clones_forget(self, name):
         def _mut(c):
@@ -252,7 +278,7 @@ class BotClonesApiMixin:
                          "這一版還不能合併；分身和它的記憶都留著")
         try:
             ids = json.loads(ids_json or "[]")
-            assert isinstance(ids, list)
+            assert isinstance(ids, list) and all(isinstance(i, str) for i in ids)
         except (ValueError, AssertionError):
             return _fail("bad_args", "Bad data", "資料格式錯誤")
         cfg = _cfg()
@@ -275,6 +301,9 @@ class BotClonesApiMixin:
             self._bots_notify_ui()
             return {"success": True, "of": original, "count": done["count"], "held": done["held"], "kept": done["kept"], "file": done["file"],
                     "message": _(f'Merged into "{original}": {done["count"]} items', f"已合併回「{original}」：{done['count']} 條")}
+        except bot_clones.Changed:
+            return _fail("changed", "One of the two memories changed since you looked, so nothing was merged. Look again, then merge",
+                         "你看完之後，兩邊的記憶有一邊變了，所以沒有合併。請重新看過再合併")
         except Exception as e:
             _swallow("clones:merge")
             return _fail("failed", f"Not merged: {e}", f"沒有合併：{e}")
@@ -321,21 +350,30 @@ class BotClonesApiMixin:
         return json.dumps({"success": True, "of": original, "kept": kept, "message": _(
             f'"{role}" is put away; what it learned is kept in a file, nothing went into the original', f"「{role}」收掉了；它多記的存成一個檔，沒有寫進本尊的記憶")}, ensure_ascii=False)
 
-    def clones_undo(self, role: str) -> str:
-        """Put the bot's memory back to what it was before its last merge."""
+    def clones_undo(self, role: str, state: str = "") -> str:
+        """Put the bot's memory back to what it was before its last merge. Without the `state` of what the person was shown
+        nothing is done: the answer (code "confirm") lists what that would take out."""
         cfg = _cfg()
         if not bots.is_memory_bot((cfg.get("agent_roster") or {}).get(role)):
             return json.dumps(_fail("no_bot", f'No bot "{role}"', f"沒有「{role}」這個 bot"), ensure_ascii=False)
         if self._clones_writing(role, cfg):
             return json.dumps(_fail("writing", "It is writing its memory; try again in a moment", "它正在寫記憶，等一下再試"), ensure_ascii=False)
         try:
-            info = bot_clones.undo(role)
+            shows = bot_clones.undo_preview(role)
+            if shows and (not state or state != shows["state"]):
+                n = len(shows["lines"]) + shows["secret"]
+                return json.dumps(_fail("confirm", f"This takes {n} lines and {len(shows['files'])} files out of its memory, also what it wrote itself since the merge. A copy is kept",
+                                        f"會從它的記憶移走 {n} 行、{len(shows['files'])} 個檔，包含合併後它自己寫的；移走前會留一份副本",
+                                        **dict(shows, lines=shows["lines"][:UNDO_SHOWN], count=n)), ensure_ascii=False)
+            info = bot_clones.undo(role, state) if shows else {}
         except Exception as e:
             _swallow("clones:undo")
             return json.dumps(_fail("failed", f"Not undone: {e}", f"沒有退回：{e}"), ensure_ascii=False)
         if not info:
             return json.dumps(_fail("nothing", "There is no merge to undo", "沒有可以退回的合併"), ensure_ascii=False)
         _dlog("bots", f"clone merge undone for {role!r}: {info['id']}")
-        self._clones_tell(role, cfg, _("[[ShellBot: the person undid the last merge: your MEMORY.md and memory/ are as they were before it. Read MEMORY.md again.]]",
-                                       "[[ShellBot：使用者退回了上一次合併，你的 MEMORY.md 和 memory/ 已回到合併前。請重讀 MEMORY.md。]]"))
-        return json.dumps({"success": True, "message": _("Its memory is as it was before the merge", "記憶已回到合併前")}, ensure_ascii=False)
+        self._clones_tell(role, cfg, _("[[ShellBot: the person undid the last merge: your MEMORY.md and memory/ are as they were before it. Read MEMORY.md again. "
+                                       f"What you wrote since is kept in {info['saved']}.]]",
+                                       f"[[ShellBot：使用者退回了上一次合併，你的 MEMORY.md 和 memory/ 已回到合併前。請重讀 MEMORY.md。合併後你自己寫的留在 {info['saved']}。]]"))
+        return json.dumps({"success": True, "saved": info["saved"], "message": _(
+            f"Its memory is as it was before the merge. What was taken out is kept in {info['saved']}", f"記憶已回到合併前。移走的留在 {info['saved']}")}, ensure_ascii=False)

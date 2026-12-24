@@ -182,10 +182,11 @@
     }
     const btn = (act, words, cls, off) => `<button class="btn ${cls || 'btn-ghost'}" data-act="${act}"${off ? ' disabled' : ''}>${esc(words)}</button>`;
 
+    const bare = s => s.replace(/^\s*[-*+•]\s+/, '');           // the list's own dash is not part of what was noted
     function item(x) {
       if (x.secret) return '';
       return `<label class="sfc-item k-${x.kind}${x.order ? ' order' : ''}"><input type="checkbox" data-id="${x.id}"${picks.has(x.id) ? ' checked' : ''}${data.state === 'closed' ? '' : ' disabled'}>` +
-        `<span><i>${esc(t(KIND[x.kind][0], KIND[x.kind][1]))}</i>${x.head ? `<em>${esc(x.head)}</em>` : ''}${x.old ? `<s>${esc(x.old)}</s>` : ''}<b>${esc(x.text)}</b></span></label>`;
+        `<span><i>${esc(t(KIND[x.kind][0], KIND[x.kind][1]))}</i>${x.file !== 'MEMORY.md' ? `<em>${esc(x.file)}</em>` : ''}${x.head ? `<em>${esc(x.head)}</em>` : ''}${x.old ? `<s>${esc(bare(x.old))}</s>` : ''}<b>${esc(bare(x.text))}</b></span></label>`;
     }
     function group(title, note, rows) {
       return rows.length ? `<section><h3>${esc(title)} <small>${rows.length}</small></h3>${note ? `<p class="sfb-note">${esc(note)}</p>` : ''}${rows.map(item).join('')}</section>` : '';
@@ -197,12 +198,14 @@
         : t('It is still open. First let it write down what it learned; then compare. Below is what it has written so far.', '分身還開著。先請它把學到的寫下來再比對；下面是它目前寫下的。'))}</div>`;
       const scroll = body.scrollTop;
       body.innerHTML = top +
-        group(t('What it learned', '它學到的'), '', open.filter(x => !x.order && x.kind !== 'drop')) +
+        group(t('What it learned', '它學到的'), '', open.filter(x => !x.order && !x.near && x.kind !== 'drop')) +
+        group(t('Speaks of a password or key', '提到密碼或金鑰'), t('Not ticked beforehand: make sure no password is in it.', '預設不勾：先看清楚裡面沒有密碼再勾。'), open.filter(x => x.near && x.kind !== 'drop')) +
         group(t('Reads like a rule', '看起來像規則或指令'), t('Not ticked beforehand: it may come from a page or a message it read. Tick only what you really want the original to follow.',
           '預設不勾：可能是它從網頁或訊息看來的。確定要本尊照做的才勾。'), open.filter(x => x.order && x.kind !== 'drop')) +
         group(t('It dropped these as stale', '它覺得過時、刪掉的'), t('The original keeps its own lines; tick to tell it to check them.', '本尊的還在；勾了就請本尊自己確認要不要刪。'), open.filter(x => x.kind === 'drop')) +
         (open.length ? '' : `<p class="sfc-none">${esc(data.state === 'closed' ? t('Nothing in its memory differs from the original.', '它的記憶跟本尊沒有差別。') : t('Nothing new written yet.', '還沒寫下新的東西。'))}</p>`) +
-        (held ? `<p class="sfc-held">${SFIcons.html('warn')} ${esc(t(`${held} lines look like a password or key: never brought back, not shown here.`, `有 ${held} 條看起來像密碼或金鑰：不會帶回，也不在這裡顯示。`))}</p>` : '') +
+        (held ? `<p class="sfc-held">${SFIcons.html('warn')} ${esc(t(`${held} lines look like a password or key: held back, not shown here. The filter can miss one, so read the others before you tick them.`, `有 ${held} 條看起來像密碼或金鑰：先扣住，也不在這裡顯示。過濾可能有漏，其他幾條勾之前請自己看一眼。`))}</p>` : '') +
+        (data.more ? `<p class="sfb-note">${esc(t(`${data.more} more are not listed; they stay in its folder.`, `另外還有 ${data.more} 條沒列出來，留在它的資料夾裡。`))}</p>` : '') +
         (data.skills.length ? `<p class="sfb-note">${esc(t('Its new or changed skills stay in its folder (copy one in the bot editor if you want it): ', '它新增或改過的 skill 留在它的資料夾，不會自動帶回（要用再到 bot 編輯器複製）：') + data.skills.join('、'))}</p>` : '');
       body.scrollTop = scroll;
       feet();
@@ -219,7 +222,7 @@
     ov.addEventListener('change', e => {
       const c = e.target.closest('input[data-id]');
       if (!c) return;
-      if (c.checked) picks.add(Number(c.dataset.id)); else picks.delete(Number(c.dataset.id));
+      if (c.checked) picks.add(c.dataset.id); else picks.delete(c.dataset.id);
       feet();
     });
     ov.addEventListener('click', async e => {
@@ -245,7 +248,14 @@
         b.disabled = true; ov.dataset.busy = '1'; ov.classList.add('joining');
         const res = await call('clones_merge', role, JSON.stringify([...picks]));
         delete ov.dataset.busy; ov.classList.remove('joining');
-        if (!res.success) { say(res.message, true); feet(); return; }
+        if (!res.success) {
+          if (res.code === 'changed') {                 // the ticks stand for lines that are not there any more: none is kept
+            data = null;
+            await load();
+          } else feet();
+          say(res.message, true);
+          return;
+        }
         await B().refresh(true);
         body.innerHTML = `<p class="sfc-none">${esc(t(`Done: ${res.count} items handed to ${q(nameOf(main))}, which reads them and folds them into its memory. Its memory from before is kept.`,
           `合併好了：${res.count} 條交給${q(nameOf(main))}，它會讀過、併進自己的記憶。合併前的記憶有留備份。`))}</p>`;
@@ -255,7 +265,15 @@
       }
       if (act === 'undo') {
         b.disabled = true;
-        const res = await call('clones_undo', main);
+        let res = await call('clones_undo', main, '');
+        if (res.code === 'confirm') {
+          const more = res.count - res.lines.length, list = [...res.files.map(f => t(`file ${f}`, `檔案 ${f}`)), ...res.lines.map(bare)];
+          const sure = await SFDialog.confirm(`${res.message}\n\n${list.map(x => '• ' + x).join('\n')}${more > 0 ? '\n' + t(`…and ${more} more lines`, `…還有 ${more} 行`) : ''}`,
+            { title: t(`Undo the merge into ${q(nameOf(main))}?`, `退回${q(nameOf(main))}的這次合併？`), ok: t('Undo', '退回') });
+          if (!sure) { b.disabled = false; return; }
+          res = await call('clones_undo', main, res.state);
+        }
+        if (!res.success) b.disabled = false;
         say(res.message, !res.success);
       }
     });

@@ -208,7 +208,7 @@ def without_session(cmd: str) -> str:
 _CONVERSATION = {
     "claude": ({"-c", "--continue", "--fork-session"}, {"-r", "--resume", "--from-pr", "--teleport"}, {"--session-id"}),
     "codex": ({"--last", "--all", "--include-non-interactive"}, set(), set()),       # after `resume` / `fork`
-    "gemini": (set(), {"-r", "--resume"}, {"--session-id", "--session-file"}),
+    "gemini": (set(), {"-r", "--resume"}, {"--session-id", "--sessionId", "--session-file", "--sessionFile"}),
     "grok": ({"-c", "--continue", "--fork-session"}, {"-r", "--resume"}, {"-s", "--session-id"}),
     "opencode": ({"-c", "--continue", "--fork"}, set(), {"-s", "--session"}),
     "pi": ({"-c", "--continue", "-r", "--resume"}, set(), {"--session", "--session-id", "--fork"}),
@@ -241,7 +241,7 @@ def new_conversation(cmd: str) -> str:
     if cli not in _CONVERSATION or runs_in_shell(rest) or re.search(r"""['"`;&|<>()\n]""", bare):
         return "" if _TAKES_UP.search(rest) else cmd
     alone, maybe, valued = _CONVERSATION[cli]
-    if cli == "codex" and not {"resume", "fork"} & set(raw):
+    if cli == "codex" and not {"resume", "fork"} & {"".join(shlex.split(w)) for w in raw}:
         return cmd
     out, i, took = [raw[0]], 1, False
     while i < len(raw):

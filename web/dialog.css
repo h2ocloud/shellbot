@@ -3,7 +3,7 @@
 .sf-dialog .sf-dialog-box h2 { font-size: 14px; margin-bottom: 10px; }
 .sf-dialog .sf-dialog-msg {
   font-size: 12px; line-height: 1.6; color: #a9b1d6;
-  white-space: pre-wrap; overflow-wrap: anywhere;
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow-y: auto;
 }
 .sf-dialog .sf-dialog-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .sf-dialog .btn:focus { outline: none; }
