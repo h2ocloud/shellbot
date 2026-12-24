@@ -233,7 +233,7 @@
     const cur = sh => (sh || sheets()).find(s => s.key === sheetKey());
     function setSheet(key) {
       if (!SHEETS.includes(key) || key === sheetKey()) return false;
-      env.store.set('boardSheet', key === 'ask' ? null : key); st.result = null; bump(); return true;
+      env.store.set('boardSheet', key === 'ask' ? null : key); st.result = null; st.skipAsk = 0; bump(); return true;   // a question about one sheet never sends another
     }
     const actOf = (r, key) => (key === 'ask' ? 'reply' : acts()[r.id] === 'done' && env.canDone(r) ? 'done' : 'note');
     const rowFilled = (r, key) => !!draftOf(r.id).trim() || actOf(r, key) === 'done';
@@ -484,7 +484,8 @@
       if (!items.length) { env.toast(key === 'ask' ? tr('Fill in at least one answer first.', '先填好至少一題的回答。') : tr('Fill in at least one row first.', '先填好至少一列。')); return; }
       // Two or more 「不用管」 in one round are asked about once more (a Shift+Enter in one box sends every filled one): the person says yes.
       const nSkip = items.filter(x => x.action === 'reply' && isSkip(x.text)).length;
-      if (nSkip >= 2 && !sure) { st.skipAsk = nSkip; bump(); env.render(true); const y = body.querySelector('[data-act="btskipyes"]'); if (y) { try { y.focus({ preventScroll: true }); } catch (e) {} } return; }
+      // The focus goes to 先不要, never to the send button: an Enter still held (or repeating) must not send them.
+      if (nSkip >= 2 && !sure) { st.skipAsk = nSkip; bump(); env.render(true); const n = body.querySelector('[data-act="btskipno"]'); if (n) { try { n.focus({ preventScroll: true }); } catch (e) {} } return; }
       st.skipAsk = 0;
       const h = host(); if (!h || typeof h.answerAll !== 'function') return;
       st.busy = true; st.result = null; st.msgs.clear();
