@@ -578,7 +578,8 @@ final class PolicyEngine {
         return had
     }
 
-    /// Stop key, sleep, screen lock: every session ends and every pending approval is denied.
+    /// Stop key, sleep, screen lock: every session ends and so does every pending approval: denied when the person stopped it,
+    /// else expired (the screen locked, the Mac slept, ShellBot closed: nobody answered, so the AI is not told that they said no).
     @discardableResult
     func endAll(personDenied: Bool) -> (sessions: Int, approvals: Int) {
         cond.lock(); defer { cond.unlock(); cond.broadcast() }
@@ -587,7 +588,7 @@ final class PolicyEngine {
         sessions.removeAll()
         var denied = 0
         for (id, var a) in approvals where a.state == .pending {
-            a.state = .denied
+            a.state = personDenied ? .denied : .expired
             a.deniedByPerson = personDenied
             if personDenied { recordDenyLocked(a, at: t) }
             approvals[id] = a

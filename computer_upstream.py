@@ -127,7 +127,8 @@ SENTENCES = {
     "busy": "Another request is waiting for the person. Wait and ask again later; do not retry in a loop.",
     "cooldown": "The person denied your last request a moment ago. Do not ask again until the cooldown in the helper's message is over; tell the person.",
     "denied": "The person said no. Stop, tell the person, and do not try another way.",
-    "expired": "Nobody answered in time, so the request is void. Tell the person; ask again only if they want it.",
+    "expired": "Nobody answered (the time ran out, or the screen locked, the Mac slept or ShellBot closed), so the request is void. Nobody said no. "
+               "Tell the person; ask again only if they want it.",
     "foreground_not_allowed": "The person did not allow foreground mode in this session. Use background mode only.",
     "frozen": "An approval or a hand-over is waiting for the person, so everything is paused. Do not act until it is answered.",
     "handoff_open": "The person has taken over this tab (a hand-over is open), so you cannot ask for a session or another hand-over. Wait with mac_wait and the handoff_id.",

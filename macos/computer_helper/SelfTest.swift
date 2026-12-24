@@ -1977,6 +1977,20 @@ enum SelfTest {
         rig2.broker.endAll(reason: "screen_locked", personDenied: false)
         try expect(rig2.policy.session(for: paneA) == nil, "lock ends the session")
         try expect(rig2.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a).status == "waiting_for_person", "no cooldown after a lock")
+        // A request that was waiting when the screen locked, the Mac slept or ShellBot closed: nobody answered. It does not read
+        // as the person's no (12/24 on the real machine: "The person said no", and nobody had pressed anything).
+        for (reason, byPerson, want) in [("screen_locked", false, "expired"), ("sleep", false, "expired"), ("shellbot_gone", false, "expired"),
+                                         ("stop_key", true, "denied"), ("banner_stop", true, "denied")] {
+            let rig3 = Rig()
+            let asked = rig3.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a)
+            guard let id = asked.result?["approval_id"] as? String else { throw TestFailure(message: "no request: \(asked.status)") }
+            rig3.broker.endAll(reason: reason, personDenied: byPerson)
+            let w = rig3.broker.handle(line: req("wait", ["approval_id": id]), caller: a)
+            try expect(!w.ok && w.status == want && rig3.services.dismissed.contains(id), "waiting at \(reason): \(want), its panel closed: \(w.status)")
+            // a late Allow on the closed panel allows nothing
+            rig3.services.results[id]?(.allow(foreground: true))
+            try expect(rig3.policy.session(for: paneA) == nil && !rig3.policy.hasAnyPending, "\(reason): nothing left waiting, no session")
+        }
     }
 
     static func testVoiceTool() throws {
@@ -2121,7 +2135,7 @@ enum SelfTest {
         try expect(!rig.policy.hasAnyPending, "the approval is cancelled")
         try expect(rig.services.dismissed.contains(approvalId) && rig.services.dismissed.contains(handoffId), "both panels closed")
         let w = rig.broker.handle(line: req("wait", ["approval_id": approvalId]), caller: b)
-        try expect(w.status == "denied", "the cancelled approval reads as denied: \(w.status)")
+        try expect(w.status == "expired", "the cancelled approval reads as not answered, not as a no: \(w.status)")
         let hw = rig.broker.handle(line: req("wait", ["handoff_id": handoffId]), caller: a)
         try expect(hw.ok && hw.status == "handed_back", "the hand-over reads as handed back: \(hw.status)")
         try expect(rig.policy.activeLimit(for: paneA) == nil && rig.policy.activeLimit(for: paneB) == nil, "no cooldown, no lock-out")
