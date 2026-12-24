@@ -464,9 +464,8 @@ class MacUpstream(Upstream):
         if tool in LIVE_NAMES and not self.live():
             return _text_result(TEXT_LIVE_OFF, True)
         arguments = arguments if isinstance(arguments, dict) else {}
-        allowed = row["inputSchema"]["properties"]
-        if tool == "request":
-            allowed = {**allowed, "live": None} if self.live() else allowed      # `live` is only a request, and only while that switch is on
+        # what goes on is what was offered: `live` and `background` only while the live switch is on (they only ask)
+        allowed = (_live_request(row) if tool == "request" and self.live() else row)["inputSchema"]["properties"]
         args = {k: v for k, v in arguments.items() if k in allowed}      # no `mode`, nothing off the schema
         if tool == "request":
             if args.get("live") is not True:
