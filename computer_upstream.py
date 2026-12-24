@@ -117,6 +117,16 @@ CLI_NOTE = (
 _TAB_ONLY = ("This only works from a ShellBot tab the person can see. Do not start your own tmux or session "
              "to try again.")
 
+# "denied" with "stopped": the person ended everything while a request or a step was waiting for them.
+STOPPED = ("The person stopped this (the stop key, a Stop button or by voice) while it was waiting for them, so it was not done. "
+           "Stop, tell the person, and do not try another way or ask again unless they want it.")
+
+# "handoff_over": the person had the tab (mac_ask_human) and did not hand it back. The AI was told that they had finished.
+HANDOFF_STOPPED = ("The person stopped this session (the stop key, a Stop button or by voice) while they had the tab. They did not hand it back, "
+                   "and whether they did the step is not known. Stop, tell the person, and do not ask again unless they want it.")
+HANDOFF_ENDED = ("The session ended while the person had the tab (the time ran out, the screen locked, the Mac slept, or ShellBot or the tab closed). "
+                 "They did not hand it back, and whether they did the step is not known. Tell the person; ask for a new session only if they want it.")
+
 SOURCE_LEFT = ("Tell the person first: the keyboard is still on the plain layout (ABC), the helper could not switch it back to their "
                "input method. ")
 
@@ -556,6 +566,10 @@ class MacUpstream(Upstream):
             rest = {k: v for k, v in step.items() if k != "input_source"}
             return SOURCE_LEFT + self._sentence(tool, {**reply, "result": {**res, "action": rest} if step is not res else rest})
         if reply.get("ok") is not True and status not in NOT_ERRORS:
+            if res.get("handoff_over") is True:
+                return HANDOFF_STOPPED if res.get("stopped") is True else HANDOFF_ENDED
+            if status == "denied" and res.get("stopped") is True:
+                return STOPPED
             return SENTENCES.get(status) or f"The helper refused with status \"{status}\"."
         if status == "waiting_for_person" and res.get("handoff_id"):
             return ("The person must do a step in a ShellBot window. Tell them in one sentence what you need, then call "

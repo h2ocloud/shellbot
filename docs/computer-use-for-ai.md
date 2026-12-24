@@ -106,7 +106,8 @@ and one button, 「我做完了，交還給 AI」 / "Done, hand it back to the A
   apps). Other tabs' sessions are not touched.
 - The button takes a real mouse click only, with the same checks as Allow: the click must be a hardware event inside the
   button, and the whole window must have been uncovered for a second before the press, during it and at the release.
-- Closing the window, the session running out, `mac_stop` or the stop key count as handed back. None of them starts a
+- Only the button and closing the window count as handed back. When the person stops everything (`denied`, `"stopped": true`) or the session
+  ends under it (time, screen lock, sleep, `mac_stop`: `expired`), the AI is told that nobody handed it back. None of them starts a
   cooldown: it is not a session request and counts toward no limit.
 - One hand-over at a time per tab. While it is open the tab cannot ask for a session.
 

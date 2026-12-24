@@ -358,6 +358,8 @@ final class Broker {
             return (Reply(id: id, ok: true, status: "approved", result: result, error: nil), .L0, session?.id, approvalId, [])
         case .denied:
             return (Reply.fail(id, "denied", "The person denied the request. Stop; do not try another way."), .L0, nil, approvalId, [])
+        case .stopped:
+            return (Broker.stoppedReply(id), .L0, nil, approvalId, [])
         case .expired:
             return (Reply.fail(id, "expired", "Nobody answered: the time ran out, the session was stopped, or the screen locked, the Mac slept or ShellBot closed. The request is void."), .L0, nil, approvalId, [])
         }
@@ -481,6 +483,12 @@ final class Broker {
             return (Reply(id: id, ok: true, status: "still_waiting", result: ["handoff_id": handoffId], error: nil), .L0, nil, handoffId, [])
         case .handedBack:
             return (Reply(id: id, ok: true, status: "handed_back", result: ["handoff_id": handoffId], error: nil), .L0, nil, handoffId, [])
+        case .stopped:
+            return (Broker.stoppedReply(id, handoff: true), .L0, nil, handoffId, [])
+        case .ended:
+            var r = Reply.fail(id, "expired", "The session ended while the person had this tab (time, a screen lock, sleep, or ShellBot or the tab closed). They did not hand it back.")
+            r.result = ["handoff_over": true]
+            return (r, .L0, nil, handoffId, [])
         }
     }
 
@@ -572,15 +580,22 @@ final class Broker {
     /// gates it; the AI cannot reach the button (the banner is one of the helper's own panels, which its pointer steps refuse).
     func stopFromBanner() { endAll(reason: "banner_stop", personDenied: true) }
 
+    /// What `wait` says of a request, a step or a hand-over the person's stop ended: denied, with "stopped" so the AI is told which.
+    static func stoppedReply(_ id: Any?, handoff: Bool = false) -> Reply {
+        var r = Reply.fail(id, "denied", "The person stopped it (the stop key, a Stop button or by voice). Stop; do not try another way.")
+        r.result = handoff ? ["stopped": true, "handoff_over": true] : ["stopped": true]
+        return r
+    }
+
     /// Stop key, the banner's Stop button (both with personDenied: true, so the cooldown starts), sleep, screen lock.
     func endAll(reason: String, personDenied: Bool) {
         let pending = policy.pendingApprovals()
         let handoffs = policy.openHandoffs()
-        let ended = policy.endAll(personDenied: personDenied)
+        let ended = policy.endAll(personDenied: personDenied, reason: reason)
         noteEnd(reason)
         for a in pending { services.dismissPanel(panelId: a.id) }
         for h in handoffs { services.dismissPanel(panelId: h.id) }
-        for step in liveState.cancel(pane: nil) { services.dismissPanel(panelId: step) }
+        for step in liveState.cancel(pane: nil, stopped: PolicyEngine.stopsByPerson(reason, personDenied: personDenied)) { services.dismissPanel(panelId: step) }
         liveState.forgetAll()
         syncStream()
         log?.record(caller: nil, tool: "end_all", tier: nil,

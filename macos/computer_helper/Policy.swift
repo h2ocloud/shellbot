@@ -226,6 +226,8 @@ struct Approval {
     var sessionId: String?
     /// The AI asked for live mode, so the panel shows the live box. Asking is all it does: only the box decides.
     var liveAsked: Bool = false
+    /// The person ended everything while this waited: denied, said in other words.
+    var stopped: Bool = false
 }
 
 enum Decision: Equatable {
@@ -252,6 +254,8 @@ enum WaitResult {
     case stillWaiting
     case approved(Session?)
     case denied
+    /// The person ended it while it waited (the stop key, a Stop button, by voice): a denial, said in other words.
+    case stopped
     case expired
 }
 
@@ -271,6 +275,10 @@ struct Handoff {
     let sessionId: String
     let createdAt: TimeInterval
     var open: Bool
+    /// The person stopped everything while it was open (the stop key, a Stop button, by voice): not handed back.
+    var stopped: Bool = false
+    /// Its session ended under it (time, screen lock, sleep, ShellBot closed, the tab gone): nobody handed it back.
+    var ended: Bool = false
 }
 
 enum HandoffRequest {
@@ -283,6 +291,8 @@ enum HandoffWait {
     case forbidden
     case stillWaiting
     case handedBack
+    case stopped
+    case ended
 }
 
 struct Limits {
@@ -530,7 +540,7 @@ final class PolicyEngine {
             expireLocked(now())
             guard let h = handoffs[id] else { return .notFound }
             guard let pane = pane, h.pane == pane else { return .forbidden }
-            if !h.open { return .handedBack }
+            if !h.open { return h.stopped ? .stopped : h.ended ? .ended : .handedBack }
             let remaining = deadline.timeIntervalSinceNow
             if remaining <= 0 { return .stillWaiting }
             _ = cond.wait(until: Date().addingTimeInterval(min(remaining, 1.0)))
@@ -549,7 +559,7 @@ final class PolicyEngine {
             guard let pane = pane, approval.pane == pane else { return .forbidden }
             switch approval.state {
             case .approved: return .approved(sessions[pane].flatMap { $0.id == approval.sessionId ? $0 : nil })
-            case .denied: return .denied
+            case .denied: return approval.stopped ? .stopped : .denied
             case .expired: return .expired
             case .pending: break
             }
@@ -573,30 +583,39 @@ final class PolicyEngine {
         }
         for (id, var h) in handoffs where h.pane == pane && h.open {
             h.open = false
+            h.ended = true
             handoffs[id] = h
         }
         return had
     }
 
-    /// Stop key, sleep, screen lock: every session ends and so does every pending approval: denied when the person stopped it,
-    /// else expired (the screen locked, the Mac slept, ShellBot closed: nobody answered, so the AI is not told that they said no).
+    /// The ends the person made, by any way to stop. What was waiting then is denied, for a request and for a step alike.
+    static let personStops: Set<String> = ["stop_key", "banner_stop", "voice_stop"]
+    static func stopsByPerson(_ reason: String, personDenied: Bool) -> Bool { personDenied || personStops.contains(reason) }
+
+    /// Stop key, voice stop, sleep, screen lock: every session ends and so does every pending approval: denied when the person
+    /// stopped it, else expired (the screen locked, the Mac slept, ShellBot closed: nobody answered, so the AI is not told that they
+    /// said no). `personDenied` starts the cooldown; a stop by voice is the person's too, without one.
     @discardableResult
-    func endAll(personDenied: Bool) -> (sessions: Int, approvals: Int) {
+    func endAll(personDenied: Bool, reason: String = "ended") -> (sessions: Int, approvals: Int) {
         cond.lock(); defer { cond.unlock(); cond.broadcast() }
         let t = now()
         let s = sessions.count
         sessions.removeAll()
         var denied = 0
         for (id, var a) in approvals where a.state == .pending {
-            a.state = personDenied ? .denied : .expired
+            a.stopped = PolicyEngine.stopsByPerson(reason, personDenied: personDenied)
+            a.state = a.stopped ? .denied : .expired
             a.deniedByPerson = personDenied
             if personDenied { recordDenyLocked(a, at: t) }
             approvals[id] = a
             denied += 1
         }
-        // A hand-over ends as handed back. It never starts a cooldown: nobody said no.
+        // An open hand-over is over, and was not handed back. It never starts a cooldown: it is no request.
         for (id, var h) in handoffs where h.open {
             h.open = false
+            h.stopped = PolicyEngine.stopsByPerson(reason, personDenied: personDenied)
+            h.ended = !h.stopped
             handoffs[id] = h
         }
         return (s, denied)
@@ -626,6 +645,7 @@ final class PolicyEngine {
             events.append(.sessionExpired(s.id))
             for (id, var h) in handoffs where h.pane == pane && h.open {
                 h.open = false
+                h.ended = true
                 handoffs[id] = h
                 events.append(.handoffEnded(id))
             }

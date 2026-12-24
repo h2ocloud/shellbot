@@ -54,6 +54,8 @@ final class PendingStep {
     let createdAt: TimeInterval
     var audit: AuditTarget?
     var state: State = .pending
+    /// Denied by the person's stop, not by Deny in the step's own window.
+    var stopped = false
     var result: [String: Any] = [:]
     var error: String?
     /// What the action's reply carries of the screen after it (the request's `after`, `max_edge`, `elements`).
@@ -173,12 +175,14 @@ final class LiveState {
         return steps[id]
     }
 
-    /// Marks the pending steps of `pane` (nil: all) cancelled and returns their ids, for their panels to close.
-    func cancel(pane: PaneIdentity?) -> [String] {
+    /// Marks the pending steps of `pane` (nil: all) cancelled and returns their ids, for their panels to close. `stopped`: the
+    /// person stopped it, which is a no; else (mac_stop, the tab is gone, a lock, sleep) nobody answered.
+    func cancel(pane: PaneIdentity?, stopped: Bool = false) -> [String] {
         cond.lock(); defer { cond.unlock(); cond.broadcast() }
         var ids: [String] = []
         for s in steps.values where s.state == .pending && (pane == nil || s.pane == pane) {
-            s.state = .expired
+            s.state = stopped ? .denied : .expired
+            s.stopped = stopped
             ids.append(s.id)
         }
         return ids
@@ -841,6 +845,8 @@ extension Broker {
         case .done:
             return (Reply(id: id, ok: true, status: "approved", result: ["approval_id": stepId, "action": res], error: nil),
                     .L3, step.sessionId, stepId, [])
+        case .denied where step.stopped:
+            return (Broker.stoppedReply(id), .L3, step.sessionId, stepId, [])
         case .denied:
             return (Reply.fail(id, "denied", "The person denied this step. Stop; do not try another way."), .L3, step.sessionId, stepId, [])
         case .expired:
