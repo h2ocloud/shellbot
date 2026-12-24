@@ -91,6 +91,7 @@ check('a negative or missing age is just now', T.idleWords(-5, true) === '剛剛
   const rows = [{ id: 1, updated_at: now - 10 * D }, { id: 2, updated_at: now - 2 * D }, { id: 3, updated_at: now - 8 * D }, { id: 4, updated_at: now - 1 }];
   const data = new Map([[2, { created_at: now - 20 * D }]]);
   check('skip: asked 7+ days ago, oldest first; the asked time (created_at) wins over the row\'s', JSON.stringify(T.skipCandidates(rows, data, 7, now)) === '[2,1,3]');
+  check('skip: a question marked urgent is never filled in bulk', JSON.stringify(T.skipCandidates(rows.concat([{ id: 9, updated_at: now - 30 * D, urgency: 'urgent' }]), data, 7, now)) === '[2,1,3]');
   check('skip: 0 days = all of them', JSON.stringify(T.skipCandidates(rows, null, 0, now)) === '[1,3,2,4]');
   check('skip: BOT (-1) = the questions a bot suggested 「不用管」 for (skip_hint), oldest first', JSON.stringify(T.skipCandidates(rows, new Map([[3, { skip_hint: { why: 'x' } }], [4, { skip_hint: null }]]), -1, now)) === '[3]');
   check('skip: only the exact words, trimmed', T.isSkip(' 不用管\n') && T.isSkip('Not needed') && T.isSkip('対応不要') && !T.isSkip('不用管，先放著') && !T.isSkip('不要') && !T.isSkip(''));
