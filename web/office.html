@@ -2641,7 +2641,9 @@ function whoBtn(key, raw) {
 }
 const actorName = a => { a = String(a || ''); if (a === 'user') return tr('You', '你'); const e = M.ents.get('b:' + a); return e ? e.who.name : a; };
 const idleOf = (t, B = viewBoard()) => (t.idle_s ? t.idle_s + (nowS() - ((B && B.at) || M.boardAt)) : t.updated_at ? nowS() - t.updated_at : 0);
-const findTask = id => { const B = viewBoard(); return B ? B.all.find(t => t.id === id) : null; };
+// vstate.far: a card opened by its number that is on none of the lists (closed, or past the first hundred)
+const findTask = id => { const B = viewBoard(), t = B && B.all.find(x => x.id === id); return t || (!viewPeer() && vstate.far && vstate.far.id === id ? vstate.far : null); };
+const isShut = t => t.status === 'done' || t.status === 'dropped';
 
 function evText(e) {
   const t = String(e.text || '');
@@ -2649,11 +2651,12 @@ function evText(e) {
 }
 const PRIO = [null, { n: '緊急', col: '#ff8a8a' }, { n: '重要', col: '#ffb067' }, { n: '進行中', col: '#ffe066' }, { n: '不急', col: '#9fd6f2' }];
 const PRIO_EN = { 緊急: 'Urgent', 重要: 'Important', 進行中: 'In progress', 不急: 'To do' };
-const WHY_EN = { 等你決定: 'Waiting for your decision', 逾期: 'Overdue', 你標緊急: 'You marked it urgent', 你標重要: 'You marked it important', 你標不急: 'You marked it not urgent', 卡住: 'Stuck', 今天到期: 'Due today', 明天到期: 'Due tomorrow', 進行中: 'In progress', 等待中: 'Waiting', 待辦: 'To do' };
+const WHY_EN = { 已完成: 'Done', 已放棄: 'Dropped', 等你決定: 'Waiting for your decision', 逾期: 'Overdue', 你標緊急: 'You marked it urgent', 你標重要: 'You marked it important', 你標不急: 'You marked it not urgent', 卡住: 'Stuck', 今天到期: 'Due today', 明天到期: 'Due tomorrow', 進行中: 'In progress', 等待中: 'Waiting', 待辦: 'To do' };
 const prioLabel = p => tr(PRIO_EN[PRIO[p].n] || PRIO[p].n, PRIO[p].n);
 const WHY_ORDER = ['等你決定', '逾期', '你標緊急', '你標重要', '卡住', '今天到期', '明天到期', '你標不急', '進行中', '等待中', '待辦'];
 const dueOf = t => (Number(t.due_at) > 0 ? Number(t.due_at) : 0);
 function notePriority(t, now) {
+  if (isShut(t)) return { p: 4, why: t.status === 'done' ? '已完成' : '已放棄' };
   const due = dueOf(t);
   if (t.decision) return { p: 1, why: '等你決定' };
   if (due && due < now) return { p: 1, why: '逾期' };
@@ -2827,7 +2830,7 @@ function cardHtml(t, r, now) {
     + (t.done_when ? `<dt>${tr('Done when', '怎樣算做完')}</dt><dd>${esc(t.done_when)}</dd>` : '')
     + (t.has_detail ? `<dt>${tr('Details', '細節')}</dt><dd class="tdet">${hist && hist.ok ? esc(hist.detail || '') : esc(tr('Loading…', '讀取中…'))}</dd>` : '');
   return `<div class="wcard nt p${r.p}${overCls(t)}" role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(tr(`Task #${t.id}`, `任務 #${t.id}`))}">` +
-    `<div class="nh"><span class="nid">#${t.id}</span><span class="why">${esc(whyText(r.why))}</span>${ownTag(t)}<span class="st">${ST_EN[t.status] ? tr(ST_EN[t.status], ST_ZH[t.status]) : esc(t.status)}</span><button type="button" class="wx" data-act="dclose" title="${esc(tr('Close (Esc)', '收起來（Esc）'))}" aria-label="${esc(tr('Close', '收起來'))}">${SFIcons.html('close')}</button></div>` +
+    `<div class="nh"><span class="nid">#${t.id}</span><span class="why">${esc(whyText(r.why))}</span>${ownTag(t)}<span class="st">${isShut(t) ? '' : ST_EN[t.status] ? tr(ST_EN[t.status], ST_ZH[t.status]) : esc(t.status)}</span><button type="button" class="wx" data-act="dclose" title="${esc(tr('Close (Esc)', '收起來（Esc）'))}" aria-label="${esc(tr('Close', '收起來'))}">${SFIcons.html('close')}</button></div>` +
     `<h4 class="wt">${esc(t.title || tr('(No title)', '（沒有標題）'))}</h4>` +
     `<dl class="tm"><dt>${tr('Owner', '負責')}</dt><dd>${whoBtn(t.owner_key, t.owner)}</dd><dt>${tr('Assigned by', '交辦自')}</dt><dd>${whoBtn(t.requester_key, t.requester)}</dd><dt>${tr('Waiting for', '在等')}</dt><dd>${t.waiting_on ? whoBtn(t.waiting_key, t.waiting_on) : dash}</dd>` +
     `<dt>${tr('Next step', '下一步')}</dt><dd>${esc(t.next_step || '—')}</dd><dt>${tr('Due', '期限')}</dt><dd>${dueHtml(t, now, true)}</dd><dt>${tr('Activity', '動靜')}</dt><dd>${ageHtml(t)}</dd>${mineRows}${delivRow(t)}</dl>` +
@@ -2848,7 +2851,7 @@ function tellMiss(t, mode) {                         // 該讓他知道、卻告
   return { name: e ? e.who.name : raw, why: c.key ? tr('Their tab is not open (they are away)', '他現在沒有開著的分頁（在休息）') : tr('No bot or tab with this name is open here', '這台找不到這個名字的 bot 或分頁') };
 }
 function actionsHtml(t) {
-  if (APP) return '';
+  if (APP || isShut(t)) return '';
   const a = vstate.act && vstate.act.id === t.id ? vstate.act : null;
   if (!a) return `<div class="wb-actions" data-slot="actions">${isDecision(t) ? `<button type="button" class="wa ok" data-act="areply">${tr('Reply', '回覆')}</button>` : canDone(t) ? `<button type="button" class="wa" data-act="adone">${tr('Done', '我做好了')}</button>` : ''}<button type="button" class="wa" data-act="anote">${tr('Leave a note', '留言')}</button></div>`;
   const tl = tellOf(t, a.mode), miss = tl ? null : tellMiss(t, a.mode), dis = a.busy ? ' disabled' : '', reply = a.mode === 'reply';
@@ -4074,7 +4077,15 @@ let boardShown = false;
 function applyFocus(f) {
   if (!f) return; const scope = f.peer || null;
   if (!(view === 'board' && (vscope || null) === scope)) openView(scope ? 'board:' + scope : 'board');
-  if (f.task != null && !scope && view === 'board' && !vscope) openDetail(f.task);
+  if (f.task == null || scope || view !== 'board' || vscope) return;
+  if (findTask(f.task)) openDetail(f.task); else openFar(f.task);
+}
+async function openFar(id) {                          // on none of the lists: ask for that one card
+  const h = boardHost(); if (!h || !h.card) { openDetail(id); return; }
+  let t = null; try { t = await h.card(id); } catch (e) { t = null; }
+  if (view !== 'board' || viewPeer()) return;
+  if (!t) { toast(tr(`Card #${id} could not be opened`, `打不開 #${id} 這張便利貼`)); return; }
+  vstate.far = t; openDetail(id);
 }
 function showBoardOnly() { if (BOARD_ONLY && !boardShown) { boardShown = true; openView('board'); applyFocus(HOST && HOST.board && HOST.board.takeFocus && HOST.board.takeFocus()); } }
 window.Office = { update(snap) { goLive(); applyScale(); const r = update(snap); showBoardOnly(); return r; },

@@ -1550,6 +1550,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 <script src="office.js"></script>
 <script src="ops_state.js"></script>
 <script src="board.js"></script>
+<script src="card_links.js"></script>
 <script src="deliv_draw.js"></script>
 <script src="deliverables.js"></script>
 <script src="even_panel.js"></script>
@@ -2526,6 +2527,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     term.open(pane);
     fitAddon.fit();
     attachFileLinkProvider(term);
+    if (window.SFCardLinks) SFCardLinks.attach(term);
     attachSelectionAutoScroll(term, pane);
     // sends ArrowUp to the PTY, which recalls the previous prompt. We never
     term.attachCustomWheelEventHandler(ev => _xtermTakesWheel(term, ev));
@@ -2712,6 +2714,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     term.open(pane);
     fitAddon.fit();
     attachFileLinkProvider(term);
+    if (window.SFCardLinks) SFCardLinks.attach(term);
     attachSelectionAutoScroll(term, pane);
     // sends ArrowUp to the PTY, which recalls the previous prompt. We never
     term.attachCustomWheelEventHandler(ev => _xtermTakesWheel(term, ev));

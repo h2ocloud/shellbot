@@ -165,6 +165,7 @@ window.SF_JA = {
   "Idle": "待機中",
   "Away": "離席中",
   "Waiting for your decision": "あなたの判断待ち",
+  "Click to open the card": "クリックでこの付箋を開きます",
   "In progress": "進行中",
   "Not urgent": "緊急ではない",
   "Urgent": "緊急",
