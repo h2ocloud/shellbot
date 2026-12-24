@@ -254,6 +254,9 @@ def run(browser, engine):
         "ids => ids.filter(id => document.querySelector('#settings-panel-general #' + id))", [s[0] for s in SWITCHES]) == [])
 
     print(f"[{engine}] the guide finds its marks")
+    go(page, "bots")
+    page.click("#setting-experimental-bots")               # the loop above turned it off, and what belongs to bots hides with it
+    page.wait_for_timeout(350)
     data = guide.load()
     for f in data["features"]:
         m = (f.get("open") or "")
