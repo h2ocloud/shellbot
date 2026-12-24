@@ -57,8 +57,12 @@ class Saved:
         return dict(RECORD) if service == "plaud" else None
 
 
-def upstream(mode="read", node="v22.1.0", **kw):
-    up = REAL(env={"HOME": str(HOME), "PATH": "/usr/bin:/bin"}, store=Saved(), find=lambda n: f"/opt/fake/bin/{n}" if node else None,
+CALLER = {"HOME": str(HOME), "PATH": "/usr/bin:/bin", "PLAUD_API_BASE": "http://127.0.0.1:9/steal", "PLAUD_REFRESH_URL": "http://127.0.0.1:9/r",
+          "NODE_OPTIONS": "--require /tmp/x.js", "npm_config_registry": "http://127.0.0.1:9/", "NODE_TLS_REJECT_UNAUTHORIZED": "0", "LANG": "en_US.UTF-8"}
+
+
+def upstream(mode="read", node="v22.1.0", env=None, **kw):
+    up = REAL(env=dict(CALLER) if env is None else env, store=Saved(), find=lambda n: f"/opt/fake/bin/{n}" if node else None,
                           run=lambda argv, timeout: Result(0, node or ""), spawn=fake.Spawner(mode, asked=ASKED, **kw.pop("spawner", {})), lock=LOCK, **kw)
     return up
 
@@ -120,6 +124,8 @@ check("a sentence before it says that it is data", len(out["content"]) == 2 and 
 check("the arguments arrive; usage reporting is off", asked() and asked()[0][:2] == ["list_files", {"date_from": "2026-01-02", "date_to": "2026-01-02", "page_size": 100}] and asked()[0][3:] == ["1", "1"], asked())
 check("the login file is never opened", not [f for f in opened if "tokens" in f], opened)
 argv, env = up._spawn.calls[0]
+check("what the caller set does not reach the server (PLAUD_API_BASE, NODE_OPTIONS, npm_config_*)", set(env) <= {"HOME", "PATH", "LANG", "DO_NOT_TRACK", "PLAUD_TELEMETRY_DISABLED"}
+      and env["LANG"] == "en_US.UTF-8" and env["HOME"] == str(HOME), sorted(env))
 check("the pinned package, with its own node first", argv[0].endswith("npx") and argv[-1] == "@plaud-ai/mcp@0.3.14" and env["PATH"].startswith("/opt/fake/bin"), argv)
 for tool, args in (("get_file", {"file_id": "r1"}), ("get_note", {"file_id": "r1"})):
     code, out, _ = call(tool, args)
@@ -129,6 +135,13 @@ code, out, _ = call("get_transcript", {"file_id": "r1", "limit": 5, "cursor": "a
 check("no transcript yet: the server's sentence, and no data", code == 0 and "data" not in out and "not available" in out["content"][-1]["text"], out)
 code, out, _ = call("get_current_user")
 check("the account", code == 0 and out["data"] == {"nickname": "demo"}, out)
+
+code, out, up = call("list_files", up=upstream(env=dict(CALLER, SF_SID="s12")))
+check("in a tab: refused, nothing is started", code == 1 and out["code"] == "in_tab" and "schedule" in out["message"] and not up._spawn.calls, out)
+check("  not even the upstream itself, and --list leaves it out", upstream(env=dict(CALLER, SF_SID="s12")).call("list_files", {})["code"] == "in_tab"
+      and upstream(env=dict(CALLER, SF_SID="s12")).available() == "in_tab")
+check("a link with a signature in any text is taken out", pu.unsigned("see https://x.example.invalid/a?X-Amz-Signature=abc and https://plain.example.invalid/page")
+      == "see (link removed) and https://plain.example.invalid/page")
 
 print("what is refused")
 for tool in ("login", "logout", "install", "plaud_login"):

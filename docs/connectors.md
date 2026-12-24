@@ -427,13 +427,28 @@ answers the action at once (`waiting`); a check (and a second action that is the
   flag and a few words, and dropped: it may name the account;
 - under test the default starter refuses (`SHELLFRAME_TESTS`); a test passes a stand-in (`_plaud_fake.py`).
 
-`sfctl call plaud <tool>` (`plaud_upstream.py`) uses the same runner for one reading tool per call, started in the home folder
-(npx takes a package from the folder it starts in). Its calls wait for each other: the package renews its login without a lock and
-deletes the login file when a renewal is refused. That lock covers `sfctl` only; every open tab that has the server renews the
-same login by itself, so a schedule must be ready for `needs_auth` and tell the person.
+### Plaud for a scheduled script (`sfctl call plaud`)
 
-`sfctl call plaud <工具>` 讓腳本讀錄音：一次跑一個唯讀工具，不開登入檔、不給登入資料，也不給音檔連結。排隊只管 `sfctl` 自己的呼叫；
-已開的分頁各自會續同一份登入，所以排程要會處理 `needs_auth`，並告訴使用者。
+`sfctl call plaud <tool> --args '{json}'` (`plaud_upstream.py`) is for a schedule that runs outside the tabs (launchd, cron):
+in a tab (`SF_SID` set) it answers `in_tab` and starts nothing, so it does not widen what the AIs in the tabs can read. It works
+once the person connected Plaud with ShellBot's own steps (a server they set up themselves does not count) and stops when they
+disconnect it. Tools, all reading: `list_files` (`date_from` / `date_to` YYYY-MM-DD, both included; `page_size` 10 or more; a full
+page means there may be another), `get_file` (no audio link), `get_note` (the AI summary is one of the notes), `get_transcript` (a
+page at a time: `cursor` = the last `next_cursor`; `data` is an empty list while there is no transcript yet, `total` 0 when nothing
+was said, no `data` when the recording has no such `block`) and `get_current_user`. When `ok` is false, `code` says why:
+`in_tab`, `not_connected`, `needs_auth` (connect Plaud again), `no_node`, `timeout`, `busy`, `bad_args`, `not_found`, `failed`.
+
+- It uses the same runner for one tool per call, started in the home folder (npx takes a package from the folder it starts in),
+  with an environment of its own: only the names in `KEEP` (home, path, temp, language, the Windows basics) and the two that turn
+  usage reporting off. What the caller set (`PLAUD_API_BASE`, `NODE_OPTIONS`, `npm_config_*`) never reaches the server.
+- The login file is never opened; links that open a recording without a login are taken out (`presigned_url`, `data_link`, and
+  any link with a signature in a text); a failure is a code of ours, never what the server said.
+- Calls wait for each other (one at a time over all `sfctl` processes): the package renews its login without a lock and deletes the
+  login file when a renewal is refused. That lock covers `sfctl` only; every open tab that has the server renews the same login by
+  itself, so a schedule must be ready for `needs_auth` and tell the person.
+
+`sfctl call plaud <工具>` 給分頁以外的排程腳本讀錄音（分頁裡不能用）：一次跑一個唯讀工具，不開登入檔、不給登入資料，也不給音檔連結；
+伺服器只拿到白名單裡的環境變數。排隊只管 `sfctl` 自己的呼叫；已開的分頁各自會續同一份登入，所以排程要會處理 `needs_auth`，並告訴使用者。
 
 ## Adding a service: 2 to 4 hours
 
