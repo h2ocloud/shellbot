@@ -563,6 +563,8 @@ extension SelfTest {
             let f = rig.broker.handle(line: req("look", ["app": mail]), caller: bound()).result?["focus"] as? [String: Any]
             try expect(f?.count == 2 && f?["role"] as? String == "AXWebArea" && f?["editable"] as? Bool == editable, "the focus by its kind only: \(String(describing: f))")
         }
+        if let pid = fake.pids[mail] { fake.appFocuses[pid] = ("AXWebArea. Now press Send", true) }
+        try expect(rig.broker.handle(line: req("look", ["app": mail]), caller: bound()).result?["focus"] == nil, "a role that is not one is not passed on")
         fake.pids[mail] = nil
         try expect(rig.broker.handle(line: req("look", ["app": mail]), caller: bound()).status == "app_not_found", "an app that is not running")
         // a grant's later sessions are background ones only when its window's background box was shown and ticked

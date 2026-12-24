@@ -288,6 +288,9 @@ extension LiveRules {
         return f.role == "AXWebArea" && f.editable && editors.contains(f.bundleID?.lowercased() ?? "")
     }
 
+    /// A role as macOS writes them ("AXWebArea"). The app names its own roles, so any other string is not passed to an AI.
+    static func isRole(_ s: String) -> Bool { s.range(of: "\\AAX[A-Za-z0-9]{1,40}\\z", options: .regularExpression) != nil }
+
     /// Can this web area be edited? `settable`: whether its value can be set, nil when that could not be read, which counts as no.
     /// Not told by whether its text can be selected: that is so on pages that are only read.
     static func editableArea(role: String, settable: Bool?) -> Bool { role == "AXWebArea" && settable == true }

@@ -1983,6 +1983,12 @@ enum SelfTest {
         try expect(wait.status == "denied", "wait after the stop key: \(wait.status)")
         let again = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: callerIn(paneB))
         try expect(again.status == "cooldown", "the stop key counts as a deny: \(again.status)")
+        // An answer in the window is a plain no, not a stop.
+        let rigNo = Rig()
+        let no = rigNo.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a).result?["approval_id"] as? String ?? ""
+        rigNo.services.results[no]?(.deny)
+        let said = rigNo.broker.handle(line: req("wait", ["approval_id": no]), caller: a)
+        try expect(said.status == "denied" && said.result == nil && said.error?.contains("denied the request") == true, "Deny in the window: \(said.error ?? "")")
         // Sleep or lock: ends sessions but the person did not say no.
         let rig2 = Rig()
         guard rig2.grant(a) != nil else { throw TestFailure(message: "no session 2") }
@@ -1991,17 +1997,23 @@ enum SelfTest {
         try expect(rig2.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a).status == "waiting_for_person", "no cooldown after a lock")
         // A request that was waiting when the screen locked, the Mac slept or ShellBot closed: nobody answered. It does not read
         // as the person's no (12/24 on the real machine: "The person said no", and nobody had pressed anything).
+        // The person's stop is a no, by voice too (which starts no cooldown), and says that they stopped it.
         for (reason, byPerson, want) in [("screen_locked", false, "expired"), ("sleep", false, "expired"), ("shellbot_gone", false, "expired"),
-                                         ("stop_key", true, "denied"), ("banner_stop", true, "denied")] {
+                                         ("terminated", false, "expired"), ("stop_key", true, "denied"), ("banner_stop", true, "denied"),
+                                         ("grant_stop", true, "denied"), ("voice_stop", false, "denied")] {
             let rig3 = Rig()
             let asked = rig3.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a)
             guard let id = asked.result?["approval_id"] as? String else { throw TestFailure(message: "no request: \(asked.status)") }
             rig3.broker.endAll(reason: reason, personDenied: byPerson)
             let w = rig3.broker.handle(line: req("wait", ["approval_id": id]), caller: a)
             try expect(!w.ok && w.status == want && rig3.services.dismissed.contains(id), "waiting at \(reason): \(want), its panel closed: \(w.status)")
+            try expect((w.result?["stopped"] as? Bool == true) == (want == "denied") && (w.error?.contains("The person stopped it") == true) == (want == "denied"),
+                       "\(reason): says the person stopped it only when they did: \(w.error ?? "")")
             // a late Allow on the closed panel allows nothing
             rig3.services.results[id]?(.allow(foreground: true))
             try expect(rig3.policy.session(for: paneA) == nil && !rig3.policy.hasAnyPending, "\(reason): nothing left waiting, no session")
+            let next = rig3.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a).status
+            try expect(next == (byPerson ? "cooldown" : "waiting_for_person"), "\(reason): a cooldown only where there was one: \(next)")
         }
     }
 

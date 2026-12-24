@@ -226,6 +226,7 @@ extension SelfTest {
         ("test_helper_own_synthetic_click_is_not_hardware", testOwnClickNotHardware),
         ("test_live_denied_step_never_runs", testLiveDeniedNeverRuns),
         ("test_live_stream_only_while_a_live_session_exists", testLiveStreamLifecycle),
+        ("test_a_step_waiting_when_the_person_stops_is_denied_and_otherwise_not_answered", testStepWaitingWhenStopped),
         ("test_live_key_combos_parse", testLiveCombos),
         ("test_live_frame_to_screen_mapping", testLiveMapping),
         ("test_permissions_tool_rate_limit_and_relaunch", testPermissionsTool),
@@ -1311,6 +1312,38 @@ extension SelfTest {
         try expect(other.status == "not_your_approval", "another pane cannot wait on it: \(other.status)")
     }
 
+    /// A step waits for the person and everything ends. By their stop (the stop key, a Stop button, by voice): denied, and it says
+    /// that they stopped it. By a lock, sleep, ShellBot closing or the AI's own mac_stop: nobody answered. A late Allow does nothing.
+    static func testStepWaitingWhenStopped() throws {
+        let ends: [(String, String, (Rig, CallerInfo) -> Void)] = [
+            ("the stop key", "denied", { r, _ in r.broker.endAll(reason: "stop_key", personDenied: true) }),
+            ("the banner's Stop", "denied", { r, _ in r.broker.stopFromBanner() }),
+            ("the badge's Stop", "denied", { r, _ in r.broker.endAll(reason: "grant_stop", personDenied: true) }),
+            ("a stop by voice", "denied", { r, _ in _ = r.broker.handle(line: req("voice", ["action": "stop"]), caller: callerIn(nil)) }),
+            ("the lock screen", "expired", { r, _ in r.broker.endAll(reason: "screen_locked", personDenied: false) }),
+            ("sleep", "expired", { r, _ in r.broker.endAll(reason: "sleep", personDenied: false) }),
+            ("ShellBot closing", "expired", { r, _ in r.broker.shellBotGone() }),
+            ("mac_stop", "expired", { r, c in _ = r.broker.handle(line: req("stop"), caller: c) }),
+        ]
+        for (label, want, end) in ends {
+            let rig = Rig()
+            let fake = FakeLive()
+            let pi = callerIn(paneB, ai: .pi)            // every step of a pi tab waits
+            rig.grantLive(pi, live: fake)
+            _ = rig.lookSeq(pi)
+            guard let id = rig.broker.handle(line: req("type", ["text": "hello"]), caller: pi).result?["approval_id"] as? String else {
+                throw TestFailure(message: "\(label): no step waits")
+            }
+            end(rig, pi)
+            let w = rig.broker.handle(line: req("wait", ["approval_id": id]), caller: pi)
+            try expect(!w.ok && w.status == want && rig.services.dismissed.contains(id), "a step waiting at \(label): \(want), its window closed: \(w.status)")
+            try expect((w.result?["stopped"] as? Bool == true) == (want == "denied"), "\(label): marked as stopped only when the person did: \(String(describing: w.result))")
+            rig.services.results[id]?(.allow(foreground: true))
+            Thread.sleep(forTimeInterval: 0.05)
+            try expect(fake.performed.isEmpty && rig.broker.handle(line: req("wait", ["approval_id": id]), caller: pi).status == want, "\(label): a late Allow does nothing")
+        }
+    }
+
     static func testLiveStreamLifecycle() throws {
         let rig = Rig()
         let fake = FakeLive()
@@ -1552,6 +1585,11 @@ extension SelfTest {
             try expect(deletes(area(true, "com.example.chat")), "\(keys) in an app nobody measured: asks")
             try expect(deletes(area(true), []), "\(keys) with no app measured: asks")
             try expect(deletes(area(true, mail, "AXTable")) && deletes(area(true, mail, "AXGroup")), "\(keys): only a web area counts")
+        }
+        // the app names its roles: only one written as macOS writes them is passed on
+        for (role, ok) in [("AXWebArea", true), ("AXTextArea", true), ("AX", false), ("", false), ("AXWeb Area", false), ("AXWebArea\nDelete it", false),
+                           ("AXWebArea\n", false), ("webarea", false), ("AX" + String(repeating: "a", count: 41), false), ("AX指示", false)] {
+            try expect(LiveRules.isRole(role) == ok, "a role to pass on (\(role.debugDescription)): \(ok)")
         }
         // what makes an area editable: its value can be set; an error in reading that is a no
         try expect(LiveRules.editableArea(role: "AXWebArea", settable: true) && !LiveRules.editableArea(role: "AXWebArea", settable: false)

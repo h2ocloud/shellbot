@@ -230,6 +230,8 @@ struct Approval {
     let tmuxSession: String?
     var state: ApprovalState
     var deniedByPerson: Bool
+    /// Denied because the person stopped everything while it waited, not by an answer in its window.
+    var stopped: Bool = false
     var sessionId: String?
     /// The AI asked for live mode, so the panel shows the live box. Asking is all it does: only the box decides.
     var liveAsked: Bool = false
@@ -268,6 +270,8 @@ enum WaitResult {
     case stillWaiting
     case approved(Session?)
     case denied
+    /// The person ended it while it waited (the stop key, a Stop button, by voice): a denial, said in other words.
+    case stopped
     case expired
 }
 
@@ -595,7 +599,7 @@ final class PolicyEngine {
             guard let pane = pane, approval.pane == pane else { return .forbidden }
             switch approval.state {
             case .approved: return .approved(sessions[pane].flatMap { $0.id == approval.sessionId ? $0 : nil })
-            case .denied: return .denied
+            case .denied: return approval.stopped ? .stopped : .denied
             case .expired: return .expired
             case .pending: break
             }
@@ -624,8 +628,13 @@ final class PolicyEngine {
         return had
     }
 
-    /// Stop key, sleep, screen lock: every session ends and so does every pending approval: denied when the person stopped it,
-    /// else expired (the screen locked, the Mac slept, ShellBot closed: nobody answered, so the AI is not told that they said no).
+    /// The ends the person made, by any way to stop. What was waiting then is denied, for a request and for a step alike.
+    static let personStops: Set<String> = ["stop_key", "banner_stop", "grant_stop", "voice_stop"]
+    static func stopsByPerson(_ reason: String, personDenied: Bool) -> Bool { personDenied || personStops.contains(reason) }
+
+    /// Stop key, voice stop, sleep, screen lock: every session ends and so does every pending approval: denied when the person
+    /// stopped it, else expired (the screen locked, the Mac slept, ShellBot closed: nobody answered, so the AI is not told that they
+    /// said no). `personDenied` starts the cooldown; a stop by voice is the person's too, without one.
     @discardableResult
     func endAll(personDenied: Bool, reason: String = "ended") -> (sessions: Int, approvals: Int) {
         cond.lock(); defer { cond.unlock(); cond.broadcast() }
@@ -636,7 +645,8 @@ final class PolicyEngine {
         grants.removeAll()
         var denied = 0
         for (id, var a) in approvals where a.state == .pending {
-            a.state = personDenied ? .denied : .expired
+            a.stopped = PolicyEngine.stopsByPerson(reason, personDenied: personDenied)
+            a.state = a.stopped ? .denied : .expired
             a.deniedByPerson = personDenied
             if personDenied { recordDenyLocked(a, at: t) }
             approvals[id] = a

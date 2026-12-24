@@ -397,6 +397,8 @@ final class Broker {
             return (Reply(id: id, ok: true, status: "approved", result: result, error: nil), .L0, session?.id, approvalId, [])
         case .denied:
             return (Reply.fail(id, "denied", "The person denied the request. Stop; do not try another way."), .L0, nil, approvalId, [])
+        case .stopped:
+            return (Broker.stoppedReply(id), .L0, nil, approvalId, [])
         case .expired:
             return (Reply.fail(id, "expired", "Nobody answered: the time ran out, or the screen locked, the Mac slept or ShellBot closed. The request is void."), .L0, nil, approvalId, [])
         }
@@ -618,6 +620,13 @@ final class Broker {
                                             "NSWorkspaceSessionDidResignActiveNotification"]
     static func endReason(notice: String) -> String { sleepNotices.contains(notice) ? "sleep" : notice }
 
+    /// What `wait` says of a request or a step the person's stop ended: denied, with "stopped" so the AI is told which.
+    static func stoppedReply(_ id: Any?) -> Reply {
+        var r = Reply.fail(id, "denied", "The person stopped it (the stop key, a Stop button or by voice). Stop; do not try another way.")
+        r.result = ["stopped": true]
+        return r
+    }
+
     func endAll(reason: String, personDenied: Bool) {
         let pending = policy.pendingApprovals()
         let handoffs = policy.openHandoffs()
@@ -625,7 +634,7 @@ final class Broker {
         noteEnd(reason)
         for a in pending { services.dismissPanel(panelId: a.id) }
         for h in handoffs { services.dismissPanel(panelId: h.id) }
-        for step in liveState.cancel(pane: nil) { services.dismissPanel(panelId: step) }
+        for step in liveState.cancel(pane: nil, stopped: PolicyEngine.stopsByPerson(reason, personDenied: personDenied)) { services.dismissPanel(panelId: step) }
         liveState.forgetAll()
         syncStream()
         log?.record(caller: nil, tool: "end_all", tier: nil,

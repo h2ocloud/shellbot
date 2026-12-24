@@ -222,6 +222,13 @@ texts = [c.get("text", "") for c in out["content"]]
 check("a background step's reply: no image, the listing after it, and JSON without the element list",
       all(c["type"] == "text" for c in out["content"]) and "Background" in texts[0] and "#2 AXTextField" in texts[0]
       and '"elements"' not in texts[-1], texts)
+t = up()._result("wait", {"ok": False, "status": "denied", "result": {"stopped": True}, "error": "x"})
+check("a request or a step the person's stop ended: says that they stopped it, never that nobody said no",
+      t["isError"] is True and t["content"][0]["text"] == cu.STOPPED and "The person stopped this" in cu.STOPPED and "obody" not in cu.STOPPED, t["content"][0]["text"])
+t = up()._result("wait", {"ok": False, "status": "denied", "error": "x"})["content"][0]["text"]
+check("an answer of Deny keeps its own sentence", t == cu.SENTENCES["denied"], t)
+t = up()._result("wait", {"ok": False, "status": "expired", "result": {"stopped": True}, "error": "x"})["content"][0]["text"]
+check("only a denial can be a stop", t == cu.SENTENCES["expired"], t)
 for editable, says in ((True, "Focus in that app: AXWebArea, an editable web area."), (False, "Focus in that app: AXWebArea, not an editable web area.")):
     t = cu._look_text({**bg["result"], "focus": {"role": "AXWebArea", "editable": editable}}, bg["result"]["frame"], "ok")
     check(f"a background look in a mail app says where the focus is, by its kind (editable: {editable})", says in t, t)

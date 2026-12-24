@@ -119,6 +119,10 @@ _TAB_ONLY = ("This only works from a ShellBot tab the person can see. Do not sta
 SOURCE_LEFT = ("Tell the person first: the keyboard is still on the plain layout (ABC), the helper could not switch it back to their "
                "input method. ")
 
+# "denied" with "stopped": the person ended everything while a request or a step was waiting for them.
+STOPPED = ("The person stopped this (the stop key, a Stop button or by voice) while it was waiting for them, so it was not done. "
+           "Stop, tell the person, and do not try another way or ask again unless they want it.")
+
 # One sentence per status the helper returns. Unknown codes are passed through.
 SENTENCES = {
     "ai_mismatch": "The AI program in this tab is not the one the session was given to. Stop and tell the person.",
@@ -565,6 +569,8 @@ class MacUpstream(Upstream):
             rest = {k: v for k, v in step.items() if k != "input_source"}
             return SOURCE_LEFT + self._sentence(tool, {**reply, "result": {**res, "action": rest} if step is not res else rest})
         if reply.get("ok") is not True and status not in NOT_ERRORS:
+            if status == "denied" and res.get("stopped") is True:
+                return STOPPED
             return SENTENCES.get(status) or f"The helper refused with status \"{status}\"."
         if status == "waiting_for_person" and res.get("handoff_id"):
             return ("The person must do a step in a ShellBot window. Tell them in one sentence what you need, then call "
