@@ -199,17 +199,28 @@ if HAVE_UNIX:
     u2.call("request", {"apps": ["com.apple.Notes"], "live": True})
     check("live switch off: `live` never reaches the helper", H.requests[-1]["args"] == {"apps": ["com.apple.Notes"]}, H.requests[-1])
     u.call("click", {"x": 10, "y": 20, "seq": 5, "button": "right", "count": 2, "mode": "foreground", "commit": True, "app": "x", "junk": 1})
-    check("click sends x, y, seq, button and count and nothing else",
-          H.requests[-1]["tool"] == "click" and H.requests[-1]["args"] == {"x": 10, "y": 20, "seq": 5, "button": "right", "count": 2}, H.requests[-1])
+    check("click sends x, y, seq, button, count and the AI's own mark (commit), and nothing else",
+          H.requests[-1]["tool"] == "click" and H.requests[-1]["args"] == {"x": 10, "y": 20, "seq": 5, "button": "right", "count": 2, "commit": True}, H.requests[-1])
     for tool in ("look", "watch", "scroll", "drag", "type", "key", "press", "set_text", "open"):
         u.call(tool, {**{k: 1 for k in table[tool]["inputSchema"]["properties"]}, "junk": 1, "mode": "x", "commit": True})
         sent = H.requests[-1]
         check(f"{tool}: only the schema's names are sent, under the helper's own name",
               sent["tool"] == tool and set(sent["args"]) == set(table[tool]["inputSchema"]["properties"]), sent)
+        check(f"{tool}: commit {'goes on' if tool in cu.ACTIONS else 'is not offered'}", ("commit" in sent["args"]) == (tool in cu.ACTIONS), sent)
     r = u.call("click", {"x": 10, "y": 20, "seq": 5})
     check("a done action is not an error and says what was hit and to look again",
           r["isError"] is False and "role" not in text_of(r).split("\n")[0] and "button" in text_of(r) and "look again" in text_of(r), text_of(r))
     H.stop()
+
+print("── the helper reads nothing that is not offered")
+# The gateway passes on only what a tool offers, so an argument the helper reads and no tool offers never arrives.
+INTERNAL = {"action", "on", "sid", "tab", "score"}      # ShellBot's own calls (voice, tab switch), not from an AI in a tab
+swift = "".join((HERE / "macos/computer_helper" / f).read_text(encoding="utf-8") for f in ("Broker.swift", "BrokerLive.swift"))
+reads = set(re.findall(r'args\["(\w+)"\]', swift))
+offered = {k for t in up().list_tools() for k in t["inputSchema"].get("properties", {})}
+check("every argument the helper reads is offered by a tool, or is ShellBot's own", reads - offered <= INTERNAL and len(reads) > 20,
+      sorted(reads - offered - INTERNAL))
+check("…and commit is among them", "commit" in reads & offered)
 
 print("── a frame comes back as an image")
 if HAVE_UNIX:

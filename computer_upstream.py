@@ -240,6 +240,9 @@ _AFTER = {"after": {"type": "boolean", "description": "false: no picture of the 
 # What the person reads in the red bar while the step is done. Asked for in every action; a step without it is still done.
 _INTENT = {"intent": {"type": "string", "maxLength": 120, "description": "What this step is for, in a few words in the person's language, e.g. "
                       "\"open the notification settings\". The person reads it on screen as you act. No password, key or text you type."}}
+# The AI's own mark for a step it finds important. It can only add a question: the helper asks as before without it.
+_COMMIT = {"commit": {"type": "boolean", "description": "true: this step is important, ask the person first even if nothing else would. "
+                      "It only adds that question; leaving it out takes none away."}}
 _RESULT = "The result includes the screen after the action (picture, new seq): no mac_look or mac_watch needed. "
 
 # The live tools, offered only while `settings.computer_use.live` is on. Every one needs a live session of this tab.
@@ -255,32 +258,32 @@ LIVE_TOOLS = [
     _tool("click", "L2F", "Click",
           "Live session: click at x, y of the frame with that seq. Moves the real pointer. " + _RESULT
           + "Important targets ask the person first (waiting_for_person).",
-          {"x": _X, "y": _Y, "seq": _SEQ, "button": {"type": "string", "enum": ["left", "right"]}, "count": {"type": "integer", "enum": [1, 2]}, **_INTENT, **_AFTER},
+          {"x": _X, "y": _Y, "seq": _SEQ, "button": {"type": "string", "enum": ["left", "right"]}, "count": {"type": "integer", "enum": [1, 2]}, **_INTENT, **_COMMIT, **_AFTER},
           required=["intent", "x", "y", "seq"]),
     _tool("drag", "L2F", "Drag",
           "Live session: drag from x, y to x2, y2 (pixels of the frame with that seq). Moves the real pointer. " + _RESULT,
-          {"x": _X, "y": _Y, "x2": _X, "y2": _Y, "seq": _SEQ, **_INTENT, **_AFTER}, required=["intent", "x", "y", "x2", "y2", "seq"]),
+          {"x": _X, "y": _Y, "x2": _X, "y2": _Y, "seq": _SEQ, **_INTENT, **_COMMIT, **_AFTER}, required=["intent", "x", "y", "x2", "y2", "seq"]),
     _tool("scroll", "L2F", "Scroll",
           "Live session: scroll at x, y (pixels of the frame with that seq). dy is in lines, positive is down. " + _RESULT,
           {"x": _X, "y": _Y, "seq": _SEQ, "dy": {"type": "integer", "description": "Lines, positive is down."},
-           "dx": {"type": "integer", "description": "Lines, positive is right."}, **_INTENT, **_AFTER}, required=["intent", "x", "y", "seq"]),
+           "dx": {"type": "integer", "description": "Lines, positive is right."}, **_INTENT, **_COMMIT, **_AFTER}, required=["intent", "x", "y", "seq"]),
     _tool("type", "L2", "Type text",
           "Live session: type text into the focused field of the front app (1 to 2000 characters). Click or press the field first. "
           "Visible characters, Tab and line breaks only: press any other key with mac_key. "
           "The person sees the whole text if they are asked. " + _RESULT,
-          {"text": {"type": "string", "minLength": 1, "maxLength": 2000}, **_INTENT, **_AFTER}, required=["intent", "text"]),
+          {"text": {"type": "string", "minLength": 1, "maxLength": 2000}, **_INTENT, **_COMMIT, **_AFTER}, required=["intent", "text"]),
     _tool("key", "L2", "Press keys",
           "Live session: press a key or a combination in the front app, for example return, esc, cmd+t, cmd+shift+4. " + _RESULT,
-          {"keys": {"type": "string", "minLength": 1, "maxLength": 100}, **_INTENT, **_AFTER}, required=["intent", "keys"]),
+          {"keys": {"type": "string", "minLength": 1, "maxLength": 100}, **_INTENT, **_COMMIT, **_AFTER}, required=["intent", "keys"]),
     _tool("press", "L2", "Press an element",
           "Live session: press an element by its id from your last mac_look (accessibility press: no pointer, no coordinates). Prefer this to mac_click. " + _RESULT,
-          {"element": _ELEMENT, "seq": _SEQ, **_INTENT, **_AFTER}, required=["intent", "element", "seq"]),
+          {"element": _ELEMENT, "seq": _SEQ, **_INTENT, **_COMMIT, **_AFTER}, required=["intent", "element", "seq"]),
     _tool("set_text", "L2", "Set an element's text",
           "Live session: set the value of a text element by its id from your last mac_look (no typing, no pointer). " + _RESULT,
-          {"element": _ELEMENT, "text": {"type": "string", "maxLength": 2000}, "seq": _SEQ, **_INTENT, **_AFTER}, required=["intent", "element", "text", "seq"]),
+          {"element": _ELEMENT, "text": {"type": "string", "maxLength": 2000}, "seq": _SEQ, **_INTENT, **_COMMIT, **_AFTER}, required=["intent", "element", "text", "seq"]),
     _tool("open", "L2", "Bring an app forward",
           "Live session: bring an app to the front by its bundle id. Refused for System Settings, password apps and ShellBot itself. " + _RESULT,
-          {"app": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,255}$", "description": "Bundle id, for example com.apple.TextEdit."}, **_INTENT, **_AFTER}, required=["intent", "app"]),
+          {"app": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,255}$", "description": "Bundle id, for example com.apple.TextEdit."}, **_INTENT, **_COMMIT, **_AFTER}, required=["intent", "app"]),
 ]
 LIVE_NAMES = tuple(t["name"] for t in LIVE_TOOLS)
 ACTIONS = ("click", "drag", "scroll", "type", "key", "press", "set_text", "open")

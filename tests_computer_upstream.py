@@ -374,6 +374,20 @@ else:
     r = u.call("status", {})
     check("an unverified caller (pi, opencode) is said so in the AI's sentence",
           "not verified" in text_of(r).split("\n")[0] and "only a label" in text_of(r).split("\n")[0], text_of(r))
+    print("── what the AI is offered is what reaches the helper")
+    ul = up(H, settings={**ON, "live": True})
+    sample = {"string": "x", "boolean": True, "integer": 1, "number": 1, "array": ["com.apple.Notes"], "object": {}}
+    lost, tried = [], 0
+    for t in ul.list_tools():
+        name = t["name"].removeprefix("mac_")
+        want = {k: sample[v["type"]] for k, v in t["inputSchema"].get("properties", {}).items()}
+        n = len(H.requests)
+        ul.call(name, dict(want))
+        got = H.requests[-1]["args"] if len(H.requests) > n else {}
+        tried += len(want)
+        lost += [f"{name}.{k}" for k, v in want.items() if got.get(k) != v]
+    check("every argument of every offered tool arrives at the helper as given", not lost and tried > 20, (lost, tried))
+
     H.replies["wait"] = {"ok": True, "status": "approved", "result": {"approval_id": "ap-1", "session": {"mode": "background", "seconds_left": 900, "foreground_allowed": False}}}
     r = u.call("wait", {"approval_id": "ap-1"})
     check("approved says the mode and the time", r["isError"] is False and "background mode" in text_of(r) and "900" in text_of(r) and "not allowed" in text_of(r), text_of(r))
