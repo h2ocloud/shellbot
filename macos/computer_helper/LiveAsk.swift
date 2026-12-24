@@ -215,6 +215,13 @@ extension LiveRules {
         "移除成員", "移除協作者", "移除使用者",
         "设为管理员", "变更权限", "更改角色", "转移所有权", "授予访问权", "移除成员", "移除协作者", "移除用户",
         "管理者にする", "権限を変更", "所有権を移転", "アクセスを管理", "メンバーを削除",
+        // Missed words (12/24 review, later): access by other words (the consent words alone count on a button only), ownership in
+        // its traditional form, promoting, taking people out of an organization, and deleting a member or a user: that asked as a
+        // delete, but it is access.
+        "grant access", "allow access", "允許存取", "允许访问", "轉移所有權", "移轉所有權",
+        "promote to admin", "promote to owner", "make owner", "升級為管理員", "升级为管理员", "設為擁有者", "设为所有者", "设为拥有者",
+        "踢出", "移出成員", "移出成员", "從組織移除", "從組織中移除", "从组织移除", "从组织中移除",
+        "delete member", "delete user", "remove from org", "刪除成員", "删除成员",
     ]
     /// Consent words, on a button only (in running text they are everywhere): an OAuth page, a permission question.
     static let consentWords: Set<String> = ["grant", "allow"]
@@ -253,6 +260,15 @@ extension LiveRules {
     static func sendsMail(_ keys: String?, category: Category) -> Bool {
         guard category == .communication, let k = keys, let (flags, code) = parseCombo(k) else { return false }
         return Int(code) == kVK_ANSI_D && flags.contains(.maskCommand) && flags.contains(.maskShift)
+    }
+
+    /// Delete or Forward Delete, with any modifiers, in a mail or chat app where the focus is not a text field: in a list there (the
+    /// mails, the conversations) it deletes what is selected, as cmd+delete does. In a text field it is typing. A focus that cannot
+    /// be read counts (fail closed). Other kinds of app are not changed: in Finder cmd+delete is what trashes (12/24 review).
+    static func deleteKeyInList(category: Category, keys: String?, focused: HitInfo?) -> Bool {
+        guard category == .communication, let k = keys, let (_, code) = parseCombo(k),
+              [kVK_Delete, kVK_ForwardDelete].contains(Int(code)) else { return false }
+        return !textEntry.contains(focused?.role ?? "")
     }
 
     /// A paste in a browser: what is on the clipboard was never shown to the helper, and a page reads it the moment it lands. A
@@ -309,6 +325,16 @@ extension LiveRules {
         guard let t = text, !t.isEmpty else { return false }
         guard let re = secretPattern else { return true }
         return re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
+    }
+
+    /// What `type` takes: visible characters, Tab and line breaks ("\n", "\r", "\r\n"). The other control characters (C0, DEL, C1)
+    /// and the characters AppKit reads as function keys (U+F700 to U+F8FF: the arrows, F1 to F35, Delete ...) are keys, and a key
+    /// typed as text would skip the questions mac_key asks (the F12 character in a browser: 12/24 review). They are refused.
+    static func typable(_ text: String) -> Bool {
+        !text.unicodeScalars.contains { s in
+            let v = s.value
+            return (v < 0x20 && v != 0x09 && v != 0x0A && v != 0x0D) || (0x7F...0x9F).contains(v) || (0xF700...0xF8FF).contains(v)
+        }
     }
 
     /// Characters that act as Enter when typed.

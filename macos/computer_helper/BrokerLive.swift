@@ -577,6 +577,10 @@ extension Broker {
             guard let text = args["text"] as? String, !text.isEmpty, text.count <= LiveRules.maxText else {
                 return refuse("bad_args", "\"text\" must be 1 to \(LiveRules.maxText) characters.")
             }
+            guard LiveRules.typable(text) else {
+                return refuse("bad_args", "\"text\" takes visible characters, Tab and line breaks only. Press any other key "
+                              + "(Escape, Delete, the arrows, F1 to F12 ...) with mac_key.")
+            }
             op = .type(text)
             action = .key
             // A line break types Enter: in a chat that sends.
@@ -709,9 +713,11 @@ extension Broker {
         let cannotRead = LiveRules.cannotRead(tool: tool, category: category, webApp: webApp, hit: hit, drop: dropHit,
                                               dropInPage: tool == "drag" && (LiveRules.category(bundleID: dropApp) == .browser || live.isWebApp(dropApp)),
                                               keys: keys, focused: focus)
-        // What the text or the key does where it goes: sends in a web page, fills in a password, runs code from the address bar;
-        // or the text is a key or a token, wherever it goes.
-        let byInput = LiveRules.enterMaySend(category: category, keys: keys, typed: tool == "type" ? typed : nil, focused: focus)
+        // Delete in a mail or chat app's list deletes the mail or the conversation, as cmd+delete does.
+        let deletesKey = tool == "key" && LiveRules.deleteKeyInList(category: category, keys: keys, focused: focus)
+        // What the text or the key does where it goes: sends in a web page, fills in a password, runs code from the address bar,
+        // deletes in a list; or the text is a key or a token, wherever it goes.
+        let byInput = deletesKey || LiveRules.enterMaySend(category: category, keys: keys, typed: tool == "type" ? typed : nil, focused: focus)
             || LiveRules.typesPassword(keys: tool == "key" ? keys : nil, typed: typed, focused: focus)
             || LiveRules.runsScriptURL(category: category, keys: keys, typed: typed, focused: focus)
             || LiveRules.looksLikeSecret(typed) || hit?.consent == true
@@ -744,6 +750,8 @@ extension Broker {
             (LiveRules.runsScriptURL(category: category, keys: keys, typed: typed, focused: focus), .scriptURL),
             (LiveRules.looksLikeSecret(typed), .secret), (hit?.consent == true, .consent),
             (outside, .outside), (browserUnmeasured, .browserUnmeasured),
+            // Delete in a mail or chat list deletes, as cmd+delete does: only the delete kind covers it
+            (deletesKey, .deleteKey),
             // Enter in a page's form field submits it: a "send" while a grant is in play (a plain free run: a later batch)
             (grant != nil && LiveRules.enterSubmits(category: category, keys: keys, typed: typedByKeys, focused: focus), .formEnter),
             // text that goes on after a line break: asked while a grant is in play, never covered
@@ -846,7 +854,7 @@ extension Broker {
         if let text = typed {
             lines.append(PanelLine(text: "\(s.typedLabel): \(PanelModel.sanitize(text, limit: LiveRules.maxText))", warn: true))
         }
-        if LiveRules.closesOrDeletes(keys) {
+        if LiveRules.closesOrDeletes(keys) || deletesKey {
             lines.append(PanelLine(text: s.closeKeyWarn, warn: true))
         }
         if closes {

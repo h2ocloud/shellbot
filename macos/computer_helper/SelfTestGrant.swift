@@ -36,6 +36,7 @@ extension SelfTest {
         ("test_site_paths_with_semicolons_or_backslashes_never_count_and_exclusions_are_prefixes", testSitePaths),
         ("test_a_screen_plugged_in_gets_the_badge_and_the_banner_with_what_they_said_and_a_hidden_one_stays_hidden", testScreensChange),
         ("test_while_a_grant_runs_typed_text_that_goes_on_after_a_line_break_asks_and_no_kind_covers_it", testTextAfterBreak),
+        ("test_while_a_grant_runs_delete_in_a_mail_list_is_a_delete_and_the_access_words_are_never_handed_over", testDeleteKeyAndAccessWords),
         ("test_a_background_step_window_names_the_window_and_in_a_browser_the_site", testBackgroundWindowAndSite),
         ("test_a_delete_only_background_grant_closes_a_window_by_its_close_button_without_asking", testDeleteGrantClosesInBackground),
         ("test_background_only_when_asked_and_ticked_reads_a_named_apps_own_window_without_a_picture", testBackgroundMade),
@@ -759,6 +760,40 @@ extension SelfTest {
     /// the person closes it, and an open one keeps the helper too.
     /// Typed text that goes on after a line break asks while a grant runs, whatever kinds are ticked; a line and its Return,
     /// or text without a break, runs as before.
+    /// Delete in a mail or chat list (the v0.76 rule) is a delete while a grant runs: covered when delete is ticked, asked when
+    /// it is not; in a text field it is typing. The access words of the same review (a member deleted, taken out of an
+    /// organization, access granted, ownership moved) and a plan change or a free trial are never handed over, delete ticked.
+    static func testDeleteKeyAndAccessWords() throws {
+        func mailRig(_ kinds: Set<GrantKind>) -> (Rig, FakeLive) {
+            let rig = Rig()
+            let fake = FakeLive()
+            fake.front = RunningApp(name: "Mail", bundleID: mail, pid: 600, active: true)
+            _ = ask(rig, bound(), apps: [mail], grant: GrantChoice(hours: 1, kinds: kinds, sites: false), live: fake)
+            return (rig, fake)
+        }
+        for kinds: Set<GrantKind> in [[.send], [.publish], [.send, .publish]] {
+            let (rig, fake) = mailRig(kinds)
+            fake.focusedHit = HitInfo(role: "AXTable", title: "", pid: 600, bundleID: mail)
+            for keys in ["delete", "forwarddelete"] {
+                try asks(rig, bound(), fake, try step(rig, bound(), fake, "key", ["keys": keys]), "\(keys) in the Mail list with \(kinds) ticked")
+            }
+        }
+        let (rig, fake) = mailRig([.delete])
+        for role in ["AXTable", "AXRow", "AXOutline"] {
+            fake.focusedHit = HitInfo(role: role, title: "", pid: 600, bundleID: mail)
+            try runs(try step(rig, bound(), fake, "key", ["keys": "delete"]), fake, "Delete in the Mail list (\(role)), delete ticked", kinds: ["delete"])
+        }
+        fake.focusedHit = HitInfo(role: "AXTextArea", title: "Message", pid: 600, bundleID: mail)
+        let typing = try step(rig, bound(), fake, "key", ["keys": "delete"])
+        try expect(typing.0.status == "done" && typing.0.result?["granted"] == nil,
+                   "Delete in the message text is typing: \(typing.0.status) \(String(describing: typing.0.result?["granted"]))")
+        for title in ["Delete member", "Remove from organization", "刪除成員", "從組織移除", "踢出成員", "Grant access", "轉移所有權",
+                      "Promote to admin", "Change your plan", "무료 체험"] {
+            fake.hit = HitInfo(role: "AXButton", title: title, pid: 600, bundleID: mail)
+            try asks(rig, bound(), fake, try step(rig, bound(), fake, "click", ["x": 400, "y": 300]), "\(title) with delete ticked")
+        }
+    }
+
     static func testTextAfterBreak() throws {
         for (text, want) in [("abc", false), ("abc\n", false), ("abc\r\n", false), ("abc\r", false), ("", false),
                              ("x\nsecond line", true), ("x\r\nsecond", true), ("\n\n", true), ("abc\n\t", true), ("\nabc", true),

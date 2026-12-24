@@ -192,6 +192,7 @@ extension SelfTest {
         ("test_free_run_covers_only_the_listed_apps", testFreeRunScope),
         ("test_free_run_consent_sharing_and_system_questions_ask", testFreeRunConsentAndSharing),
         ("test_free_run_password_script_address_and_developer_tools_ask", testFreeRunInputs),
+        ("test_type_refuses_control_and_function_key_characters", testTypeRefusesKeyCharacters),
         ("test_typing_or_putting_in_a_key_asks_anywhere", testSecretsAsk),
         ("test_continue_on_a_sign_in_page_asks", testConsentPage),
         ("test_allow_says_what_it_gives", testAllowTitle),
@@ -229,6 +230,7 @@ extension SelfTest {
         ("test_free_run_needs_live_a_verified_ai_and_a_listed_length", testFreeRunGrant),
         ("test_free_run_steps_asked_only_for_the_app_kind_run", testFreeRunRuns),
         ("test_free_run_irreversible_steps_still_ask", testFreeRunStillAsks),
+        ("test_free_run_delete_key_in_a_mail_or_chat_list_asks", testFreeRunDeleteKeyInList),
         ("test_free_run_goes_by_page_names_only_in_chrome_other_browsers_ask_every_step", testFreeRunOtherBrowsers),
         ("test_close_button_and_trash_drop_ask_in_every_mode", testCloseButtonAndTrashAsk),
         ("test_hit_under_the_frame_skips_macos_screen_layers_and_finds_the_app", testHitUnderFrameOwner),
@@ -533,9 +535,13 @@ extension SelfTest {
         try expect(try go("set_text", ["element": 2, "text": "x"], secret) == "done", "another field runs, wherever the caret is")
         let put = try go("set_text", ["element": 2, "text": "javascript:alert(1)"], nil)
         try expect(put == "waiting_for_person", "a script address put in asks: \(put)")
-        for t in ["javascript:alert(1)", " JavaScript:alert(1)", "java\u{01}script:x", "data:text/html,<b>x</b>"] {
+        for t in ["javascript:alert(1)", " JavaScript:alert(1)", "data:text/html,<b>x</b>"] {
             try expect(try go("type", ["text": t], bar) == "waiting_for_person", "\(t.debugDescription) in the address bar asks")
         }
+        // a control character in it: `type` refuses it (a key is no text), and put in it is still the address that runs code
+        try expect(try go("type", ["text": "java\u{01}script:x"], bar).hasPrefix("bad_args"), "a control character is not typed")
+        try expect(try go("set_text", ["element": 2, "text": "java\u{01}script:x"], nil) == "waiting_for_person" && LiveRules.isScriptURL("java\u{01}script:x"),
+                   "put in with a control character it asks")
         try expect(try go("type", ["text": "script:alert(1)"], field("Address and search bar", value: "java")) == "waiting_for_person", "typed in two parts")
         try expect(try go("key", ["keys": "return"], field("Address and search bar", value: "javascript:alert(1)")) == "waiting_for_person", "Enter on one already there")
         try expect(try go("type", ["text": "github.com/settings\n"], bar) == "done", "a normal address runs")
@@ -548,6 +554,43 @@ extension SelfTest {
         try expect(!freeAsks(.general, "", "", keys: "cmd+v"), "a paste elsewhere runs")
         for k in ["cmd+c", "cmd+t", "cmd+l", "cmd+shift+t", "f5"] { try expect(try go("key", ["keys": k], bar) == "done", "\(k) runs") }
         try expect(freeAsks(.browser, "AXMenuItem", "Developer Tools") && freeAsks(.browser, "AXMenuItem", "檢查") && !freeAsks(.browser, "AXLink", "檢查報告"), "from the menu too")
+    }
+
+    /// `type` takes visible characters, Tab and line breaks. Any other control character, and the characters AppKit reads as function
+    /// keys (U+F700 to U+F8FF: the arrows, F1 to F35, Delete ...), are refused before anything is asked or posted: a key goes through
+    /// mac_key and its questions (12/24 review: the F12 character went into a Chrome field unasked, while key f12 asks).
+    static func testTypeRefusesKeyCharacters() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 505, active: true)
+        fake.bundles[505] = "com.google.Chrome"
+        fake.focusedHit = HitInfo(role: "AXTextField", title: "Search", pid: 505, bundleID: "com.google.Chrome")
+        func go(_ text: String) throws -> Reply {
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            let r = rig.broker.handle(line: req("type", ["text": text, "seq": seq]), caller: callerIn(paneA))
+            if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+            return r
+        }
+        func hex(_ v: UInt32) -> String { "U+" + String(v, radix: 16, uppercase: true) }
+        var bad: [String] = []
+        for v: UInt32 in [0x00, 0x01, 0x03, 0x07, 0x08, 0x0B, 0x0C, 0x1B, 0x1F, 0x7F, 0x80, 0x85, 0x9F, 0xF700, 0xF704, 0xF70F, 0xF728, 0xF8FF] {
+            let c = String(Character(Unicode.Scalar(v)!))
+            for text in [c, "abc" + c + "def", "line\n" + c] {
+                let before = fake.performed.count, asked = rig.services.presented.count
+                let r = try go(text)
+                if r.status != "bad_args" || !(r.error ?? "").contains("mac_key") || fake.performed.count != before || rig.services.presented.count != asked {
+                    bad.append("\(hex(v)) in \(text.unicodeScalars.count) characters: \(r.status) \(r.error ?? "")")
+                }
+            }
+        }
+        // what stays: visible characters, Tab, the line breaks, and the characters right outside the refused ranges
+        for text in ["weather", "a\tb", "\t", "a\nb", "a\rb", "a\r\nb", "\n", "\r\n", "中文 テキスト", "e\u{301}", "👩‍💻", " ", "~", "\u{A0}",
+                     "\u{F6FF}", "\u{F900}", "\u{2028}", "\u{200B}"] {
+            let r = try go(text)
+            if r.status == "bad_args" { bad.append("\(text.debugDescription) is refused: \(r.error ?? "")") }
+        }
+        try expect(bad.isEmpty, bad.joined(separator: "; "))
     }
 
     /// The samples are put together here, so no key-like string stands in the source.
@@ -1488,6 +1531,55 @@ extension SelfTest {
         try asks("click", ["x": 400, "y": 300, "commit": true], "a step the AI marked commit")
     }
 
+    /// Delete and Forward Delete in a mail or chat app where the focus is not a text field: a list there deletes what is selected
+    /// (a mail, a conversation), so it asks while steps are not asked one by one, with the red line cmd+delete gets (12/24 review:
+    /// a mail could be deleted unasked). In a text field it is typing. A focus that cannot be read asks. Finder and TextEdit are not
+    /// changed: a bare Delete there runs (in Finder cmd+delete is what trashes).
+    static func testFreeRunDeleteKeyInList() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        var bad: [String] = []
+        func step(_ app: String, _ keys: String, _ focus: HitInfo?, asks: Bool) throws {
+            fake.front = RunningApp(name: app, bundleID: app, pid: 520, active: true)
+            fake.focusedHit = focus
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            let before = fake.performed.count
+            let r = rig.broker.handle(line: req("key", ["keys": keys, "seq": seq]), caller: callerIn(paneA))
+            let label = "\(keys) in \(app) on \(focus.map { "\($0.role) \"\($0.title)\"" } ?? "a focus that cannot be read")"
+            if asks {
+                let m = rig.services.presented.last?.model
+                let red = m?.actionLines.contains { $0.warn && $0.text == m?.strings.closeKeyWarn } == true
+                if r.status != "waiting_for_person" || fake.performed.count != before || !red {
+                    bad.append("\(label) should ask with the red line: \(r.status) \(r.error ?? "") posted=\(fake.performed.count != before) red=\(red)")
+                }
+            } else if r.status != "done" || fake.performed.count != before + 1 {
+                bad.append("\(label) should run: \(r.status) \(r.error ?? "")")
+            }
+            if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+        }
+        func at(_ role: String, _ title: String = "", subrole: String = "") -> HitInfo {
+            HitInfo(role: role, title: title, pid: 520, bundleID: fake.front?.bundleID, subrole: subrole)
+        }
+        let deletes = ["delete", "backspace", "forwarddelete", "fn+delete", "option+delete", "shift+forwarddelete"]
+        for app in ["com.apple.mail", "com.apple.MobileSMS", "com.microsoft.Outlook"] {
+            fake.front = RunningApp(name: app, bundleID: app, pid: 520, active: true)
+            for focus in [at("AXTable", "Messages"), at("AXRow"), at("AXOutline", "Mailboxes"), at("AXList", "Conversations"), at("AXGroup"),
+                          at("AXWebArea", "Message"), at("AXButton", "Archive"), nil] {
+                for keys in deletes { try step(app, keys, focus, asks: true) }
+            }
+            for focus in [at("AXTextArea", "Message body"), at("AXTextField", "To:"), at("AXTextField", "Search", subrole: "AXSearchField"),
+                          at("AXComboBox", "Subject"), at("AXSearchField", "Search")] {
+                for keys in ["delete", "forwarddelete"] { try step(app, keys, focus, asks: false) }
+            }
+        }
+        // other kinds of app are not changed
+        try step("com.apple.finder", "delete", HitInfo(role: "AXOutline", title: "", pid: 520, bundleID: "com.apple.finder"), asks: false)
+        try step("com.apple.finder", "forwarddelete", nil, asks: false)
+        try step("com.apple.TextEdit", "delete", HitInfo(role: "AXTextArea", title: "", pid: 520, bundleID: "com.apple.TextEdit"), asks: false)
+        try expect(bad.isEmpty, bad.joined(separator: "; "))
+    }
+
     /// The effects' frame (the helper's own window) over the top edge of the main screen, macOS's see-through layers
     /// above it (Notification Center over the main screen, the Dock over its screen: both front of the apps, alpha 1),
     /// and a Terminal window underneath: the app found under the frame is Terminal, never Notification Center.
@@ -1561,22 +1653,41 @@ extension SelfTest {
         }
         // Letting people in, and ending an account, a subscription or a repository (12/24 review, second round): asked in
         // every app kind and on every control while steps are not asked one by one.
-        for title in ["Invite", "Invite people", "Add collaborator", "Add people", "Add member", "Add user", "Add team member",
+        let access = ["Invite", "Invite people", "Add collaborator", "Add people", "Add member", "Add user", "Add team member",
                       "邀請成員", "新增成員", "新增協作者", "加入成員", "新增使用者", "邀请", "添加成员", "添加协作者", "添加用户",
                       "招待する", "メンバーを追加", "ユーザーを追加",
-                      "Deactivate account", "Close account", "Close my account", "Delete repository", "Delete this repository",
-                      "Cancel subscription", "停用帳號", "關閉帳戶", "刪除儲存庫", "取消訂閱", "停用账号", "删除仓库", "取消订阅",
-                      "アカウントを停止", "リポジトリを削除", "解約する",
                       // the third round: roles and access, the listed words' variants, and taking people out
                       "Make admin", "設為管理員", "Change role", "變更權限", "移轉擁有權", "Manage access", "Add to team", "授予存取權",
-                      "Add a collaborator", "加入協作者", "Disable account", "停用帐号", "Cancel plan", "End subscription",
-                      "Remove member", "移除成員", "Transfer ownership"] {
+                      "Add a collaborator", "加入協作者", "Remove member", "移除成員", "Transfer ownership",
+                      // later: access by other words, ownership in its traditional form, promoting, taking people out of an
+                      // organization, and deleting a member or a user (that asked as a delete; it is access)
+                      "Grant access", "Allow access", "允許存取", "允许访问", "轉移所有權", "移轉所有權",
+                      "Promote to admin", "Promote to owner", "Make owner", "升級為管理員", "升级为管理员", "設為擁有者", "设为所有者",
+                      "设为拥有者", "踢出", "踢出成員", "踢出成员", "移出成員", "移出成员", "從組織移除", "从组织移除",
+                      "Delete member", "Delete user", "Remove from organization", "Remove from org", "刪除成員", "删除成员",
+                      "從組織中移除", "从组织中移除", "メンバーを削除"]
+        let ending = ["Deactivate account", "Close account", "Close my account", "Delete repository", "Delete this repository",
+                      "Cancel subscription", "停用帳號", "關閉帳戶", "刪除儲存庫", "取消訂閱", "停用账号", "删除仓库", "取消订阅",
+                      "アカウントを停止", "リポジトリを削除", "解約する",
+                      "Disable account", "停用帐号", "Cancel plan", "End subscription"]
+        // Changing the plan moves money (an upgrade charges, a downgrade too at times), and a free trial in Korean: money words,
+        // asked in every mode.
+        let money = ["Change your plan", "Change plan", "Change my plan", "變更方案", "更改方案", "变更方案", "更改套餐", "プランを変更",
+                     "プラン変更", "무료 체험", "무료 체험 시작", "무료체험", "무료 평가판", "무료평가판"]
+        let roles = ["AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXStaticText"]
+        var missed: [String] = []
+        for title in access + ending + money {
             for category in [Category.general, .communication, .browser, .fileManager] {
-                for role in ["AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXStaticText"] {
-                    try expect(LiveRules.stillAsksWhenFree(category: category, role: role, title: title, keys: nil, commit: false),
-                               "\(title) (\(role), \(category)) asks while steps are not asked one by one")
+                for role in roles where !LiveRules.stillAsksWhenFree(category: category, role: role, title: title, keys: nil, commit: false) {
+                    missed.append("\(title) (\(role), \(category)) does not ask")
                 }
             }
+        }
+        // access on every control, also where a delete, a removal or a money word in it asks anyway
+        for title in access { for role in roles where !LiveRules.titleGrants(role: role, title: title) { missed.append("\(title) is no access on \(role)") } }
+        for title in money where !CommitRules.titleIsCommit(title) { missed.append("\(title) is no money word") }
+        try expect(missed.isEmpty, missed.joined(separator: "; "))
+        for title in access + ending + money {
             fake.hit = HitInfo(role: "AXButton", title: title, pid: 505, bundleID: "com.google.Chrome")
             try asks("click", ["x": 400, "y": 300], "a \(title) button in Chrome", line: { $0.freeStillAsks })
             fake.hit = HitInfo(role: "AXLink", title: "Next", pid: 505, bundleID: "com.google.Chrome", inner: [title])
