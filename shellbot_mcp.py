@@ -635,12 +635,25 @@ def build_gateway(backend=None, github_url: str = GITHUB_URL, settings: dict = N
     return Gateway(ups)
 
 
+def script_gateway(service: str = "") -> Gateway:
+    """What `sfctl call` can reach: the tabs' gateway, and Plaud's recordings, which only a script gets here (a tab has the
+    official server itself). For Plaud nothing else is read or reached; without a service (--list) it is there once connected."""
+    from plaud_upstream import PlaudUpstream
+    up = PlaudUpstream()
+    if service == up.name:
+        return Gateway([up])
+    gw = build_gateway()
+    if not service and not up.available():
+        gw.upstreams.append(up)
+    return gw
+
+
 def cli_call(service: str, tool: str, args_json: str = "", list_only: bool = False, gateway: Gateway = None) -> tuple:
     """(exit code, JSON-able dict) for `sfctl call`: this process asks the upstream itself, nothing goes through the app.
     `--list`: {"tools": [{"service", "tool", "name", "description"}], "unavailable": {service: code}, "message"}.
     A call: {"ok", "isError", "content": [...], "data": <the text parsed as JSON, when it is JSON>} or
     {"ok": false, "code", "message"} when the service cannot be used or the tool is not offered."""
-    gw = gateway or build_gateway()
+    gw = gateway or script_gateway("" if list_only else service)
     try:
         tools = gw.tools()
         names = {up.name: up for up in gw.upstreams}
@@ -667,6 +680,8 @@ def cli_call(service: str, tool: str, args_json: str = "", list_only: bool = Fal
             return 2, {"ok": False, "code": "unknown_tool", "message": f"{res['error']} (see `sfctl call --list`)"}
         out = {"ok": not res.get("isError"), "isError": bool(res.get("isError")), "content": res.get("content") or []}
         texts = [c.get("text") for c in out["content"] if isinstance(c, dict) and c.get("type") == "text"]
+        if res.get("code"):                                           # an upstream that says why in a word of its own
+            out.update(code=res["code"], message=" ".join(texts))
         if texts:                                                     # the JSON is the last text part (an upstream may put a sentence first)
             try:
                 out["data"] = json.loads(texts[-1])

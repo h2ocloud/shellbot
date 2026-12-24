@@ -926,7 +926,7 @@ def build_parser():
     p_con.add_argument("--reconnect", action="store_true", help="start: begin again after a service needs connecting again")
     p_con.add_argument("--refresh", action="store_true", help="status: run the health check first")
     p_con.add_argument("--json", action="store_true", help="Print the answer as JSON")
-    p_call = sub.add_parser("call", help="Call a connected service's tool from a script (GitHub): call <service> <tool> [--args '{json}'] prints "
+    p_call = sub.add_parser("call", help="Call a connected service's tool from a script (GitHub, Plaud): call <service> <tool> [--args '{json}'] prints "
                                          "the answer as JSON; call --list shows the tools. Runs in this process (not through the app); "
                                          "read-only unless the user turned writing on in Settings → Connect")
     p_call.add_argument("service", nargs="?", default="", help="Service id, for example github")

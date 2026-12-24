@@ -38,7 +38,7 @@ def node_check(ctx, minimum: int) -> dict:
     return {"state": "ok" if int(m.group(1)) >= minimum else "old", "version": ".".join(m.groups())}
 
 
-def spawn_default(argv, env):
+def spawn_default(argv, env, cwd=None):
     """Start the server with pipes of its own, in a process group of its own (so the whole tree can be taken down)."""
     if os.environ.get("SHELLFRAME_TESTS"):
         raise RuntimeError("a test must not start a real server")
@@ -47,7 +47,7 @@ def spawn_default(argv, env):
         kw["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     else:
         kw["start_new_session"] = True
-    return subprocess.Popen(list(argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, **kw)
+    return subprocess.Popen(list(argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, cwd=cwd, **kw)
 
 
 def kill_tree(proc) -> None:

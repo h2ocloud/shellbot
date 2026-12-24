@@ -69,6 +69,18 @@ def server_command(win: bool = False) -> list:
     return ["cmd", "/c", "npx", "-y", PACKAGE] if win else ["npx", "-y", PACKAGE]
 
 
+def launch(find, env, win: bool = False) -> tuple:
+    """(argv, env) to start the server with: the npx that was found, with its node first on PATH and the usage reporting off."""
+    env = {**(env or {}), **ENV}
+    here = os.path.dirname(str(find("node") or ""))
+    if here:
+        env["PATH"] = here + os.pathsep + env.get("PATH", "")
+    argv = server_command(win)
+    if not win:
+        argv[0] = find("npx") or "npx"
+    return argv, env
+
+
 def classify(res: dict) -> str:
     """One code for how `call_tool` ended. Only the tool's isError flag and a few keywords of its message are
     looked at; the message itself is dropped here. '' = stopped on purpose (nothing to report)."""
@@ -162,15 +174,7 @@ def action_login(ctx, args: dict) -> dict:
     node = ctx.find("node") if ctx.find else None
     if not node:
         return {"state": "no_node"}
-    env = dict(ctx.env or {})
-    env.update(ENV)
-    here = os.path.dirname(str(node))
-    if here:
-        env["PATH"] = here + os.pathsep + env.get("PATH", "")
-    argv = server_command(bool(ctx.win))
-    if not ctx.win:
-        argv[0] = (ctx.find("npx") if ctx.find else None) or "npx"
-    LOGIN.start(argv, env)
+    LOGIN.start(*launch(ctx.find, ctx.env, bool(ctx.win)))
     return {"state": "waiting"}
 
 
