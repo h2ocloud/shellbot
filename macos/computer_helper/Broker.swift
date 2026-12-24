@@ -612,6 +612,12 @@ final class Broker {
     func stopFromBanner() { endAll(reason: "banner_stop", personDenied: true) }
 
     /// Stop key, the banner's Stop button (both with personDenied: true, so the cooldown starts), sleep, screen lock.
+    /// The system's sleep notices (sleep, display sleep, fast user switch) all end as "sleep": the summaries, the audit log
+    /// and voice mode know that word, not the notices' own names.
+    static let sleepNotices: Set<String> = ["NSWorkspaceWillSleepNotification", "NSWorkspaceScreensDidSleepNotification",
+                                            "NSWorkspaceSessionDidResignActiveNotification"]
+    static func endReason(notice: String) -> String { sleepNotices.contains(notice) ? "sleep" : notice }
+
     func endAll(reason: String, personDenied: Bool) {
         let pending = policy.pendingApprovals()
         let handoffs = policy.openHandoffs()

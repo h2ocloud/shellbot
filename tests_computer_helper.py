@@ -243,6 +243,18 @@ try:
           and "@objc func stopClicked() { grantStopAction?() }" in grant_src
           and "FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: GrantBadge.height)" in grant_src
           and "isBusy" in sources["Broker.swift"] and "policy.hasGrant" in sources["Broker.swift"])
+    live_src = sources["Live.swift"]
+    check("the grant badge and the red banner show over an app in full screen, stay on 'Hide Others' and are built again when screens change",
+          "static let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]" in grant_src
+          and "p.collectionBehavior = GrantBadge.behavior" in grant_src and "p.canHide = false" in grant_src
+          and "NSApplication.didChangeScreenParametersNotification" in grant_src
+          and "static let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]" in live_src
+          and "p.collectionBehavior = LiveBanner.behavior" in live_src and "p.canHide = false" in live_src
+          and live_src.count("NSApplication.didChangeScreenParametersNotification") >= 1
+          and "[.canJoinAllSpaces, .stationary, .ignoresCycle]\n" not in grant_src)
+    check("the system's sleep notices end sessions and grants as 'sleep', not by their own names",
+          "broker.endAll(reason: Broker.endReason(notice: n.name.rawValue), personDenied: false)" in sources["main.swift"]
+          and "n.name.rawValue, personDenied" not in sources["main.swift"])
     check("the free-run hint is a plain panel line (not a warning), counted per live session, and names the real checkbox label",
           "PanelLine(text: s.freeHintText, warn: false, hint: true)" in sources["BrokerLive.swift"]
           and "liveState.countPanel(session.id)" in sources["BrokerLive.swift"] and "panelCounts.removeAll()" in sources["BrokerLive.swift"]

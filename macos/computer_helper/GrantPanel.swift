@@ -79,7 +79,7 @@ struct GrantStrings: Equatable {
         summaryNone: "none",
         close: "Close",
         reasons: ["expired": "its time is up", "stop_key": "stop key", "banner_stop": "the banner's Stop", "voice_stop": "voice stop",
-                  "screen_locked": "screen locked", "sleep": "the Mac went to sleep", "shellbot_gone": "ShellBot quit",
+                  "screen_locked": "screen locked", "sleep": "the Mac went to sleep", "ended": "it ended", "shellbot_gone": "ShellBot quit",
                   "terminated": "the helper quit", "replaced": "a new hand-over replaced it",
                   "grant_stop": "the badge's Stop", "ai_gone": "the AI program ended",
                   "helper_ended": "the helper ended unexpectedly; shown at its next start"],
@@ -115,7 +115,7 @@ struct GrantStrings: Equatable {
         summaryNone: "沒有",
         close: "關閉",
         reasons: ["expired": "時間到", "stop_key": "停止鍵", "banner_stop": "橫幅的停止", "voice_stop": "聲控停止",
-                  "screen_locked": "鎖螢幕", "sleep": "電腦睡眠", "shellbot_gone": "ShellBot 結束",
+                  "screen_locked": "鎖螢幕", "sleep": "電腦睡眠", "ended": "結束", "shellbot_gone": "ShellBot 結束",
                   "terminated": "helper 結束", "replaced": "換了新的交辦",
                   "grant_stop": "按了交辦標示的停止", "ai_gone": "AI 程式結束了", "helper_ended": "helper 意外結束，下次開啟時補上"],
         backgroundBox: "在背景做：不動滑鼠、不按鍵、不把視窗拉到前面，只碰指定 App 自己的視窗",
@@ -362,12 +362,24 @@ final class GrantBadge: NSObject {
     private var labels: [(NSTextField, NSTextField)] = []
     private var shownStop = ""
     private var shownWidth: CGFloat = 0
+    private var shownText: String?
+    private var screenObserver: NSObjectProtocol?
 
     func set(text: String?, stopTitle: String) {
+        shownText = text
         guard let text = text else {
             panels.forEach { $0.orderOut(nil) }
             panels = []; labels = []; shownWidth = 0
             return
+        }
+        // A screen plugged in, taken away or rearranged while a grant runs gets its badge too.
+        if screenObserver == nil {
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self = self, let t = self.shownText, !self.panels.isEmpty else { return }
+                self.build(stopTitle: self.shownStop, width: GrantBadge.width(text: t, stopTitle: self.shownStop))
+                self.set(text: t, stopTitle: self.shownStop)
+            }
         }
         // Built again only when the lines no longer fit or are much shorter: the minutes counting down do not make it flicker.
         let need = GrantBadge.width(text: text, stopTitle: stopTitle)
@@ -380,6 +392,8 @@ final class GrantBadge: NSObject {
 
     static let height: CGFloat = 40
     static let maxWidth: CGFloat = 320
+    /// Every space, also over an app in full screen (the badge and its Stop must be seen whatever is in front).
+    static let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
     static let headFont = NSFont.boldSystemFont(ofSize: 12)
     static let restFont = NSFont.systemFont(ofSize: 11)
 
@@ -427,7 +441,8 @@ final class GrantBadge: NSObject {
             p.hasShadow = true
             p.hidesOnDeactivate = false
             p.isReleasedWhenClosed = false
-            p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            p.collectionBehavior = GrantBadge.behavior
+            p.canHide = false                       // "Hide Others" leaves it
             let (view, head, rest) = GrantBadge.content(stopTitle: stopTitle, width: w, target: self, action: #selector(stopClicked))
             p.contentView = view
             p.setFrameOrigin(NSPoint(x: v.maxX - w - 12, y: v.maxY - GrantBadge.height - 8))

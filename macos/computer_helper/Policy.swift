@@ -95,7 +95,10 @@ enum CommitRules {
                                "delete repository", "delete this repository", "cancel subscription", "cancel my subscription",
                                "停用帳號", "停用帳戶", "關閉帳號", "關閉帳戶", "刪除儲存庫", "取消訂閱",
                                "停用账号", "停用账户", "关闭账号", "关闭账户", "删除仓库", "删除存储库", "取消订阅",
-                               "アカウントを停止", "アカウントを閉じる", "リポジトリを削除", "解約"]
+                               "アカウントを停止", "アカウントを閉じる", "リポジトリを削除", "解約",
+                               // the third round of the review
+                               "disable account", "disable my account", "cancel plan", "cancel my plan", "end subscription",
+                               "end my subscription", "停用帐号", "停用帐户", "关闭帐号", "关闭帐户", "結束訂閱", "结束订阅", "取消方案"]
 
     static func endsAccount(_ title: String?) -> Bool {
         guard let t = title?.lowercased(), !t.isEmpty else { return false }
@@ -707,7 +710,9 @@ final class PolicyEngine {
     // MARK: grants
 
     private func endGrantLocked(_ g: Grant, reason: String, at t: TimeInterval) {
-        let summary = GrantSummary(id: g.id, pane: g.pane, reason: reason, minutes: Int(((min(t, g.endsAt) - g.createdAt) / 60).rounded()),
+        // a reason the summary does not know would be dropped when it is read back: it is kept as a plain end
+        let known = reason != "running" && GrantSummary.ends.contains(reason) ? reason : "ended"
+        let summary = GrantSummary(id: g.id, pane: g.pane, reason: known, minutes: Int(((min(t, g.endsAt) - g.createdAt) / 60).rounded()),
                                    kinds: g.kinds, stats: g.stats)
         endedGrants.append(summary)
         lastGrantSummary[g.pane] = summary

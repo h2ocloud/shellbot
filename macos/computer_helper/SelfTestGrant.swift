@@ -393,6 +393,23 @@ extension SelfTest {
     }
 
     static func testEnds() throws {
+        // The system's sleep notices come in by their own names: each ends as "sleep", its summary says so in words and it
+        // is still there when read back from disk; a reason the summary does not know is kept as a plain end.
+        for (notice, want) in [("NSWorkspaceWillSleepNotification", "sleep"), ("NSWorkspaceScreensDidSleepNotification", "sleep"),
+                               ("NSWorkspaceSessionDidResignActiveNotification", "sleep"), ("something_new", "ended")] {
+            let rig = Rig()
+            let dir = testDir("ends-\(want)-\(notice.count)")
+            rig.broker.journalRunning = dir + "/grants-running.json"
+            rig.broker.journalSummaries = dir + "/grant-summaries.json"
+            _ = ask(rig, bound(), grant: GrantChoice(hours: 8, kinds: [.send], sites: false), live: FakeLive())
+            rig.broker.endAll(reason: Broker.endReason(notice: notice), personDenied: false)
+            let kept = GrantJournal.read(dir + "/grant-summaries.json")
+            let said = rig.services.summaries.last?.joined(separator: " ") ?? ""
+            let strings = GrantStrings.choose(languages: rig.services.languages())
+            try expect(rig.policy.lastEndedGrant(for: paneA)?.reason == want && kept.map { $0.reason } == [want]
+                       && said.contains(strings.reasons[want] ?? "?") && !said.contains("NSWorkspace"),
+                       "\(notice): ends as \(want), its summary is in words and kept on disk (\(kept.map { $0.reason }), \(said))")
+        }
         for reason in ["stop_key", "banner_stop", "screen_locked", "sleep", "voice_stop", "shellbot_gone"] {
             let rig = Rig()
             _ = ask(rig, bound(), grant: GrantChoice(hours: 8, kinds: [.send], sites: false), live: FakeLive())
@@ -703,7 +720,11 @@ extension SelfTest {
         let words = ["續訂", "续订", "續費", "升級", "立即升級", "Upgrade", "Renew", "提領", "提款", "Withdraw", "申購", "贖回", "Redeem", "認購",
                      "扣款", "刷卡", "Book now", "預訂", "訂房", "Start free trial", "Rent", "出價", "Bid", "Place bid", "Send bid",
                      "Add collaborator", "Add people", "Add member", "停用帳號", "Deactivate account", "Cancel subscription", "Invite",
-                     "Invite member", "邀請成員", "Send money", "Close account", "Delete repository", "Delete this repository"]
+                     "Invite member", "邀請成員", "Send money", "Close account", "Delete repository", "Delete this repository",
+                     // the third round: roles and access, the listed words' variants, and taking people out
+                     "Make admin", "設為管理員", "Change role", "變更權限", "移轉擁有權", "Manage access", "Add to team", "授予存取權",
+                     "Add a collaborator", "加入協作者", "Disable account", "停用帐号", "Cancel plan", "End subscription",
+                     "Remove member", "移除成員", "Transfer ownership", "免費試用", "無料トライアル"]
         for title in words {
             for c in [Category.general, .communication, .browser, .fileManager] {
                 for role in ["AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXStaticText"] {
@@ -718,6 +739,13 @@ extension SelfTest {
         }
         for title in ["Current", "Parent folder", "Forbidden", "Torrent"] {
             try expect(!CommitRules.titleIsCommit(title), "\(title) is no money word")
+        }
+        // Removing a member is access, not a delete: with only delete ticked it still asks.
+        for title in ["Remove member", "移除成員"] {
+            let r = LiveRules.stepReasons(category: .general, hit: HitInfo(role: "AXButton", title: title, pid: 1, bundleID: mail), keys: nil,
+                                          dropCategory: nil, dropHit: nil, verified: true)
+            try expect(r.contains(.grantTitle) && !GrantRules.lets(r, kinds: [.delete], inBrowser: false, siteListed: true),
+                       "\(title) gives access and is never handed over as a delete: \(r)")
         }
         try expect(GrantStrings.zhHant.publish.contains("合併") && GrantStrings.zhHant.publish.contains("部署")
                    && GrantStrings.en.publish.contains("merge"), "the publish box says it includes merging and deploying")
@@ -840,7 +868,8 @@ extension SelfTest {
         let rules = GrantRules.parseSites("\(site) !/static/webtools/ !/api/screenshot\n").sites
         func listed(_ path: String) -> Bool { GrantRules.siteListed(["https://\(site)\(path)"], sites: rules) }
         try expect(listed("/tools/board/") && listed("/api/other/"), "ordinary paths count")
-        for p in ["/static;a=1/webtools/x", "/static%3Ba/webtools/", "/api/line;x/push", "/a%5Cb/", "/a%253Bb/", "/x/%E0%A4%A/"] {
+        for p in ["/static;a=1/webtools/x", "/static%3Ba/webtools/", "/api/line;x/push", "/a%5Cb/", "/a%253Bb/", "/x/%E0%A4%A/",
+                  "/static/webtools%00/x", "/tools%0a/board/", "/tools/%7F/", "/tools/%2500/", "/tools/%C2%85/"] {
             try expect(!listed(p), "\(p) does not count")
         }
         try expect(!listed("/static/webtools/page.html") && !listed("/api/screenshot/") && !listed("/api/screenshot-service/x")

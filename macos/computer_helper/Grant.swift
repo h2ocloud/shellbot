@@ -228,6 +228,8 @@ enum GrantRules {
         var cur = p
         for _ in 0..<4 {
             if cur.contains(";") || cur.contains("\\") { return nil }
+            // a control character (%00, a line break, DEL ...), as written or decoded: never compared
+            if cur.unicodeScalars.contains(where: { $0.value < 0x20 || (0x7F...0x9F).contains($0.value) }) { return nil }
             guard cur.contains("%") else { return normalPath(cur) }
             guard let next = cur.removingPercentEncoding else { return nil }
             cur = next

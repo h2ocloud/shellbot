@@ -1528,6 +1528,9 @@ final class LiveBanner: NSObject {
     static let height: CGFloat = 44
     static let textWidth: CGFloat = 460
     private static let level = NSWindow.Level.statusBar
+    /// Every space, also over an app in full screen.
+    static let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+    private var screenObserver: NSObjectProtocol?
     private var items: [Item] = []
     private var generation = 0
     private var zh = false
@@ -1556,7 +1559,8 @@ final class LiveBanner: NSObject {
         p.hasShadow = false
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
-        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        p.collectionBehavior = LiveBanner.behavior
+        p.canHide = false                           // "Hide Others" leaves it
         let ground = Ground(frame: p.contentView?.bounds ?? .zero)
         ground.roundLeft = roundLeft
         ground.autoresizingMask = [.width, .height]
@@ -1617,6 +1621,17 @@ final class LiveBanner: NSObject {
             s.orderFrontRegardless()
         }
         say(StepNote.normalText(zh: zh))
+        // A screen plugged in, taken away or rearranged while the bar shows: built again for the screens there are now,
+        // with what it said (the AI's own words are not put back).
+        if screenObserver == nil {
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self = self, let fact = self.items.first?.fact.stringValue else { return }
+                let waiting = self.waitingText
+                self.show(zh: self.zh, screens: NSScreen.screens.map { $0.frame })
+                if let w = waiting { self.waiting(w) } else { self.say(fact) }
+            }
+        }
     }
 
     func hide() {

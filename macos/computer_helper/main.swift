@@ -80,7 +80,7 @@ func runHelper() -> Never {
     for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
                  NSWorkspace.sessionDidResignActiveNotification] {
         ws.addObserver(forName: name, object: nil, queue: .main) { n in
-            broker.endAll(reason: n.name.rawValue, personDenied: false)
+            broker.endAll(reason: Broker.endReason(notice: n.name.rawValue), personDenied: false)
         }
     }
     DistributedNotificationCenter.default().addObserver(
