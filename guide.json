@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "reviewed_for": "0.75",
+  "reviewed_for": "0.76",
   "tours": {
     "first_run": [
       "new-tab",
@@ -436,7 +436,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.75.6",
+      "since": "0.76.0",
       "title": {
         "en": "Card numbers in a reply",
         "zh": "回覆裡的便利貼編號"

@@ -6,6 +6,267 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.76.0 (2026-12-25)
+
+### Added
+
+- **A card's number in a conversation says what the card is about, and opens it.** A reply such as "waiting on you: #12"
+  meant opening the board and looking for number 12. In the terminal and in the chat view, pointing at the number now
+  shows the card's state, title and next step, and a click opens that card on the whiteboard. Only numbers this
+  computer's board has are links; the number of a picture or a pull request, and anything in a paired computer's tab,
+  are not. The whiteboard used to list only unfinished cards, so a finished one could not be opened by its number; now it
+  opens, marked done, with no buttons. Guide entry: "Card numbers in a reply". Tests: `tests_card_links.js`,
+  `tests_card_links_ui.py`.
+
+  **對話裡的便利貼編號，看得到內容、點得開。** 以前回覆寫「等你決定：#12」，要自己打開白板找 12 號。現在終端機和對話畫面裡，
+  滑鼠移到編號上就顯示那張便利貼的狀態、標題和下一步，點一下直接在白板上打開。只有這台電腦的白板上真的有的編號才是連結；圖片和 PR 的編號、
+  配對電腦分頁裡的編號都不算。白板原本只列還沒完成的便利貼，做完的用編號打不開；現在打得開，標示「已完成」，沒有按鈕。
+  導覽：「回覆裡的便利貼編號」。測試：`tests_card_links.js`、`tests_card_links_ui.py`。
+
+### Changes
+
+- **Operate this computer: one Allow can let the AI finish the job again ("Don't ask each step", experimental).**
+  v0.75.6 did not offer it because Chrome kept a web page's buttons unreadable, so steps that should ask (send,
+  delete, allow) could have run unasked. The helper now turns on Chrome's names for page buttons during a live session
+  and turns them off again when it ends, also after a crash; a step on something with no readable name still asks.
+  - The "Don't ask each step" box starts ticked only when the helper can verify which AI is asking and that AI has
+    named the apps it needs, and it covers only those apps; any
+    other app asks at every step. A "Select all" button ticks every box; Allow is still your own click.
+  - Still asked: steps that send, delete, pay, close, publish, share, grant access, make a key or type a password; a
+    paste or Enter in a web message box; every step in terminals and AI apps. Finance apps are refused.
+  - Only Chrome goes by a page's button names (it is the only one tested on a real Mac). In Safari, Firefox, Edge,
+    Brave, Arc, Chrome's Beta and Canary, Chromium, Dia, Zen and any other app that opens https links, and in
+    Electron-type apps (a web page inside: Figma, Notion, ...), every step asks. The window says why. In Chrome a key
+    or typed text where no text field has the focus asks too: a page can make a single key archive or delete.
+  - The bar at the top says what the AI is doing the step for, under what the helper itself read; while any of the
+    helper's windows is open it shows none of the AI's words. The glow around the screen now follows its rounded corners.
+
+  Guide entry: "Operate this computer"; details: `docs/computer-use-for-ai.md`. Tests: `tests_computer_helper.py`
+  (self-tests `test_free_run_*`, `test_page_names_*`), `tests_computer_live.py`, `tests_computer_use_settings_ui.py`.
+
+  **操作這台電腦：又可以按一次「允許」就讓 AI 做完（「不逐步問」，實驗性）。** v0.75.6 沒有提供，因為 Chrome 不讓輔助程式讀網頁按鈕，
+  該先問的步驟（送出、刪除、允許）可能不問就做。現在即時操作期間，輔助程式會讓 Chrome 提供網頁按鈕的名稱，結束時關回去（中途當掉也會關）；
+  按的東西讀不到名稱時，還是會問你。
+  - 只有當輔助程式能確認是哪個 AI 在要求、而且那個 AI 講明要用哪些 App 時，「不逐步問」才會預先勾好，範圍只限那些 App；其他 App 每一步都問。「全選」按鈕會勾好全部的框，
+    「允許」仍然要你自己按。
+  - 照樣會問：送出、刪除、付款、關閉、發布、分享、授權、產生金鑰、打密碼；在網頁留言框貼上或按 Enter；終端機和 AI 類 App 的每一步。
+    金融 App 一律拒絕。
+  - 只有 Chrome 照網頁按鈕名稱判斷（只有它在真的 Mac 上實測過）。Safari、Firefox、Edge、Brave、Arc、Chrome Beta 和 Canary、Chromium、Dia、Zen
+    和其他能開 https 連結的 App，以及 Electron 類 App（裡面是網頁：Figma、Notion……），每一步都問，視窗會寫原因。在 Chrome 裡，焦點不在
+    輸入欄時按鍵或打字也會問：網頁可以讓單一按鍵就封存或刪除。
+  - 螢幕頂端的說明列會寫 AI 這一步要做什麼，排在輔助程式自己讀到的資訊下面；輔助程式有任何視窗開著時，不顯示 AI 的字。螢幕邊緣的光框現在順著圓角走。
+
+  導覽：「操作這台電腦」；細節：`docs/computer-use-for-ai.md`。測試：`tests_computer_helper.py`（自測 `test_free_run_*`、
+  `test_page_names_*`）、`tests_computer_live.py`、`tests_computer_use_settings_ui.py`。
+
+- **Signing the helper: a new local signing key asks every time it is used.** `scripts/make_local_signing_identity.sh`
+  no longer lets `codesign` use the key without asking, so a program on this Mac cannot quietly sign a helper that
+  would inherit the helper's Screen Recording and Accessibility permissions. Press Allow on each prompt, not Always
+  Allow. A key made by an earlier version keeps its setting; the signing script says how to change it.
+  Tests: `tests_computer_signing.py`.
+
+  **輔助程式簽章：新建立的本機簽章金鑰，每次使用都會先問你。** `scripts/make_local_signing_identity.sh` 不再讓 `codesign` 不問就用這把金鑰，
+  所以這台 Mac 上的其他程式不能偷偷簽出一支會沿用「螢幕錄製」和「輔助使用」權限的輔助程式。每次跳出來請按「允許」，不要按「永遠允許」。
+  舊版做的金鑰維持原設定，簽章腳本會說怎麼改。測試：`tests_computer_signing.py`。
+
+- **A tab that ends within 33 seconds of being opened stays as a "disconnected" row.** It is never taken for a normal
+  end and you are notified once: a CLI that fails to start, or a `--resume` that finds nothing, is not quietly removed.
+  This has been so since v0.75.3 and is now written down in `docs/architecture.md` (`tmux_watch.FRESH_SEEN_S`).
+  Tests: `tests_tmux_disconnected.py`.
+
+  **分頁開好不到 33 秒就結束，會留成一列「斷線」。** 不會當成正常結束，會推播一次：CLI 沒啟動成功、或 `--resume` 找不到對話時，
+  分頁不會悄悄消失。v0.75.3 起就是這樣，現在寫進 `docs/architecture.md`（`tmux_watch.FRESH_SEEN_S`）。測試：`tests_tmux_disconnected.py`。
+
+### Fixes
+
+- **Operate this computer: where a drag lands is checked like where it starts.** Only the app under the start of a
+  drag was checked, so in v0.75.6 a drag could end in System Settings, a password app, a terminal, a finance app, a
+  browser or a chat app without a question (with the pointer allowed for that session). The app it lands
+  in now gets the same refusals and the same questions as a step there (with "don't ask each step", it must
+  also be one of the apps the AI named when the session started), and the window names both apps.
+  Tests: `tests_computer_helper.py` (`test_a_drag_is_judged_at_both_ends_*`).
+
+  **操作這台電腦：拖曳放下的地方，和起點一樣會檢查。** 以前只檢查拖曳起點所在的 App，所以 v0.75.6 裡（該次操作有允許使用滑鼠時）可以不問就
+  拖進系統設定、密碼 App、終端機、金融 App、瀏覽器或聊天 App。現在放下處的 App 會照在那裡做一步一樣拒絕或詢問（不逐步問時，也必須是 AI 一開始講明要用的 App），視窗會寫出兩個 App。
+  測試：`tests_computer_helper.py`（`test_a_drag_is_judged_at_both_ends_*`）。
+
+- **Operate this computer: typing with Zhuyin (or another input method) on reaches Chrome, and "done" means it
+  arrived.** With an input method on, text put straight into a Chrome field was dropped without an error while the
+  helper said done. Now the helper switches to a plain keyboard layout for the typing and back right after (also
+  after an error, a stop or the end of the session; if the helper crashes, the next one switches back), and reads
+  the field back: only text that arrived counts as done, and text it cannot confirm is not typed twice. It does not
+  switch while you are typing or after you switched yourself. Tested on a real Mac with Zhuyin on.
+  Tests: `tests_computer_helper.py` (`SelfTestTyping`), `tests_computer_live.py`.
+
+  **操作這台電腦：注音（或其他輸入法）開著時，字打得進 Chrome，「好了」代表真的進去了。** 輸入法開著時，直接放進 Chrome 欄位的字會被
+  丟掉、不報錯，輔助程式卻說好了。現在打字時會暫時切成英文鍵盤，打完馬上切回（出錯、按停止、session 結束也會切回；輔助程式如果當掉，下一次啟動的會幫它切回），並讀回欄位：字真的進去才算好了，不能確認的不會重打。你正在打字或自己切了輸入法時不會動。已在真的 Mac 上開著注音實測過。
+  測試：`tests_computer_helper.py`（`SelfTestTyping`）、`tests_computer_live.py`。
+
+- **Operate this computer: text that has a line break loses nothing after it.** Typed text goes out as key events of
+  up to 16 characters; when one happened to start with a line break, macOS pressed only Return and dropped the rest of
+  that event (up to 15 characters), and of two line breaks in one event it kept one. Reading the field back could not confirm such text, so it was never reported done. A line break now goes in a key event of its own, so does a Tab (or another
+  key AppKit reads as a command) that would start an event, and a character (a surrogate pair, a letter with its
+  combining marks, an emoji sequence) is never split. A line break typed inside text is now one Return. Tests: `tests_computer_helper.py`
+  (`SelfTestTyping`).
+
+  **操作這台電腦：有換行的文字，換行後面的字不會再丟。** 打字是分批送給 App 的，每批最多 16 個字；某一批剛好以換行開頭時，macOS 只按
+  Return，那一批後面的字（最多 15 個）就丟了，一批裡有兩個換行也只留一個。這種情況讀回時對不上，只會回報「不能確認」，不會誤報成功。現在換行自己一批；會落在一批開頭的 Tab（或其他會被當成指令的鍵）也自己一批；
+  單一個字（包括罕用字、帶重音符號的字母、組合 emoji）也不會被切開。文字裡的換行現在一律是按一次 Return。測試：`tests_computer_helper.py`（`SelfTestTyping`）。
+
+- **Operate this computer: a step you just allowed acts on what you saw.** An approved click could land while
+  the helper's own window was still fading out, and a pointer step could act on a target that had moved. The step
+  now waits until its window is gone, reads the target again before every pointer step, and treats your Allow click
+  as yours, not as you using the computer. Tests: `tests_computer_helper.py`.
+
+  **操作這台電腦：你按「允許」的步驟，會做在你看到的那個目標上。** 核准後的點擊可能在輔助程式自己的視窗還在淡出時就點下去，滑鼠步驟也可能做在
+  已經移動的目標上。現在會等視窗消失、每次滑鼠動作前再讀一次目標，你按「允許」那一下也不會被當成你正在用電腦。測試：`tests_computer_helper.py`。
+
+- **Operate this computer: buttons that spend money ask while steps are not asked one by one.** A button such as
+  "Order now", "Subscribe", "Donate", "Top up", "Renew", "Upgrade", "Withdraw", "Redeem", "Book now", "Start free
+  trial", "Rent", "Place bid" or "Send money" (and many of the same words in Chinese and Japanese) has none of the words
+  "pay", "buy" or "checkout", so it ran unasked. These words now make a step important, in every app and on every
+  control; "Rent" and "Bid" count only as whole words ("Current" and "Forbidden" do not ask). "Unsubscribe" asks
+  too: if it asks when it did not need to, that costs you one extra click. "Change plan" asks as well. Tests: `tests_computer_helper.py` (each word clicked in Chrome, as a button
+  and inside a link).
+
+  **操作這台電腦：不逐步問時，花錢的按鈕會問。** 「立即訂購」「訂閱」「捐款」「儲值」「續訂」「升級」「提領」「贖回」「預訂」
+  「免費試用」「出價」「匯款」這類按鈕（以及多數同類的英文、日文字）不含「付款」「購買」「結帳」，所以以前不問就按了。現在這些字不管在哪個
+  App、是哪種按鈕或連結，都算重要步驟；Rent、Bid 只算完整的字（Current、Forbidden 不會問）。「取消訂閱」「變更方案」也會問：就算多問了，也只是多按一下。
+  測試：`tests_computer_helper.py`（每個字在 Chrome 裡當按鈕、也放在連結裡各按一次）。
+
+- **Operate this computer: letting people in and ending an account ask while steps are not asked one by one.**
+  "Add collaborator", "Add member", "Add people" (and "Invite" on a link), and "Deactivate account", "Close account",
+  "Delete repository" or "Cancel subscription" have no send, delete or pay word, so they ran unasked. Letting people
+  in now counts as giving access on every control ("Invite" counted on buttons and menu items only), and ending an
+  account, a subscription or a repository asks in every app; the Chinese and Japanese words for both ask too. So do
+  changing a role or access ("Make admin", "Change role", "Grant access", "Transfer ownership") and taking people out
+  ("Remove member").
+  Tests: `tests_computer_helper.py` (each word over four app kinds and five roles, and clicked in Chrome as a button
+  and inside a link).
+
+  **操作這台電腦：不逐步問時，讓人加入和結束帳號都會問。** 「新增協作者」「新增成員」「加入成員」（以及連結上的「邀請」）、「停用帳號」
+  「關閉帳號」「刪除儲存庫」「取消訂閱」都不含送出、刪除、付款的字，以前不問就按了。現在讓人加入不管是按鈕還是連結都算授權（「邀請」以前只有在按鈕和
+  選單上才算），結束帳號、訂閱或儲存庫（repository）在任何 App 都會問；英文和日文的同義字也一樣。改角色或權限（「設為管理員」「變更權限」「授予存取」「移轉擁有權」）和
+  把人移出（「移除成員」）也會問。測試：`tests_computer_helper.py`（每個字在 4 種 App、
+  5 種元件上都試，也在 Chrome 當按鈕、放在連結裡各按一次）。
+
+- **Operate this computer: an AI that asks for one more check now gets it.** The guide tells the AI to mark a step it
+  finds important with `"commit": true`, so that you are asked first. No tool listed that argument, so it was dropped on
+  the way to the helper and nothing more was asked. Every action accepts it now. Steps the helper itself knows to be
+  important (send, delete, pay) asked all along. Tests: `tests_computer_live.py`, `tests_computer_upstream.py`.
+
+  **操作這台電腦：AI 想多問你一次時，真的會問。** 說明叫 AI 用 `"commit": true` 標出重要的步驟，先問過你再做；但沒有工具列出這個參數，
+  送到輔助程式之前就被丟掉，所以沒有多問。現在每個操作動作都接受這個參數。輔助程式自己認得的重要步驟（送出、刪除、付款）一直都會問。
+  測試：`tests_computer_live.py`、`tests_computer_upstream.py`。
+
+- **Operate this computer: the AI is no longer told that you said no, or that you finished, when you did neither.** When the
+  screen locked, the Mac slept or ShellBot closed while an Allow window was waiting, or the AI took its own request back,
+  the AI read "the person said no". When you had been asked to take over a step and the session was stopped or ended, it
+  read "the person finished". It now hears what happened: nobody answered, you stopped it, or nobody handed the step
+  back. The guide also tells an AI never to run `screencapture`, which made macOS ask you for a screen recording
+  permission. Tests: `tests_computer_helper.py`, `tests_computer_upstream.py`.
+
+  **操作這台電腦：你沒拒絕、也沒做完的時候，不會再跟 AI 說你拒絕了或做完了。** 允許視窗還在等你時，螢幕鎖定、Mac 睡眠、ShellBot 結束，
+  或 AI 自己收回請求，AI 以前收到的是「使用者說不」；請你接手某一步時，操作被停止或結束，AI 收到的是「使用者做完了」。現在會照實說：
+  沒有人回答、你按了停止，或沒有人交還。說明也請 AI 不要自己跑 `screencapture`，那會讓 macOS 跳出「螢幕錄製」的詢問。
+  測試：`tests_computer_helper.py`、`tests_computer_upstream.py`。
+
+- **Operate this computer: Delete in a mail or chat list asks while steps are not asked one by one.** Cmd+Delete asked,
+  but a bare Delete or Forward Delete with the focus in a list went through, and in a mail app that deletes the
+  selected mail. In mail and chat apps both keys now ask when the focus is not in a text field, or cannot be read; in a
+  text field they are typing, as before. Finder, TextEdit and other kinds of app are not changed. Tests:
+  `tests_computer_helper.py`.
+
+  **操作這台電腦：不逐步問時，在郵件或聊天清單按 Delete 會問。** 以前 Cmd+Delete 會問，但焦點在清單時單按 Delete 或 Forward Delete
+  不問就過，在郵件 App 裡會刪掉選到的信。現在郵件和聊天類 App 裡，焦點不在文字欄位（或讀不到焦點）時這兩個鍵都會問；在文字欄位裡照常是
+  打字。Finder、TextEdit 等其他類別不變。測試：`tests_computer_helper.py`。
+
+- **Operate this computer: the type tool takes text only, not keys.** It also accepted control characters and the
+  characters macOS uses for function keys, so a key such as F12 could be sent as "text" without the question the key
+  tool asks. It now takes visible characters, Tab and line breaks, and refuses anything else with a pointer to the key
+  tool. Tests: `tests_computer_helper.py`.
+
+  **操作這台電腦：打字工具只收文字，不收按鍵。** 以前也收控制字元和 macOS 拿來代表功能鍵的字元，所以 F12 這類按鍵可以當成「文字」送出，
+  跳過按鍵工具會問的那一步。現在只收看得見的字、Tab 和換行，其他一律拒絕，並請 AI 改用按鍵工具。測試：`tests_computer_helper.py`。
+
+- **Board card: clicking "Send reply" no longer does nothing now and then.** The open card was redrawn in full
+  whenever the board's data changed (every few seconds); a redraw between pressing and releasing the mouse put a new
+  button under the pointer, so the browser sent no click and nothing was sent until a second try. A redraw the data
+  asks for now waits while the mouse is down on the card and comes right after it is let go; your own actions still
+  redraw at once. Tests: `tests_board_anywhere_ui.py` (Chromium and WebKit).
+
+  **白板便利貼：按「送出回覆」不會再沒反應。** 便利貼打開時，白板資料一更新（每幾秒一次）就整張重畫；滑鼠按下到放開之間剛好重畫，
+  游標下換成新的按鈕，瀏覽器就不送出點擊，要按第二次才送。現在滑鼠在便利貼上按著時，資料帶來的重畫先暫停，放開後馬上補畫；你自己的操作
+  照樣立刻重畫。測試：`tests_board_anywhere_ui.py`（Chromium 和 WebKit）。
+
+- **Board: clicking a sticky note no longer does nothing now and then, and the keyboard focus stays put when the board refreshes.** The list
+  behind an open card was redrawn whole whenever the board's data changed, so a press on a note replaced between mouse
+  down and up opened nothing. A redraw of the open card also moved the keyboard focus to the close button from any
+  control but the text box (ticking "also tell" with Space was enough); Enter there closed the card and the typed text
+  was lost. A press on the list now holds the list's redraws until the mouse is let go, like the card's; a redrawn
+  card puts the focus back on the same control, or on the card itself when that control is gone. Tests:
+  `tests_board_anywhere_ui.py` (Chromium and WebKit).
+
+  **白板：點便利貼不會再偶爾沒反應，畫面更新後鍵盤焦點留在原處。** 打開一張便利貼時，後面的清單只要白板資料一更新就整片重畫，按下到放開之間剛好換掉的便利貼
+  點了沒反應。打開的那張重畫時，焦點只要不在輸入框，就會跳到關閉鈕（用空白鍵勾「也告訴」就會發生），這時按 Enter 會關掉便利貼、打的字也沒了。
+  現在按著清單時，清單的重畫也先暫停，放開再補；重畫後焦點回到同一個控制項，那個控制項不見了就放在便利貼本身。測試：
+  `tests_board_anywhere_ui.py`（Chromium 和 WebKit）。
+
+- **A bot's tab comes back on the model set for that bot after a relaunch or a restore.** The model was put on a bot's
+  command only when it was woken, so a relaunch or a restore brought the tab back on the model it was first woken
+  with, and a model changed in the roster since took effect only at the next wake. Relaunch and restore now apply the
+  roster's model (the roster wins over a model chosen in the conversation), and a model stored as a display name
+  ("Opus 5.5") becomes its id at wake, relaunch and restore instead of reaching the CLI as `--model 'Opus 5.5'`.
+  `sfctl bots-set --now` says so. Tests: `tests_relaunch_roster_model.py`.
+
+  **bot 分頁重開或還原後，用這個 bot 設定的模型。** 以前只有叫醒時才把模型放進 bot 的指令，所以重開或還原會用當初叫醒時的模型回來，之後在 bot 名冊改的模型
+  要等下次叫醒才生效。現在重開和還原都套用名冊裡設定的模型（名冊優先於對話裡選的模型），名冊存成顯示名稱（「Opus 5.5」）時，叫醒、重開、還原都會
+  換成模型代號，不會變成 `--model 'Opus 5.5'` 傳給 CLI。`sfctl bots-set --now` 的說明也照改。測試：`tests_relaunch_roster_model.py`。
+
+- **Usage in the top bar: a Claude tab started in another config folder shows that folder's account.** A Claude tab
+  with no account recorded, whose CLI runs with its own `CLAUDE_CONFIG_DIR`, showed the usage and the name of the
+  account logged in globally, because only Codex tabs looked up the folder the tab really runs in. Claude tabs now do
+  too: a registered profile's folder is read as that profile, any other folder with its own login and never through
+  the shared reading, and the account name comes from the folder that was read. Tabs without `CLAUDE_CONFIG_DIR` behave exactly as before. Tests: `tests_usage_sync.py`.
+
+  **頂列用量：在別的設定資料夾開的 Claude 分頁，顯示那個資料夾的帳號。** 沒有帳號紀錄、但 CLI 用自己的 `CLAUDE_CONFIG_DIR` 執行的 Claude 分頁，
+  以前顯示全域登入那個帳號的用量和名稱，因為只有 Codex 分頁會去查分頁實際用的資料夾。現在 Claude 分頁也會：已登記的設定檔資料夾照那個設定檔讀，
+  其他資料夾用它自己的登入查詢，不沿用別的分頁共用的數字，帳號名稱也取自讀到的資料夾。沒設 `CLAUDE_CONFIG_DIR` 的分頁，行為和以前完全一樣。
+  測試：`tests_usage_sync.py`。
+
+- **Chat view: inline code inside a link shows as code, not as a placeholder.** Code spans were swapped for
+  placeholders before links were rendered and put back only once, so code inside a link's text or address showed a
+  placeholder; a message's own NUL characters could also pose as one. Each link now puts its own code back before it
+  is rendered, and a NUL typed in a message shows as “�”. Tests: `tests_chat_md_inline.js`.
+
+  **對話畫面：連結裡的程式碼正常顯示，不再變成佔位符號。** 以前先把程式碼暫時換成佔位符號再處理連結，最後只換回一次，所以連結文字或網址裡的
+  程式碼會顯示成那個符號；訊息裡夾帶的 NUL 控制字元也能假冒它。現在每個連結在處理前先把自己的程式碼換回來，訊息裡的 NUL 會顯示成「�」。
+  測試：`tests_chat_md_inline.js`。
+
+- **A2A sent from outside any tab is no longer counted as a tab's.** With no sender given, the message took the
+  app's own `SF_SID`, which an app restarted from a tab still carries: such a message was refused as "from itself"
+  or carried that tab's name. The sender now comes only from `from_sid` (or `--as`), and the app drops `SF_SID` from
+  its own environment at start, so programs it starts no longer inherit it. Tests: `tests_a2a_outside_sender.py`.
+
+  **從分頁以外送出的 A2A 訊息，不再被當成某個分頁寄的。** 沒指定寄件人時，訊息會沿用 App 自己身上的分頁編號（`SF_SID`），而從某個分頁重開的 App 還帶著那個值：這種訊息寄給
+  那個分頁會被當成自己寄給自己而拒收，寄給別人則掛上那個分頁的名字。現在寄件人只看 `from_sid`（或 `--as`），App 啟動時也會把自己環境裡的
+  `SF_SID` 拿掉，它開的程式不再繼承。測試：`tests_a2a_outside_sender.py`。
+
+### Internal
+
+- **Three tests wait for what they check instead of a fixed time** (`tests_sync_gate_ui.py`, `tests_apple_speech.py`,
+  `tests_even_agent.py`), so a slow machine does not fail them.
+
+  **三支測試改成等它要檢查的事件，不再等固定時間**（`tests_sync_gate_ui.py`、`tests_apple_speech.py`、`tests_even_agent.py`），
+  機器慢的時候不會誤判失敗。
+
+- **Two checks no longer fail on a busy machine.** The office's idle check measures again before it calls the page busy
+  (`tests_office_ops_ui.py`), and the helper's over-long-line check accepts either way the connection can close
+  (`tests_computer_helper.py`).
+
+  **兩項檢查在機器忙時不再誤判失敗。** 辦公室的閒置檢查會多量幾次才判定（`tests_office_ops_ui.py`），輔助程式過長輸入行的檢查接受連線
+  兩種關閉方式（`tests_computer_helper.py`）。
+
 ## v0.75.6 (2026-12-23)
 
 ### Added
