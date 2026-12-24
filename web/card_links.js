@@ -107,8 +107,10 @@
   }
 
   // ── the chat view ──
-  const SKIP = 'a, pre, button, .cm-path, .sf-card-link';
-  function decorate(box) {
+  // A message can hold thousands of numbers (anyone's text can): one redraw asks about the newest MAX_ASK it does not know,
+  // and the pass that puts in what came back asks about none. The rest get their turn at later redraws.
+  const SKIP = 'a, pre, button, .cm-path, .sf-card-link', MAX_ASK = 40;
+  function decorate(box, answered) {
     if (!box || !canOpen()) return;
     const ask = new Set();
     box.querySelectorAll('.cm-bubble').forEach(bubble => {
@@ -118,7 +120,7 @@
       nodes.forEach(node => {
         const hits = find(node.data).filter(h => {
           const has = (kept.get(h.id) || {}).has;
-          if (has === undefined) ask.add(h.id);
+          if (has === undefined) { ask.delete(h.id); ask.add(h.id); }           // in the order last seen
           return has;
         });
         if (!hits.length) return;
@@ -126,23 +128,25 @@
         let at = 0;
         hits.forEach(h => {
           frag.append(node.data.slice(at, h.index));
-          const a = doc.createElement('a');
-          a.className = 'sf-card-link'; a.setAttribute('data-guide', 'card-link'); a.href = '#'; a.dataset.card = String(h.id); a.textContent = node.data.substr(h.index, h.length);
+          const a = doc.createElement('span');                    // no href: there is no address to open, copy or drag out
+          a.className = 'sf-card-link'; a.setAttribute('data-guide', 'card-link'); a.setAttribute('role', 'link'); a.tabIndex = 0; a.dataset.card = String(h.id); a.textContent = node.data.substr(h.index, h.length);
           frag.append(a); at = h.index + h.length;
         });
         frag.append(node.data.slice(at));
         node.replaceWith(frag);
       });
     });
-    if (ask.size) Promise.all([...ask].map(look)).then(found => { if (found.some(Boolean) && box.isConnected) decorate(box); });
+    if (answered || !ask.size) return;
+    Promise.all([...ask].slice(-MAX_ASK).map(look)).then(found => { if (found.some(Boolean) && box.isConnected) decorate(box, true); });
   }
   const linkAt = e => (e.target && e.target.closest ? e.target.closest('.sf-card-link') : null);
   doc.addEventListener('click', e => { const a = linkAt(e); if (!a) return; e.preventDefault(); e.stopPropagation(); open(Number(a.dataset.card)); }, true);
+  doc.addEventListener('keydown', e => { const a = e.key === 'Enter' && linkAt(e); if (!a) return; e.preventDefault(); e.stopPropagation(); open(Number(a.dataset.card)); }, true);
   const over = e => { const a = linkAt(e); if (!a) return; const r = a.getBoundingClientRect(); showTip(Number(a.dataset.card), r.left, r.bottom - 8); };
   doc.addEventListener('mouseover', over);
   doc.addEventListener('focusin', over);
   doc.addEventListener('mouseout', e => { if (linkAt(e)) hideTip(); });
   doc.addEventListener('focusout', e => { if (linkAt(e)) hideTip(); });
 
-  root.SFCardLinks = { find, attach, decorate, open };
+  root.SFCardLinks = { find, attach, decorate: box => decorate(box), open };
 })(typeof window !== 'undefined' ? window : globalThis);
