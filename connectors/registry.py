@@ -534,7 +534,7 @@ class Registry:
         """The service's adapter, or None: an injected one, else the module its description names
         (default `connectors.services.<id>`) and that module's `ADAPTER`. A missing module is None;
         a module that fails inside is reported as None too and noted in `errors`."""
-        d = self.get(service)
+        d = self.known(service)
         if not d:
             return None
         with self._lock:

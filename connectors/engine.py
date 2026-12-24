@@ -236,7 +236,7 @@ class Engine:
         return out
 
     def _reply(self, service, **extra) -> dict:
-        desc = self.registry.get(service)
+        desc = self.registry.known(service)
         rec = self.store.get(service)
         return {"success": True, "status": self._build(desc, rec), "view": self.view(service), **extra}
 
@@ -263,6 +263,12 @@ class Engine:
     def status(self, service: str):
         desc = self.registry.get(service)
         return self._build(desc, self.store.get(service)) if desc else None
+
+    def switched_off(self) -> list:
+        """The services that are hidden because their switch is off while something of them is still saved here:
+        [{"service", "name"}]. Turning the switch off takes nothing out, so the page says so and offers to disconnect."""
+        return [{"service": s, "name": self.registry.known(s)["name"]} for s in sorted(self.store.all())
+                if self.registry.known(s) and not self.registry.get(s)]
 
     def list(self) -> list:
         saved = self.store.all()
@@ -957,8 +963,9 @@ class Engine:
         """Remove what ShellBot added (its own `shellbot-*` entries, the keys it stored), let the adapter
         clean up on the service's side, and forget the progress. Nothing else is touched: an entry the person made
         that serves this service (adopted, detect.py) stays, and is named in `removed.yours`. The status after it
-        still says what works on this computer through the person's own settings."""
-        desc = self.registry.get(service)
+        still says what works on this computer through the person's own settings. A service whose switch is off can be
+        disconnected too: a switch hides it, only this takes its key out."""
+        desc = self.registry.known(service)
         if not desc:
             return self._fail(service, "unknown_service")
         lock = self._op(service)

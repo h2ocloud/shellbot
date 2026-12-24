@@ -131,7 +131,7 @@ class ConnectApiMixin:
     def connect_list(self, args: str = "") -> str:
         """{"success", "services": [status…], "clis": [the support table], "store": {supported, store},
         "catalog": [registry.catalog_entry…] (one line, bubble, section, can it be connected here), "platform",
-        "detect": {"running", "at"}}. The first call starts a look for what already works; `args.detect` (the
+        "off": [what is hidden by its switch and still has something saved], "detect": {"running", "at"}}. The first call starts a look for what already works; `args.detect` (the
         Connect page while it shows) starts another when the last is older than DETECT_EVERY_S. Never waits for it."""
         eng = self._connect()
         if eng.detected is None or _args(args).get("detect"):
@@ -139,7 +139,7 @@ class ConnectApiMixin:
         plat = eng.platform or reg_mod.this_platform()
         detect = self._connect_detect_state()
         return _answer(success=True, services=eng.list(), clis=eng.clis.table("local_mcp"),
-                       store=secrets.platform_support(eng.backend), broken=sorted(eng.registry.errors),
+                       store=secrets.platform_support(eng.backend), broken=sorted(eng.registry.errors), off=eng.switched_off(),
                        catalog=eng.registry.catalog(plat), platform=plat, detect=detect)
 
     def connect_detect(self, args: str = "") -> str:
@@ -347,7 +347,7 @@ class ConnectApiMixin:
             rows = eng.list()
             return done(True, "\n".join(line(s) for s in rows) or sf_lang.ui("(no services)", "（沒有服務）"),
                         {"services": rows})
-        if not eng.registry.get(service):
+        if not eng.registry.get(service) and not (action == "disconnect" and eng.registry.known(service)):
             ids = ", ".join(eng.registry.ids()) or sf_lang.ui("none", "無")
             return {"success": False, "message": sf_lang.ui(f"Unknown service '{service}'. Known: {ids}", f"不認得「{service}」。可用：{ids}")}
         if action == "status":

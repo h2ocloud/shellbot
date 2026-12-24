@@ -74,6 +74,13 @@ print("== 1. what an AI gets ==")
 L = lib_fake.Library()
 gw = gateway(store(L.url))
 check("three tools, for looking things up", names(gw) == THREE, names(gw))
+shown = [t for t in gw.tools() if t["name"].startswith("teamskills_")]
+check("in ShellBot's words: none of the library's own descriptions reaches the AI", "LIBRARY WORDS" not in json.dumps(shown) and "LIBRARY WORDS" not in json.dumps(mcp.cli_call("teamskills", "", list_only=True, gateway=gw)[1]), shown)
+check("each says what to send", [sorted(t["inputSchema"]["properties"]) for t in shown] == [["category", "limit", "offset", "query"], ["skill", "version"], ["installed"]]
+      and [t["inputSchema"]["required"] for t in shown] == [[], ["skill"], ["installed"]] and all(t["annotations"]["readOnlyHint"] is True for t in shown))
+few = lib_fake.Library()
+few.tools = [t for t in lib_fake.TOOLS if t["name"] != "check_updates"]
+check("a tool the library does not have is not offered", names(gateway(store(few.url))) == THREE[:2])
 res = gw.call_tool("teamskills_search_skills", {"query": "notes"})
 check("searching answers, and how to go on is kept (nextOffset)", data(res)["items"][0]["id"] == "tidy-notes" and data(res)["nextOffset"] == 1, res)
 check("the picture settings are taken out, what an update check needs is not", "preview" not in data(res)["items"][0] and data(res)["items"][0]["contentHash"] == "ab12")
@@ -141,6 +148,41 @@ names(swap)
 b.set("teamskills", "address", "https://elsewhere.example/api/mcp?x=1")
 swap.upstreams[1]._load_token()
 check("an address that cannot be used is not used, however it got there", swap.upstreams[1].url == "" and not names(swap))
+b = store(L.url)
+tab = gateway(b, reread_s=0)
+names(tab)
+b.delete("teamskills", "address")
+b.delete("teamskills", "token")
+n = len(L.requests)
+r = tab.call_tool("teamskills_search_skills", {})
+check("disconnected while a tab is open: the tab stops, nothing goes out", r.get("isError") is True and len(L.requests) == n and not names(tab), r)
+b.set("teamskills", "address", other.url)
+b.set("teamskills", "token", KEY)
+check("another library: the open tab follows it", data(tab.call_tool("teamskills_search_skills", {}))["total"] == 2 and other.called() == ["search_skills"] and len(L.requests) == n)
+
+
+class Tired(secrets.MemoryBackend):
+    reads, fail = 0, False
+
+    def get(self, service, name):
+        self.reads += service == "teamskills"
+        if self.fail:
+            raise OSError("no answer")
+        return super().get(service, name)
+
+
+b = Tired()
+b.set("teamskills", "address", L.url)
+b.set("teamskills", "token", KEY)
+tab = gateway(b)
+names(tab)
+n = b.reads
+for _ in range(5):
+    tab.call_tool("teamskills_get_skill", {"skill": "tidy-notes"})
+check("the key store is not asked at every call, but within half a minute", b.reads == n and ts.REREAD_S == 30.0, (n, b.reads))
+b.fail = True
+tab.upstreams[1]._reread_s = 0
+check("a key store that fails for a moment does not stop a tab that works", data(tab.call_tool("teamskills_get_skill", {"skill": "tidy-notes"}))["id"] == "tidy-notes")
 
 
 class Moving(secrets.MemoryBackend):
@@ -288,9 +330,13 @@ for op, args in (("done", {}), ("act", {"action": "save", "value": "github_pat_F
     r.step(op, service="github", **args)
 FLAGS["on"] = False
 check("the switch off: GitHub going does not take the entry the library still uses", r.engine._sharing("github", "shellbot-gateway") == ["teamskills"])
-FLAGS["on"] = True
+check("and the page is told that something is still saved", r.engine.switched_off() == [{"service": "teamskills", "name": desc["name"]}])
 res = r.engine.disconnect("teamskills")
+check("with the switch off it can still be disconnected; nothing is left to tell about", res["success"] and res["status"]["state"] == "not_started" and r.engine.switched_off() == [], res)
 check("disconnecting takes the address and the key out; GitHub's use of the entry keeps it", not r.saved("address") and not r.saved("token") and res["removed"].get("kept_for") == ["github"] and r.saved("token", "github"), res)
+check("switched off it can only be taken away, not started or read", not r.engine.start("teamskills")["success"] and r.engine.status("teamskills") is None and r.engine.view("teamskills") is None)
+FLAGS["on"] = True
+check("shown again, there is nothing to tell either", r.engine.switched_off() == [])
 res = r.engine.disconnect("github")
 check("the last one out takes the entry with it", res["success"] and not res["removed"].get("kept_for") and res["removed"]["clis"], res)
 g = Rig("others")

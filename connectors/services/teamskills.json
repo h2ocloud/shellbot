@@ -208,8 +208,8 @@
             "zh": "會自動進到貼金鑰那一步。想確認存的是哪個主機，回到這一步就看得到。"
           },
           "note": {
-            "en": "ShellBot sends your key to this address and to no other. It is kept in the key store with the key.",
-            "zh": "ShellBot 只會把你的金鑰送到這個網址。網址和金鑰一起存在鑰匙圈。"
+            "en": "ShellBot sends your key to this address and to no other. It is kept in the key store with the key. Save another address, and the old key is taken out; tabs that are open follow within 30 seconds.",
+            "zh": "ShellBot 只會把你的金鑰送到這個網址。網址和金鑰一起存在鑰匙圈。換成別的網址，舊金鑰會一起清掉；開著的分頁 30 秒內跟著換。"
           },
           "check": {
             "id": "address",
@@ -596,8 +596,8 @@
         "zh": "我的金鑰存在哪？"
       },
       "a": {
-        "en": "In the system key store only, with the address. Turning the switch off keeps both; to remove them, disconnect here first.",
-        "zh": "只存在系統鑰匙圈，和網址一起。關掉開關時兩個都會留著；要移除，先在這裡斷開。"
+        "en": "In the system key store only, with the address. Turning the switch off keeps both; to remove them, disconnect here, or press \"Remove them\" under the switch. Tabs that are open stop within 30 seconds.",
+        "zh": "只存在系統鑰匙圈，和網址一起。關掉開關時兩個都會留著；要移除，在這裡中斷連結，或按開關下面的「移除」。開著的分頁 30 秒內就不能再用。"
       }
     }
   ],

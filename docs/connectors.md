@@ -178,7 +178,7 @@ Every text a person reads is `{"en": "…", "zh": "…"}` (both required). `regi
 
 ```jsonc
 { "schema": 1, "id": "<id>", "name": T, "icon": "<icon key>", "summary": T,
-  "flag": "experimental_<name>",               // optional: listed, and can be started, only while this setting is on
+  "flag": "experimental_<name>",               // optional: listed, and can be started, only while this setting is on. Disconnecting always works
   "adapter": "connectors.services.<id>",       // optional; the default. No such module = no adapter (built-in actions only)
   "scopes": [ {"id": "read", "label": T, "required": true} ],
   "routes": [ route, … ],                      // the first is recommended unless one says "recommended": true
@@ -346,7 +346,10 @@ library's MCP address and their own key; both go to the key store, the address t
 changed address would send the key to somebody else. https only (http for this computer), no user name, no query, no redirect
 followed. The AIs get three tools for reading, by a list of names in `teamskills_upstream.py`; the library's own "read-only"
 marks are not asked, and installing or reporting is never an AI's. The test is one search ShellBot makes itself. Another
-address takes the saved key out: a key is for one library. The switch is a convenience, not a boundary (an AI that can edit
+address takes the saved key out: a key is for one library. A tab that is open looks at the key store again every 30 seconds, so
+it stops after a disconnect and follows another library. What the AIs read about the three tools is ShellBot's own text, never
+the library's. Turning the switch off takes nothing out: the page then says that the key is still there and offers to remove it
+(`connect_list`'s `off`), and `sfctl connect disconnect teamskills` works too. The switch is a convenience, not a boundary (an AI that can edit
 config.json can turn it on): what holds is the list of names and the key store. An AI program that was given the library's
 own server directly, outside ShellBot, does not pass through any of this.
 

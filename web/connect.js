@@ -186,6 +186,7 @@
       L.catalog = {};
       (Array.isArray(r.catalog) ? r.catalog : []).forEach(e => { if (e && e.id) L.catalog[e.id] = e; });
       L.platform = String(r.platform || '');
+      L.off = Array.isArray(r.off) ? r.off.map(o => o.service) : [];
       L.loaded = true;
     }
     return r;
@@ -297,9 +298,10 @@
         '<p class="cn-intro"></p><p class="cg-detect" hidden><span></span> <button type="button" class="cn-link" data-cg="detect"></button></p>' +
         `<label class="cg-search">${icon('search')}<input type="search" autocomplete="off" spellcheck="false"></label>` +
         '<div class="cg-pills" role="group"></div><div class="cg-body"></div>' +
-        '<div class="sx-row cg-flag"><div class="sx-txt"><div class="sx-label"></div><div class="sx-hint"></div></div>' +
+        '<div class="sx-row cg-flag"><div class="sx-txt"><div class="sx-label"></div><div class="sx-hint"></div><p class="cg-left" role="status" hidden><span></span> <button type="button" class="cn-link"></button></p></div>' +
         '<div class="sx-ctl"><button type="button" class="toggle-switch" id="setting-experimental-team-skills" role="switch" data-guide="team-skills"></button></div></div>';
       panel.querySelector('.cg-flag .toggle-switch').addEventListener('click', flipTeamSkills);
+      panel.querySelector('.cg-left button').addEventListener('click', clearTeamSkills);
       const box = panel.querySelector('.cg-search input');
       box.addEventListener('input', () => { C.q = box.value; C.why = ''; renderList(); });
       box.addEventListener('keydown', e => { if (e.key === 'Escape' && box.value) { e.preventDefault(); e.stopPropagation(); box.value = ''; C.q = ''; renderList(); } });
@@ -335,11 +337,23 @@
     flag.setAttribute('aria-label', panel.querySelector('.cg-flag .sx-label').textContent = t('Team skill library (experimental)', '團隊 skill 庫（實驗）'));
     panel.querySelector('.cg-flag .sx-hint').textContent = t('For a team that runs its own library of skills. Turned on, it is listed above: connect it, and your AIs can look skills up there. Off by default.',
       '給自己架了 skill 庫的團隊。打開後會列在上面，連結好 AI 就能去那裡查 skill。預設關閉。');
+    renderLeft();
     const tab = doc.querySelector('#settings-tabs-bar [data-tab="connect"]');
     if (tab) tab.textContent = t('Connect', '連結') + (attention().length ? ' ●' : '');
   }
   const settings = () => { const c = host() && host().cfg && host().cfg(); return (c && c.settings) || null; };
   const teamSkillsOn = () => !!settings() && settings().experimental_team_skills === true;
+  async function clearTeamSkills() {
+    const ask = root.SFDialog && root.SFDialog.confirm;
+    const yes = ask ? await ask(t('Take the library\'s address and your key out of this computer? You can connect it again any time.', '要把 skill 庫的網址和你的金鑰從這台電腦移除嗎？之後隨時可以再連結。'),
+      { title: t('Team skill library', '團隊 skill 庫'), ok: t('Remove', '移除'), cancel: t('Keep it', '保留') }) : false;
+    if (!yes) return;
+    const r = await call('connect_disconnect', 'teamskills', '{}');
+    C.left = r && r.success ? t('The address and the key are removed. Tabs that are open stop using them within 30 seconds.', '網址和金鑰已移除。開著的分頁 30 秒內就不能再用。')
+      : t('They could not be removed. Try again.', '沒有移除成功，請再試一次。');
+    await refreshList();
+    renderList();
+  }
   async function flipTeamSkills() {
     const s = settings(), a = api();
     if (!s || !a) return;
@@ -347,6 +361,14 @@
     renderList();
     await a.save_settings(json(s));
     await showList();
+  }
+  function renderLeft() {
+    const left = panel.querySelector('.cg-left'), saved = !teamSkillsOn() && (L.off || []).includes('teamskills');
+    left.hidden = !saved && !C.left;
+    left.querySelector('span').textContent = C.left || t('Your key and the library\'s address are still in this computer\'s key store.', '你的金鑰和 skill 庫網址還存在這台電腦的鑰匙圈。');
+    const b = left.querySelector('button');
+    b.hidden = !saved;
+    b.textContent = t('Remove them', '移除');
   }
   function onCatalog(e) {
     const g = e.target.closest('[data-cg]');
@@ -376,6 +398,7 @@
     renderSide();
   }
   async function showList() {
+    C.left = '';
     renderList();
     await refreshList({ detect: true });
     renderList();

@@ -18,6 +18,7 @@ stdlib only, apart from shellbot_mcp.
 
 import json
 import re
+import time
 import urllib.parse
 
 import shellbot_mcp
@@ -28,6 +29,7 @@ FLAG = "experimental_team_skills"
 AI_TOOLS = ("search_skills", "get_skill", "check_updates")
 NEVER_AI = ("report_usage", "install_skill")      # the counts are ShellBot's own to make; installing is the person's button
 NOT_FOR_AI = "preview"                            # how a skill's picture moves: of no use to an AI, and it costs tokens
+REREAD_S = 30.0                                   # a tab that is open follows a disconnect or another library within this
 _LOCAL = ("localhost", "127.0.0.1", "::1")
 ADDRESS_MAX = 300
 
@@ -59,12 +61,38 @@ def host_of(address) -> str:
     return urllib.parse.urlsplit(address).netloc if address else ""
 
 
+def ai_tools() -> list:
+    """The tools as an AI sees them, in ShellBot's own words: the library's descriptions would reach the AI as if ShellBot
+    had written them, so none of them is passed on."""
+    def tool(name, title, about, props, required=()):
+        return {"name": name, "description": about, "annotations": {"readOnlyHint": True, "title": title},
+                "inputSchema": {"type": "object", "properties": props, "required": list(required), "additionalProperties": False}}
+
+    def of(kind, en, zh, **more):
+        return {"type": kind, "description": _words(en, zh), **more}
+    return [
+        tool("search_skills", _words("Find a skill", "找 skill"),
+             _words("Search the team's skill library. Without a query it lists everything.", "搜尋團隊的 skill 庫。不給 query 就列出全部。"),
+             {"query": of("string", "words to look for", "關鍵字"), "category": of("string", "only this category", "只看這個分類"),
+              "limit": of("integer", "how many, at most 50", "最多幾筆，上限 50"), "offset": of("integer", "where to go on: the last answer's nextOffset", "從第幾筆接著看：上次回來的 nextOffset")}),
+        tool("get_skill", _words("Open a skill", "看 skill 內容"),
+             _words("One skill: its text, its files and its versions.", "一個 skill 的內文、附檔和有哪些版本。"),
+             {"skill": of("string", "its id or name, as the search gave it", "搜尋回來的 id 或名稱"), "version": of("integer", "an older version; without it the newest", "要看舊版就給版號，不給就是最新版")}, ["skill"]),
+        tool("check_updates", _words("Check installed skills for updates", "檢查已裝的 skill 有沒有更新"),
+             _words("Compare installed skills with the library. update_available: there is a newer one; older_version: the person keeps an older one, "
+                    "do not ask them to update; gone: no longer there.", "把已裝的 skill 和 skill 庫比對。update_available：有新的；older_version：使用者留著舊版，不要叫他更新；gone：已經不在了。"),
+             {"installed": of("array", "the installed skills, at most 200", "已裝的 skill，最多 200 個", items={
+                 "type": "object", "properties": {"id": {"type": "integer"}, "contentHash": {"type": "string"}, "version": {"type": "integer"}}, "required": ["id"]})}, ["installed"]),
+    ]
+
+
 class TeamSkillsUpstream(RemoteUpstream):
     name = SERVICE
     hidden_when_unsupported = True                # off, or never set up: not "broken", simply absent
 
-    def __init__(self, backend=None, opener=None, on=None, **kw):
+    def __init__(self, backend=None, opener=None, on=None, reread_s: float = REREAD_S, **kw):
         self._on = on or switched_on
+        self._reread_s = reread_s
         super().__init__(backend=backend, opener=opener, **kw)
 
     def label(self) -> str:
@@ -82,18 +110,33 @@ class TeamSkillsUpstream(RemoteUpstream):
             self._client = None                   # another library: another session
         self.url = address
 
+    def _follow(self) -> None:
+        """Look again at what is saved: a tab that is open must not go on with a key that was taken out. A key store that
+        fails (a timeout) changes nothing; one that says there is none ends it."""
+        self._checked = time.monotonic()
+        try:
+            address = clean_address(self._store.get("address"))
+            token = str(self._store.get("token") or "").strip()
+        except Exception:
+            return
+        if (address, token) != (self.url, self._token):
+            self._load_token()
+
     def available(self) -> str:
         """The switch is asked every time, so turning it off stops a tab that is already open."""
         if not self._on():
             return "unsupported"
         with self._lock:
+            if not self._code and time.monotonic() - self._checked >= self._reread_s:
+                self._follow()
             if not self.url:
                 self._code = self._code or "no_token"
         code = super().available()
         return code if self.url else "unsupported"
 
     def _offer(self, tools: list) -> list:
-        return [t for t in tools if t["name"] in AI_TOOLS]
+        there = {t["name"] for t in tools}
+        return [t for t in ai_tools() if t["name"] in AI_TOOLS and t["name"] in there]
 
     def call(self, tool: str, arguments: dict) -> dict:
         code = self.available()
