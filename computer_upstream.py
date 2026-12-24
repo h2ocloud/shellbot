@@ -490,6 +490,8 @@ class MacUpstream(Upstream):
                 args["apps"] = []       # no app named: the window says it is for the whole computer
             if not args.get("apps") and args.get("live") is not True:
                 return _text_result(SENTENCES["bad_args"] + " \"apps\" is required (or \"live\": true).", True)
+        if not isinstance(args.get("focus_only", False), bool):      # "true" or 1 asks for less too: never sent on as a plain look
+            return _text_result(SENTENCES["bad_args"] + " \"focus_only\" is true or false, nothing else; nothing was read.", True)
         try:
             reply = self._ask({"id": str(uuid.uuid4()), "tool": HELPER_TOOL.get(tool, tool), "args": args})
         except _Failure as e:
