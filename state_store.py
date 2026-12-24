@@ -406,7 +406,7 @@ def add(title: str, *, actor: str = "", owner: str = "", requester: str = "", ki
         depends_on=(), origin: str = "", sid: str = "", detail=None, budget_pct=None, done_when=None, urgency=None,
         now: float = None, path=None) -> dict:
     """`detail`, `budget_pct`, `done_when` and `urgency` come with a card the person opened (board_card.py); a task a bot
-    adds leaves them NULL."""
+    adds leaves them NULL, except `urgency` "urgent" on a decision it asks (`sfctl task add --decision --urgent`)."""
     now = time.time() if now is None else now
     fields = _norm({"title": title, "kind": kind, "status": status, "owner": owner, "waiting_on": waiting_on,
                     "next_step": next_step, "due_at": due_at, "parent_id": parent_id})

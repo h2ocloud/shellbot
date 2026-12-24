@@ -776,7 +776,7 @@ def _cmd_task(args) -> int:
     """sfctl task …: the app does the work (it knows which bot this tab is); see api_tasks.py."""
     words = list(args.words or [])
     payload = {"action": args.action, "from_sid": os.environ.get("SF_SID", ""),
-               "owner": args.owner, "decision": args.decision, "due": args.due, "next": args.next,
+               "owner": args.owner, "decision": args.decision, "urgent": args.urgent, "due": args.due, "next": args.next,
                "parent": args.parent, "after": args.after, "status": args.status, "waiting_on": args.waiting_on,
                "title": args.title, "all": args.all, "closed": args.closed, "decisions": args.decisions,
                "limit": args.limit, "days": args.days, "dry_run": args.dry_run, "force": args.force}
@@ -947,6 +947,8 @@ def build_parser():
     p_task.add_argument("words", nargs="*", help="add: the title; show/update/note/done/drop: the task number, then the text")
     p_task.add_argument("--owner", default=None, help="Who does it: a bot's name, me, or user (the person). add: default me")
     p_task.add_argument("--decision", action="store_true", help="add: a decision for the person (owner user)")
+    p_task.add_argument("--urgent", action="store_true", help="add, with --decision: urgent; the board's bulk 「不用管」 never fills it in. "
+                                                              "Only when leaving it undone would do harm")
     p_task.add_argument("--due", default=None, help="2026-11-20, '2026-11-20 18:00', +3h, +2d; none clears it")
     p_task.add_argument("--next", default=None, help="The next step, one line")
     p_task.add_argument("--parent", type=int, default=None, help="add: part of task N")

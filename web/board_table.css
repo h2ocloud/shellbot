@@ -21,6 +21,7 @@
 .bth{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-bottom:4px}
 .bth .nid{font:700 14px var(--mono);color:rgba(31,36,51,.72)}
 .btwait{font-size:13.5px;color:#8a4310;font-weight:700}
+.bturg{font-size:12px;font-weight:700;color:#fff;background:#c62828;border-radius:4px;padding:1px 6px}
 .btdone{font-size:13px;font-weight:700;color:#fff;background:#2f7d3a;border-radius:99px;padding:0 9px}
 .btt{margin:0;font-size:16.5px;font-weight:700;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-height:12em;overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(31,36,51,.38) transparent;padding-right:4px}
 .btt::-webkit-scrollbar{width:6px}

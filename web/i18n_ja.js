@@ -2163,6 +2163,7 @@ window.SF_JA = {
   "A bot": "ボット",
   "Nothing closes until you send; boxes you already wrote in, and questions marked urgent, are left alone.": "「送信」するまで閉じません。すでに書いた欄と緊急の質問には入れません。",
   "Send these?": "送信しますか？",
+  "Marked urgent: filling “Not needed” in bulk leaves it alone": "緊急の印：「対応不要」の一括入力では入れません",
   "{} of these are “Not needed”: they close, and nothing is done about them. Send?": "このうち {} 件は「対応不要」です。送信すると閉じ、何も対応しません。送信しますか？",
   "(Board) I marked these {} as not needed; they are closed: {}{}. That means: leave things as they are; do nothing because of it.": "（ボード）この {} 件は「対応不要」にして閉じました：{}{}。現状のままにし、これを理由に何もしないでください。"
 };

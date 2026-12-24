@@ -92,6 +92,8 @@ def line(t: dict) -> str:
         meta.append(_(f"due {_when(t['due_at'])}", f"期限 {_when(t['due_at'])}") + (_(" (late)", "（已過）") if late else ""))
     if t.get("idle_s"):
         meta.append(_(f"quiet {t['idle_s'] // 3600} h", f"{t['idle_s'] // 3600} 小時沒動靜"))
+    if t.get("kind") == "decision" and t.get("urgency") == "urgent" and not board_card.is_own(t):
+        meta.append(_("urgent: not skipped in bulk", "緊急：一次填「不用管」不會填它"))
     if board_card.is_own(t):
         meta.append(_("opened by the user", "使用者開的"))
         if t.get("budget_pct") is not None:
@@ -173,12 +175,15 @@ class TasksApiMixin:
 
         if action == "add":
             decision = bool(a.get("decision"))
+            if a.get("urgent") and not decision:   # a work card marked urgent would read 「你標緊急」 on the board: the person's mark
+                raise ValueError(_("--urgent goes with --decision (a question for the person that must not be skipped in bulk)",
+                                   "--urgent 只能跟 --decision 一起用（一題不能被一次填「不用管」略過的決定）"))
             owner = self._tasks_name(a.get("owner") or ("user" if decision else "me"), actor)
             after = [int(x) for x in str(a.get("after") or "").replace("#", "").split(",") if x.strip()]
             t = ss.add(str(a.get("title") or ""), actor=actor, owner=owner, requester=actor,
                        kind="decision" if decision else "work", next_step=str(a.get("next") or ""),
                        due_at=due, parent_id=a.get("parent") or None, depends_on=after,
-                       origin="sfctl", sid=str(a.get("from_sid") or ""))
+                       origin="sfctl", sid=str(a.get("from_sid") or ""), urgency="urgent" if a.get("urgent") else None)
             return ok(_("Added ", "已新增 ") + line(t), task=t)
 
         if action in ("list", "mine", "stuck"):

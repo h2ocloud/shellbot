@@ -218,6 +218,9 @@ def run(browser, engine):
     kept = len([k for k, v in (T.prefs(page).get("boardDrafts") or {}).items() if v == "不用管"])
     check("130 filled (the one marked urgent is left alone), and every draft is kept (none dropped for being old)",
           n == 130 and kept == 130 and T.val(fr, 1007) == "", (n, kept))
+    tag = fr.evaluate("[...document.querySelectorAll('.bturg')].map(e => [e.closest('.btr') && e.closest('.btr').dataset.id, e.textContent, e.title])")
+    check("…and that row says why: a red 緊急 tag (its tooltip: bulk 「不用管」 leaves it alone); no other row has one",
+          len(tag) == 1 and tag[0][0] == "1007" and tag[0][1] == "緊急" and "不會填它" in tag[0][2], tag)
     before = len(T.sent(page))
     fr.click('[data-act="btsend"]')
     fr.wait_for_selector('[data-act="btskipyes"]', timeout=5000)

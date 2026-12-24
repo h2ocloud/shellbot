@@ -312,7 +312,8 @@
       const picks = ask ? `<div class="btpicks" role="group" aria-label="${esc(tr('Quick picks from the question', '問題裡列的選項'))}">` +
         opts.map((o, i) => `<button type="button" class="btpick" data-act="btpick" data-id="${r.id}" data-i="${i}" tabindex="-1" title="${esc(o.insert)}">${esc(o.label + (o.text ? ' ' + clip(o.text, 14) : ''))}</button>`).join('') +
         `<button type="button" class="btpick btskip1" data-act="btpick" data-id="${r.id}" data-i="skip" tabindex="-1" title="${esc(tr('This question no longer matters: it closes when you send', '這題已經不需要了：送出後就關掉'))}">${esc(skipWord())}</button></div>` : '';
-      const head = ask ? `<span class="nid">#${r.id}</span><span class="btwait" data-id="${r.id}">${esc(waitedWords(ago(r), env.isZh(), tr))}</span>`
+      const urg = ask && r.urgency === 'urgent' ? `<span class="bturg" title="${esc(tr('Marked urgent: filling “Not needed” in bulk leaves it alone', '標了緊急：一次填「不用管」不會填它'))}">${esc(tr('Urgent', '緊急'))}</span>` : '';
+      const head = ask ? `<span class="nid">#${r.id}</span>${urg}<span class="btwait" data-id="${r.id}">${esc(waitedWords(ago(r), env.isZh(), tr))}</span>`
         : `<span class="nid">#${r.id}</span>${m && m.why ? `<span class="btrsn">${esc(m.why)}</span>` : ''}<span class="btst">${esc(env.statusLabel(r))}</span>` +
           (cb.own ? `<span class="btmine">${esc(tr('Opened by you', '你開的'))}</span>` : '') +
           `<span class="btown"><span class="by">${esc(tr('Owner', '負責'))}</span>${env.whoBtn(r.owner_key, r.owner)}</span>` +

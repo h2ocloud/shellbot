@@ -177,6 +177,29 @@ sys.argv = ["sfctl", "task", "add", "寫", "週報", "--owner", "user", "--decis
 with redirect_stdout(io.StringIO()):
     sfctl.main()
 check("sfctl task add words…: the title", sent["args"]["title"] == "寫 週報" and sent["args"]["decision"] is True)
+sys.argv = ["sfctl", "task", "add", "要不要停掉舊的同步", "--decision", "--urgent"]
+with redirect_stdout(io.StringIO()):
+    sfctl.main()
+check("sfctl task add --decision --urgent: both reach the app", sent["args"]["decision"] is True and sent["args"]["urgent"] is True, sent)
+sys.argv = ["sfctl", "task", "add", "x", "--decision"]
+with redirect_stdout(io.StringIO()):
+    sfctl.main()
+check("…and without --urgent it is not urgent", sent["args"]["urgent"] is False, sent)
+
+print("a decision a bot marks urgent (the board's bulk 「不用管」 never fills it)")
+r = task("s1", "add", title="整理", urgent=True)
+check("--urgent without --decision is refused in words (a work card marked urgent would read 「你標緊急」 on the board)",
+      not r["success"] and "--decision" in r["message"], r["message"])
+r = task("s2", "add", title="要不要停掉舊的同步（停了會掉資料）", decision=True, urgent=True, next="停／不停")
+d = r["details"]["task"]
+check("--decision --urgent: a decision for the person, urgency urgent, still a bot's card (not 「使用者開的」)",
+      r["success"] and d["kind"] == "decision" and d["urgency"] == "urgent" and d["owner"] == ss.USER and d["origin"] == "sfctl"
+      and "緊急：一次填「不用管」不會填它" in r["message"] and "使用者開的" not in r["message"], r["message"])
+row = next(x for x in app._tasks_lists()["decisions"] if x["id"] == d["id"])
+check("…the board's list carries it as urgent (what the table's bulk fill reads)", row["urgency"] == "urgent" and row["own"] is False, row)
+plain = task("s2", "add", title="要不要換字型", decision=True)["details"]["task"]
+check("…a decision without it has no urgency", plain["urgency"] in (None, ""), plain)
+check("…and its line says nothing of it", "緊急" not in task("s1", "show", id=str(plain["id"]))["message"])
 
 print(f"\n{passed} passed, {failed} failed")
 if failed:

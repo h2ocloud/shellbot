@@ -561,6 +561,7 @@ see who is doing what, how far it got and what it waits for, without reading a c
 sfctl task mine                               # your open tasks, and the ones other bots wait on you for
 sfctl task add "整理這週的筆記" --next "先列出標題" [--due +2d|2026-11-20] [--owner <bot>] [--parent N] [--after N,M]
 sfctl task add "要不要換排程方式" --decision    # a decision only the user can make (owner: user)
+sfctl task add "要不要停掉舊的同步" --decision --urgent   # …that must not be answered 「不用管」 in bulk (rarely: see below)
 sfctl task update N --status doing --next "…"  # todo | doing | waiting | done | dropped
 sfctl a2a-handoff <bot> "…" --for-task N       # hand part of it on: noted on N, which waits on <bot> until its a2a-result
 sfctl a2a-send <bot> "…" --for-task N          # a message about it: noted on N (the message says which task)
@@ -619,7 +620,9 @@ budget, marks the card red and tells the user once. If you can see you will not 
 - Only the user can decide or confirm something, and you will wait for the answer (a choice, a go-ahead, a fact only
   they know, an action only they can do such as a browser sign-in): `add --decision "<the question>" --next "<the
   choices, or what to do>"`, one card per question, and ask them in your reply as well. Run `list --decisions` first
-  and do not add a second card for the same question. The card is what lets them find the question later without
+  and do not add a second card for the same question. Add `--urgent` only when leaving the question undone would do harm
+  (something breaks, is lost or costs money): the board's table can answer many old questions 「不用管」 at once and never
+  fills in an urgent one. Mark everything urgent and that bulk answer fills nothing; only a decision can be marked. The card is what lets them find the question later without
   scrolling back through the conversation: it waits on the whiteboard (the board button with its red count, in the
   terminal and the chat views alike, and in the office). When they answer (in the conversation, or with 回覆 on the
   card, which reaches you as a message), `done N "<the answer>"`; if the question no longer matters, `drop N "why"`.
