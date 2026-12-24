@@ -226,7 +226,8 @@ How a step moves:
 - An action runs, and its result (`state` code, shown with the tone and text of `results[state]`) is kept apart
   from the check's. `"after": "check"` runs the step's check right after the action; if it passes the step is done.
   The built-ins `cli_add` and `secret_set` finish their step when they work. An adapter's `accepts` ({name: fn(value)}) looks
-  at a pasted value first: one it does not take is not saved (result `refused`), and what was saved before stays.
+  at a pasted value first: one it does not take is not saved (result `refused`), and what was saved before stays. Its `resets`
+  ({name: (names)}) takes the values out that belong to the old one when that one changes (a key, when its address changes).
 - `cli_add` adds the route's `mcp` to every AI program that has `"via": "mcp"` and that ShellBot can set up. The ones it
   cannot (`manual`: Cursor Agent) are listed on the step (`view.step.manual`) with what to enter: the command, the plain env, and
   only the *names* of values that come from the key store. OpenCode is set up by writing its `opencode.json` (no command);
@@ -344,7 +345,10 @@ default): a description with a `flag` is listed, and can be started, only while 
 library's MCP address and their own key; both go to the key store, the address too, because an AI can edit config.json and a
 changed address would send the key to somebody else. https only (http for this computer), no user name, no query, no redirect
 followed. The AIs get three tools for reading, by a list of names in `teamskills_upstream.py`; the library's own "read-only"
-marks are not asked, and installing or reporting is never an AI's. The test is one search ShellBot makes itself.
+marks are not asked, and installing or reporting is never an AI's. The test is one search ShellBot makes itself. Another
+address takes the saved key out: a key is for one library. The switch is a convenience, not a boundary (an AI that can edit
+config.json can turn it on): what holds is the list of names and the key store. An AI program that was given the library's
+own server directly, outside ShellBot, does not pass through any of this.
 
 | id | Name | Way | Other AI programs | Checked |
 |---|---|---|---|---|

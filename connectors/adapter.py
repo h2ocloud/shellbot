@@ -57,6 +57,7 @@ class Adapter:
     id = ""
     checks: dict = {}
     accepts: dict = {}          # {a pasted value's name: fn(value) -> bool}: False = not saved (result "refused")
+    resets: dict = {}           # {a pasted value's name: the names of those that go when it changes}
     actions: dict = {}
 
     def test(self, ctx: Ctx, route: str, handle: Optional[str] = None) -> dict:

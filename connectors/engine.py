@@ -714,7 +714,11 @@ class Engine:
         if vet and not vet(value):
             return {"state": "refused"}                       # what was saved before stays
         try:
-            self._secrets(service).set(name, value)
+            store = self._secrets(service)
+            if str(store.get(name) or "").strip() != value.strip():
+                for other in (getattr(self.registry.adapter(service), "resets", None) or {}).get(name) or ():
+                    store.delete(other)                       # it belonged to the old value
+            store.set(name, value)
         except secrets.Unsupported:
             return {"state": "unsupported"}
         except Exception:
@@ -920,7 +924,7 @@ class Engine:
         that was started but never added it holds nothing."""
         out = []
         for other, orec in self.store.all().items():
-            odesc = self.registry.get(other)
+            odesc = self.registry.known(other)
             if other == service or not odesc or "connected" not in (orec.get("clis") or {}).values():
                 continue
             oroute = self._route_of(odesc, orec)

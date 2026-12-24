@@ -42,6 +42,7 @@ class TeamSkillsAdapter(Adapter):
     id = ID
     checks = {"address": check_address, "token": check_token}
     accepts = {"address": lambda value: bool(lib.clean_address(value))}       # the key is sent there: anything else is not saved
+    resets = {"address": ("token",)}                                          # a key is for one library: another address never gets it
 
     def __init__(self, opener=None):
         self.opener = opener

@@ -501,6 +501,11 @@ class Registry:
         flag = (desc or {}).get("flag")
         return bool(desc) and (not flag or bool(self.flag_on and self.flag_on(flag)))
 
+    def known(self, service: str):
+        """The description, also while its `flag` is off: what was added for it is still there."""
+        with self._lock:
+            return self._desc.get(str(service))
+
     def ids(self) -> list:
         with self._lock:
             descs = dict(self._desc)

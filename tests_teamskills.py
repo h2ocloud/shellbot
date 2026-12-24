@@ -101,6 +101,14 @@ check("GitHub's own rules are as before (it is not set up here)", gw.reasons["gi
 print("== 2. the switch ==")
 check("off by default: the gateway has no such service", [u.name for u in mcp.build_gateway(backend=store(L.url), mac=False).upstreams] == ["github"])
 check("only `true` is on", [ts.switched_on({"settings": {ts.FLAG: v}}) for v in (True, False, None, "true", 1)] == [True, False, False, False, False] and not ts.switched_on({}))
+real_config = mcp._config
+for on in (True, False):
+    mcp._config = lambda on=on: {"settings": {ts.FLAG: on}}
+    built = [u.name for u in mcp.build_gateway(backend=store(L.url), mac=False).upstreams]
+    check(f"as a tab starts it, the setting {'on' if on else 'off'}", built == (["github", "teamskills"] if on else ["github"]), built)
+    if on:
+        check("and its tools are there without anything passed in", names(mcp.build_gateway(backend=store(L.url), mac=False)) == THREE)
+mcp._config = real_config
 state = {"on": True}
 gw2 = gateway(store(L.url), on=lambda: state["on"])
 check("on: the tools are there", names(gw2) == THREE)
@@ -213,6 +221,16 @@ check("a good one moves on", sid(res) == "t1" and ts.clean_address(r.saved("addr
 r.step("back")
 r.step("act", action="save_address", value="https://skills.example/?to=1")
 check("a bad one pasted later does not wash out the good one", ts.clean_address(r.saved("address")) == L.url)
+r.backend.set("teamskills", "token", KEY)
+r.step("act", action="save_address", value=L.url)
+check("the same address again keeps the key", r.saved("token") == KEY)
+r.step("back")
+r.step("act", action="save_address", value="https://another.example/api/mcp")
+check("another address: the key of the old one is taken out, so it is never sent there", not r.saved("token") and "another.example" in r.saved("address"))
+check("and the key's step asks for a new one", sid(r.step("done")) == "t1")
+r.step("back")
+r.step("act", action="save_address", value=L.url)
+r.step("back")
 res = r.step("check")
 check("back on the step, the card names the host that is saved", sid(res) == "t1" and "127.0.0.1:" in json.dumps(r.engine.store.get("teamskills")["steps"]["t0"]), res)
 res = r.step("act", action="save", value=KEY, name="address")
@@ -236,6 +254,9 @@ r.backend.set("teamskills", "token", KEY)
 r.engine.start("github")
 for op, args in (("done", {}), ("act", {"action": "save", "value": "github_pat_FAKE0000TOKEN1111FOR2222TESTS3333ONLY4444"}), ("act", {"action": "add"})):
     r.step(op, service="github", **args)
+FLAGS["on"] = False
+check("the switch off: GitHub going does not take the entry the library still uses", r.engine._sharing("github", "shellbot-gateway") == ["teamskills"])
+FLAGS["on"] = True
 res = r.engine.disconnect("teamskills")
 check("disconnecting takes the address and the key out; GitHub's use of the entry keeps it", not r.saved("address") and not r.saved("token") and res["removed"].get("kept_for") == ["github"] and r.saved("token", "github"), res)
 res = r.engine.disconnect("github")
