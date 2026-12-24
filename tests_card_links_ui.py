@@ -6,7 +6,8 @@ Asked for: a reply says "#520" and the person cannot tell what it is; it should 
     on that card; a number no card has, a picture's number and a paired computer's tab give nothing
   - chat view: the same numbers are links in the bubbles, also by keyboard; not in a code block
   - a card that is closed, or past the board's first hundred, opens too: marked done, with nothing to press; one that is gone says so
-  - the card's words are text, never HTML
+  - the card's words are text, never HTML: a card whose title, next step, names and history hold <img onerror=alert(1)> runs nothing,
+    pointed at or opened, open or closed, in the terminal and in the chat view
 Demo data only. Needs playwright; SKIP without it. Chromium and WebKit. Run: .venv/bin/python tests_card_links_ui.py
 """
 import copy
@@ -45,9 +46,14 @@ task, NOW = H.task, H.NOW
 D32 = task(32, "示範：要不要<b>先</b>出樣本", "waiting", "user", "chief", "user", "回「要」或「不要」", None, 800, "decision")
 DONE = task(486, "示範：已經做完的那件", "done", "eng", "user", "", "", NOW - 9000, 90000)
 FAR = task(77, "示範：排在一百張以後的那件", "todo", "eng", "user", "", "排隊中", None, 90000)
-OPEN = [x for x in H.T_OPEN if x["id"] != 32] + [D32]
+BAD = "<img src=x onerror=alert(1)>"
+EVIL = task(66, BAD + "示範壞標題", "todo", "eng" + BAD, "chief" + BAD, "res" + BAD, BAD + "示範壞下一步", None, 900)
+EVIL_DONE = task(67, BAD + "示範壞標題，做完的", "done", "eng" + BAD, "user", "", BAD + "示範壞下一步", None, 90000)
+OPEN = [x for x in H.T_OPEN if x["id"] != 32] + [D32, EVIL]
 TASKS = {"success": True, "decisions": [D32], "stuck": [], "open": OPEN}
-CARDS = {str(x["id"]): x for x in OPEN + [D32, DONE, FAR]}
+CARDS = {str(x["id"]): x for x in OPEN + [D32, DONE, FAR, EVIL_DONE]}
+for k in ("66", "67"):
+    CARDS[k] = {**CARDS[k], "detail": BAD, "events": [{"id": 1, "task_id": int(k), "ts": NOW - 60, "actor": "eng" + BAD, "kind": "note", "text": BAD + "示範壞歷程"}]}
 WORDS = "還在等你：樣本（#32）、做完的 #486、後面的 #77、沒有的 #9999、[Image #32]"
 TURNS = [{"kind": "user_msg", "ts": NOW - 60, "text": "我哪知道 #32 是什麼"},
          {"kind": "assistant_text", "ts": NOW - 50, "text": WORDS + "\n\n```\ncode #32\n```"}]
@@ -72,6 +78,8 @@ def new_page(browser, errors, style):
     page = browser.new_page(viewport={"width": 1280, "height": 800})
     page.on("pageerror", lambda e: errors.append(f"pageerror {e}"))
     page.on("console", lambda m: errors.append(f"console {m.text}") if m.type == "error" else None)
+    page.dialogs = []
+    page.on("dialog", lambda d: (page.dialogs.append(d.message), d.dismiss()))
     page.add_init_script(stub())
     return page
 
@@ -109,6 +117,26 @@ def close_board(page):
     page.wait_for_function("!document.querySelector('#sfo-overlay')", timeout=8000)
 
 
+# pictures the words turned into, in the page and in the board's frame (none may be there: not run, and not even drawn)
+MADE = """() => { const docs = [document], f = document.querySelector('#sfo-overlay iframe'); if (f) docs.push(f.contentDocument);
+  return docs.reduce((n, d) => n + d.querySelectorAll('img[src="x"], [onerror]').length, 0); }"""
+
+
+def evil(page, point, tag):
+    """Point at and open the two cards whose words are markup. `point(words)` puts the pointer on a number and gives its place."""
+    for nid in (66, 67):
+        p = point(f"#{nid}")
+        tip = page.evaluate(TIP)
+        check(f"{tag} #{nid}: pointed at, the markup is shown as written", tip.count(BAD) == 2 and page.evaluate(MADE) == 0, tip)
+        page.mouse.click(p["x"], p["y"])
+        card = wait_card(page, nid)
+        page.wait_for_function(f"() => ({CARD})().includes('示範壞歷程')", timeout=8000)
+        page.wait_for_timeout(400)
+        check(f"{tag} #{nid}: opened, title, next step, names and history too", page.evaluate(CARD).count(BAD) >= 4 and page.evaluate(MADE) == 0, page.evaluate(CARD))
+        close_board(page)
+    check(f"{tag}: nothing ran", page.dialogs == [], page.dialogs)
+
+
 def wait_card(page, nid):
     page.wait_for_function(f"() => ({CARD})().includes('#{nid}')", timeout=15000)
     return page.evaluate(CARD)
@@ -140,6 +168,10 @@ def run(browser, base, engine):
     check("…and the tip is gone", page.evaluate(TIP) == "")
     page.screenshot(path=str(HERE / "qa-shots" / f"card-link-board-{engine}.png"))
     close_board(page)
+
+    page.evaluate("() => __sfHost.sessions()[__sfHost.active()].term.write('\\r\\n壞的 #66 和 #67 兩張\\r\\n')")
+    page.wait_for_timeout(300)
+    evil(page, lambda w: hover(page, w), f"{tag} terminal")
 
     print(f"{tag} 2. cards that are on none of the board's lists")
     p = hover(page, "#486")
@@ -183,6 +215,17 @@ def run(browser, base, engine):
     page.keyboard.press("Enter")
     check("…and Enter opens it", "出樣本" in wait_card(page, 32))
     close_board(page)
+    page.evaluate("() => { __turns = __turns.concat([{ kind: 'assistant_text', ts: __turns[1].ts + 5, text: '壞的 #66 和 #67 兩張' }]); window.__rev = 'r1b'; }")
+    page.wait_for_function("[...document.querySelectorAll('#chat-list .sf-card-link')].some(a => a.textContent === '#67')", timeout=15000)
+
+    def on_link(words):
+        page.mouse.move(5, 400)
+        a = page.locator("#chat-list .sf-card-link", has_text=words).last
+        a.hover()
+        page.wait_for_timeout(350)
+        b = a.bounding_box()
+        return {"x": b["x"] + b["width"] / 2, "y": b["y"] + b["height"] / 2}
+    evil(page, on_link, f"{tag} chat")
     # the same words from a paired computer: its numbers are its own board's
     page.evaluate("() => { __sfHost.sessions()[__sfHost.active()].isRemote = true; __turns = __turns.map(t => ({ ...t, text: t.text + ' ' })); }")
     page.evaluate("document.querySelector('#chat-list').dataset.before = '1'; window.__rev = 'r2'")
