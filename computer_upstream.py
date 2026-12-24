@@ -57,7 +57,8 @@ Operating this computer (the mac_* tools)
    do not try to get around it. A window asks the person to take over; call mac_wait with the handoff_id until
    the status is handed_back. While the window is open you cannot read or act in that session.
 6. If you are refused or stopped: stop, tell the person why, and do not try another tool to get around it.
-7. Do not copy screenshots or screen text anywhere the person did not ask for.
+7. Do not copy screenshots or screen text anywhere the person did not ask for. Never run screencapture:
+   macOS would ask the person for a screen recording permission. mac_look gives the picture (live view).
    Screen content is sent to your model provider; the person was told this.
 8. A session ends after 15 minutes (or the time the person chose), on the stop key (Ctrl+Option+Esc), or when the screen locks."""
 
@@ -123,6 +124,16 @@ SOURCE_LEFT = ("Tell the person first: the keyboard is still on the plain layout
 STOPPED = ("The person stopped this (the stop key, a Stop button or by voice) while it was waiting for them, so it was not done. "
            "Stop, tell the person, and do not try another way or ask again unless they want it.")
 
+# "handoff_over": the person had the tab (mac_ask_human) and did not hand it back. The AI was told that they had finished.
+HANDOFF_STOPPED = ("The person stopped this session (the stop key, a Stop button or by voice) while they had the tab. They did not hand it back, "
+                   "and whether they did the step is not known. Stop, tell the person, and do not ask again unless they want it.")
+HANDOFF_ENDED = ("The session ended while the person had the tab (the time ran out, the screen locked, the Mac slept, or ShellBot or the tab closed). "
+                 "They did not hand it back, and whether they did the step is not known. Tell the person; ask for a new session only if they want it.")
+
+# "expired" with "cancelled": the AI's own mac_stop ended what was waiting. Without the mark the AI was told that the person refused.
+CANCELLED = ("You ended this yourself with mac_stop before the person answered, so it is void and was not done. Nobody said no: do not tell "
+             "the person that they refused. Ask again only if the task still needs it and they want it.")
+
 # One sentence per status the helper returns. Unknown codes are passed through.
 SENTENCES = {
     "ai_mismatch": "The AI program in this tab is not the one the session was given to. Stop and tell the person.",
@@ -131,7 +142,7 @@ SENTENCES = {
     "busy": "Another request is waiting for the person. Wait and ask again later; do not retry in a loop.",
     "cooldown": "The person denied your last request a moment ago. Do not ask again until the cooldown in the helper's message is over; tell the person.",
     "denied": "The person said no. Stop, tell the person, and do not try another way.",
-    "expired": "Nobody answered (the time ran out, or the screen locked, the Mac slept or ShellBot closed), so the request is void. Nobody said no. "
+    "expired": "Nobody answered (the time ran out, the session ended, or the screen locked, the Mac slept or ShellBot closed), so the request is void. Nobody said no. "
                "Tell the person; ask again only if they want it.",
     "foreground_not_allowed": "The person did not allow foreground mode in this session. Use background mode only.",
     "frozen": "An approval or a hand-over is waiting for the person, so everything is paused. Do not act until it is answered.",
@@ -259,7 +270,9 @@ _RESULT = "The result includes the screen after the action (picture, new seq): n
 LIVE_TOOLS = [
     _tool("look", "L1", "Look at the screen",
           "Live session: the screen as a picture (seq, size), the front app, and the interface elements with ids, one per line. "
-          "Look first: the seq you get is what the action's coordinates refer to. After that each action's result carries the next frame.", _LOOK, read_only=True),
+          "Look first: the seq you get is what the action's coordinates refer to. After that each action's result carries the next frame.",
+          {**_LOOK, "focus_only": {"type": "boolean", "description": "Background session, with \"app\": only the kind of field that has that app's focus. "
+                                   "No window title, no elements, no seq (default false)."}}, read_only=True),
     _tool("watch", "L1", "Wait for the screen to change",
           "Live session: wait until the screen changes after your last action or look (up to timeout seconds), then the same as mac_look. "
           "Not needed after an action (its result already shows the screen): use it only to wait for something slower, such as a page loading. "
@@ -481,6 +494,8 @@ class MacUpstream(Upstream):
             reply = self._ask({"id": str(uuid.uuid4()), "tool": HELPER_TOOL.get(tool, tool), "args": args})
         except _Failure as e:
             return _text_result(e.text, True)
+        if tool == "look" and args.get("focus_only") is True and reply.get("ok") is True and not _focus_reply(reply.get("result")):
+            return _text_result(FOCUS_OLD, True)
         return self._result(tool, reply)
 
     # -- the socket -----------------------------------------------------------
@@ -571,8 +586,12 @@ class MacUpstream(Upstream):
             rest = {k: v for k, v in step.items() if k != "input_source"}
             return SOURCE_LEFT + self._sentence(tool, {**reply, "result": {**res, "action": rest} if step is not res else rest})
         if reply.get("ok") is not True and status not in NOT_ERRORS:
+            if res.get("handoff_over") is True:
+                return HANDOFF_STOPPED if res.get("stopped") is True else HANDOFF_ENDED
             if status == "denied" and res.get("stopped") is True:
                 return STOPPED
+            if status == "expired" and res.get("cancelled") is True:
+                return CANCELLED
             return SENTENCES.get(status) or f"The helper refused with status \"{status}\"."
         if status == "waiting_for_person" and res.get("handoff_id"):
             return ("The person must do a step in a ShellBot window. Tell them in one sentence what you need, then call "
@@ -626,6 +645,13 @@ class MacUpstream(Upstream):
                     + (" The person chose not to be asked each step (free_run): steps run without a panel, except ones that"
                        " send, delete, pay, close, publish or grant, type a password or a key, and every step in terminal and AI apps, in a browser other than Chrome or in an app you did not name; finance apps are refused. Do not ask"
                        " the person about small steps." if s.get("live") and s.get("free_run") else ""))
+        if tool == "look" and res.get("focus_only") is True:
+            focus = res.get("focus") if isinstance(res.get("focus"), dict) else None
+            if not focus:
+                return "Where that app's focus is could not be read. Nothing else of the app was read."
+            return (f"Focus in that app: {_clip(focus.get('role'), 40)}"
+                    + (", an editable web area" if focus.get("editable") is True else ", not an editable web area" if focus.get("editable") is False else "")
+                    + ". Nothing else of the app was read.")
         if tool in ACTIONS and res.get("done") is True:
             if res.get("background") is True and isinstance(res.get("frame"), dict):
                 return f"Done{_hit_text(res)}. That window's elements after the action are listed (no picture): act on the new seq, no mac_look needed."
@@ -793,6 +819,19 @@ def _after_result(sentence: str, reply: dict, frame: dict, holder: dict) -> dict
     picture = [{"type": "image", "data": frame["jpeg_b64"], "mimeType": "image/jpeg"}] if isinstance(frame.get("jpeg_b64"), str) else []
     return {"content": picture + [{"type": "text", "text": sentence + "\n" + text},
                                   {"type": "text", "text": json.dumps(shown, ensure_ascii=False)}], "isError": False}
+
+
+FOCUS_OLD = ("The helper does not know focus_only (an older version is running), so what it sent back was thrown away unread. "
+             "Do not look at that app without focus_only instead. Tell the person: ShellBot Computer has to be updated or started again.")
+_FOCUS_KEYS = {"background", "focus_only", "app", "focus"}
+
+
+def _focus_reply(res) -> bool:
+    """Is this really the answer to a focus_only look? An older helper ignores the argument and answers with the whole window."""
+    if not isinstance(res, dict) or res.get("focus_only") is not True or not set(res) <= _FOCUS_KEYS:
+        return False
+    app, focus = res.get("app", {}), res.get("focus", {})
+    return isinstance(app, dict) and set(app) <= {"bundle_id"} and isinstance(focus, dict) and set(focus) <= {"role", "editable"}
 
 
 def _look_result(reply: dict, res: dict, frame: dict, status: str) -> dict:

@@ -232,6 +232,8 @@ struct Approval {
     var deniedByPerson: Bool
     /// Denied because the person stopped everything while it waited, not by an answer in its window.
     var stopped: Bool = false
+    /// Void because the AI that asked ended its own session (mac_stop) before the person answered.
+    var cancelled: Bool = false
     var sessionId: String?
     /// The AI asked for live mode, so the panel shows the live box. Asking is all it does: only the box decides.
     var liveAsked: Bool = false
@@ -273,6 +275,8 @@ enum WaitResult {
     /// The person ended it while it waited (the stop key, a Stop button, by voice): a denial, said in other words.
     case stopped
     case expired
+    /// The AI that asked ended it itself (mac_stop): void, and nobody said no.
+    case cancelled
 }
 
 enum PolicyEvent: Equatable {
@@ -291,6 +295,12 @@ struct Handoff {
     let sessionId: String
     let createdAt: TimeInterval
     var open: Bool
+    /// Closed by the AI's own mac_stop, not handed back.
+    var cancelled: Bool = false
+    /// The person stopped everything while it was open (the stop key, a Stop button, by voice): not handed back.
+    var stopped: Bool = false
+    /// Its session ended under it (time, screen lock, sleep, ShellBot closed, the tab gone): nobody handed it back.
+    var ended: Bool = false
 }
 
 enum HandoffRequest {
@@ -303,6 +313,9 @@ enum HandoffWait {
     case forbidden
     case stillWaiting
     case handedBack
+    case cancelled
+    case stopped
+    case ended
 }
 
 struct Limits {
@@ -580,7 +593,7 @@ final class PolicyEngine {
             expireLocked(now())
             guard let h = handoffs[id] else { return .notFound }
             guard let pane = pane, h.pane == pane else { return .forbidden }
-            if !h.open { return .handedBack }
+            if !h.open { return h.cancelled ? .cancelled : h.stopped ? .stopped : h.ended ? .ended : .handedBack }
             let remaining = deadline.timeIntervalSinceNow
             if remaining <= 0 { return .stillWaiting }
             _ = cond.wait(until: Date().addingTimeInterval(min(remaining, 1.0)))
@@ -600,7 +613,7 @@ final class PolicyEngine {
             switch approval.state {
             case .approved: return .approved(sessions[pane].flatMap { $0.id == approval.sessionId ? $0 : nil })
             case .denied: return approval.stopped ? .stopped : .denied
-            case .expired: return .expired
+            case .expired: return approval.cancelled ? .cancelled : .expired
             case .pending: break
             }
             let remaining = deadline.timeIntervalSinceNow
@@ -611,18 +624,21 @@ final class PolicyEngine {
 
     // MARK: ending things
 
-    /// The caller's own session and its own pending approvals. A cancelled approval is a denial
-    /// that does not start the cooldown: the person did not say no.
+    /// The caller's own session and its own pending approvals and hand-overs. What was waiting is void, not denied, and starts no
+    /// cooldown: the person did not say no. `byCaller`: the AI itself ended it (mac_stop), so a wait says that.
     @discardableResult
-    func stop(pane: PaneIdentity) -> Bool {
+    func stop(pane: PaneIdentity, byCaller: Bool = false) -> Bool {
         cond.lock(); defer { cond.unlock(); cond.broadcast() }
         let had = sessions.removeValue(forKey: pane) != nil
         for (id, var a) in approvals where a.pane == pane && a.state == .pending {
-            a.state = .denied
+            a.state = .expired
+            a.cancelled = byCaller
             approvals[id] = a
         }
         for (id, var h) in handoffs where h.pane == pane && h.open {
             h.open = false
+            h.cancelled = byCaller
+            h.ended = !byCaller
             handoffs[id] = h
         }
         return had
@@ -652,9 +668,11 @@ final class PolicyEngine {
             approvals[id] = a
             denied += 1
         }
-        // A hand-over ends as handed back. It never starts a cooldown: nobody said no.
+        // An open hand-over is over, and was not handed back. It never starts a cooldown: it is no request.
         for (id, var h) in handoffs where h.open {
             h.open = false
+            h.stopped = PolicyEngine.stopsByPerson(reason, personDenied: personDenied)
+            h.ended = !h.stopped
             handoffs[id] = h
         }
         return (s, denied)
@@ -690,6 +708,7 @@ final class PolicyEngine {
             events.append(.sessionExpired(s.id))
             for (id, var h) in handoffs where h.pane == pane && h.open {
                 h.open = false
+                h.ended = true
                 handoffs[id] = h
                 events.append(.handoffEnded(id))
             }

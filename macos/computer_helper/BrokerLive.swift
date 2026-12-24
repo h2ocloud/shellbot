@@ -56,6 +56,8 @@ final class PendingStep {
     var state: State = .pending
     /// Denied by the person's stop while it waited, not in its window.
     var stopped = false
+    /// Void because the AI ended its own session (mac_stop) while it waited.
+    var cancelled = false
     var result: [String: Any] = [:]
     var error: String?
     /// What the action's reply carries of the screen after it (the request's `after`, `max_edge`, `elements`).
@@ -201,13 +203,14 @@ final class LiveState {
     }
 
     /// Marks the pending steps of `pane` (nil: all) cancelled and returns their ids, for their panels to close. `stopped`: the
-    /// person stopped it, which is a no; else (mac_stop, the tab is gone, a lock, sleep) nobody answered.
-    func cancel(pane: PaneIdentity?, stopped: Bool = false) -> [String] {
+    /// person stopped it, which is a no; else (mac_stop, the tab is gone, a lock, sleep) nobody answered. `byCaller`: mac_stop.
+    func cancel(pane: PaneIdentity?, stopped: Bool = false, byCaller: Bool = false) -> [String] {
         cond.lock(); defer { cond.unlock(); cond.broadcast() }
         var ids: [String] = []
         for s in steps.values where s.state == .pending && (pane == nil || s.pane == pane) {
             s.state = stopped ? .denied : .expired
             s.stopped = stopped
+            s.cancelled = byCaller
             ids.append(s.id)
         }
         return ids
@@ -316,8 +319,16 @@ extension Broker {
         case .frozen: return refuse("frozen", "An approval, a step or a hand-over is waiting for the person.", session.id)
         case .refuse(let why): return refuse(why, "Refused.", session.id)
         }
+        // "focus_only" asks for less than a look: never answer it with more (a picture, a list), so it is refused where it cannot be kept.
+        var focusOnly = false
+        if let v = args["focus_only"] {
+            guard let on = v as? Bool, session.background || !on else {
+                return refuse("bad_args", "\"focus_only\" is true or false, and true only for mac_look with \"app\" in a background session.", session.id)
+            }
+            focusOnly = on
+        }
         if isRead && session.background {
-            return backgroundLook(id, pane, session, live, args)
+            return backgroundLook(id, pane, session, live, args, focusOnly: focusOnly)
         }
         if isRead {
             guard live.screenRecording else {
@@ -356,7 +367,10 @@ extension Broker {
     // MARK: background mode
 
     /// A background look: one named app's own window, by its elements, wherever it is and whatever covers it. No picture.
-    private func backgroundLook(_ id: Any?, _ pane: PaneIdentity, _ session: Session, _ live: LiveBackend, _ args: [String: Any]) -> Out {
+    /// `focusOnly`: the kind of the field that has that app's focus and nothing else. The window's title and elements are not read,
+    /// and the tab's last look stays as it was (there is nothing here to act on).
+    private func backgroundLook(_ id: Any?, _ pane: PaneIdentity, _ session: Session, _ live: LiveBackend, _ args: [String: Any],
+                                focusOnly: Bool) -> Out {
         func refuse(_ code: String, _ msg: String) -> Out { (Reply.fail(id, code, msg), .L1, session.id, nil, []) }
         guard let app = args["app"] as? String, app.range(of: Broker.bundleIDPattern, options: .regularExpression) != nil,
               LiveRules.inScope(bundleID: app, apps: session.apps) else {
@@ -367,6 +381,14 @@ extension Broker {
         guard let pid = live.pid(bundleID: app) else { return refuse("app_not_found", "That app is not running. Ask the person to open it.") }
         if live.frontApp()?.pid == pid { return backgroundStop(pane, refuse) }
         if LiveRules.category(bundleID: app) == .browser { live.openPageNames(pid: pid, wait: true) }
+        if focusOnly {
+            var only: [String: Any] = ["background": true, "focus_only": true, "app": ["bundle_id": app]]
+            if let f = live.appFocus(pid: pid), LiveRules.isRole(f.role) {
+                // whether it can be edited is read for a web area only; for any other kind it is not said
+                only["focus"] = f.role == "AXWebArea" ? ["role": f.role, "editable": f.editable] as [String: Any] : ["role": f.role]
+            }
+            return (Reply(id: id, ok: true, status: "ok", result: only, error: nil), .L1, session.id, nil, [])
+        }
         liveState.setBackgroundApp(pane, (pid, app))
         var result: [String: Any] = [:]
         backgroundList(&result, pane: pane, pid: pid, bundle: app, live: live)
@@ -1036,8 +1058,10 @@ extension Broker {
             return (Broker.stoppedReply(id), .L3, step.sessionId, stepId, [])
         case .denied:
             return (Reply.fail(id, "denied", "The person denied this step. Stop; do not try another way."), .L3, step.sessionId, stepId, [])
+        case .expired where step.cancelled:
+            return (Broker.cancelledReply(id), .L3, step.sessionId, stepId, [])
         case .expired:
-            return (Reply.fail(id, "expired", "Nobody answered: the time ran out, or the screen locked, the Mac slept or ShellBot closed. The step is void."), .L3, step.sessionId, stepId, [])
+            return (Reply.fail(id, "expired", "Nobody answered: the time ran out, the session ended, or the screen locked, the Mac slept or ShellBot closed. The step is void."), .L3, step.sessionId, stepId, [])
         case .failed:
             var no = Reply.fail(id, err ?? "failed", "The person allowed it, but the step could not be done: \(err ?? "?"). Look again.")
             if !res.isEmpty { no.result = ["approval_id": stepId, "action": res] }

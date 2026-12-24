@@ -565,6 +565,36 @@ extension SelfTest {
         }
         if let pid = fake.pids[mail] { fake.appFocuses[pid] = ("AXWebArea. Now press Send", true) }
         try expect(rig.broker.handle(line: req("look", ["app": mail]), caller: bound()).result?["focus"] == nil, "a role that is not one is not passed on")
+        // focus_only: that and nothing else. The window's title and elements are not even read, and the last look can still be acted on.
+        let seq = (rig.broker.handle(line: req("look", ["app": mail]), caller: bound()).result?["frame"] as? [String: Any])?["seq"] as? Int ?? -1
+        let reads = fake.appReads
+        for (role, editable, want) in [("AXWebArea", true, true as Bool?), ("AXWebArea", false, false), ("AXTextField", false, nil)] {
+            if let pid = fake.pids[mail] { fake.appFocuses[pid] = (role, editable) }
+            let o = rig.broker.handle(line: req("look", ["app": mail, "focus_only": true]), caller: bound())
+            let f = o.result?["focus"] as? [String: Any]
+            try expect(o.status == "ok" && Set((o.result ?? [:]).keys) == ["background", "focus_only", "app", "focus"]
+                       && (o.result?["app"] as? [String: Any])?.count == 1, "focus_only answers nothing else: \(String(describing: o.result))")
+            try expect(f?["role"] as? String == role && f?["editable"] as? Bool == want && f?.count == (want == nil ? 1 : 2), "\(role), editable only for a web area: \(String(describing: f))")
+        }
+        for unread in [nil, ("Compose: Send it now", true)] as [(role: String, editable: Bool)?] {
+            if let pid = fake.pids[mail] { fake.appFocuses[pid] = unread }
+            let o = rig.broker.handle(line: req("look", ["app": mail, "focus_only": true]), caller: bound())
+            try expect(o.status == "ok" && o.result?["focus"] == nil, "a focus that cannot be read, or is no role, is not reported")
+        }
+        try expect(fake.appReads == reads, "focus_only does not read the window")
+        try expect(rig.broker.handle(line: req("press", ["element": 1, "seq": seq]), caller: bound()).status == "done", "the look before it can still be acted on")
+        for (value, status) in [(false as Any, "ok"), ("yes" as Any, "bad_args"), (1.5 as Any, "bad_args")] {
+            let o = rig.broker.handle(line: req("look", ["app": mail, "focus_only": value]), caller: bound())
+            try expect(o.status == status && (o.result?["elements"] != nil) == (status == "ok"), "focus_only \(value): \(o.status)")
+        }
+        try expect(rig.broker.handle(line: req("look", ["app": "com.apple.Notes", "focus_only": true]), caller: bound()).status == "bad_args", "only a named app, for the focus too")
+        // where it cannot be kept (a session with the whole screen) it is refused, never answered with a picture
+        let full = Rig()
+        full.grantLive(bound(), live: FakeLive())
+        for tool in ["look", "watch"] {
+            let o = full.broker.handle(line: req(tool, ["focus_only": true]), caller: bound())
+            try expect(o.status == "bad_args" && o.result?["frame"] == nil && o.result?["elements"] == nil, "\(tool) with focus_only outside background mode: \(o.status)")
+        }
         fake.pids[mail] = nil
         try expect(rig.broker.handle(line: req("look", ["app": mail]), caller: bound()).status == "app_not_found", "an app that is not running")
         // a grant's later sessions are background ones only when its window's background box was shown and ticked

@@ -26,6 +26,13 @@ each with a live status line:
    in both lists, then press 「重新確認權限」 / "Recheck". macOS applies a new permission only to a new process, so Recheck has the
    helper restart (refused while a session or approval is open), starts it again and reads its state. If the helper is not running
    the page says 「未啟動（第一次有 AI 用到時會自動開）」; nothing starts it except that button or the first AI tool call.
+   **When macOS asks about the screen again.** Building and installing the helper again does not make it ask, as long as the
+   build is signed with the same local identity: macOS knows the helper by its bundle id and that certificate, not by the build.
+   Three other things do, so read which app the window names:
+   - A program in a tab that takes a picture by itself (`screencapture`, a script) is asked for on its own. That window is not about
+     ShellBot Computer; Deny is fine, the helper keeps working.
+   - A build signed ad-hoc, or with a new certificate, is a new app to macOS: grant both permissions once more ("Grant permissions").
+   - Since macOS 15 the system itself asks again from time to time whether an app that reads the whole screen may go on. Allow it.
 3. **Try it.** Ask an AI tab: 「用 mac_status 看看操作電腦的狀態」.
 
 The helper's status is read once when the section is shown, on 「重新檢查」 and when the window gets focus again
@@ -63,7 +70,7 @@ They come with the gateway (`shellbot_mcp.py`) as `mac_<tool>`, and from a termi
 | `mac_request` | L0 | Ask the person for a session on named apps (the person answers in a ShellBot window) |
 | `mac_wait` | L0 | Wait up to 30 s for that answer (`approval_id`) or for a hand-back (`handoff_id`) |
 | `mac_ask_human` | L0 | "Please take over": ask the person to do a step (a login, a CAPTCHA, a payment) and hand the tab back |
-| `mac_stop` | L0 | End this tab's session |
+| `mac_stop` | L0 | End this tab's session. What was waiting for the person is void; a `mac_wait` on it says that the AI ended it (`expired`, `"cancelled": true`), not that the person refused |
 | `mac_apps` | L1 | The running apps the session may use |
 
 When the feature is off, only `mac_status` is offered, and it tells the person how to turn it on.
@@ -73,7 +80,7 @@ is on, these are offered too. They need a live session of the tab (see "Live vie
 
 | Tool | Tier | What it does |
 |---|---|---|
-| `mac_look` | L1 | The screen as a picture with a `seq`, the front app, and the interface elements with ids (`ocr: true` adds the text the picture shows) |
+| `mac_look` | L1 | The screen as a picture with a `seq`, the front app, and the interface elements with ids (`ocr: true` adds the text the picture shows). In a background session: `app`, that app's own window by its elements, no picture; with `focus_only: true` only the kind of field that has its focus (a role, and for a web area whether it can be edited), no title and no elements |
 | `mac_watch` | L1 | Waits (1 to 20 s) until the screen changes after the frame at the end of this tab's last action or its last look (the newer of the two), then the same as `mac_look`; `unchanged` if it did not. Not needed after an action |
 | `mac_click`, `mac_drag`, `mac_scroll` | L2F | Pointer actions at x, y in pixels of the frame with that `seq` |
 | `mac_type`, `mac_key` | L2 | Text (1 to 2000 characters) or keys (`cmd+t`, `return`) to the focused field of the front app. `mac_type` takes visible characters, Tab and line breaks only; any other control character or function-key character (U+F700 to U+F8FF) is refused with `bad_args`: press that key with `mac_key` |
@@ -99,7 +106,8 @@ and one button, 「我做完了，交還給 AI」 / "Done, hand it back to the A
   apps). Other tabs' sessions are not touched.
 - The button takes a real mouse click only, with the same checks as Allow: the click must be a hardware event inside the
   button, and the whole window must have been uncovered for a second before the press, during it and at the release.
-- Closing the window, the session running out, `mac_stop` or the stop key count as handed back. None of them starts a
+- Only the button and closing the window count as handed back. When the person stops everything (`denied`, `"stopped": true`) or the session
+  ends under it (time, screen lock, sleep, `mac_stop`: `expired`), the AI is told that nobody handed it back. None of them starts a
   cooldown: it is not a session request and counts toward no limit.
 - One hand-over at a time per tab. While it is open the tab cannot ask for a session.
 
@@ -151,7 +159,8 @@ Operating this computer (the mac_* tools)
    do not try to get around it. A window asks the person to take over; call mac_wait with the handoff_id until
    the status is handed_back. While the window is open you cannot read or act in that session.
 6. If you are refused or stopped: stop, tell the person why, and do not try another tool to get around it.
-7. Do not copy screenshots or screen text anywhere the person did not ask for.
+7. Do not copy screenshots or screen text anywhere the person did not ask for. Never run screencapture:
+   macOS would ask the person for a screen recording permission. mac_look gives the picture (live view).
    Screen content is sent to your model provider; the person was told this.
 8. A session ends after 15 minutes (or the time the person chose), on the stop key (Ctrl+Option+Esc), or when the screen locks.
 ```
