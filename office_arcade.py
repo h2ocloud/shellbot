@@ -42,7 +42,8 @@ class Arcade(oo.OfficeObject):
         on = self._on(ctx)
         title = ctx.t("Team skill library: switched on", "團隊 skill 庫：已打開") if on else \
             ctx.t("Team skill library: not connected yet", "團隊 skill 庫：還沒接上")
-        sub = ctx.t("Tabs can look skills up; a list here comes later.", "分頁裡的 AI 已經能找 skill；這裡的清單之後才有。") if on else \
+        sub = ctx.t("Once its address and your key are filled in, tabs can look skills up; a list here comes later.",
+                    "填好網址和金鑰後，分頁裡的 AI 就能找 skill；這裡的清單之後才有。") if on else \
             ctx.t("Settings → Connect → Team skill library", "設定 → 連結 → 團隊 skill 庫")
         return {"groups": [], "items": [{"id": _ITEM, "group": "", "title": title, "subtitle": sub, "type": "md",
                                          "tags": [{"id": "state", "label": ctx.t("On", "已打開") if on else ctx.t("Not connected", "未接上"),
@@ -54,11 +55,13 @@ class Arcade(oo.OfficeObject):
         if self._on(ctx):
             md = ctx.t(
                 "## The team skill library is switched on\n\n"
-                "The AI in your tabs can already look up the team's shared skills and read how to use one (ask it, for example: "
-                "“find a skill for weekly reports in the team library”).\n\n"
+                "Once the library's address and your key are filled in (Settings → Connect → Team skill library), the AI in your "
+                "tabs can look up the team's shared skills and read how to use one (ask it, for example: “find a skill for weekly "
+                "reports in the team library”). Switched on alone, without them, it cannot.\n\n"
                 "A list of the skills on this machine, to browse them yourself, comes in a later version.",
                 "## 團隊 skill 庫已經打開\n\n"
-                "分頁裡的 AI 已經能找團隊共用的 skill、讀用法（例如跟它說：「到團隊 skill 庫找做週報的 skill」）。\n\n"
+                "在「設定 → 連結 → 團隊 skill 庫」填好網址和你的金鑰後，分頁裡的 AI 就能找團隊共用的 skill、讀用法（例如跟它說："
+                "「到團隊 skill 庫找做週報的 skill」）。只打開、還沒填，就還不能用。\n\n"
                 "在這台機器上自己瀏覽 skill 的清單，之後的版本才有。")
         else:
             md = ctx.t(

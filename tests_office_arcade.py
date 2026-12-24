@@ -53,9 +53,13 @@ check("an unknown entry id is nothing", a.item(off, "../../etc") == {})
 print("switched on")
 on = oo.Ctx("en", team_skills=lambda: True)
 lst = a.list(on)
-check("English, switched on: says so, and that a list here comes later", lst["items"][0]["title"] == "Team skill library: switched on"
+check("English, switched on: says so, that it works once the address and key are filled in, and that a list here comes later",
+      lst["items"][0]["title"] == "Team skill library: switched on" and "Once its address and your key are filled in" in lst["items"][0]["subtitle"]
       and "later" in lst["items"][0]["subtitle"], lst)
-check("…opened: tabs can already look skills up", "can already look up" in a.item(on, "status")["markdown"])
+check("…opened: never claims tabs can already use it; says switched on alone is not enough", "Switched on alone, without them, it cannot." in a.item(on, "status")["markdown"]
+      and "can already" not in a.item(on, "status")["markdown"])
+zh_on = a.item(oo.Ctx("zh", team_skills=lambda: True), "status")["markdown"]
+check("…in Chinese too", "填好網址和你的金鑰後" in zh_on and "只打開、還沒填，就還不能用" in zh_on and "已經能找" not in zh_on, zh_on)
 
 print("what the host makes of it")
 reg = oo.Registry([a], lambda: [])
