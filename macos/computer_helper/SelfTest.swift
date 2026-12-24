@@ -1923,6 +1923,9 @@ enum SelfTest {
         _ = rig.broker.handle(line: req("stop"), caller: a)
         try expect(rig.services.dismissed.contains(pid), "panel closed")
         try expect(!rig.policy.hasAnyPending, "nothing pending after stop")
+        // ... and the wait on it does not read as the person's no: the AI ended it itself
+        let w = rig.broker.handle(line: req("wait", ["approval_id": pid]), caller: a)
+        try expect(w.status == "expired", "a request the AI's own mac_stop ended: \(w.status)")
         let again = rig.broker.handle(line: req("session_request", ["apps": ["com.apple.Notes"]]), caller: a)
         try expect(again.status == "waiting_for_person", "stop is not a deny: \(again.status)")
     }

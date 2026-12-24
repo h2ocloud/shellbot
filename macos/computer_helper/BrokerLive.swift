@@ -844,7 +844,7 @@ extension Broker {
         case .denied:
             return (Reply.fail(id, "denied", "The person denied this step. Stop; do not try another way."), .L3, step.sessionId, stepId, [])
         case .expired:
-            return (Reply.fail(id, "expired", "Nobody answered: the time ran out, or the screen locked, the Mac slept or ShellBot closed. The step is void."), .L3, step.sessionId, stepId, [])
+            return (Reply.fail(id, "expired", "Nobody answered: the time ran out, the session was stopped, or the screen locked, the Mac slept or ShellBot closed. The step is void."), .L3, step.sessionId, stepId, [])
         case .failed:
             var no = Reply.fail(id, err ?? "failed", "The person allowed it, but the step could not be done: \(err ?? "?"). Look again.")
             if !res.isEmpty { no.result = ["approval_id": stepId, "action": res] }

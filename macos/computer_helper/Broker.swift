@@ -359,7 +359,7 @@ final class Broker {
         case .denied:
             return (Reply.fail(id, "denied", "The person denied the request. Stop; do not try another way."), .L0, nil, approvalId, [])
         case .expired:
-            return (Reply.fail(id, "expired", "Nobody answered: the time ran out, or the screen locked, the Mac slept or ShellBot closed. The request is void."), .L0, nil, approvalId, [])
+            return (Reply.fail(id, "expired", "Nobody answered: the time ran out, the session was stopped, or the screen locked, the Mac slept or ShellBot closed. The request is void."), .L0, nil, approvalId, [])
         }
     }
 

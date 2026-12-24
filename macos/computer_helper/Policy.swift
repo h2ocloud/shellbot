@@ -561,14 +561,14 @@ final class PolicyEngine {
 
     // MARK: ending things
 
-    /// The caller's own session and its own pending approvals. A cancelled approval is a denial
-    /// that does not start the cooldown: the person did not say no.
+    /// The caller's own session and its own pending approvals. What was waiting is void, not denied, and starts no cooldown: the
+    /// person did not say no.
     @discardableResult
     func stop(pane: PaneIdentity) -> Bool {
         cond.lock(); defer { cond.unlock(); cond.broadcast() }
         let had = sessions.removeValue(forKey: pane) != nil
         for (id, var a) in approvals where a.pane == pane && a.state == .pending {
-            a.state = .denied
+            a.state = .expired
             approvals[id] = a
         }
         for (id, var h) in handoffs where h.pane == pane && h.open {
