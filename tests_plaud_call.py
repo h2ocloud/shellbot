@@ -93,10 +93,13 @@ check("--list: five tools, all for reading", code == 0 and {t["tool"] for t in o
 pu.PlaudUpstream, mcp.build_gateway = REAL, build
 
 print("when it can be used")
-for state in ("needs_reconnect", "waiting_user", "failed", ""):
+for state in ("waiting_user", "failed", "not_started", ""):
     RECORD["state"] = state
     code, out, up = call("list_files")
     check(f"state {state or 'none'}: refused, nothing is started", code == 1 and out["code"] == "not_connected" and not up._spawn.calls, out)
+RECORD["state"] = "connected"
+RECORD["state"] = "needs_reconnect"
+check("an AI program lost its entry: the login is still there, so a script goes on", call("list_files")[0] == 0)
 RECORD["state"] = "connected"
 LOGIN.rename(LOGIN.with_suffix(".away"))
 code, out, up = call("list_files")

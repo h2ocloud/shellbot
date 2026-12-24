@@ -4,7 +4,8 @@ A tab has the official server itself (Settings → Connect adds `shellbot-plaud`
 gets: only `shellbot_mcp.script_gateway` adds it. One call starts that same server (the pinned package, usage reporting
 off), asks ONE tool and takes it down again.
 
-  * It follows the connection: only while Plaud is connected in ShellBot. Disconnecting there ends it here too.
+  * It follows the connection the person made in ShellBot; disconnecting there ends it here too. A server of their own that
+    ShellBot only recognized (the page says connected then as well) does not count.
   * Reading only, by an allowlist of names and of arguments (`TOOLS`); the server's `login` and `logout` are not among them.
   * The login file is the server's. It is asked about (is it there), never opened; the server renews it by itself.
   * Links that open a recording without a login (`LINKS`) are taken out of every answer.
@@ -32,6 +33,7 @@ from shellbot_mcp import Upstream, _text_result, _words
 CALL_CAP_S = 90.0
 LOCK_WAIT_S = 60.0
 LOCK_NAME = "plaud-call.lock"
+CONNECTED = ("connected", "needs_reconnect")      # the second: an AI program lost its entry; the login may well be there
 LINKS = ("presigned_url", "data_link")
 FAILURES = ("needs_auth", "timeout", "no_node", "busy", "bad_args", "not_found", "failed")
 _WRAPPED = re.compile(r'\A[^\n]*\n<(untrusted-user-data-[0-9a-f]+)(?: [^>\n]*)?>\n(.*)\n</\1>', re.S)
@@ -58,6 +60,9 @@ def one_at_a_time(path, wait_s: float):
     path.parent.mkdir(parents=True, exist_ok=True)
     end = time.monotonic() + wait_s
     with open(path, "a+b") as fh:
+        if fh.seek(0, os.SEEK_END) == 0:
+            fh.write(b"\0")                    # Windows locks a byte that is there
+            fh.flush()
         while True:
             try:
                 if os.name == "nt":
@@ -142,7 +147,7 @@ class PlaudUpstream(Upstream):
 
     def available(self) -> str:
         """Nothing is started for this but `node --version`."""
-        if (self._store.get(plaud.ID) or {}).get("state") != "connected":
+        if (self._store.get(plaud.ID) or {}).get("state") not in CONNECTED:
             return "not_connected"
         if not os.path.exists(plaud.tokens_path(self._env)):
             return "needs_auth"
@@ -151,7 +156,7 @@ class PlaudUpstream(Upstream):
 
     def why(self, code: str) -> str:
         return {
-            "not_connected": _words("Plaud is not connected in ShellBot: Settings → Connect → Plaud.", "ShellBot 還沒連結 Plaud：設定 → 連結 → Plaud。"),
+            "not_connected": _words("Plaud was not connected with ShellBot's own steps: Settings → Connect → Plaud.", "還沒用 ShellBot 的步驟連結 Plaud：設定 → 連結 → Plaud。"),
             "needs_auth": _words("The sign-in to Plaud is gone: connect it again in Settings → Connect → Plaud.", "Plaud 的登入失效了：到 設定 → 連結 → Plaud 重新連結。"),
             "no_node": _words(f"Node.js {plaud.NODE_MIN} or newer was not found.", f"找不到 Node.js {plaud.NODE_MIN} 以上的版本。"),
             "timeout": _words("Plaud did not answer in time.", "Plaud 太久沒有回應。"),

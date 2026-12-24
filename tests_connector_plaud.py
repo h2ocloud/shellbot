@@ -41,6 +41,7 @@ api_host.bind({"load_config": lambda: {}, "update_config": lambda fn: None,
                "ACCOUNT_MANAGER": type("AM", (), {"session_refs": lambda s, cfg: {}, "env_for": lambda s, p, r: {}})()})
 import _connectors_fake as fake  # noqa: E402
 import api_connect  # noqa: E402
+import plaud_upstream  # noqa: E402
 from connectors import clis as clis_mod, engine as eng_mod, registry, health  # noqa: E402
 from connectors.adapter import Ctx  # noqa: E402
 from connectors.clis import Result  # noqa: E402
@@ -391,6 +392,8 @@ check("judge: running, waiting for the person's OK, and the time-out",
       and J([ask, call(PRE + "list_files")], "decision")["state"] == "needs_allow" and J([ask], "", 1000)["verdict"] == "timeout" and J([], "", 0)["state"] == "running")
 
 # the engine's test, in the CLI the primary bot runs on
+script = lambda rig: plaud_upstream.PlaudUpstream(env={"HOME": str(rig.home)}, store=rig.engine.store, find=lambda b: NODE,       # noqa: E731
+                                                  run=lambda argv, timeout: Result(0, "v20.11.1")).available()
 for name, cfg, prog in (("t-claude", cfg_claude, "claude"), ("t-codex", cfg_codex, "codex")):
     r = Rig(name, cfg)
     to_signin(r)
@@ -405,6 +408,10 @@ for name, cfg, prog in (("t-claude", cfg_claude, "claude"), ("t-codex", cfg_code
     check(f"{name}: the test opens a tab of {prog}, asks the fixed question, and connects on a pass",
           r.tabs.opened and r.tabs.opened[0][0].endswith(prog) and t2["result"].get("ok") and t2["status"]["state"] == "connected" and "title" not in q.lower().replace("do not repeat any title", ""), (r.tabs.opened, t2))
     RETURNS.append(t2)
+    before = script(r)
+    r.engine.disconnect("plaud")
+    check(f"{name}: `sfctl call plaud` works once it is connected, and no more after a disconnect, although the login file stays",
+          before == "" and script(r) == "not_connected" and r.token.exists(), (before, script(r)))
 r = Rig("t-fail")
 to_signin(r)
 r.token.parent.mkdir()
@@ -426,6 +433,9 @@ st = r.engine.status("plaud")
 via = st.get("via") or {}
 check("a person's own `@plaud-ai/mcp` entry (any name, any version) is recognized: connected through the local route, adopted",
       st["state"] == "connected" and via.get("route") == "local" and via.get("adopted") is True and via.get("cli") == "claude" and via.get("entry") == "my-plaud", st)
+r.token.parent.mkdir(exist_ok=True)
+r.token.write_text("{}")
+check("a server of the person's own does not open `sfctl call plaud`: ShellBot did not connect it", script(r) == "not_connected", script(r))
 r2 = Rig("detect2")
 r2.runner.listing["claude"] = "Checking MCP server health…\n\nsomething: npx -y @plaud-ai/cli - ✔ Connected\n"
 r2.engine.detect()
