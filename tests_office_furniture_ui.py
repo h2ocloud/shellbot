@@ -210,6 +210,21 @@ with sync_playwright() as pw:
                 layout_checks(L, "with a third piece")
                 check("a third piece that fits nowhere gets no furniture (its toolbar button stays), it does not overlap",
                       dict(on).get("opstv") is False and page.evaluate("!!document.querySelector('#tools button[data-obj=\"opstv\"]')"), on)
+                # the arcade machine has a place of its own: beside the small counter, whatever else stands in the lobby
+                on = page.evaluate(DEMO_OBJS.replace("].concat(extra", ", { id: 'arcade', title: '示範機台', furniture: 'arcade', place: 'lobby:wall', button: true, badge: 0, filters: [], sorts: [], actions: [] }].concat(extra"), False)
+                L = page.evaluate("__office.lobbyLayout()")
+                layout_checks(L, "with the arcade machine")
+                page.evaluate("__office.opsSet(OfficeOps.demoObject((en, zh) => zh, 'alert'))")
+                for mode in ("iso", "flat"):
+                    page.evaluate(f"__office.setMode('{mode}', true)")
+                    page.evaluate("__office.setArea && __office.setArea('lobby', true)")
+                    page.wait_for_timeout(500)
+                    o = page.evaluate(TV_SCREEN)
+                    ov = round(convex_overlap([(p["x"], p["y"]) for p in o["tv"]], hull(o["pieces"]["obj:arcade"])), 1) if "obj:arcade" in o["pieces"] else None
+                    check(f"{mode}: the arcade machine stands in the lobby and hides nothing of the TV", dict(on).get("arcade") is True and ov == 0, (on, ov))
+                    pt = page.evaluate("__office.objPoint('arcade')")
+                    check(f"{mode}: it can be clicked", pt and page.evaluate("([x, y]) => __office.wallAt(x, y)", [pt["x"], pt["y"]]) == "obj:arcade", pt)
+                page.evaluate("__office.opsSet(null)")
                 # the ops TV (web/office_ops.js): on the wall like the whiteboard; it takes no floor and hides nothing, in 3D and in the flat view
                 page.evaluate(DEMO_OBJS, False)
                 floor_before = sorted(f["id"] for f in page.evaluate("__office.lobbyLayout()")["floor"])
