@@ -202,7 +202,7 @@ if HAVE_UNIX:
     check("click sends x, y, seq, button, count and the AI's own mark (commit), and nothing else",
           H.requests[-1]["tool"] == "click" and H.requests[-1]["args"] == {"x": 10, "y": 20, "seq": 5, "button": "right", "count": 2, "commit": True}, H.requests[-1])
     for tool in ("look", "watch", "scroll", "drag", "type", "key", "press", "set_text", "open"):
-        u.call(tool, {**{k: 1 for k in table[tool]["inputSchema"]["properties"]}, "junk": 1, "mode": "x", "commit": True})
+        u.call(tool, {**{k: True if p.get("type") == "boolean" else 1 for k, p in table[tool]["inputSchema"]["properties"].items()}, "junk": 1, "mode": "x", "commit": True})
         sent = H.requests[-1]
         check(f"{tool}: only the schema's names are sent, under the helper's own name",
               sent["tool"] == tool and set(sent["args"]) == set(table[tool]["inputSchema"]["properties"]), sent)
