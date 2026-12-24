@@ -194,6 +194,9 @@ check("「不用管」 on 130 questions in one round: all of them go through (a 
 
 txt = board_table.answers_text([(1, "示範：換金鑰", "不用管"), (2, "示範：上線時間", "週四")])
 check("the round's summary says what 「不用管」 means when there is one: not a yes, nothing to do", "不是同意，不授權任何動作" in txt or "authorizes nothing" in txt, txt)
+DOC = (Path(__file__).resolve().parent / "docs" / "ai-skill.md").read_text(encoding="utf-8")
+check("the AI guide says what 「不用管」 means: not a yes, authorizes nothing, never leave to go ahead",
+      "「不用管」 / \"Not needed\"" in DOC and "It is not a yes and authorizes nothing" in DOC and "never take it as leave" in DOC)
 check("…and says nothing of it when there is none", "不授權" not in board_table.answers_text([(2, "示範：上線時間", "週四")]))
 
 print("the asker is told in the same call (closing the board mid-round loses nobody)")
