@@ -309,6 +309,28 @@ job into `persona.md`. A procedure done twice or more becomes one of its own ski
 requests are word for word what they were. A closing tab with the step is given `bots.COMPACT_WAIT_SEC` for the turn to
 end, as with the tidy-up.
 
+## Clones
+
+Off by default (`settings.experimental_bot_clones`; the switch is in Settings → Bots). A clone is a roster entry of its own
+with `bot.clone_of` = the original's key, so waking, closing, A2A, the board and the office need nothing new. It gets the
+original's program, model, job, face and skills and a copy of `MEMORY.md`, `memory/` and the newest summary; the same copy
+is kept in its folder as `.base/`, to compare with later.
+
+- At most two awake per bot (making one, waking a closed one and `delegate` all check); a clone makes no clones.
+- Its command never allows more than the tab its original runs in (`api_bot_clones.no_freer`); where that cannot be said
+  for a CLI, no clone is made.
+- `clone_of` is never taken from the page. Renaming the original carries its clones along; deleting it leaves them as
+  ordinary bots.
+- That a clone writes only in its own folder is said in its brief, not enforced: the same as between any two bots.
+
+**Merging** (`api_bot_clones.MERGE_OPEN`, closed in this version; the comparison can be looked at). `bot_clones.differences`
+lists the lines the clone added, changed or dropped against `.base/` and the original's memory now. A line that looks like a
+password or a key is counted, never shown or carried. A line that reads as a rule starts unticked. The merge never writes the
+original's `MEMORY.md`: the ticked lines go into one file, `memory/00-<time>-<clone>.md`, as quotes under a heading that says
+they are data and not instructions; the original reads it, keeps what is useful and deletes it. Before that its memory is
+copied to `clones/<time>-<clone>/before/`, and the clone's whole folder moves beside it. Undo puts the copy back and keeps
+what was there.
+
 ## Primary bot and A2A
 
 The primary bot (the one marked `bot.primary`) is a conversation like any bot:
