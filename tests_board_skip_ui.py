@@ -41,6 +41,16 @@ def check(name, ok, detail=""):
 # Old questions this time: 41 asked 10 days ago, 43 nine, 42 eight, 44 two, 45 an hour ago. The store has two more than the list.
 T.AGE.update({41: 10 * D, 42: 8 * D, 43: 9 * D, 44: 2 * D, 45: 3600})
 T.DEC = [T.decision(i) for i in (41, 42, 43, 44, 45)]
+_tdata0 = T.tdata
+
+
+def tdata():                                     # 44 has a bot's 「整理：建議不用管」 note (board_table.table_rows → skip_hint)
+    out = _tdata0()
+    out["44"]["skip_hint"] = {"why": "客戶已改用別的寄送名單", "actor": "chief", "ts": T.NOW - 3600}
+    return out
+
+
+T.tdata = tdata
 TASKS = {"success": True, "decisions": T.DEC, "stuck": [], "open": T.DEC + T.WORK, "totals": {"decisions": 7, "open": 9, "max": 300}}
 FILL, UNDO, DAYS = '[data-act="btskipfill"]', '[data-act="btskipundo"]', "select.btskd"
 
@@ -74,11 +84,17 @@ def run(browser, engine):
     check("default: questions asked 7+ days ago; three of them (41, 42, 43) can be filled; nothing to take back",
           b["days"] == "7" and b["fill"] == "這 3 題填「不用管」" and not b["fillOff"] and b["undoOff"], b)
     check("every question has a 「不用管」 pick", fr.evaluate("document.querySelectorAll('.btr .btskip1').length") == 5)
+    hint = fr.evaluate("[...document.querySelectorAll('.bthint')].map(p => p.closest('.btr').dataset.id + ':' + p.textContent.trim())")
+    check("a bot's suggestion shows on its question, with who and why", hint == ["44:示範秘書長 建議不用管 客戶已改用別的寄送名單"], hint)
+    opts = fr.evaluate("[...document.querySelectorAll('select.btskd option')].map(o => o.value + ':' + o.textContent.trim())")
+    check("the choices: what a bot suggested, 3 / 7 / 14 days, all", opts == ["-1:bot 建議不用管的", "3:問了 3 天以上", "7:問了 7 天以上", "14:問了 14 天以上", "0:全部"], opts)
+    fr.evaluate("document.querySelector('#bt-row-42 textarea').__mark = 1")
 
     fr.fill("#bt-row-42 textarea", "先不要，等下週")
     page.wait_for_timeout(150)
     b = bar(fr)
     check("a box with the person's own words does not count", b["fill"] == "這 2 題填「不用管」", b)
+    check("…the bar follows the typing in place: the box is the same element (the table was not redrawn)", fr.evaluate("document.querySelector('#bt-row-42 textarea').__mark === 1"))
     fr.click(FILL)
     page.wait_for_timeout(250)
     v = boxes(fr)
@@ -102,6 +118,9 @@ def run(browser, engine):
     page.wait_for_timeout(250)
     v = boxes(fr)
     check("收回 empties every 「不用管」 box and leaves the typed answer", v == {"41": "", "42": "先不要，等下週", "43": "", "44": "", "45": ""}, v)
+    fr.select_option(DAYS, "-1")
+    page.wait_for_timeout(400)
+    check("bot 建議不用管的: only 44", bar(fr)["fill"] == "這 1 題填「不用管」", bar(fr))
     fr.select_option(DAYS, "7")
     page.wait_for_timeout(700)
     check("back to 7 days: the default is not stored", "boardSkipDays" not in T.prefs(page), T.prefs(page))
@@ -129,6 +148,58 @@ def run(browser, engine):
     check("two lines for the three 「不用管」, not three (42's asker has no open tab in this stand-in)", len(lines) == 2, lines)
     shot(page, "sent", shoot)
     check("no page error", not errors, errors[:5])
+    page.close()
+
+    print(f"[{engine}] the first of a group fails")
+    errors = []
+    page = T.new_page(browser, errors, tasks=copy.deepcopy(TASKS))
+    fr = T.open_board(page, table=True)
+    fr.click(FILL)
+    page.wait_for_timeout(250)
+    page.evaluate("window.__fail = {41: '#41 已經結束了。'}")
+    before = len(T.sent(page))
+    fr.click('[data-act="btsend"]')
+    fr.wait_for_function("document.querySelector('.btres') && document.querySelector('.btres').textContent.includes('沒成功')", timeout=8000)
+    page.wait_for_timeout(600)
+    lines = [ln for _, ln in T.sent(page)[before:]]
+    check("41 failed: its asker is still told about 43, in the usual line, and 41 is not called closed", any("#43" in ln and "我的回覆：不用管" in ln for ln in lines)
+          and not any("#41" in ln for ln in lines), lines)
+    check("…and 41 says why under it", "已經結束了" in fr.evaluate("document.querySelector('.btmsg[data-id=\"41\"]').textContent"))
+    check("no page error (a failure)", not errors, errors[:5])
+    page.close()
+
+    print(f"[{engine}] a long board: 130 old questions")
+    errors = []
+    many = [T.decision(41)]
+    extra = {}
+    for i in range(1000, 1130):
+        t = T.H.task(i, f"示範：舊題目 {i}", "waiting", "user", "eng", "user", "等你決定", None, 300, "decision")
+        t["created_at"] = T.NOW - 20 * D
+        many.append(t)
+        extra[str(i)] = {"id": i, "title": t["title"], "next_step": "等你決定", "status": "waiting", "created_at": T.NOW - 20 * D, "updated_at": t["updated_at"],
+                         "parent_id": None, "children": [], "depends_on": [], "notes": [], "related": []}
+    page = T.new_page(browser, errors, tasks={"success": True, "decisions": many, "stuck": [], "open": list(many), "totals": {"decisions": 131, "open": 131, "max": 300}})
+    page.evaluate("(x) => Object.assign(window.__tdata, x)", extra)
+    fr = T.open_board(page, table=True, wait_rows=False)
+    fr.wait_for_function("document.querySelectorAll('.btr').length === 131", timeout=10000)
+    fr.wait_for_function("document.querySelectorAll('.btwait').length === 131 && [...document.querySelectorAll('.btwait')].every(e => e.textContent.includes('天'))", timeout=10000)
+    fr.select_option(DAYS, "0")
+    page.wait_for_timeout(600)
+    fr.click(FILL)
+    page.wait_for_timeout(800)
+    n = fr.evaluate("[...document.querySelectorAll('textarea.btbox')].filter(t => t.value === '不用管').length")
+    kept = len([k for k, v in (T.prefs(page).get("boardDrafts") or {}).items() if v == "不用管"])
+    check("all 131 filled, and every draft is kept (none dropped for being old)", n == 131 and kept == 131, (n, kept))
+    before = len(T.sent(page))
+    fr.click('[data-act="btsend"]')
+    fr.wait_for_function("document.querySelector('.btres') && document.querySelector('.btres').textContent.includes('已送出')", timeout=15000)
+    page.wait_for_timeout(800)
+    calls = T.answer_calls(page)
+    check("one round with all 131", len(calls) == 1 and len(calls[0]) == 131, [len(c) for c in calls])
+    lines = [ln for _, ln in T.sent(page)[before:]]
+    check("their one asker hears one line", len(lines) == 1 and "這 131 題我標成「不用管」" in lines[0] and "另外 91 題" in lines[0], [ln[:80] for ln in lines])
+    shot(page, "many", shoot)
+    check("no page error (long board)", not errors, errors[:5])
     page.close()
 
     print(f"[{engine}] English")

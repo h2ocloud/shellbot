@@ -47,12 +47,24 @@ def card_fields(t: dict) -> dict:
             "due_at": t.get("due_at")}
 
 
+_SKIP_HINT = re.compile(r"^\s*(?:整理\s*[：:]\s*)?建議不用管\s*[：:]\s*(.*)$|^\s*(?:tidy\s*:\s*)?suggest(?:ed)?\s+not\s+needed\s*:\s*(.*)$", re.I | re.S)
+
+
+def skip_hint(text):
+    """The reason of a bot's 「整理：建議不用管：…」 / "Tidy: suggest not needed: …" note, or None (not such a note)."""
+    m = _SKIP_HINT.match(str(text or ""))
+    return None if not m else clip((m.group(1) if m.group(1) is not None else m.group(2)) or "", NOTE_CLIP).strip()
+
+
 def table_rows(context: dict) -> dict:
     """state_store.question_context's answer in the shape the page reads: {"<id>": {...}}."""
     out = {}
     for tid, t in context.items():
-        related, seen, plain = [], set(), []
-        for e in t.get("note_events") or []:
+        related, seen, plain, hint = [], set(), [], None
+        for e in t.get("note_events") or []:                       # newest first
+            why = skip_hint(e.get("text")) if e.get("kind") == "note" and hint is None else None
+            if why is not None:
+                hint = {"why": why, "ts": e.get("ts"), "actor": e.get("actor") or ""}
             hit = parse_related(e.get("text")) if e.get("kind") == "note" else None
             if hit:
                 if hit[0] != tid and hit[0] not in seen and len(related) < RELATED_KEEP:
@@ -63,7 +75,7 @@ def table_rows(context: dict) -> dict:
         out[str(tid)] = {"id": tid, "title": t.get("full_title") or t.get("title") or "", "next_step": t.get("next_step") or "", "status": t.get("status"),
                          "created_at": t.get("created_at"), "updated_at": t.get("updated_at"), "parent_id": t.get("parent_id"),
                          "depends_on": list(t.get("depends_on") or []), "children": list(t.get("children") or []),
-                         "notes": plain, "related": related, **card_fields(t)}
+                         "notes": plain, "related": related, "skip_hint": hint, **card_fields(t)}
     return out
 
 

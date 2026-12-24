@@ -2157,5 +2157,8 @@ window.SF_JA = {
   "Filled “Not needed” into {}. Check them, then send.": "{} 件に「対応不要」を入れました。確認してから送信してください。",
   "Took back {}.": "{} 件を取り消しました。",
   " and {} more": "、ほか {} 件",
-  "(Board) I marked these {} as not needed; they are closed: {}{}": "（ボード）この {} 件は「対応不要」にして閉じました：{}{}"
+  "(Board) I marked these {} as not needed; they are closed: {}{}": "（ボード）この {} 件は「対応不要」にして閉じました：{}{}",
+  "Suggested by a bot": "ボットが「対応不要」を提案したもの",
+  "{} suggests: not needed": "{} の提案：対応不要",
+  "A bot": "ボット"
 };

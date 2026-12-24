@@ -356,7 +356,7 @@ class TasksApiMixin:
             "5. Waiting for the user to decide, or owned by the user: do not close it unless you find the user's own answer "
             "(quote it in your result); leave it open and put it in your report. Do not write a note on it only to say it still "
             "waits (a note counts as activity and hides how old the question is). If it no longer seems needed, write once "
-            "`sfctl task note N \"Tidy: suggest not needed: <reason>\"`: the user sees it in the table and can mark it Not needed.\n"
+            "`sfctl task note N \"Tidy: suggest not needed: <reason>\"`: the table shows it on the question and can fill Not needed into every one suggested.\n"
             "6. When all are checked, report once: which you closed (one sentence of reason each), which you updated, and what still needs the user.\n",
             "\n做法：\n"
             "1. 先 `sfctl task show N` 看歷程，再用便宜的方式查證：負責 bot 的近況（sfctl bots、sfctl state）、git log、檔案、交付物。"
@@ -366,7 +366,7 @@ class TasksApiMixin:
             "4. 還在做或還在等：`sfctl task note N \"整理：<現況>\"`；下一步變了就 `sfctl task update N --next \"…\"`。\n"
             "5. 等使用者決定的、或負責人是使用者的：除非找到使用者已經回答的原話（引用在結果裡），否則不要關，留著寫進回報。"
             "不要只為了說「還在等」就留言（留言算動靜，會蓋掉這題問了多久）。看起來已經不需要的，留一次 "
-            "`sfctl task note N \"整理：建議不用管：<原因>\"`，使用者在表格看得到，可以直接標「不用管」。\n"
+            "`sfctl task note N \"整理：建議不用管：<原因>\"`，表格會把原因顯示在題目上，使用者可以把建議的一次填「不用管」。\n"
             "6. 全部看完回報一則：關了哪些（各一句理由）、更新了哪些、還需要使用者處理的。\n"))
 
     def _task_tidy(self, days, dry_run: bool, force: bool, now: float = None) -> dict:
@@ -455,7 +455,7 @@ class TasksApiMixin:
         list of ids): the full text and next step, when it was asked, its parent / children / depends_on, the latest plain
         notes and the notes that name a related question. {success, tasks: {"<id>": …}, related_last: {at, to, count} | null}."""
         try:
-            ids = [int(str(i).lstrip("#")) for i in json.loads(ids_json or "[]")][:200]
+            ids = [int(str(i).lstrip("#")) for i in json.loads(ids_json or "[]")][:BOARD_MAX]
             out = {"success": True, "tasks": board_table.table_rows(ss.question_context(ids))}
             last = getattr(self, "_related_last", None)
             out["related_last"] = {"at": last["at"], "to": last["label"], "count": len(last["ids"])} if last else None
@@ -523,7 +523,7 @@ class TasksApiMixin:
         except (ValueError, TypeError):
             return json.dumps({"success": False, "code": "invalid", "message": _("Not accepted: answers must be a list.", "不接受：要給一份回答清單。")}, ensure_ascii=False)
         results, sent, seen = [], [], set()
-        for row in rows[:100]:
+        for row in rows[:BOARD_MAX]:              # a whole list in one round (the table's 「不用管」 can fill every question)
             row = row if isinstance(row, dict) else {}
             raw, text = row.get("id"), str(row.get("text") or "").strip()
             try:

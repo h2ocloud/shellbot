@@ -580,9 +580,9 @@ happened to for 3 days (`--days`; at most 40, longest idle first), which it chec
 resting first primary bot is woken. If you get such a message (it starts with 「看板整理」 / "Board tidy"), a decision that waits
 for the user is not yours to close: only close it when you find the user's own answer, and quote it. Do not write a note on it
 only to say it still waits (a note counts as activity and hides how old the question is); if it no longer seems needed, write once
-`sfctl task note N "整理：建議不用管：<reason>"` (or `Tidy: suggest not needed: …`). The user sees it under the question in the table,
-which has a 「不用管」 / "Not needed" pick and a bar that fills it into every question older than the days they choose; they send it
-themselves, and an asker with several of them gets one line naming them all.
+`sfctl task note N "整理：建議不用管：<reason>"` (or `Tidy: suggest not needed: …`). The table shows the reason on the question, has
+a 「不用管」 / "Not needed" pick, and a bar that fills it into every question a bot suggested, or older than the days chosen; the user
+sends it themselves, and an asker with several of them gets one line naming them all.
 
 The board's table view lists every decision waiting for the user in one table. Two messages come from it to the first primary bot:
 「看板批次回覆」 / "Board batch reply" is the summary of a round the user answered at once (each answer was already recorded as the

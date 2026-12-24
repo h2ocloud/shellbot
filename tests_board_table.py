@@ -145,6 +145,20 @@ check("parse_related takes both spellings, with ：: or none, and refuses other 
       and board_table.parse_related("相關#7 同一個") == (7, "同一個") and board_table.parse_related("我看了相關 #12") is None
       and board_table.parse_related("相關的事 #12") is None)
 
+DS = decision("示範：要不要寄給舊名單", 60)
+check("no bot suggested 「不用管」: skip_hint is null", json.loads(app.task_table_data(json.dumps([DS])))["tasks"][str(DS)]["skip_hint"] is None)
+ss.note(DS, "整理：建議不用管：客戶已改用新名單", actor="示範秘書長", now=NOW - 120)
+ss.note(DS, "整理：仍在等使用者", actor="示範秘書長", now=NOW - 60)
+h = json.loads(app.task_table_data(json.dumps([DS])))["tasks"][str(DS)]["skip_hint"]
+check("a bot's 「整理：建議不用管：…」 note comes back as skip_hint {why, actor, ts}, the newest such note, even under a later plain note",
+      h and h["why"] == "客戶已改用新名單" and h["actor"] == "示範秘書長" and abs(h["ts"] - (NOW - 120)) < 2, h)
+ss.note(DS, "Tidy: suggest not needed: replaced by another card", actor="示範秘書長", now=NOW - 30)
+check("…the English form too, and the newest wins", json.loads(app.task_table_data(json.dumps([DS])))["tasks"][str(DS)]["skip_hint"]["why"] == "replaced by another card")
+check("a related note or a plain one is no suggestion", board_table.skip_hint("相關 #3：同一件") is None and board_table.skip_hint("整理：仍在等") is None)
+ss.update(DS, actor="示範秘書長", status="dropped")
+many = json.loads(app.task_table_data(json.dumps(list(range(1, 400)))))
+check("the table may ask about a whole board list (300 ids) in one call", many["success"], many.get("message"))
+
 print("send all")
 EV_BEFORE = {i: len(ss.get(i)["events"]) for i in (D1, D2, D3)}
 app = App()
@@ -168,6 +182,12 @@ check("it lists each sent question: id, short question, the answer",
 check("…and not the skipped or failed ones, and asks whether the decisions affect each other",
       f"#{D2}" not in text and "424242" not in text and "互相影響" in text and "重新派工" in text, text)
 check("the result carries the summary's outcome", res["summary"]["success"] and res["summary"]["code"] == "sent" and res["summary"]["to"] == "示範秘書長", res["summary"])
+
+BULK = [decision(f"示範：舊題目 {i}", 60 * 24 * 10) for i in range(130)]
+app = App()
+res = json.loads(app.task_answer_all(json.dumps({"answers": [{"id": i, "text": "不用管"} for i in BULK]})))
+check("「不用管」 on 130 questions in one round: all of them go through (a round used to stop at 100), one summary",
+      res["sent"] == 130 and all(ss.get(i, events=False)["status"] == "done" for i in BULK) and len(app.sent) == 1, (res["sent"], len(app.sent)))
 
 print("the asker is told in the same call (closing the board mid-round loses nobody)")
 D9 = decision("示範：要不要加夜間備份", 30)

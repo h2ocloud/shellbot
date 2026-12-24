@@ -116,4 +116,5 @@
 .btskd{font:600 13.5px/1.35 var(--font);height:30px;padding:0 8px;border-radius:8px;border:1.5px solid rgba(31,36,51,.45);background:#fff;color:#1f2433;color-scheme:light;min-width:9em}
 .btskd option{color:#1f2433;background:#fff}
 .btskh{font-size:12.5px;color:#5b6170}
+.bthint{margin:6px 0 0;padding:4px 8px;border-left:3px solid #c9822b;background:rgba(201,130,43,.08);font-size:13.5px;overflow-wrap:anywhere}
 .btpick.btskip1{border-style:dashed;color:#5b6170}

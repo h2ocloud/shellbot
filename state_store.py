@@ -310,7 +310,7 @@ def question_context(ids, *, keep: int = 60, path=None) -> dict:
     out = {}
     con = _open(path)
     try:
-        for raw in list(dict.fromkeys(int(i) for i in ids))[:200]:
+        for raw in list(dict.fromkeys(int(i) for i in ids))[:300]:     # as many as a board list holds (api_tasks.BOARD_MAX)
             r = con.execute("SELECT * FROM tasks WHERE id=?", (raw,)).fetchone()
             if not r:
                 continue

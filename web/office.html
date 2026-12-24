@@ -2896,7 +2896,7 @@ function tableTellPlan(row, text, mode = 'reply') {
   if (!tl) { const m = tellMiss(row, mode); return m ? { told: false, name: m.name } : { told: null, name: '' }; }
   const line = HOST && HOST.board && HOST.board.lineOf ? HOST.board.lineOf(mode, row.id, row.title, text) : `（看板）#${row.id}「${String(row.title || '').slice(0, 40)}」${mode === 'reply' ? '我的回覆：' + text : (mode === 'done' ? '我做好了' : '留言') + (text ? '：' + text : '')}`;
   const C = tellChat(), sid = C && C.sidOf ? C.sidOf(tl.key) : '';
-  return sid ? { sid, line, name: tl.name } : { key: tl.key, line, name: tl.name };
+  return sid ? { sid, key: tl.key, line, name: tl.name } : { key: tl.key, line, name: tl.name };
 }
 function tableSheets() {
   const now = nowS();

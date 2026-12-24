@@ -130,12 +130,13 @@
     const done = own ? String((d && d.done_when) || r.done_when || '') : '', detail = own ? String((d && d.detail) || '') : '';
     return { own, bud, over: budN != null && !!r.budget_over, done, detail, any: !!(done || detail) };
   }
-  const SKIP_DAYS = [3, 7, 14, 0], SKIP_WORDS = ['不用管', 'Not needed', '対応不要'];   // what the pick writes in each language (web/i18n_ja.js for the last)
+  const BOT = -1, SKIP_DAYS = [BOT, 3, 7, 14, 0], SKIP_WORDS = ['不用管', 'Not needed', '対応不要'];   // what the pick writes in each language (web/i18n_ja.js for the last)
   const isSkip = text => SKIP_WORDS.includes(String(text || '').trim());
-  // The questions asked at least `days` days ago (0: all), oldest first: what the bar fills 「不用管」 into.
+  // The questions asked at least `days` days ago (0: all; BOT: the ones a bot suggested 「不用管」 for, data's skip_hint), oldest first:
+  // what the bar fills 「不用管」 into.
   function skipCandidates(rows, data, days, nowS) {
-    const at = r => askedAt(r, data && data.get(r.id));
-    return rows.filter(r => !days || nowS - at(r) >= days * 86400).sort((a, b) => at(a) - at(b) || a.id - b.id).map(r => r.id);
+    const at = r => askedAt(r, data && data.get(r.id)), hinted = r => { const d = data && data.get(r.id); return !!(d && d.skip_hint); };
+    return rows.filter(r => (days === BOT ? hinted(r) : !days || nowS - at(r) >= days * 86400)).sort((a, b) => at(a) - at(b) || a.id - b.id).map(r => r.id);
   }
   // Items answered 「不用管」 that would tell the same asker, grouped by where the line goes (a tab's sid or a bot's key): a group of two
   // or more is told in one line, on its first item. Answers that are not 「不用管」, and an asker with one, stay as they are.
@@ -154,7 +155,7 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = pure;
   if (typeof document === 'undefined') return;
 
-  const DRAFT_MAX = 1000, DRAFT_KEEP = 60, REL_COOL_S = 1800, RETRY_MS = 8000, DATA_MAX = 200;
+  const DRAFT_MAX = 1000, DRAFT_KEEP = 300, REL_COOL_S = 1800, RETRY_MS = 8000, DATA_MAX = 300;   // 300: a whole board list (api_tasks.BOARD_MAX), so 「不用管」 on all of them keeps every draft
   const MODES = ['notes', 'table'];
   const SHEETS = ['ask', 'p1', 'p2', 'p3', 'p4'];
   const REL_KEYS = { parent: 'boardParent', child: 'boardChild', needs: 'boardNeeds', neededby: 'boardNeededBy' };
@@ -188,12 +189,24 @@
 
     const skipWord = () => tr('Not needed', '不用管');
     const skipDays = () => { const v = Number(env.store.get('boardSkipDays', 7)); return SKIP_DAYS.includes(v) ? v : 7; };
-    const daysWord = d => (d ? tr(`asked ${d}+ days ago`, `問了 ${d} 天以上`) : tr('all of them', '全部'));
+    const daysWord = d => (d === BOT ? tr('Suggested by a bot', 'bot 建議不用管的') : d ? tr(`asked ${d}+ days ago`, `問了 ${d} 天以上`) : tr('all of them', '全部'));
     const skipLive = c => liveOf(c);
     function skipState(c) {
       const live = skipLive(c), cand = skipCandidates(live, st.data, skipDays(), env.nowS()), ids = new Set(cand);
       const empty = live.filter(r => ids.has(r.id) && !draftOf(r.id).trim()).length, filled = live.filter(r => isSkip(draftOf(r.id))).length;
       return { cand: cand.length, empty, filled };
+    }
+    const fillWord = n => (!n ? tr('No empty box to fill', '沒有空格可填') : n === 1 ? tr('Fill “Not needed” into 1 question', '這 1 題填「不用管」') : tr(`Fill “Not needed” into ${n} questions`, `這 ${n} 題填「不用管」`));
+    const undoWord = n => tr(`Take back “Not needed” (${n})`, `收回「不用管」（${n}）`);
+    function syncSkip(body) {                            // the bar's buttons follow the typing in place: the table is not redrawn for it
+      const c = cur(), f = body.querySelector('[data-act="btskipfill"]'), u = body.querySelector('[data-act="btskipundo"]'); if (!c || c.key !== 'ask' || !f || !u) return;
+      const s = skipState(c);
+      if (f.disabled !== !s.empty) f.disabled = !s.empty; if (f.textContent !== fillWord(s.empty)) f.textContent = fillWord(s.empty);
+      if (u.disabled !== !s.filled) u.disabled = !s.filled; if (u.textContent !== undoWord(s.filled)) u.textContent = undoWord(s.filled);
+    }
+    function hintHtml(d) {
+      const h = d && d.skip_hint; if (!h) return '';
+      return `<p class="bthint"><b>${esc(tr(`${h.actor ? env.actorName(h.actor) : 'A bot'} suggests: not needed`, `${h.actor ? env.actorName(h.actor) : 'bot'} 建議不用管`))}</b>${h.why ? ' ' + esc(h.why) : ''}</p>`;
     }
     function skipBarHtml(c) {
       const s = skipState(c), d = skipDays();
@@ -201,8 +214,8 @@
       return `<div class="btskip" role="group" data-guide="board-skip" aria-label="${esc(tr('Clear old questions', '清掉舊題目'))}">` +
         `<span class="btskl">${esc(tr('Old questions:', '舊題目：'))}</span>` +
         `<select class="btskd" data-act="btskipdays" aria-label="${esc(tr('Which questions', '哪些題目'))}">${SKIP_DAYS.map(opt).join('')}</select>` +
-        `<button type="button" class="wa" data-act="btskipfill"${s.empty ? '' : ' disabled'}>${esc(!s.empty ? tr('No empty box to fill', '沒有空格可填') : s.empty === 1 ? tr('Fill “Not needed” into 1 question', '這 1 題填「不用管」') : tr(`Fill “Not needed” into ${s.empty} questions`, `這 ${s.empty} 題填「不用管」`))}</button>` +
-        `<button type="button" class="wa" data-act="btskipundo"${s.filled ? '' : ' disabled'}>${esc(tr(`Take back “Not needed” (${s.filled})`, `收回「不用管」（${s.filled}）`))}</button>` +
+        `<button type="button" class="wa" data-act="btskipfill"${s.empty ? '' : ' disabled'}>${esc(fillWord(s.empty))}</button>` +
+        `<button type="button" class="wa" data-act="btskipundo"${s.filled ? '' : ' disabled'}>${esc(undoWord(s.filled))}</button>` +
         `<span class="btskh">${esc(tr('Nothing closes until you send; boxes you already wrote in are left alone.', '按「送出」才會關掉；已經寫了字的格子不會被蓋掉。'))}</span></div>`;
     }
     const sheetLabel = key => (key === 'ask' ? tr('Waiting for you', '等你決定') : '');
@@ -314,7 +327,7 @@
       const aria = ask ? tr(`Answer to #${r.id}`, `#${r.id} 的回答`) : tr(`Note on #${r.id}`, `#${r.id} 的留言`);
       return `<tr class="btr p${key === 'ask' ? 1 : key.slice(1)}${sent ? ' sent' : ''}${!ask && cb.over ? ' over' : ''}" id="bt-row-${r.id}" data-id="${r.id}">` +
         `<td class="btq"><div class="bth">${head}${sent ? `<span class="btdone">${esc(tr('Sent', '已送出'))}</span>` : ''}</div>` +
-        `<p class="btt">${esc(q)}</p>${bgHtml(r, d, next, notes)}${chipsHtml(chips)}</td>` +
+        `<p class="btt">${esc(q)}</p>${ask ? hintHtml(d) : ''}${bgHtml(r, d, next, notes)}${chipsHtml(chips)}</td>` +
         `<td class="bta">${picks}${act}<textarea class="btbox" data-id="${r.id}" rows="2" maxlength="${DRAFT_MAX}"${dis} placeholder="${esc(boxPlaceholder(r, key))}" aria-label="${esc(aria)}"></textarea>` +
         `<div class="btmsg${msg && msg.bad ? ' bad' : msg && msg.ok ? ' ok' : ''}" data-id="${r.id}" role="status">${msg ? esc(msg.text) : ''}</div></td></tr>`;
     }
@@ -374,8 +387,8 @@
     function sig() {
       const sh = sheets(), c = cur(sh), rs = relState();
       const rows = c.key === 'ask' ? c.rows.map(r => r.id + ':' + r.updated_at + ':' + (r.requester_key || r.requester)) : c.rows.map(r => r.id + ':' + r.updated_at + ':' + actOf(r, c.key));
-      const sk = c.key === 'ask' ? skipState(c) : null;
-      return ['t', st.ver, c.key, sh.map(s => s.key + countOf(s)).join(','), sk ? [skipDays(), sk.cand, sk.empty, sk.filled].join(':') : '', rows.join(','), env.all().length, st.busy, st.sent.size, elsewhere(sh, c),
+      const sk = c.key === 'ask' ? [skipDays(), skipCandidates(skipLive(c), st.data, skipDays(), env.nowS()).length].join(':') : '';   // never the typed text (syncSkip)
+      return ['t', st.ver, c.key, sh.map(s => s.key + countOf(s)).join(','), sk, rows.join(','), env.all().length, st.busy, st.sent.size, elsewhere(sh, c),
         rs.off, st.rel.msg, st.result ? st.result.text : '', env.lang ? env.lang() : ''].join('#');
     }
     const hold = () => st.composing;
@@ -402,6 +415,7 @@
       if (n) n.textContent = tr(`Filled ${f} / ${live}`, `已填 ${f}／${live}`);
       if (s) { s.disabled = st.busy || !f; s.textContent = sendLabel(f, c.key); }
       if (e) e.textContent = elseText(elsewhere(sh, c));
+      syncSkip(body);
     }
     function step(body) {
       ensureData(); prune();
@@ -469,11 +483,10 @@
       for (const ta of body.querySelectorAll('textarea.btbox')) ta.readOnly = true;
       syncFoot(body); const rs = body.querySelector('.btres'); if (rs) rs.textContent = tr('Sending…', '送出中…');
       const plans = new Map(items.map(it => [it.id, env.tellPlan ? env.tellPlan(it.row, it.text, it.action) : null]));
-      for (const g of skipGroups(items, plans)) {
-        const head = plans.get(g[0].id); plans.set(g[0].id, Object.assign({}, head, { line: skipLine(g), group: g.length }));
-        for (const it of g.slice(1)) plans.set(it.id, { grouped: g[0].id, name: head.name });
-      }
-      let r; try { r = await h.answerAll(items.map(x => { const p = plans.get(x.id), o = { id: x.id, text: x.text, action: x.action }; if (p && p.sid) o.tell = { sid: p.sid, line: p.line }; return o; })); } catch (e) { r = { success: false, message: String(e) }; }
+      // An asker with several 「不用管」 is told once, after the answers came back, naming only the ones that went through.
+      const groups = skipGroups(items, plans);
+      for (const g of groups) for (const it of g) plans.set(it.id, Object.assign({ grouped: true }, plans.get(it.id)));
+      let r; try { r = await h.answerAll(items.map(x => { const p = plans.get(x.id), o = { id: x.id, text: x.text, action: x.action }; if (p && p.sid && !p.grouped) o.tell = { sid: p.sid, line: p.line }; return o; })); } catch (e) { r = { success: false, message: String(e) }; }
       r = r || { success: false };
       const by = new Map((r.results || []).map(x => [Number(x.id), x]));
       let told = 0, noTell = []; const got = { reply: 0, note: 0, done: 0 };
@@ -485,7 +498,7 @@
           else st.msgs.set(it.id, { text: OK_WORDS[it.action](), ok: true });
           const p = plans.get(it.id);
           let t = null;
-          if (p && p.grouped) t = null;
+          if (p && p.grouped) t = null;                   // told below, with its group
           else if (p && p.sid) t = { told: !!x.told, name: p.name };
           else if (p && !p.line) t = { told: p.told, name: p.name };
           else { try { t = await env.tellAsker(it.row, it.text, it.action, p && p.group ? p.line : ''); } catch (e) { t = { told: false, name: '' }; } }
@@ -493,6 +506,11 @@
         } else if (x && x.code !== 'empty') st.msgs.set(it.id, { text: x.message || tr('It did not work.', '沒有成功。'), bad: true });
         else if (!x) st.msgs.set(it.id, { text: r.message || tr('It did not work. Try again later.', '沒有成功，稍後再試一次。'), bad: true });
       }));
+      for (const g of groups) {
+        const ok = g.filter(it => by.get(it.id) && by.get(it.id).success); if (!ok.length) continue;
+        let t; try { t = await env.tellAsker(ok[0].row, ok[0].text, 'reply', ok.length > 1 ? skipLine(ok) : ''); } catch (e) { t = { told: false, name: '' }; }
+        if (t && t.told) told++; else if (t && t.told === false) noTell.push(t.name || String(ok[0].row.requester || ''));
+      }
       saveDrafts(); saveActs();
       const sent = items.filter(it => by.get(it.id) && by.get(it.id).success).length, failed = items.length - sent, sm = r.summary || {};
       const parts = [];
