@@ -141,6 +141,26 @@ names(swap)
 b.set("teamskills", "address", "https://elsewhere.example/api/mcp?x=1")
 swap.upstreams[1]._load_token()
 check("an address that cannot be used is not used, however it got there", swap.upstreams[1].url == "" and not names(swap))
+
+
+class Moving(secrets.MemoryBackend):
+    """The person saves another address just after the first of the two values was read."""
+    moved = False
+
+    def get(self, service, name):
+        v = super().get(service, name)
+        if not self.moved and super().get(service, "address"):
+            self.moved = True
+            self.delete(service, "token")
+            self.set(service, "address", "https://another.example/api/mcp")
+        return v
+
+
+b = Moving()
+b.set("teamskills", "token", KEY)
+b.set("teamskills", "address", L.url)
+up = ts.TeamSkillsUpstream(backend=b, on=lambda: True)
+check("read while the address is being changed: the old key never meets the new address", not (up.token and "another.example" in up.url), (bool(up.token), up.url))
 sick = gateway(store(lib_fake.Library(error=True).url)).call_tool("teamskills_get_skill", {})
 check("the library's own error reaches the AI as an error", sick["isError"] is True and sick["content"][0]["text"] == "not today", sick)
 check("an answer that is not JSON stays as it came", ts.lean({"content": [{"type": "text", "text": "plain"}], "isError": False})["content"][0]["text"] == "plain")
@@ -168,6 +188,18 @@ gone.stop()
 check("no answer at all", ts.Library(gone.url, KEY).probe() == "unreachable")
 
 print("== 5. connecting ==")
+
+
+class Reads(secrets.MemoryBackend):
+    def __init__(self):
+        super().__init__()
+        self.read = []
+
+    def get(self, service, name):
+        self.read.append((service, name))
+        return super().get(service, name)
+
+
 desc = json.loads((HERE / "connectors" / "services" / "teamskills.json").read_text(encoding="utf-8"))
 route = desc["routes"][0]
 check("the description and the adapter agree", registry.validate(desc) == [] and registry.validate_adapter(desc, teamskills.ADAPTER) == [], registry.validate(desc))
@@ -261,6 +293,15 @@ res = r.engine.disconnect("teamskills")
 check("disconnecting takes the address and the key out; GitHub's use of the entry keeps it", not r.saved("address") and not r.saved("token") and res["removed"].get("kept_for") == ["github"] and r.saved("token", "github"), res)
 res = r.engine.disconnect("github")
 check("the last one out takes the entry with it", res["success"] and not res["removed"].get("kept_for") and res["removed"]["clis"], res)
+g = Rig("others")
+g.backend = Reads()
+g.engine.backend = g.backend
+g.engine.start("github")
+g.step("done", service="github")
+g.backend.read.clear()
+act = next(s for s in reg.get("github")["routes"][0]["steps"] if s["id"] == "g1")["actions"][0]
+out = g.engine._b_secret_set("github", reg.get("github")["routes"][0], {"value": "github_pat_FAKE0000TOKEN1111FOR2222TESTS3333ONLY4444"})
+check("a service that asks for none of this saves its key as before: written, nothing read first", out["state"] == "saved" and "secret" not in act and not g.backend.read, (out, g.backend.read))
 prot = health.protocols(desc, {}, {"key": {"places": [{"cli": "claude", "entry": "shellbot-gateway", "state": "checked", "why": "", "own": True, "adopted": False}]}})
 check("GitHub's entry alone does not make the library look connected", prot[0]["state"] != "checked", prot)
 

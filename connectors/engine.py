@@ -715,8 +715,9 @@ class Engine:
             return {"state": "refused"}                       # what was saved before stays
         try:
             store = self._secrets(service)
-            if str(store.get(name) or "").strip() != value.strip():
-                for other in (getattr(self.registry.adapter(service), "resets", None) or {}).get(name) or ():
+            goes = (getattr(self.registry.adapter(service), "resets", None) or {}).get(name) or ()
+            if goes and str(store.get(name) or "").strip() != value.strip():
+                for other in goes:
                     store.delete(other)                       # it belonged to the old value
             store.set(name, value)
         except secrets.Unsupported:

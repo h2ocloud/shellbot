@@ -71,13 +71,13 @@ class TeamSkillsUpstream(RemoteUpstream):
         return _words("The team skill library", "團隊 skill 庫")
 
     def _load_token(self) -> None:
+        """The address first, then the key: another address takes the old key out before it is saved, so read in this order
+        an old key never meets a new address."""
+        try:
+            address = clean_address(self._store.get("address"))
+        except Exception:
+            address = ""
         super()._load_token()
-        address = ""
-        if self._code != "unsupported":
-            try:
-                address = clean_address(self._store.get("address"))
-            except Exception:
-                address = ""
         if address != self.url:
             self._client = None                   # another library: another session
         self.url = address
