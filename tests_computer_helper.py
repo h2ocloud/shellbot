@@ -18,6 +18,7 @@ Skips (and exits 0) off macOS or without swiftc: the suite also runs on Windows.
 
 Run: .venv/bin/python tests_computer_helper.py
 """
+import contextlib
 import json
 import os
 import re
@@ -421,7 +422,8 @@ try:
             s.close()
 
             s = connect()
-            s.sendall(b"x" * (70 * 1024) + b"\n")
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):      # it may answer and close before the whole line is sent
+                s.sendall(b"x" * (70 * 1024) + b"\n")
             buf = b""
             try:
                 while not buf.endswith(b"\n"):

@@ -434,12 +434,16 @@ def run(browser, base, engine):
         if reduced:
             check("reduce motion: the banner's red does not move", rng[True] < 0.6, rng)
         else:
-            fr.evaluate("__office.forceIdle()")
-            page.wait_for_timeout(300)
-            f0 = fr.evaluate("__office.frames()")
-            page.wait_for_timeout(2000)
-            f1 = fr.evaluate("__office.frames()")
-            check("idle with a pulsing alert up: the office still draws at about 5 fps (not 20)", fr.evaluate("__office.isActive()") is False and 5 <= f1 - f0 <= 14, (f1 - f0, fr.evaluate("__office.isActive()")))
+            # A late refresh on a busy machine wakes the office once, on purpose: measure again. A pulse that kept it awake fails every round.
+            for _ in range(6):
+                fr.evaluate("__office.forceIdle()")
+                page.wait_for_timeout(300)
+                f0 = fr.evaluate("__office.frames()")
+                page.wait_for_timeout(2000)
+                drawn, awake = fr.evaluate("__office.frames()") - f0, fr.evaluate("__office.isActive()")
+                if awake is False:
+                    break
+            check("idle with a pulsing alert up: the office still draws at about 5 fps (not 20)", awake is False and 5 <= drawn <= 14, (drawn, awake))
         page.context.close()
     check("normal motion: the banner's red pulses", rng[False] > rng[True] + 0.6 and rng[False] > 1.0, rng)
 
