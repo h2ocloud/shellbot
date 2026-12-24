@@ -39,6 +39,7 @@ import bot_clones as C  # noqa: E402
 import bot_names  # noqa: E402
 import bots  # noqa: E402
 import caller_tab  # noqa: E402
+import launch_cmd  # noqa: E402
 import main  # noqa: E402
 
 main.CONFIG_FILE = TMP / "config.json"
@@ -210,6 +211,11 @@ T = {10: (1, "tmux"), 20: (10, "-zsh"), 21: (20, "claude"), 22: (21, "/bin/zsh -
 above = lambda pid: caller_tab.tab_above(pid, T, {20: "s1", 30: "s2"}, "bots-clone")
 check("the tab whose pane is above the waiting command", above(23) == "s1" and above("23") == "s1")
 check("another tab's own process does not count: it is not this command", above(31) == "" and above(30) == "" and above(50) == "")
+runs = lambda line: caller_tab.runs(line, "bots-clone")
+check("sfctl itself, behind any Python", all(map(runs, ("python3 /x/sfctl bots-clone", "/a/Python.app/Contents/MacOS/Python -u /x/sfctl.py bots-clone --task a", "/x/sfctl bots-clone", "python3.13 -I sfctl bots-clone"))))
+check("not a command that only has the words in it", not any(map(runs, (
+    "python3 /x/sfctl delegate a sfctl bots-clone", "python3 /x/sfctl send s1 use sfctl bots-clone", "claude --append-system-prompt sfctl bots-clone", "zsh -c sfctl bots-clone",
+    "python3 -c sfctl bots-clone", "python3 /x/other.py /x/sfctl bots-clone", "vim /x/sfctl bots-clone", "python3 /x/notsfctl bots-clone", "python3 /x/sfctl bots-clones", "python3 /x/sfctl", "python3", ""))))
 check("a process outside every tab, one that is not there, a word, nothing", [above(x) for x in (40, 999, "x", None, -1, 0)] == [""] * 6)
 tmux = shutil.which("tmux")
 if tmux and os.name != "nt":
@@ -282,6 +288,22 @@ for roster_cmd, tab in ((FREE, "claude --permission-mode acceptEdits"), (FREE, "
     check(f"a tab started with less: exactly its own command ({tab.split('/')[-1][:48]})", got == tab and main._canonical_cmd(got) == got, got)
 check("a tab whose command would grow more permissions when started again: not taken over", all(main._canonical_cmd(x) != x and own(CODEX, x, "示範") == "" for x in ("codex",))
       and own(FREE + " --effort high", "claude", "示範") == "")
+PLAN = "claude --permission-mode plan"
+for tab, want in ((PLAN + " -c", PLAN), ("claude -r 'my work' --permission-mode plan", PLAN), (PLAN + " --resume", PLAN), ("claude --resume=x --fork-session --permission-mode plan", PLAN),
+                  (PLAN + " --from-pr 12", PLAN), ("env -u X " + PLAN + " --continue", "env -u X " + PLAN), (f"zsh -lc 'cd /x && {PLAN} -c'", f"zsh -lc 'cd /x && {PLAN}'"),
+                  (main.CODEX_LAUNCHER + " -a never resume --last -s read-only", main.CODEX_LAUNCHER + " -a never -s read-only"),
+                  (main.CODEX_LAUNCHER + " resume my-name --all -a never -s read-only", main.CODEX_LAUNCHER + " -a never -s read-only"),
+                  (main.CODEX_LAUNCHER + " -c model=x -a never -s read-only", main.CODEX_LAUNCHER + " -c model=x -a never -s read-only"),
+                  ("gemini -r latest --approval-mode default", "gemini --approval-mode default"), ("opencode -s ses_1 --x", "opencode --x"),
+                  ("pi --session /a/b.jsonl -nc", "pi -nc"), ("agy --conversation 12 --mode plan", "agy --mode plan"), ("cursor-agent --resume 12 --x", "cursor-agent --x"),
+                  (PLAN + " --settings '{\"a\": \"-c\"}'", PLAN + " --settings '{\"a\": \"-c\"}'")):
+    check(f"always a new conversation ({tab.split('/')[-1][:44]})", launch_cmd.new_conversation(tab) == want, launch_cmd.new_conversation(tab))
+    check("…taken over like that, or not at all", own(FREE, tab, "示範") in (want, ""), own(FREE, tab, "示範"))
+for tab in ("claude -cr", "claude -rname", "claude '-c'", 'claude "--resume" x', "claude --allowedTools Read -c 'Bash(rm *)'", "claude --allowedTools Read --continue Bash", "claude -c; exec zsh",
+            'bash -c "claude -c $X"', "somecli --resume", "somecli -c", "npx -y claude -c", "cursor-agent resume", "cursor-agent ls", "grok -rABC", main.CODEX_LAUNCHER + " fork --last 'go on'"):
+    check(f"one that cannot be told for sure: no clone ({tab.split('/')[-1][:44]})", launch_cmd.new_conversation(tab) == "" and own(FREE, tab, "示範") == "" and own(tab, "", "示範") == "",
+          (launch_cmd.new_conversation(tab), own(FREE, tab, "示範"), own(tab, "", "示範")))
+check("an original asleep whose own command goes on with its last conversation: the clone does not", own(FREE + " --continue", "", "示範") == FREE and own(FREE + " -c", FREE + " -c", "示範") == FREE)
 check("nor one with something of its conversation left in it", own(FREE, f"claude --permission-mode plan --fork {U}", "示範") == "" and own("pi", "pi --x /a/b.jsonl", "示範") == "")
 home, app = reset(), App()
 app.sessions["s91"] = Tab("s91", f"claude --permission-mode acceptEdits {persona} --session-id {U}", "示範")

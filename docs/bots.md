@@ -320,6 +320,8 @@ is kept in its folder as `.base/`, to compare with later.
   closed, its roster entry gone, its folder and a file of what it learned (`handback.md`) kept under the original's `clones/`.
 - A clone makes no clones, and a bot clones only itself (a primary bot, any). Who asks is read from the waiting `sfctl`
   process and the tab it runs in (`caller_tab.py`), not from `$SF_SID`; where that cannot be read, it is refused.
+- It always starts a new conversation: whatever takes an old one up (`-c`, `--resume`, `resume --last` …) is left out, and a
+  command where that cannot be told for sure makes no clone (`launch_cmd.new_conversation`).
 - It starts with the very command its original's open tab runs (`api_bot_clones.own_command`), so it is allowed what the
   original is, no more. Where that command cannot be taken over as it is, no clone is made.
 - `clone_of` is never taken from the page. Renaming the original carries its clones along; deleting it leaves them as

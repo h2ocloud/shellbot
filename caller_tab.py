@@ -2,13 +2,17 @@
 
 `sfctl` talks to the app through files, so there is no connection to ask, and `$SF_SID` is only a word the caller may
 change or leave out. But sfctl waits for its answer: while it waits its process is there, and its parents lead to the
-pane of the tab it runs in. The process has to be the very command (`needle` in its words), so naming another tab's
+pane of the tab it runs in. The process has to be `sfctl <needle>` itself, so naming another tab's
 process does not help. No answer (Windows, no tmux, a process of its own outside every tab) is "": the caller refuses.
 """
+import re
 import subprocess
 
 import tmux_sessions
 from sf_log import _dlog
+
+_PYTHON = re.compile(r"[Pp]ython[\d.]*")
+_PLAIN_FLAG = re.compile(r"-[uIsEBOSPbdqv]+")       # not -c or -m: what follows them is not a file
 
 
 def processes() -> dict:
@@ -26,14 +30,23 @@ def processes() -> dict:
     return table
 
 
+def runs(line: str, needle: str) -> bool:
+    """Is this command line `sfctl <needle> …` itself (behind its Python), not one that only has the words in it?"""
+    words = line.split()
+    if words and _PYTHON.fullmatch(words[0].rsplit("/", 1)[-1]):
+        words.pop(0)
+        while words and _PLAIN_FLAG.fullmatch(words[0]):
+            words.pop(0)
+    return len(words) > 1 and words[0].rsplit("/", 1)[-1] in ("sfctl", "sfctl.py") and words[1] == needle
+
+
 def tab_above(pid, table: dict, panes: dict, needle: str) -> str:
     """The sid whose pane is `pid` or above it, when `pid` really runs `needle`. panes: {pane pid: sid}."""
     try:
         pid = int(pid)
     except (TypeError, ValueError):
         return ""
-    words = table.get(pid, (0, ""))[1].split()
-    if needle not in words or not any("sfctl" in w for w in words[:words.index(needle)]):
+    if not runs(table.get(pid, (0, ""))[1], needle):
         return ""
     for _step in range(64):
         if pid in panes:

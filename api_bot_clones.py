@@ -35,7 +35,6 @@ TASK_MAX = 8000
 _BUSY = set()
 _BUSY_LOCK = threading.Lock()      # guards _BUSY only, never held while a tab is opened or a file written
 _UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
-_SESSION = re.compile(rf"""\s+(?:resume\s+{_UUID}|--session(?:-id)?(?:=|\s+)(?:'[^']*'|"[^"]*"|[^\s'"]+))(?=\s|$)""")
 _LEFT = re.compile(rf"{_UUID}|\.jsonl\b|persona\.md")
 
 
@@ -48,8 +47,8 @@ def _fail(code, en, zh, **extra) -> dict:
 
 
 def _bare(cmd: str, role: str) -> str:
-    """A bot's command without its conversation and without the persona file ShellBot added to it."""
-    out = _SESSION.sub("", launch_cmd.without_session(cmd))
+    """A bot's command for a new conversation, without the persona file ShellBot added to it. "" when that cannot be told."""
+    out = launch_cmd.new_conversation(cmd)
     flag = bots.persona_flag(out)
     return out.replace(f" {flag} {shlex.quote(str(bots.persona_file(role)))}", "").strip() if flag else out.strip()
 
@@ -57,11 +56,11 @@ def _bare(cmd: str, role: str) -> str:
 def own_command(cmd: str, tab_cmd: str, role: str) -> str:
     """What a clone of `role` starts with: the very command its original's open tab runs, so it is allowed exactly what the
     original is, in any CLI and without a list of flags. No open tab: the roster's command, the one the original would start
-    with. "" when the tab's command cannot be taken over as it is (something of its conversation is left in it, or starting
-    it again would make it freer: main._canonical_cmd)."""
+    with. Always a new conversation (launch_cmd.new_conversation). "" when the command cannot be taken over as it is: it might
+    still take the original's conversation up, or starting it again would make it freer (main._canonical_cmd)."""
     started = main._canonical_cmd                            # what starting a tab makes of a command
-    roster = started(_bare(cmd, role) or "claude")
-    if not tab_cmd:
+    roster = started(_bare(cmd or "claude", role))
+    if not tab_cmd or not roster:
         return roster
     own = _bare(tab_cmd, role)
 
@@ -146,8 +145,8 @@ class BotClonesApiMixin:
             tab = self.sessions.get(self._clone_tab(role, cfg))
             new["cmd"] = own_command(str(new.get("cmd") or ""), getattr(tab, "cmd", "") or "", role)
             if not new["cmd"]:
-                return _fail("freer", "Its tab was started in a way a clone cannot take over without getting more permissions; restart its tab first",
-                             "本尊分頁的啟動方式沒辦法照樣給分身（分身會變得權限比較高），所以沒有開；請先重新啟動本尊的分頁")
+                return _fail("freer", "The way it was started cannot be passed on to a clone: the clone would have more permissions, or go on in the same conversation. Restart its tab first",
+                             "本尊的啟動方式沒辦法照樣給分身（分身會變得權限比較高，或接到本尊的對話），所以沒有開；請先重新啟動本尊的分頁")
             bot_clones.snapshot(role, name)
             made = name
 

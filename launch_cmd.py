@@ -204,6 +204,71 @@ def without_session(cmd: str) -> str:
     return _PINNED.sub("", cmd or "").strip()
 
 
+# How each CLI takes an old conversation up again: (flags alone, flags with an optional value, flags with a value).
+_CONVERSATION = {
+    "claude": ({"-c", "--continue", "--fork-session"}, {"-r", "--resume", "--from-pr", "--teleport"}, {"--session-id"}),
+    "codex": ({"--last", "--all", "--include-non-interactive"}, set(), set()),       # after `resume` / `fork`
+    "gemini": (set(), {"-r", "--resume"}, {"--session-id", "--session-file"}),
+    "grok": ({"-c", "--continue", "--fork-session"}, {"-r", "--resume"}, {"-s", "--session-id"}),
+    "opencode": ({"-c", "--continue", "--fork"}, set(), {"-s", "--session"}),
+    "pi": ({"-c", "--continue", "-r", "--resume"}, set(), {"--session", "--session-id", "--fork"}),
+    "agy": ({"-c", "-continue", "--continue"}, set(), {"-conversation", "--conversation"}),
+    "cursor-agent": ({"--continue"}, {"--resume"}, set()),
+}
+_WORD = re.compile(r"""(?:[^\s'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""", re.S)
+_TAKES_UP = re.compile(r"""(?<![\w-])(?:-{1,2}(?:continue|resume|session|session-id|conversation|fork|fork-session|from-pr|teleport|last|restore)"""
+                       r"""|-[A-Za-z]*[crs][A-Za-z]*|resume|continue|fork)(?![\w-])""")
+
+
+def new_conversation(cmd: str) -> str:
+    """The command without anything that takes an old conversation up (`-c`, `-r x`, `resume --last` …), the rest as it is
+    written; "" when that cannot be told for sure: a CLI not known here, a script, letters run together (`-cr`), or a word
+    that would become the value of the flag before the one taken out (`--allowedTools Read -c Bash`)."""
+    cmd = (cmd or "").strip()
+    prefix, rest = split_prefix(cmd)
+    wrapped = shell_wrapper(rest)
+    if wrapped:
+        inner = new_conversation(wrapped[2])
+        return f"{prefix} {wrapped[0]}{wrapped[1]}{inner}{wrapped[1]}".strip() if inner else ""
+    spans = [m.span() for m in _WORD.finditer(rest)]
+    raw = [rest[a:b] for a, b in spans]
+    if not raw:
+        return ""
+    bare = re.sub(r"""\\.|'[^']*'|"(?:[^"\\]|\\.)*\"""", "", rest, flags=re.S)
+    exe = _exe_name(raw[0].strip("'\""))
+    cli = ("claude" if launches_claude(rest) else "pi" if launches_pi(rest) else "codex" if exe in ("codex", "sf-codex")
+           else "cursor-agent" if exe == "agent" else exe)
+    if cli not in _CONVERSATION or runs_in_shell(rest) or re.search(r"""['"`;&|<>()\n]""", bare):
+        return "" if _TAKES_UP.search(rest) else cmd
+    alone, maybe, valued = _CONVERSATION[cli]
+    if cli == "codex" and not {"resume", "fork"} & set(raw):
+        return cmd
+    out, i, took = [raw[0]], 1, False
+    while i < len(raw):
+        word, name = raw[i], raw[i].split("=", 1)[0]
+        value = i + 1 < len(raw) and not raw[i + 1].startswith("-")
+        if word == "--":
+            out += raw[i:]
+            break
+        if name in alone or name in maybe or name in valued or (cli == "codex" and word in ("resume", "fork")):
+            i += 2 if "=" not in word and value and name not in alone else 1
+            took = True
+            continue
+        plain = "".join(shlex.split(word))
+        if plain != word and plain.split("=", 1)[0] in alone | maybe | valued | {"resume", "fork"}:
+            return ""                                                       # the same flag, written in quotes
+        if took and not word.startswith("-"):
+            return ""                                                       # a prompt, or a value the flag before would now take
+        if cli != "pi" and re.match(r"-[A-Za-z]{2,}", word) and any(f[1] in word[1:] for f in alone | maybe | valued if len(f) == 2):
+            return ""
+        if cli == "cursor-agent" and word in ("resume", "ls", "persist"):
+            return ""
+        out.append(word)
+        took = False
+        i += 1
+    return f"{prefix} {' '.join(out)}".strip()
+
+
 def claude_resume(tokens: list, csid: str):
     """`claude …` → [program, --resume <csid>, the options as written], or None for
     a subcommand (`claude mcp …`). The old session id goes, and so does an
