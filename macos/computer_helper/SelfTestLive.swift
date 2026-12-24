@@ -96,6 +96,8 @@ final class FakeLive: LiveBackend {
     func pid(bundleID: String) -> Int32? { pids[bundleID] }
     var openedPids: [Int32] = []
     func appElements(pid: Int32, limit: Int) -> (title: String, items: [LiveElement]) { ("Inbox", appElems[pid] ?? []) }
+    var appFocuses: [Int32: (role: String, editable: Bool)] = [:]
+    func appFocus(pid: Int32) -> (role: String, editable: Bool)? { appFocuses[pid] }
     func openPageNames(pid: Int32, wait: Bool) { openedPids.append(pid) }
     var pages: [String]? = nil
     var pagesNext: [String]?? = nil
@@ -231,6 +233,7 @@ extension SelfTest {
         ("test_free_run_steps_asked_only_for_the_app_kind_run", testFreeRunRuns),
         ("test_free_run_irreversible_steps_still_ask", testFreeRunStillAsks),
         ("test_free_run_delete_key_in_a_mail_or_chat_list_asks", testFreeRunDeleteKeyInList),
+        ("test_delete_in_a_web_area_is_typing_only_when_it_can_be_edited_in_a_measured_app", testDeleteInEditableArea),
         ("test_free_run_goes_by_page_names_only_in_chrome_other_browsers_ask_every_step", testFreeRunOtherBrowsers),
         ("test_close_button_and_trash_drop_ask_in_every_mode", testCloseButtonAndTrashAsk),
         ("test_hit_under_the_frame_skips_macos_screen_layers_and_finds_the_app", testHitUnderFrameOwner),
@@ -1531,7 +1534,46 @@ extension SelfTest {
         try asks("click", ["x": 400, "y": 300, "commit": true], "a step the AI marked commit")
     }
 
-    /// Delete and Forward Delete in a mail or chat app where the focus is not a text field: a list there deletes what is selected
+    /// A web area in a mail app takes Delete as text only when it can be edited, in an app measured on a real Mac. Not editable,
+    /// not readable, or an app nobody measured: it asks. No app is measured yet, so today every web area there asks.
+    static func testDeleteInEditableArea() throws {
+        let mail = "com.apple.mail"
+        func area(_ editable: Bool, _ app: String = mail, _ role: String = "AXWebArea") -> HitInfo {
+            HitInfo(role: role, title: "Message", pid: 520, bundleID: app, editable: editable)
+        }
+        for keys in ["delete", "forwarddelete", "ctrl+h"] {
+            func deletes(_ f: HitInfo?, _ editors: Set<String> = [mail]) -> Bool {
+                LiveRules.deleteKeyInList(category: .communication, keys: keys, focused: f, editors: editors)
+            }
+            try expect(!deletes(area(true)), "\(keys) in a message being written, measured app: typing")
+            try expect(!deletes(area(true, "com.apple.Mail")), "\(keys): the bundle id in any case")
+            try expect(deletes(area(false)), "\(keys) in a message being read: deletes it")
+            try expect(deletes(nil), "\(keys) where the focus cannot be read: asks")
+            try expect(deletes(area(true, "com.example.chat")), "\(keys) in an app nobody measured: asks")
+            try expect(deletes(area(true), []), "\(keys) with no app measured: asks")
+            try expect(deletes(area(true, mail, "AXTable")) && deletes(area(true, mail, "AXGroup")), "\(keys): only a web area counts")
+        }
+        // what makes an area editable: its value can be set; an error in reading that is a no
+        try expect(LiveRules.editableArea(role: "AXWebArea", settable: true) && !LiveRules.editableArea(role: "AXWebArea", settable: false)
+                   && !LiveRules.editableArea(role: "AXWebArea", settable: nil) && !LiveRules.editableArea(role: "AXGroup", settable: true),
+                   "editable: a web area whose value can be set, nothing else")
+        // as shipped, through the broker: both ask, since no app is on the list
+        try expect(LiveRules.measuredEditors.isEmpty, "an app goes on the list only with what a real Mac showed (change this test with it)")
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        fake.front = RunningApp(name: "Mail", bundleID: mail, pid: 520, active: true)
+        for editable in [true, false] {
+            fake.focusedHit = area(editable)
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            let before = fake.performed.count
+            let r = rig.broker.handle(line: req("key", ["keys": "delete", "seq": seq]), caller: callerIn(paneA))
+            try expect(r.status == "waiting_for_person" && fake.performed.count == before, "Delete in Mail's web area (editable: \(editable)) asks: \(r.status)")
+            if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+        }
+    }
+
+    /// Delete and Forward Delete (and macOS's other keys for them) in a mail or chat app where the focus is not a text field: a list there deletes what is selected
     /// (a mail, a conversation), so it asks while steps are not asked one by one, with the red line cmd+delete gets (12/24 review:
     /// a mail could be deleted unasked). In a text field it is typing. A focus that cannot be read asks. Finder and TextEdit are not
     /// changed: a bare Delete there runs (in Finder cmd+delete is what trashes).
@@ -1561,7 +1603,8 @@ extension SelfTest {
         func at(_ role: String, _ title: String = "", subrole: String = "") -> HitInfo {
             HitInfo(role: role, title: title, pid: 520, bundleID: fake.front?.bundleID, subrole: subrole)
         }
-        let deletes = ["delete", "backspace", "forwarddelete", "fn+delete", "option+delete", "shift+forwarddelete"]
+        let deletes = ["delete", "backspace", "forwarddelete", "fn+delete", "option+delete", "shift+forwarddelete",
+                       "ctrl+h", "ctrl+d", "ctrl+k", "ctrl+option+h", "ctrl+shift+k"]
         for app in ["com.apple.mail", "com.apple.MobileSMS", "com.microsoft.Outlook"] {
             fake.front = RunningApp(name: app, bundleID: app, pid: 520, active: true)
             for focus in [at("AXTable", "Messages"), at("AXRow"), at("AXOutline", "Mailboxes"), at("AXList", "Conversations"), at("AXGroup"),
@@ -1570,12 +1613,15 @@ extension SelfTest {
             }
             for focus in [at("AXTextArea", "Message body"), at("AXTextField", "To:"), at("AXTextField", "Search", subrole: "AXSearchField"),
                           at("AXComboBox", "Subject"), at("AXSearchField", "Search")] {
-                for keys in ["delete", "forwarddelete"] { try step(app, keys, focus, asks: false) }
+                for keys in ["delete", "forwarddelete", "ctrl+h", "ctrl+d", "ctrl+k"] { try step(app, keys, focus, asks: false) }
             }
+            // the letters alone, other letters with ctrl and the arrows are not deletes
+            for keys in ["h", "d", "k", "ctrl+a", "ctrl+e", "ctrl+n", "down"] { try step(app, keys, at("AXTable", "Messages"), asks: false) }
         }
         // other kinds of app are not changed
         try step("com.apple.finder", "delete", HitInfo(role: "AXOutline", title: "", pid: 520, bundleID: "com.apple.finder"), asks: false)
         try step("com.apple.finder", "forwarddelete", nil, asks: false)
+        try step("com.apple.finder", "ctrl+h", nil, asks: false)
         try step("com.apple.TextEdit", "delete", HitInfo(role: "AXTextArea", title: "", pid: 520, bundleID: "com.apple.TextEdit"), asks: false)
         try expect(bad.isEmpty, bad.joined(separator: "; "))
     }

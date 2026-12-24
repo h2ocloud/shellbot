@@ -366,6 +366,10 @@ extension Broker {
         liveState.setBackgroundApp(pane, (pid, app))
         var result: [String: Any] = [:]
         backgroundList(&result, pane: pane, pid: pid, bundle: app, live: live)
+        // in a mail or chat app: where the focus is, by its kind only (a message being written, or one being read)
+        if LiveRules.category(bundleID: app) == .communication, let f = live.appFocus(pid: pid) {
+            result["focus"] = ["role": f.role, "editable": f.editable] as [String: Any]
+        }
         return (Reply(id: id, ok: true, status: "ok", result: result, error: nil), .L1, session.id, nil, [])
     }
 

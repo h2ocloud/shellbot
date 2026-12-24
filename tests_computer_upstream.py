@@ -222,6 +222,10 @@ texts = [c.get("text", "") for c in out["content"]]
 check("a background step's reply: no image, the listing after it, and JSON without the element list",
       all(c["type"] == "text" for c in out["content"]) and "Background" in texts[0] and "#2 AXTextField" in texts[0]
       and '"elements"' not in texts[-1], texts)
+for editable, says in ((True, "Focus in that app: AXWebArea, an editable web area."), (False, "Focus in that app: AXWebArea, not an editable web area.")):
+    t = cu._look_text({**bg["result"], "focus": {"role": "AXWebArea", "editable": editable}}, bg["result"]["frame"], "ok")
+    check(f"a background look in a mail app says where the focus is, by its kind (editable: {editable})", says in t, t)
+check("no focus reported: nothing said about it", "Focus in that app" not in cu._look_text(bg["result"], bg["result"]["frame"], "ok"))
 appr = {"ok": True, "status": "approved", "result": {"approval_id": "ap-1", "session": {"mode": "foreground", "seconds_left": 900, "live": True, "background": True}}}
 said = up()._sentence("wait", appr)
 check("an approved background session: look with app, press and set text, no picture, ends when the app comes forward",

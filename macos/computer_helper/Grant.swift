@@ -182,10 +182,7 @@ enum GrantRules {
     /// Typed text that goes on after a line break (another break counts; "\r\n" is one): the Return may already have sent,
     /// opened or run something, and what follows lands where nothing was read. While a grant is in play it asks, and no kind
     /// covers it. Text with one break at its very end (a line, then Return) is judged by the other rules as before.
-    static func textAfterBreak(_ text: String?) -> Bool {
-        guard let t = text, let i = t.firstIndex(where: { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }) else { return false }
-        return t.index(after: i) < t.endIndex
-    }
+    static func textAfterBreak(_ text: String?) -> Bool { text.map(LiveRules.goesOnAfterBreak) ?? false }
 
     /// The kinds a set of reasons used: what the grant covered on a step that ran because of it.
     static func kinds(_ reasons: Set<AskReason>) -> Set<GrantKind> {

@@ -69,6 +69,8 @@ struct HitInfo: Equatable {
     var valueHead: String = ""
     /// A "Continue" on another service's sign-in page (LiveRules.isConsentPage): it hands out access.
     var consent: Bool = false
+    /// The focus is a web area that can be edited (LiveRules.editableArea). Only the focus is read for it; not read: false.
+    var editable: Bool = false
 }
 
 /// What a step carries besides its op, from the request side (Broker): where it lands, the hit that was checked (or that the
@@ -553,6 +555,8 @@ protocol LiveBackend: AnyObject {
     func pid(bundleID: String) -> Int32?
     /// Background mode: the elements of one app's own window (its focused or main window), wherever it is and whatever covers it.
     func appElements(pid: Int32, limit: Int) -> (title: String, items: [LiveElement])
+    /// Background mode: what kind of thing has the focus inside this app, in front or not (nil: it cannot be read). No name, no text.
+    func appFocus(pid: Int32) -> (role: String, editable: Bool)?
     /// Background mode: have this browser (by pid, in front or not) open its pages' elements, as openPageNames does for the front one.
     func openPageNames(pid: Int32, wait: Bool)
     func bundleID(pid: Int32) -> String?
@@ -900,6 +904,26 @@ final class RealLiveBackend: LiveBackend {
         return list(pid: pid, display: nil, limit: limit, menuBar: false)
     }
 
+    func appFocus(pid: Int32) -> (role: String, editable: Bool)? {
+        guard AXIsProcessTrusted(), pid > 0 else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.4)
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &ref) == .success,
+              let r = ref, CFGetTypeID(r) == AXUIElementGetTypeID() else { return nil }
+        let el = r as! AXUIElement  // swiftlint:disable:this force_cast
+        let role = RealLiveBackend.string(el, kAXRoleAttribute)
+        return role.isEmpty ? nil : (role, RealLiveBackend.editable(el, role: role))
+    }
+
+    /// Whether a web area's value can be set; any error reads as not editable.
+    static func editable(_ el: AXUIElement, role: String) -> Bool {
+        guard role == "AXWebArea" else { return false }
+        var settable = DarwinBoolean(false)
+        let read = AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &settable) == .success
+        return LiveRules.editableArea(role: role, settable: read ? settable.boolValue : nil)
+    }
+
     func openPageNames(pid: Int32, wait: Bool) {
         WebOpeners.shared.refreshIfStale()
         guard AXIsProcessTrusted(), let app = NSRunningApplication(processIdentifier: pid), LiveRules.opensOnRequest(bundleID: app.bundleIdentifier) else { return }
@@ -1218,7 +1242,7 @@ final class RealLiveBackend: LiveBackend {
         let head = LiveRules.oneLineFields.contains(role) && subrole != "AXSecureTextField"
             ? String(RealLiveBackend.string(el, kAXValueAttribute).prefix(32)) : ""
         return HitInfo(role: role, title: String(label.prefix(120)), pid: pid, bundleID: bundleID(pid: pid), subrole: subrole, valueHead: head,
-                       consent: RealLiveBackend.consents(el, role: role, title: label))
+                       consent: RealLiveBackend.consents(el, role: role, title: label), editable: RealLiveBackend.editable(el, role: role))
     }
 
     // MARK: input

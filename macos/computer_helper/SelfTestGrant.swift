@@ -556,6 +556,13 @@ extension SelfTest {
         try expect(els.count == 3 && els.allSatisfy { $0["x"] == nil } && els.first?["title"] as? String == "Flag",
                    "it lists that app's own window, without coordinates")
         try expect(fake.performed.isEmpty, "a look does nothing")
+        // where the focus is in a mail app: its kind and whether it can be edited, no name and no text; not read: nothing said
+        try expect(r.result?["focus"] == nil, "a focus that cannot be read is not reported")
+        for editable in [true, false] {
+            if let pid = fake.pids[mail] { fake.appFocuses[pid] = ("AXWebArea", editable) }
+            let f = rig.broker.handle(line: req("look", ["app": mail]), caller: bound()).result?["focus"] as? [String: Any]
+            try expect(f?.count == 2 && f?["role"] as? String == "AXWebArea" && f?["editable"] as? Bool == editable, "the focus by its kind only: \(String(describing: f))")
+        }
         fake.pids[mail] = nil
         try expect(rig.broker.handle(line: req("look", ["app": mail]), caller: bound()).status == "app_not_found", "an app that is not running")
         // a grant's later sessions are background ones only when its window's background box was shown and ticked
@@ -774,7 +781,7 @@ extension SelfTest {
         for kinds: Set<GrantKind> in [[.send], [.publish], [.send, .publish]] {
             let (rig, fake) = mailRig(kinds)
             fake.focusedHit = HitInfo(role: "AXTable", title: "", pid: 600, bundleID: mail)
-            for keys in ["delete", "forwarddelete"] {
+            for keys in ["delete", "forwarddelete", "ctrl+h", "ctrl+d", "ctrl+k"] {
                 try asks(rig, bound(), fake, try step(rig, bound(), fake, "key", ["keys": keys]), "\(keys) in the Mail list with \(kinds) ticked")
             }
         }
@@ -783,6 +790,7 @@ extension SelfTest {
             fake.focusedHit = HitInfo(role: role, title: "", pid: 600, bundleID: mail)
             try runs(try step(rig, bound(), fake, "key", ["keys": "delete"]), fake, "Delete in the Mail list (\(role)), delete ticked", kinds: ["delete"])
         }
+        try runs(try step(rig, bound(), fake, "key", ["keys": "ctrl+h"]), fake, "ctrl+h in the Mail list, delete ticked", kinds: ["delete"])
         fake.focusedHit = HitInfo(role: "AXTextArea", title: "Message", pid: 600, bundleID: mail)
         let typing = try step(rig, bound(), fake, "key", ["keys": "delete"])
         try expect(typing.0.status == "done" && typing.0.result?["granted"] == nil,
@@ -797,8 +805,15 @@ extension SelfTest {
     static func testTextAfterBreak() throws {
         for (text, want) in [("abc", false), ("abc\n", false), ("abc\r\n", false), ("abc\r", false), ("", false),
                              ("x\nsecond line", true), ("x\r\nsecond", true), ("\n\n", true), ("abc\n\t", true), ("\nabc", true),
-                             ("a\rb", true), ("line\n\n", true)] {
+                             ("a\rb", true), ("line\n\n", true), ("one\u{2028}two", true), ("one\u{2029}two", true), ("\u{2028}\u{2029}", true),
+                             ("one\u{2028}", false), ("one\u{2029}", false), ("a\n\u{301}", true)] {
             try expect(GrantRules.textAfterBreak(text) == want, "\(text.debugDescription): after a break \(want)")
+        }
+        // every character that is typed as Enter (LiveRules.isBreak), all of Unicode looked through: the same list decides here
+        let breaks = (UInt32(0)...0x10FFFF).compactMap(Unicode.Scalar.init).filter(LiveRules.isBreak)
+        try expect(breaks.count == 8, "the breaks: \(breaks.map { $0.value })")
+        for b in breaks {
+            try expect(GrantRules.textAfterBreak("a\(b)b") && !GrantRules.textAfterBreak("a\(b)"), "U+\(String(b.value, radix: 16)) between words counts, at the end not")
         }
         let textEdit = "com.apple.TextEdit"
         let rig = Rig()
@@ -806,7 +821,7 @@ extension SelfTest {
         fake.front = RunningApp(name: "TextEdit", bundleID: textEdit, pid: 700, active: true)
         fake.focusedHit = HitInfo(role: "AXTextArea", title: "", pid: 700, bundleID: textEdit)
         _ = ask(rig, bound(), apps: [textEdit], grant: GrantChoice(hours: 1, kinds: [.send, .delete, .publish], sites: false), live: fake)
-        for text in ["x\nsecond line", "\n\n\n\n", "hello\r\nworld"] {
+        for text in ["x\nsecond line", "\n\n\n\n", "hello\r\nworld", "one\u{2028}two", "one\u{2029}two"] {
             try asks(rig, bound(), fake, try step(rig, bound(), fake, "type", ["text": text, "intent": "write"]),
                      "\(text.debugDescription) in TextEdit with every kind ticked")
         }

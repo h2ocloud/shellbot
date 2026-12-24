@@ -262,14 +262,35 @@ extension LiveRules {
         return Int(code) == kVK_ANSI_D && flags.contains(.maskCommand) && flags.contains(.maskShift)
     }
 
-    /// Delete or Forward Delete, with any modifiers, in a mail or chat app where the focus is not a text field: in a list there (the
-    /// mails, the conversations) it deletes what is selected, as cmd+delete does. In a text field it is typing. A focus that cannot
-    /// be read counts (fail closed). Other kinds of app are not changed: in Finder cmd+delete is what trashes (12/24 review).
-    static func deleteKeyInList(category: Category, keys: String?, focused: HitInfo?) -> Bool {
-        guard category == .communication, let k = keys, let (_, code) = parseCombo(k),
-              [kVK_Delete, kVK_ForwardDelete].contains(Int(code)) else { return false }
-        return !textEntry.contains(focused?.role ?? "")
+    /// A key that deletes (`deletingKey`) in a mail or chat app where the focus is not a text field: in a list there (the mails, the
+    /// conversations) it deletes what is selected, as cmd+delete does. In a text field it is typing. A focus that cannot be read
+    /// counts (fail closed). Other kinds of app are not changed: in Finder cmd+delete is what trashes (12/24 review).
+    static func deleteKeyInList(category: Category, keys: String?, focused: HitInfo?, editors: Set<String> = measuredEditors) -> Bool {
+        category == .communication && deletingKey(keys) && !takesText(focused, editors: editors)
     }
+
+    /// Delete and Forward Delete, with any modifiers, and the keys macOS takes for them: ctrl+h, ctrl+d and ctrl+k (to the end of
+    /// the line), with any further modifiers.
+    static func deletingKey(_ keys: String?) -> Bool {
+        guard let k = keys, let (flags, code) = parseCombo(k) else { return false }
+        if [kVK_Delete, kVK_ForwardDelete].contains(Int(code)) { return true }
+        return flags.contains(.maskControl) && [kVK_ANSI_H, kVK_ANSI_D, kVK_ANSI_K].contains(Int(code))
+    }
+
+    /// Mail and chat apps (bundle ids, lowercased) in which a real Mac showed that the message being written is an editable web area
+    /// and the one being read is not. Empty: none was measured yet, so Delete in any web area there asks.
+    static let measuredEditors: Set<String> = []
+
+    /// The focus takes keys as text: a text field, or in a measured app a web area that can be edited (a message being written).
+    static func takesText(_ f: HitInfo?, editors: Set<String> = measuredEditors) -> Bool {
+        guard let f = f else { return false }
+        if textEntry.contains(f.role) { return true }
+        return f.role == "AXWebArea" && f.editable && editors.contains(f.bundleID?.lowercased() ?? "")
+    }
+
+    /// Can this web area be edited? `settable`: whether its value can be set, nil when that could not be read, which counts as no.
+    /// Not told by whether its text can be selected: that is so on pages that are only read.
+    static func editableArea(role: String, settable: Bool?) -> Bool { role == "AXWebArea" && settable == true }
 
     /// A paste in a browser: what is on the clipboard was never shown to the helper, and a page reads it the moment it lands. A
     /// key copied from one page could leave with it. An AI types or uses set_text, so this asks seldom.
@@ -344,10 +365,13 @@ extension LiveRules {
 
     /// Text that leaves the field it starts in: a Tab, or a break that is not its last character ("\r\n" at the end is one).
     /// What the rest lands in was never looked at.
-    static func typesOnward(_ text: String) -> Bool {
+    static func typesOnward(_ text: String) -> Bool { text.unicodeScalars.contains { $0.value == 0x09 } || goesOnAfterBreak(text) }
+
+    /// A break (any character of `isBreak`) that is not the text's last character; "\r\n" at the end is one.
+    static func goesOnAfterBreak(_ text: String) -> Bool {
         var t = Array(text.unicodeScalars)
         if t.last?.value == 0x0A, t.dropLast().last?.value == 0x0D { t.removeLast() }
-        return t.contains { $0.value == 0x09 } || t.dropLast().contains(where: isBreak)
+        return t.dropLast().contains(where: isBreak)
     }
 
     /// Enter in a web page may send what was typed: a chat or mail page is a browser to the helper, not a chat app. It asks
