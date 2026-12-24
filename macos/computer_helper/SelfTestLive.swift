@@ -212,6 +212,7 @@ extension SelfTest {
         ("test_free_run_needs_live_a_verified_ai_and_a_listed_length", testFreeRunGrant),
         ("test_free_run_steps_asked_only_for_the_app_kind_run", testFreeRunRuns),
         ("test_free_run_irreversible_steps_still_ask", testFreeRunStillAsks),
+        ("test_free_run_delete_key_in_a_mail_or_chat_list_asks", testFreeRunDeleteKeyInList),
         ("test_free_run_goes_by_page_names_only_in_chrome_other_browsers_ask_every_step", testFreeRunOtherBrowsers),
         ("test_close_button_and_trash_drop_ask_in_every_mode", testCloseButtonAndTrashAsk),
         ("test_hit_under_the_frame_skips_macos_screen_layers_and_finds_the_app", testHitUnderFrameOwner),
@@ -1469,6 +1470,55 @@ extension SelfTest {
         }
         fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 500, bundleID: "com.google.Chrome")
         try asks("click", ["x": 400, "y": 300, "commit": true], "a step the AI marked commit")
+    }
+
+    /// Delete and Forward Delete in a mail or chat app where the focus is not a text field: a list there deletes what is selected
+    /// (a mail, a conversation), so it asks while steps are not asked one by one, with the red line cmd+delete gets (12/24 review:
+    /// a mail could be deleted unasked). In a text field it is typing. A focus that cannot be read asks. Finder and TextEdit are not
+    /// changed: a bare Delete there runs (in Finder cmd+delete is what trashes).
+    static func testFreeRunDeleteKeyInList() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake)
+        var bad: [String] = []
+        func step(_ app: String, _ keys: String, _ focus: HitInfo?, asks: Bool) throws {
+            fake.front = RunningApp(name: app, bundleID: app, pid: 520, active: true)
+            fake.focusedHit = focus
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            let before = fake.performed.count
+            let r = rig.broker.handle(line: req("key", ["keys": keys, "seq": seq]), caller: callerIn(paneA))
+            let label = "\(keys) in \(app) on \(focus.map { "\($0.role) \"\($0.title)\"" } ?? "a focus that cannot be read")"
+            if asks {
+                let m = rig.services.presented.last?.model
+                let red = m?.actionLines.contains { $0.warn && $0.text == m?.strings.closeKeyWarn } == true
+                if r.status != "waiting_for_person" || fake.performed.count != before || !red {
+                    bad.append("\(label) should ask with the red line: \(r.status) \(r.error ?? "") posted=\(fake.performed.count != before) red=\(red)")
+                }
+            } else if r.status != "done" || fake.performed.count != before + 1 {
+                bad.append("\(label) should run: \(r.status) \(r.error ?? "")")
+            }
+            if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny); _ = rig.settle(callerIn(paneA), id) }
+        }
+        func at(_ role: String, _ title: String = "", subrole: String = "") -> HitInfo {
+            HitInfo(role: role, title: title, pid: 520, bundleID: fake.front?.bundleID, subrole: subrole)
+        }
+        let deletes = ["delete", "backspace", "forwarddelete", "fn+delete", "option+delete", "shift+forwarddelete"]
+        for app in ["com.apple.mail", "com.apple.MobileSMS", "com.microsoft.Outlook"] {
+            fake.front = RunningApp(name: app, bundleID: app, pid: 520, active: true)
+            for focus in [at("AXTable", "Messages"), at("AXRow"), at("AXOutline", "Mailboxes"), at("AXList", "Conversations"), at("AXGroup"),
+                          at("AXWebArea", "Message"), at("AXButton", "Archive"), nil] {
+                for keys in deletes { try step(app, keys, focus, asks: true) }
+            }
+            for focus in [at("AXTextArea", "Message body"), at("AXTextField", "To:"), at("AXTextField", "Search", subrole: "AXSearchField"),
+                          at("AXComboBox", "Subject"), at("AXSearchField", "Search")] {
+                for keys in ["delete", "forwarddelete"] { try step(app, keys, focus, asks: false) }
+            }
+        }
+        // other kinds of app are not changed
+        try step("com.apple.finder", "delete", HitInfo(role: "AXOutline", title: "", pid: 520, bundleID: "com.apple.finder"), asks: false)
+        try step("com.apple.finder", "forwarddelete", nil, asks: false)
+        try step("com.apple.TextEdit", "delete", HitInfo(role: "AXTextArea", title: "", pid: 520, bundleID: "com.apple.TextEdit"), asks: false)
+        try expect(bad.isEmpty, bad.joined(separator: "; "))
     }
 
     /// The effects' frame (the helper's own window) over the top edge of the main screen, macOS's see-through layers

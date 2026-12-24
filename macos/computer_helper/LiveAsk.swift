@@ -165,6 +165,15 @@ extension LiveRules {
         return Int(code) == kVK_ANSI_D && flags.contains(.maskCommand) && flags.contains(.maskShift)
     }
 
+    /// Delete or Forward Delete, with any modifiers, in a mail or chat app where the focus is not a text field: in a list there (the
+    /// mails, the conversations) it deletes what is selected, as cmd+delete does. In a text field it is typing. A focus that cannot
+    /// be read counts (fail closed). Other kinds of app are not changed: in Finder cmd+delete is what trashes (12/24 review).
+    static func deleteKeyInList(category: Category, keys: String?, focused: HitInfo?) -> Bool {
+        guard category == .communication, let k = keys, let (_, code) = parseCombo(k),
+              [kVK_Delete, kVK_ForwardDelete].contains(Int(code)) else { return false }
+        return !textEntry.contains(focused?.role ?? "")
+    }
+
     /// A paste in a browser: what is on the clipboard was never shown to the helper, and a page reads it the moment it lands. A
     /// key copied from one page could leave with it. An AI types or uses set_text, so this asks seldom.
     static func pastesInBrowser(keys: String?, role: String?, title: String?, category: Category) -> Bool {
