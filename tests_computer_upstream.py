@@ -222,6 +222,8 @@ texts = [c.get("text", "") for c in out["content"]]
 check("a background step's reply: no image, the listing after it, and JSON without the element list",
       all(c["type"] == "text" for c in out["content"]) and "Background" in texts[0] and "#2 AXTextField" in texts[0]
       and '"elements"' not in texts[-1], texts)
+check("…and it does not speak of a picture it does not carry", "is attached" not in texts[0] and "no picture" in texts[0]
+      and "is attached" in up()._sentence("press", {"ok": True, "status": "done", "result": {"done": True, "frame": {"seq": 2, "jpeg_b64": "x"}}}), texts[0])
 t = up()._result("wait", {"ok": False, "status": "denied", "result": {"stopped": True}, "error": "x"})
 check("a request or a step the person's stop ended: says that they stopped it, never that nobody said no",
       t["isError"] is True and t["content"][0]["text"] == cu.STOPPED and "The person stopped this" in cu.STOPPED and "obody" not in cu.STOPPED, t["content"][0]["text"])
