@@ -53,8 +53,9 @@ final class FakeHands: TypingHands {
         var text = String(decoding: chunk, as: UTF16.self)
         posts.append(text)
         steps.append("keys")
-        // AppKit (measured 12/23 off screen): an event that starts with a line break is Return alone, and the rest of it is dropped.
-        if let first = text.first, first.unicodeScalars.first.map({ [0x03, 0x0A, 0x0D].contains($0.value) }) == true { text = String(first) }
+        // AppKit (measured 12/23 off screen): an event that starts with a line break is Return alone, one that starts with a Tab is Tab
+        // alone, and the rest of it is dropped.
+        if let first = text.first, first.unicodeScalars.first.map({ [0x03, 0x09, 0x0A, 0x0D].contains($0.value) }) == true { text = String(first) }
         // an input method makes its own letters of it
         if !deaf { content += plainLayout || switched ? text : "ㄨ" }
         if let n = stopsAfter, posts.count >= n { stopped = true }
@@ -360,6 +361,8 @@ extension SelfTest {
     /// Line breaks go one per pair of key events: AppKit makes an event that starts with one Return alone and drops the rest of it,
     /// and of two in one event it keeps one (measured 12/23 off screen). "\r\n" is one line break, and one Return. A character
     /// (a surrogate pair, a letter with its combining marks, an emoji sequence) is never cut in two unless it is too long for one event.
+    /// What follows a break starts an event: a Tab there (Tab, Escape, backspace ... at the start of any event) goes alone too, since
+    /// AppKit makes such an event that one command and drops the rest; inside an event a Tab stays text, as before.
     static func testTypingChunks() throws {
         let a15 = String(repeating: "a", count: 15), a16 = String(repeating: "a", count: 16)
         let cases: [(String, [String])] = [
@@ -368,6 +371,8 @@ extension SelfTest {
             (a15 + "\r\nb", [a15, "\r\n", "b"]), ("one\rtwo\u{03}", ["one", "\r", "two", "\u{03}"]),
             (a15 + "e\u{301}x", [a15 + "e\u{301}", "x"]), (a15 + "😀b", [a15 + "😀", "b"]), (a15 + "👩‍💻", [a15, "👩‍💻"]),
             (String(repeating: "abcdefgh", count: 5), [String(repeating: "abcdefgh", count: 2), String(repeating: "abcdefgh", count: 2), "abcdefgh"]),
+            ("abc\n\tdef", ["abc", "\n", "\t", "def"]), ("\tabc", ["\t", "abc"]), (a16 + "\tb", [a16, "\t", "b"]), ("a\tb", ["a\tb"]),
+            ("x\n\u{1B}y", ["x", "\n", "\u{1B}", "y"]), ("if x:\n\treturn 1\n", ["if x:", "\n", "\t", "return 1", "\n"]),
             ("", []),
         ]
         var bad: [String] = []
@@ -375,13 +380,18 @@ extension SelfTest {
             bad.append("\(String(reflecting: text)) -> \(Typing.chunks(text).map { String(reflecting: String(decoding: $0, as: UTF16.self)) })")
         }
         let more = ["第一行 one\n第二行 two\r\n第三行", a15 + "🇹🇼" + a15 + "👍🏽" + a15, "a" + String(repeating: "\u{301}", count: 30),
-                    "\u{85}\u{2028}\u{2029}\u{0B}\u{0C}x", String(repeating: "\n", count: 20), String(repeating: "中", count: 15) + "\n" + String(repeating: "文", count: 20)]
+                    "\u{85}\u{2028}\u{2029}\u{0B}\u{0C}x", String(repeating: "\n", count: 20),
+                    "if x:\n\t\ty = 1\n\tz", a16 + "\u{1B}\u{7F}\u{08}\u{19}\u{F700}x", String(repeating: "中", count: 15) + "\n" + String(repeating: "文", count: 20)]
         for text in cases.map({ $0.0 }) + more {
             let c = Typing.chunks(text), name = String(reflecting: text)
             if c.flatMap({ $0 }) != Array(text.utf16) || c.contains(where: { $0.isEmpty }) { bad.append("lost, added or reordered: \(name)") }
             if c.contains(where: { $0.count > 17 }) { bad.append("more than 17 units in one event: \(name)") }
             for s in c.map({ String(decoding: $0, as: UTF16.self) }) where s.unicodeScalars.contains(where: LiveRules.isBreak) && s.count != 1 {
                 bad.append("a line break shares an event: \(name) \(String(reflecting: s))")
+            }
+            for s in c.map({ String(decoding: $0, as: UTF16.self) }) where s.count != 1 && s.unicodeScalars.first.map({
+                [0x08, 0x09, 0x19, 0x1B, 0x7F].contains($0.value) || (0xF700...0xF8FF).contains($0.value) }) == true {
+                bad.append("an event starts with a command and goes on: \(name) \(String(reflecting: s))")
             }
             if text.allSatisfy({ $0.utf16.count <= 17 }), c.flatMap({ Array(String(decoding: $0, as: UTF16.self)) }) != Array(text) {
                 bad.append("a character cut in two: \(name)")
@@ -390,11 +400,11 @@ extension SelfTest {
         try expect(bad.isEmpty, bad.joined(separator: "; "))
     }
 
-    /// The whole text arrives with plain keys and past an input method, wherever a line break falls.
+    /// The whole text arrives with plain keys and past an input method, wherever a line break or a Tab falls.
     static func testTypingLineBreakAtEventStart() throws {
         let a16 = String(repeating: "a", count: 16)
         var bad: [String] = []
-        for text in [a16 + "\nsecond line", a16 + "\n\nyz", a16 + "\r\nnext", "abc\ndef", "x\n\nyz"] {
+        for text in [a16 + "\nsecond line", a16 + "\n\nyz", a16 + "\r\nnext", "abc\ndef", "x\n\nyz", "abc\n\tdef", a16 + "\tnext"] {
             let (keys, h) = type(text) { _ in }
             if keys != TypingResult(error: nil, via: "keys", typed: .inField) || h.content != text {
                 bad.append("plain keys \(String(reflecting: text)): \(keys.error ?? "nil") \(keys.typed) \(String(reflecting: h.content))")
