@@ -395,13 +395,15 @@ class RemoteApiMixin:
                 sid = args.get("sid", "")
                 if not sid:
                     return {"success": False, "message": "No sid provided"}
-                why = tab_delivery.busy_reason(self, sid) if args.get("if_idle") and sid in self.sessions else ""
-                if not why and args.get("if_idle") and not args.get("force") and sid in self.sessions:
-                    bg = relaunch_guard.background(self, sid)        # background tasks / subagents end with the CLI
+                if args.get("if_idle") and not args.get("force") and sid in self.sessions:
+                    # Background tasks / subagents end with the CLI. Read first (a screen capture can take seconds),
+                    # so the turn / draft check below is the last look before the restart.
+                    bg = relaunch_guard.background(self, sid)
                     if bg["tasks"] or bg["subagents"]:
                         return {"success": False, "code": "busy", "reason": "background", "background": bg,
                                 "message": sf_lang.ui(f"{sid} is not free ({relaunch_guard.describe(bg, 'en')}); not relaunched",
                                                       f"{sid} 現在不空（{relaunch_guard.describe(bg, 'zh')}），沒有重啟")}
+                why = tab_delivery.busy_reason(self, sid) if args.get("if_idle") and sid in self.sessions else ""
                 if why:
                     return {"success": False, "code": "busy", "reason": why, "message": sf_lang.ui(
                         f"{sid} is not free ({tab_delivery._reason_text(why, 'en')}); not relaunched",

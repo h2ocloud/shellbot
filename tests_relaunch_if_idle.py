@@ -32,6 +32,7 @@ import sf_log  # noqa: E402
 sf_log.DEBUG_LOG = str(TMP / "shellframe_debug.log")
 
 import api_remote  # noqa: E402
+import relaunch_guard  # noqa: E402
 import tab_delivery  # noqa: E402
 
 passed = failed = 0
@@ -138,6 +139,19 @@ for footer, n in (("1 shell", 1), ("2 shells", 2), ("5 background tasks", 5), ("
 check("…and the answer says what runs (background tasks) and that --force restarts anyway",
       "--force" in out.get("message", "") and "3" in out.get("message", "") and "背景工作" in out.get("message", ""),
       out.get("message"))
+check("…and that --force cuts that work, only when the tab's owner or the person says so (a bot refused should not just add it)",
+      "中斷" in out.get("message", "") and "分頁主人或使用者" in out.get("message", ""), out.get("message"))
+order = []
+real_bg = relaunch_guard.background
+relaunch_guard.background = lambda api, sid, now=None: (order.append("background"), real_bg(api, sid, now))[1]
+tab_delivery.busy_reason = lambda api, sid: (order.append("turn/draft"), "")[1]
+screens["s7"] = FREE
+relaunched.clear()
+out = run({"sid": "s7", "if_idle": True})
+check("the background read (a screen capture, up to seconds) comes first: the turn / draft check is the last look",
+      order == ["background", "turn/draft"] and relaunched == ["s7"], (order, out))
+relaunch_guard.background = real_bg
+tab_delivery.busy_reason = lambda api, sid: busy.get(sid, "")
 relaunched.clear()
 out = run({"sid": "s7", "if_idle": True, "force": True})
 check("--force: restarted though a shell still runs", out.get("success") and relaunched == ["s7"], (out, relaunched))

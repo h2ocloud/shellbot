@@ -9,7 +9,9 @@ finished its turn but still runs them is not free. Two signals, both read withou
   - subagents: office_helpers.scan on the transcript the status monitor resolved (unfinished, written to in the
     last 6 hours). Quiet ones count too: a subagent waiting on a long test is quiet that long.
 Only Claude Code tabs are read. Anything it cannot read (no tmux, another CLI, a footer it does not know) counts as
-nothing, and the other --if-idle checks still apply. `--force` skips this check only.
+nothing, and the other --if-idle checks still apply. `--force` skips this check only, and is for when the tab's owner
+or the person says that work may be cut (a refusal alone is no reason). This check runs before the turn / draft one,
+so that one stays the last look before the restart.
 Leaf module: no `import main`.
 """
 import re
@@ -62,5 +64,6 @@ def describe(bg: dict, lang: str = None) -> str:
         n = bg["subagents"]
         parts_en.append(f"{n} subagent{'s' if n != 1 else ''}")
         parts_zh.append(f"{n} 個子代理")
-    return sf_lang.pick(f"{' and '.join(parts_en)} still running; --force relaunches anyway",
-                        f"還有{'、'.join(parts_zh)}在跑；確定要重開請加 --force", lang)
+    return sf_lang.pick(f"{' and '.join(parts_en)} still running; --force relaunches anyway and ends them: use it only "
+                        f"when the tab's owner or the person says that work may be cut",
+                        f"還有 {'、'.join(parts_zh)} 在跑；--force 會照樣重開、把它們中斷，要分頁主人或使用者說可以中斷才加", lang)
