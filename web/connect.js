@@ -407,10 +407,12 @@
       (S.gone ? t(`, ${S.gone} taken down`, `、已下架 ${S.gone}`) : '') + (S.trouble ? t(`, ${S.trouble} reported broken or to retire`, `、被回報 ${S.trouble}`) : '');
     let text = !T.checked_at ? (T.running ? t('Checking the team skills for newer versions…', '正在檢查團隊 skill 有沒有新版…')
       : T.error === 'auth' ? t('The library did not accept the saved key; nothing checked yet.', 'skill 庫不接受存著的金鑰，還沒查到結果。')
+        : T.error === 'scan' ? t('The installed skills could not be read; nothing checked yet.', '讀不到這台已裝的 skill，還沒查到結果。')
         : t('The library could not be reached; nothing checked yet.', '連不上 skill 庫，還沒查到結果。'))
       : !S.installed ? t(`No skill from the library is installed here (looked ${tsWhen(T.checked_at)}).`, `這台還沒有從 skill 庫裝的 skill（${tsWhen(T.checked_at)} 查過）。`)
         : t(`${counts} (looked ${tsWhen(T.checked_at)})`, `${counts}（${tsWhen(T.checked_at)} 查過）`);
-    if (T.checked_at && T.error) text += ' ' + t('It cannot be reached now: this is the last answer.', '現在連不上，這是上次的結果。');
+    if (T.checked_at && T.error) text += ' ' + (T.error === 'scan' ? t('The installed skills could not be read now: this is the last answer.', '現在讀不到已裝的 skill，這是上次的結果。')
+      : t('It cannot be reached now: this is the last answer.', '現在連不上，這是上次的結果。'));
     const open = !!C.tsOpen && !!(T.items || []).length;
     line.textContent = text + ((T.items || []).length ? (open ? ' ▴' : ' ›') : '');
     line.disabled = !(T.items || []).length;

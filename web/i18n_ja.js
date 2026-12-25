@@ -1148,6 +1148,8 @@ window.SF_JA = {
   "The library could not be reached; nothing checked yet.": "ライブラリに接続できません。まだ確認できていません。",
   "No skill from the library is installed here (looked {}).": "このコンピュータにはライブラリからインストールしたスキルがありません（{} に確認）。",
   "It cannot be reached now: this is the last answer.": "現在は接続できません。これは前回の結果です。",
+  "The installed skills could not be read; nothing checked yet.": "インストール済みのスキルを読み取れませんでした。まだ確認できていません。",
+  "The installed skills could not be read now: this is the last answer.": "現在インストール済みのスキルを読み取れません。これは前回の結果です。",
   "Read only: updating is up to you, and an older version you keep is never pushed.": "表示のみ：更新するかどうかはあなたが決めます。残している古い版の更新を促すことはありません。",
   "Take the library's address and your key out of this computer? You can connect it again any time.": "ライブラリのアドレスとキーをこのコンピュータから削除しますか？いつでも接続し直せます。",
   "The address and the key are removed. Tabs that are open stop using them within 30 seconds.": "アドレスとキーを削除しました。開いているタブも30秒以内に使えなくなります。",

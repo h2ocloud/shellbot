@@ -254,21 +254,25 @@ def due(state: dict, now: float, page: bool = False) -> bool:
 
 def run(path: Path, roots, ask, now: float = None, library: str = "") -> dict:
     """One pass: look at what is installed, ask the library, keep the answer. `ask` is None when the library cannot be
-    asked (switched off or not set up): then nothing is kept. An answer that could not be had keeps the last one, if it
-    came from the same `library` (fingerprint)."""
+    asked (switched off or not set up): then nothing is kept. An answer that could not be had (the library, or looking at
+    the skills here, failed: `error` says which) keeps the last one, if it came from the same `library` (fingerprint)."""
     now = time.time() if now is None else now
     if ask is None:
         forget(path)
         return {}
     old = load(path)
     old = old if old.get("library") == library else {}
-    installed = scan(roots)
     state = {"library": library, "tried_at": now, "checked_at": old.get("checked_at") or 0, "items": old.get("items") or [], "error": ""}
     try:
-        state["items"] = [{k: x.get(k) for k in SHOWN} for x in check(ask, installed)] if installed else []
-        state["checked_at"] = now
-    except Exception as e:                                     # the library's errors carry a kind; others are "network"
-        state["error"] = str(getattr(e, "kind", "") or "network")
+        installed = scan(roots)
+    except Exception:                                          # kept like a library that is down: tried, the last answer stays
+        installed, state["error"] = None, "scan"
+    if installed is not None:
+        try:
+            state["items"] = [{k: x.get(k) for k in SHOWN} for x in check(ask, installed)] if installed else []
+            state["checked_at"] = now
+        except Exception as e:                                 # the library's errors carry a kind; others are "network"
+            state["error"] = str(getattr(e, "kind", "") or "network")
     state["summary"] = summary(state["items"])
     save(path, state)
     return state

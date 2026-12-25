@@ -252,6 +252,16 @@ deep_state.write_text(json.dumps({"tried_at": "soon", "items": [1, {"folder": "k
 st = tried("load", lambda: ts.load(deep_state))
 check("a row that fits is kept while the rest is dropped", isinstance(st, dict) and st.get("items") == [{"folder": "kept", "state": "latest"}], st)
 
+prev = ts.run(deep_state, [("claude", deep_root)], lambda items: [{"id": x["id"], "status": "up_to_date"} for x in items], now=now, library="lib-a")
+real_scan = ts.scan
+ts.scan = lambda roots: (_ for _ in ()).throw(RuntimeError("a folder that cannot be read in some new way"))
+got = tried("run", lambda: ts.run(deep_state, [("claude", deep_root)], lambda items: [], now=now + 60, library="lib-a"))
+ts.scan = real_scan
+check("looking at the skills fails in a way not foreseen: the try is kept with its error, like a library that is down",
+      isinstance(got, dict) and got.get("error") == "scan" and got.get("tried_at") == now + 60 and ts.load(deep_state).get("tried_at") == now + 60, got)
+check("  and the last answer stays with its time", isinstance(got, dict) and got.get("items") == prev["items"] and got.get("checked_at") == now, got)
+check("  so it is not tried again at once", not ts.due(ts.load(deep_state), now + 120))
+
 print("5. the app")
 import api_host  # noqa: E402
 
