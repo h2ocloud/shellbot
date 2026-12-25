@@ -125,15 +125,19 @@ def subagent(aid, finished=False):
     (proj / "conv" / "subagents" / f"agent-{aid}.jsonl").write_text("{}\n", encoding="utf-8")
 
 
-for label, footer, n in (("1 shell", "1 shell", 1), ("2 shells", "2 shells", 2), ("5 background tasks", "5 background tasks", 5)):
+# A Monitor is a background task too (the reviewer's own tab, 2.1.358: "· 1 monitor · esc to interrupt"); with a
+# shell they are listed together, in either order.
+for footer, n in (("1 shell", 1), ("2 shells", 2), ("5 background tasks", 5), ("1 monitor", 1), ("2 monitors", 2),
+                  ("1 shell, 1 monitor", 2), ("1 monitor, 2 shells", 3)):
     relaunched.clear()
     screens["s7"] = FOOT.format(footer)
     out = run({"sid": "s7", "if_idle": True})
-    check(f"'{label}' in the footer: refused as busy (background), nothing restarted",
+    check(f"'{footer}' in the footer: refused as busy (background, {n}), nothing restarted",
           out.get("success") is False and out.get("code") == "busy" and out.get("reason") == "background"
-          and (out.get("background") or {}).get("shells") == n and not relaunched, (out, relaunched))
-check("…and the answer says what runs and that --force restarts anyway",
-      "--force" in out.get("message", "") and "5" in out.get("message", ""), out.get("message"))
+          and (out.get("background") or {}).get("tasks") == n and not relaunched, (out, relaunched))
+check("…and the answer says what runs (background tasks) and that --force restarts anyway",
+      "--force" in out.get("message", "") and "3" in out.get("message", "") and "背景工作" in out.get("message", ""),
+      out.get("message"))
 relaunched.clear()
 out = run({"sid": "s7", "if_idle": True, "force": True})
 check("--force: restarted though a shell still runs", out.get("success") and relaunched == ["s7"], (out, relaunched))
