@@ -123,7 +123,10 @@ with sync_playwright() as p:
                 check(f"{engine}: the reported 1027px window at 1.18 keeps one row",
                       "f-wrap" not in f["cls"] and fr.evaluate(PROBE, "top") == [], f)
                 fr.evaluate("document.querySelector('#stats .stat[data-k=idle] b').textContent = '123456'")
-                page.wait_for_timeout(350)
+                try:   # the bar re-fits from a ResizeObserver: wait for it (a busy WebKit took longer than a fixed 350 ms)
+                    fr.wait_for_function("(t) => __office.fit().top > t", arg=f["top"], timeout=5000)
+                except Exception:
+                    pass   # the check below says what it saw
                 check(f"{engine}: a count growing to more digits re-fits the bar",
                       fr.evaluate(PROBE, "top") == [] and fr.evaluate("__office.fit().top") > f["top"],
                       (fr.evaluate(PROBE, "top"), fr.evaluate("__office.fit()")))
