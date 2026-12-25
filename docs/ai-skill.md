@@ -148,7 +148,7 @@ sfctl send s12 "研究這個主題"         # inject a prompt and press Enter
 sfctl new claude --label research-1   # open a tab
 sfctl rename s12 research-done
 sfctl close s12
-sfctl relaunch s12 --if-idle               # restart its CLI on the updated version, same conversation; only when free
+sfctl relaunch s12 --if-idle               # restart its CLI on the updated version, same conversation; only when free (no turn, draft, background shell or subagent; --force skips the background check)
 sfctl delegate 研究 "把這份資料整理成摘要"   # route work to a role, opening its tab if needed
 sfctl route "把這份資料整理成摘要"            # suggestion only; does not send or spend
 sfctl a2a-send Coding "看一下這段"            # needs experimental_a2a

@@ -36,6 +36,7 @@ import sf_config_history
 import link_usage
 import link_presets
 import tab_delivery
+import relaunch_guard
 import term_text
 import tab_login
 import tmux_sessions
@@ -395,6 +396,12 @@ class RemoteApiMixin:
                 if not sid:
                     return {"success": False, "message": "No sid provided"}
                 why = tab_delivery.busy_reason(self, sid) if args.get("if_idle") and sid in self.sessions else ""
+                if not why and args.get("if_idle") and not args.get("force") and sid in self.sessions:
+                    bg = relaunch_guard.background(self, sid)        # background shells / subagents end with the CLI
+                    if bg["shells"] or bg["subagents"]:
+                        return {"success": False, "code": "busy", "reason": "background", "background": bg,
+                                "message": sf_lang.ui(f"{sid} is not free ({relaunch_guard.describe(bg, 'en')}); not relaunched",
+                                                      f"{sid} 現在不空（{relaunch_guard.describe(bg, 'zh')}），沒有重啟")}
                 if why:
                     return {"success": False, "code": "busy", "reason": why, "message": sf_lang.ui(
                         f"{sid} is not free ({tab_delivery._reason_text(why, 'en')}); not relaunched",

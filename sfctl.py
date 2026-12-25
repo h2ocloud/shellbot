@@ -1154,7 +1154,11 @@ def build_parser():
     p_rl.add_argument("sid", help="Session id, or a bot's or tab's name")
     p_rl.add_argument("--if-idle", action="store_true",
                       help="Only when it is free: no turn running, no question waiting, no draft in its input box, "
-                           "no Telegram turn (checked right before the restart)")
+                           "no Telegram turn, and (Claude Code tabs) no shell or subagent still running in the "
+                           "background (checked right before the restart)")
+    p_rl.add_argument("--force", action="store_true",
+                      help="With --if-idle: restart even when shells or subagents still run in the background "
+                           "(they end with it); the other checks still hold")
 
     p_close = sub.add_parser("close", help="Close a session")
     p_close.add_argument("sid", help="Session id, or a bot's or tab's name")
@@ -1362,7 +1366,7 @@ def main():
     elif args.cmd == "rename":
         _print_result(_rpc("rename", {"sid": args.sid, "name": args.name}))
     elif args.cmd == "relaunch":
-        _print_result(_rpc("relaunch", {"sid": args.sid, "if_idle": bool(args.if_idle)}, timeout=30))
+        _print_result(_rpc("relaunch", {"sid": args.sid, "if_idle": bool(args.if_idle), "force": bool(args.force)}, timeout=30))
 
     elif args.cmd == "close":
         _print_result(_rpc("close_session", {

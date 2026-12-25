@@ -19,6 +19,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -83,10 +84,122 @@ out = run({"sid": "研究", "if_idle": True})
 check("a bot's or tab's name works", out.get("success") and relaunched == ["s7"], (out, relaunched))
 tab_delivery.busy_reason = real_reason
 
+print("--if-idle and work still running in the background (#557)")
+# A tab that finished its turn but still runs a background shell or a subagent is not free: the relaunch ends the
+# CLI and that work with it (12/24: two background test runs cut). Footers as Claude Code 2.1.358 draws them, idle.
+RULE = "─" * 60
+FOOT = "\n".join(["⏺ done.", "", "✻ Churned for 1m 8s · done 4:50 PM · 1 shell still running", "", RULE, "❯ ", RULE,
+                  "  ⏵⏵ bypass permissions on · {} · ← 2 agents · ↓ to manage"])
+FREE = "\n".join(["⏺ done.", "", RULE, "❯ ", RULE, "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents"])
+
+
+class Tab:
+    def __init__(self, cmd):
+        self.cmd, self.alive = cmd, True
+
+
+class Tracker:
+    def __init__(self, paths):
+        self.paths = paths
+
+    def transcript_path(self, sid):
+        return self.paths.get(sid)
+
+
+screens = {}
+real_visible = tab_delivery.visible_text
+tab_delivery.visible_text = lambda api, sid: screens.get(sid, "")
+remote.sessions = {"s7": Tab("claude --model opus"), "s8": Tab("codex")}
+remote._sid_for = lambda name: (name, "") if name in remote.sessions else ("", f"no tab {name}")
+proj = TMP / "proj"
+(proj / "conv" / "subagents").mkdir(parents=True)
+transcript = proj / "conv.jsonl"
+transcript.write_text("{}\n", encoding="utf-8")
+remote._status_tracker = Tracker({"s7": str(transcript)})
+
+
+def subagent(aid, finished=False):
+    (proj / "conv" / "subagents" / f"agent-{aid}.meta.json").write_text(
+        json.dumps({"agentType": "general-purpose", "description": "run the suite", **({"finished": True} if finished else {})}),
+        encoding="utf-8")
+    (proj / "conv" / "subagents" / f"agent-{aid}.jsonl").write_text("{}\n", encoding="utf-8")
+
+
+for label, footer, n in (("1 shell", "1 shell", 1), ("2 shells", "2 shells", 2), ("5 background tasks", "5 background tasks", 5)):
+    relaunched.clear()
+    screens["s7"] = FOOT.format(footer)
+    out = run({"sid": "s7", "if_idle": True})
+    check(f"'{label}' in the footer: refused as busy (background), nothing restarted",
+          out.get("success") is False and out.get("code") == "busy" and out.get("reason") == "background"
+          and (out.get("background") or {}).get("shells") == n and not relaunched, (out, relaunched))
+check("…and the answer says what runs and that --force restarts anyway",
+      "--force" in out.get("message", "") and "5" in out.get("message", ""), out.get("message"))
+relaunched.clear()
+out = run({"sid": "s7", "if_idle": True, "force": True})
+check("--force: restarted though a shell still runs", out.get("success") and relaunched == ["s7"], (out, relaunched))
+busy["s7"] = "working"
+tab_delivery.busy_reason = lambda api, sid: busy.get(sid, "")
+relaunched.clear()
+out = run({"sid": "s7", "if_idle": True, "force": True})
+check("--force skips only the background check: a running turn still refuses",
+      out.get("success") is False and out.get("reason") == "working" and not relaunched, (out, relaunched))
+tab_delivery.busy_reason = real_reason
+busy["s7"] = ""
+tab_delivery.busy_reason = lambda api, sid: busy.get(sid, "")
+
+screens["s7"] = FREE
+relaunched.clear()
+out = run({"sid": "s7", "if_idle": True})
+check("'← 2 agents' is a view switch, not work: a free tab is restarted", out.get("success") and relaunched == ["s7"], (out, relaunched))
+screens["s7"] = "\n".join(["⏺ I ran it · 3 shells in the old setup", "", RULE, "❯ ", RULE, "  ⏵⏵ bypass permissions on"])
+relaunched.clear()
+out = run({"sid": "s7", "if_idle": True})
+check("words in the conversation above the input box do not count", out.get("success") and relaunched == ["s7"], (out, relaunched))
+
+screens["s7"] = FREE
+subagent("a1")
+relaunched.clear()
+out = run({"sid": "s7", "if_idle": True})
+check("a subagent still running (unfinished, written lately): refused as busy (background)",
+      out.get("success") is False and out.get("reason") == "background"
+      and (out.get("background") or {}).get("subagents") == 1 and not relaunched, (out, relaunched))
+old = time.time() - 1800
+for f in (proj / "conv" / "subagents").iterdir():
+    os.utime(f, (old, old))
+relaunched.clear()
+out = run({"sid": "s7", "if_idle": True})
+check("…a quiet one too (30 minutes: a subagent waiting on a long test is quiet that long)",
+      out.get("reason") == "background" and not relaunched, (out, relaunched))
+subagent("a1", finished=True)
+relaunched.clear()
+out = run({"sid": "s7", "if_idle": True})
+check("a finished subagent does not count: restarted", out.get("success") and relaunched == ["s7"], (out, relaunched))
+very_old = time.time() - 7 * 3600
+subagent("a2")
+for f in (proj / "conv" / "subagents").glob("agent-a2*"):
+    os.utime(f, (very_old, very_old))
+relaunched.clear()
+out = run({"sid": "s7", "if_idle": True})
+check("an unfinished one silent for 7 hours (a leftover of an ended conversation) does not count",
+      out.get("success") and relaunched == ["s7"], (out, relaunched))
+
+screens["s8"] = FOOT.format("1 shell")
+relaunched.clear()
+out = run({"sid": "s8", "if_idle": True})
+check("a tab that is not Claude Code: its footer is not read (the other checks still apply)",
+      out.get("success") and relaunched == ["s8"], (out, relaunched))
+screens["s7"] = FOOT.format("1 shell")
+relaunched.clear()
+out = run({"sid": "s7"})
+check("without --if-idle: restarted as before (the person asked)", out.get("success") and relaunched == ["s7"], (out, relaunched))
+tab_delivery.busy_reason = real_reason
+tab_delivery.visible_text = real_visible
+
 print("the ways in")
 sfctl = (HERE / "sfctl.py").read_text(encoding="utf-8")
-check("sfctl relaunch <tab> --if-idle", 'add_parser("relaunch"' in sfctl and '"--if-idle"' in sfctl
-      and '_rpc("relaunch", {"sid": args.sid, "if_idle": bool(args.if_idle)}' in sfctl)
+check("sfctl relaunch <tab> --if-idle [--force]", 'add_parser("relaunch"' in sfctl and '"--if-idle"' in sfctl
+      and '"--force"' in sfctl
+      and '_rpc("relaunch", {"sid": args.sid, "if_idle": bool(args.if_idle), "force": bool(args.force)}' in sfctl)
 bots_js = (HERE / "web" / "bots.js").read_text(encoding="utf-8")
 check("a face's right-click offers 'Restart (keep conversation)', through the sidebar's confirm",
       'data-act="relaunch"' in bots_js and "host().confirmRelaunchTab(sid)" in bots_js
