@@ -102,7 +102,11 @@ PRIO_CASES = """(() => { const D = new Date(), noon = new Date(D.getFullYear(), 
     overdue: r({}, noon - 1), overdueTodo: r({ status: 'todo' }, noon - 86400 * 3), atNow: r({}, noon), nullDue: r({ status: 'todo' }, null), zeroDue: r({ status: 'todo' }, 0), noDueKey: (() => { const x = np({ status: 'doing' }, noon); return x.p + ':' + x.why; })(),
     stuck: r({ stuck: true }, 0), stuckOverdue: r({ stuck: true }, noon - H), stuckFuture: r({ stuck: true }, noon + 40 * H),
     today: r({}, noon + 3 * H), todayTodo: r({ status: 'todo' }, noon + 11 * H), tomorrow: r({}, noon + 13 * H), exact24: r({}, noon + 24 * H), over24: r({ status: 'todo' }, noon + 24 * H + 1), over24doing: r({}, noon + 24 * H + 1), far: r({ status: 'todo' }, noon + 9 * 86400),
-    doing: r({}, 0), waiting: r({ status: 'waiting' }, 0), todo: r({ status: 'todo' }, 0), unknown: r({ status: 'weird' }, 0) }; })()"""
+    doing: r({}, 0), waiting: r({ status: 'waiting' }, 0), todo: r({ status: 'todo' }, 0), unknown: r({ status: 'weird' }, 0),
+    urgOwn: r({ urgency: 'urgent', own: true }, 0),
+    urgBot: (() => { const x = np({ status: 'doing', urgency: 'urgent', own: false, requester: 'nobody-bot' }, noon); return x.p + ':' + x.why + ':' + x.by; })(),
+    whyBot: __office.whyText('標緊急', 'nobody-bot'), whyNone: __office.whyText('標緊急', ''), whyUser: __office.whyText('標緊急', 'user'),
+    whyOwn: __office.whyText('你標緊急') }; })()"""
 
 
 def run(browser, base, engine):
@@ -139,6 +143,9 @@ def run(browser, base, engine):
           c["exact24"] == "2:明天到期" and c["over24"] == "4:待辦" and c["over24doing"] == "3:進行中" and c["far"] == "4:待辦", c)
     check("doing and waiting are P3, todo is P4 (an unknown status reads as doing)",
           c["doing"] == "3:進行中" and c["waiting"] == "3:等待中" and c["todo"] == "4:待辦" and c["unknown"] == "3:進行中", c)
+    check("an urgent card the person opened says 你標緊急; a bot's says which bot marked it, never 你標緊急",
+          c["urgOwn"] == "1:你標緊急" and c["urgBot"] == "1:標緊急:nobody-bot" and c["whyBot"] == "nobody-bot 標緊急"
+          and c["whyNone"] == c["whyUser"] == "bot 標緊急" and c["whyOwn"] == "你標緊急", c)
     check("the priority colours are four different, fixed ones", page.evaluate("__office.prio()") == HEX, page.evaluate("__office.prio()"))
 
     print(f"[{engine}] the demo board: four lanes")

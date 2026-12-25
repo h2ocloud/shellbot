@@ -22,6 +22,8 @@ window.SF_JA = {
   "This tab was closed while it was being relaunched": "このタブは再起動の途中で閉じられました",
   "You marked it important": "重要にしました",
   "You marked it urgent": "緊急にしました",
+  "{} marked it urgent": "{}が緊急にしました",
+  "A bot marked it urgent": "ボットが緊急にしました",
   "Done when": "完了の条件",
   "; over budget": "。予算超過",
   " · over": "・超過",

@@ -2656,14 +2656,16 @@ const PRIO = [null, { n: '緊急', col: '#ff8a8a' }, { n: '重要', col: '#ffb06
 const PRIO_EN = { 緊急: 'Urgent', 重要: 'Important', 進行中: 'In progress', 不急: 'To do' };
 const WHY_EN = { 已完成: 'Done', 已放棄: 'Dropped', 等你決定: 'Waiting for your decision', 逾期: 'Overdue', 你標緊急: 'You marked it urgent', 你標重要: 'You marked it important', 你標不急: 'You marked it not urgent', 卡住: 'Stuck', 今天到期: 'Due today', 明天到期: 'Due tomorrow', 進行中: 'In progress', 等待中: 'Waiting', 待辦: 'To do' };
 const prioLabel = p => tr(PRIO_EN[PRIO[p].n] || PRIO[p].n, PRIO[p].n);
-const WHY_ORDER = ['等你決定', '逾期', '你標緊急', '你標重要', '卡住', '今天到期', '明天到期', '你標不急', '進行中', '等待中', '待辦'];
+const WHY_ORDER = ['等你決定', '逾期', '你標緊急', '標緊急', '你標重要', '卡住', '今天到期', '明天到期', '你標不急', '進行中', '等待中', '待辦'];
 const dueOf = t => (Number(t.due_at) > 0 ? Number(t.due_at) : 0);
 function notePriority(t, now) {
   if (isShut(t)) return { p: 4, why: t.status === 'done' ? '已完成' : '已放棄' };
   const due = dueOf(t);
   if (t.decision) return { p: 1, why: '等你決定' };
   if (due && due < now) return { p: 1, why: '逾期' };
-  if (t.urgency === 'urgent') return { p: 1, why: '你標緊急' };
+  // only a card the person opened carries their mark; a bot's question marked urgent (sfctl task add --decision --urgent)
+  // that is not on 等你決定 (its owner was set to a bot) says which bot marked it
+  if (t.urgency === 'urgent') return t.own ? { p: 1, why: '你標緊急' } : { p: 1, why: '標緊急', by: t.requester || '' };
   if (t.urgency === 'important') return { p: 2, why: '你標重要' };
   if (t.stuck) return { p: 2, why: '卡住' };
   if (due && due <= now + 86400) return { p: 2, why: new Date(due * 1000).toDateString() === new Date(now * 1000).toDateString() ? '今天到期' : '明天到期' };
@@ -2684,7 +2686,12 @@ const peopleSig = () => [...M.ents.values()].map(e => e.key + (e.gone || e.leavi
 const dueHtml = (t, now, long) => { const d = dueOf(t); return d ? `<span class="${d < now ? 'late' : ''}">${esc(mdhm(d * 1000))}${long && d < now ? tr(' (overdue)', '（已逾期）') : ''}</span>` : '<span class="dash">—</span>'; };
 const ageHtml = t => { const i = idleOf(t); return `<span class="age ${t.stuck ? 'old' : ''}" data-id="${t.id}">${i ? ageWords(i) : '—'}</span>`; };
 const WB_SQ = '<svg class="ul" viewBox="0 0 120 8" preserveAspectRatio="none" aria-hidden="true"><path d="M2 5 Q18 1 38 5 T76 4 T118 5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>';
-function whyText(w) {
+function whyText(w, by) {
+  if (w === '標緊急') {
+    const n = by && by !== 'user' ? actorName(by) : '';
+    if (viewPeer()) return n ? originalCaption(`${n} marked it urgent`, `${n} 標緊急`) : originalCaption('A bot marked it urgent', 'bot 標緊急');
+    return n ? trf('{} marked it urgent', '{} 標緊急', n) : tr('A bot marked it urgent', 'bot 標緊急');
+  }
   if (!viewPeer()) return tr(WHY_EN[w] || w, w);
   return w === '等你決定' ? originalCaption(...SFJa.source('boardPeerDecision')) : originalCaption(WHY_EN[w] || w, w);
 }
@@ -2704,8 +2711,8 @@ const overCls = t => (hasBud(t) && t.budget_over ? ' over' : '');
 function noteHtml({ t, r }, now) {
   const dec = t.decision, who = dec ? `<span class="by">${tr('From', '來自')}</span>${whoBtn(t.requester_key, t.requester)}` : whoBtn(t.owner_key, t.owner), ttl = t.title || tr('(No title)', '（沒有標題）');
   return `<div class="nt p${r.p} ${t.id % 2 ? 'tp' : 'mg'}${overCls(t)}" data-id="${t.id}" style="--tilt:${tiltOf(t.id)}deg">` +
-    `<div class="nh"><span class="nid">#${t.id}</span><span class="why">${esc(whyText(r.why))}</span>${ownTag(t)}</div>` +
-    `<button type="button" class="nb" data-act="note" data-id="${t.id}" title="${esc(ttl)}" aria-label="${esc(`#${t.id} ${ttl}，${whyText(r.why)}`)}"><span class="tt">${esc(ttl)}</span></button>` +
+    `<div class="nh"><span class="nid">#${t.id}</span><span class="why">${esc(whyText(r.why, r.by))}</span>${ownTag(t)}</div>` +
+    `<button type="button" class="nb" data-act="note" data-id="${t.id}" title="${esc(ttl)}" aria-label="${esc(`#${t.id} ${ttl}，${whyText(r.why, r.by)}`)}"><span class="tt">${esc(ttl)}</span></button>` +
     `<div class="nm"><div class="who1">${who}</div>${dueOf(t) ? `<div class="due">${tr('Due', '期限')} ${dueHtml(t, now)}</div>` : ''}${hasBud(t) ? `<div class="bud">${esc(budText(t))}</div>` : ''}<div class="idl">${ageHtml(t)}</div></div></div>`;
 }
 function boardHtml() {
@@ -2833,7 +2840,7 @@ function cardHtml(t, r, now) {
     + (t.done_when ? `<dt>${tr('Done when', '怎樣算做完')}</dt><dd>${esc(t.done_when)}</dd>` : '')
     + (t.has_detail ? `<dt>${tr('Details', '細節')}</dt><dd class="tdet">${hist && hist.ok ? esc(hist.detail || '') : esc(tr('Loading…', '讀取中…'))}</dd>` : '');
   return `<div class="wcard nt p${r.p}${overCls(t)}" role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(tr(`Task #${t.id}`, `任務 #${t.id}`))}">` +
-    `<div class="nh"><span class="nid">#${t.id}</span><span class="why">${esc(whyText(r.why))}</span>${ownTag(t)}<span class="st">${isShut(t) ? '' : ST_EN[t.status] ? tr(ST_EN[t.status], ST_ZH[t.status]) : esc(t.status)}</span><button type="button" class="wx" data-act="dclose" title="${esc(tr('Close (Esc)', '收起來（Esc）'))}" aria-label="${esc(tr('Close', '收起來'))}">${SFIcons.html('close')}</button></div>` +
+    `<div class="nh"><span class="nid">#${t.id}</span><span class="why">${esc(whyText(r.why, r.by))}</span>${ownTag(t)}<span class="st">${isShut(t) ? '' : ST_EN[t.status] ? tr(ST_EN[t.status], ST_ZH[t.status]) : esc(t.status)}</span><button type="button" class="wx" data-act="dclose" title="${esc(tr('Close (Esc)', '收起來（Esc）'))}" aria-label="${esc(tr('Close', '收起來'))}">${SFIcons.html('close')}</button></div>` +
     `<h4 class="wt">${esc(t.title || tr('(No title)', '（沒有標題）'))}</h4>` +
     `<dl class="tm"><dt>${tr('Owner', '負責')}</dt><dd>${whoBtn(t.owner_key, t.owner)}</dd><dt>${tr('Assigned by', '交辦自')}</dt><dd>${whoBtn(t.requester_key, t.requester)}</dd><dt>${tr('Waiting for', '在等')}</dt><dd>${t.waiting_on ? whoBtn(t.waiting_key, t.waiting_on) : dash}</dd>` +
     `<dt>${tr('Next step', '下一步')}</dt><dd>${esc(t.next_step || '—')}</dd><dt>${tr('Due', '期限')}</dt><dd>${dueHtml(t, now, true)}</dd><dt>${tr('Activity', '動靜')}</dt><dd>${ageHtml(t)}</dd>${mineRows}${delivRow(t)}</dl>` +
@@ -2902,7 +2909,7 @@ function tableTellPlan(row, text, mode = 'reply') {
 }
 function tableSheets() {
   const now = nowS();
-  return boardLanes(now, M.board).map(l => ({ p: l.p, label: prioLabel(l.p), items: l.items.filter(i => !isQuestion(i.t)).map(i => ({ t: i.t, why: l.p <= 2 ? whyText(i.r.why) : '',
+  return boardLanes(now, M.board).map(l => ({ p: l.p, label: prioLabel(l.p), items: l.items.filter(i => !isQuestion(i.t)).map(i => ({ t: i.t, why: l.p <= 2 ? whyText(i.r.why, i.r.by) : '',
     due: dueOf(i.t) ? { text: mdhm(dueOf(i.t) * 1000), late: dueOf(i.t) < now } : null })) }));
 }
 const BT = !APP && window.SFBoardTable ? window.SFBoardTable.create({
@@ -4301,7 +4308,7 @@ window.__office = {
   fit: () => ({ top: topFit, cls: $('#top').className, legend: $('#legend').className, legendBottom: $('#legend').style.bottom }),
   frames: () => frames, busyFrames: () => busyFrames, busyWhy: () => ({ papers: papers.length, rings: rings.length, walking: [...M.ents.values()].filter(e => e.walk).map(e => e.key + ':' + e.walk.dir), cam: camMoving(), morph: V.k < 1, rooms: [...M.rooms.values()].filter(r => r.alpha < 1 || Math.abs(r.tx - r.x) > .01 || Math.abs(r.ty - r.y) > .01 || Math.abs(r.th - r.h) > .01).map(r => r.id) }), counts, highlighted: () => counted().filter(e => hl && matches(hl, e)).length,
   following: () => follow, panelOpen: () => $('#panel').classList.contains('open'),
-  notePriority, prio: () => PRIO.slice(1).map(x => x.col), lanes: () => boardLanes(nowS()).map(l => ({ p: l.p, ids: l.items.map(i => i.t.id), why: l.items.map(i => i.r.why) })),
+  notePriority, whyText: (w, by) => whyText(w, by), prio: () => PRIO.slice(1).map(x => x.col), lanes: () => boardLanes(nowS()).map(l => ({ p: l.p, ids: l.items.map(i => i.t.id), why: l.items.map(i => i.r.why) })),
   tidyState: () => { const s = tidyState(); return s && { n: s.n, all: s.all, oldest: s.oldest, mode: s.mode, sel: s.sel, fallback: s.fallback, ranges: s.ranges, name: s.name, off: s.off, ti: s.ti }; }, tidyPop: () => vstate.tidyPop,
   said: () => DEMO_SAID.map(x => ({ ...x })), acted: () => DEMO_ACT.log.map(x => ({ ...x })), actOpts: o => Object.assign(DEMO_ACT, o), setBoard: b => { DB.board = b; setBoard(b); kick(); }, snap: () => { update(DB); kick(); },
   view: () => view, openView: k => openView(k), closeView: () => closeView(), board: () => (M.board ? JSON.parse(M.boardJson) : null), notes: () => [...M.notes], loops: () => JSON.parse(M.loopsJson || '[]'),
