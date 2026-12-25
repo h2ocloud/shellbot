@@ -781,8 +781,8 @@
         "zh": "團隊 skill 庫"
       },
       "body": {
-        "en": "Does your team run its own library of skills? Turn this on in Settings → Connect, connect it with its address and your key, and your AIs can look skills up there. They cannot install one: that stays yours to decide. Off by default.",
-        "zh": "團隊有自己的 skill 庫嗎？在 設定 → 連結 打開，用網址和你的金鑰連結，AI 就能去那裡查 skill。AI 不能自己安裝，要不要裝由你決定。預設關閉。"
+        "en": "Your team runs its own skill library? Turn it on in Settings → Connect and connect it with its address and your key: your AIs can look skills up there, and the row shows which installed ones have a newer version. Installing stays yours. Off by default.",
+        "zh": "團隊有自己的 skill 庫嗎？在 設定 → 連結 打開，用網址和你的金鑰連結，AI 就能去那裡查 skill，同一列也會寫出已裝的哪些有新版。要不要安裝由你決定。預設關閉。"
       }
     },
     {

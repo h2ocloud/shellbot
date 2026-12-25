@@ -353,6 +353,19 @@ the library's. Turning the switch off takes nothing out: the page then says that
 config.json can turn it on): what holds is the list of names and the key store. An AI program that was given the library's
 own server directly, outside ShellBot, does not pass through any of this.
 
+Which installed skills have something newer (`team_skills.py`, read only) is ShellBot asking the library itself through
+`Library.check_updates`, never an AI's door, and never `get_skill` or `install_skill` (the library counts those as somebody
+looking or downloading). It reads the `.skillhub.json` the library's installer leaves in each skill folder (each AI program's
+skills folder and each bot's own), as untrusted: small, a regular file and not itself a link (a skill folder that is a link
+is fine), a whole `id`, a short `contentHash`, a `version` only when it is a whole number. Only those three are sent, at most 200 at a time; no folder name, bot name or path. What the
+library answers decides what is offered: a newer version or a fix to the same one is; an older version kept on purpose
+(`older_version`, or `installedVersion` below `latestVersion`), a skill taken down, or anything unknown is not. Broken or
+retire marks the copy only when it is the newest version. Every 6 hours (`api_connect._team_skills_tick`), and again when the
+Connect page opens and the last try is 10 minutes old; a library that cannot be reached keeps the last answer and its time.
+Switched off or not set up, nothing is asked and the kept answer (`team_skills_updates.json` in the config folder: what is
+shown, and a fingerprint of the library's address) is removed; so is an answer from another address, or one that came back
+after the switch went off. The switch row on the Connect page shows the counts and opens to the list; there is nothing to press yet.
+
 | id | Name | Way | Other AI programs | Checked |
 |---|---|---|---|---|
 | `gmail` | Gmail | a local MCP server, **recommended** (`@dguido/google-workspace-mcp@3.4.4`, pinned): added to the CLI the primary bot runs on (Claude Code or Codex…), tested in a tab of that CLI; or the claude.ai connector (Claude tabs only) | the local server for every program (see `gmail.json`) | descriptions, adapter and engine with stand-ins (a Claude primary and a Codex primary); `codex mcp add/get/remove` measured in a temporary `CODEX_HOME` (0.142.1 and 0.147.0) |

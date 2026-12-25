@@ -172,7 +172,7 @@
   const routeOf = (d, id) => ((d && d.routes) || []).find(r => r.id === id) || null;
 
   let panel = null, settingsTimer = 0;
-  const C = { q: '', cat: 'all', view: 'home', more: false, why: '' };
+  const C = { q: '', cat: 'all', view: 'home', more: false, why: '', ts: null, tsOpen: false };
   const REC_MAX = 6;
   const PILL_MAX = 4;
   async function refreshList(args) {
@@ -298,10 +298,12 @@
         '<p class="cn-intro"></p><p class="cg-detect" hidden><span></span> <button type="button" class="cn-link" data-cg="detect"></button></p>' +
         `<label class="cg-search">${icon('search')}<input type="search" autocomplete="off" spellcheck="false"></label>` +
         '<div class="cg-pills" role="group"></div><div class="cg-body"></div>' +
-        '<div class="sx-row cg-flag"><div class="sx-txt"><div class="sx-label"></div><div class="sx-hint"></div><p class="cg-left" role="status" hidden><span></span> <button type="button" class="cn-link"></button></p></div>' +
+        '<div class="sx-row cg-flag"><div class="sx-txt"><div class="sx-label"></div><div class="sx-hint"></div><p class="cg-left" role="status" hidden><span></span> <button type="button" class="cn-link"></button></p>' +
+        '<div class="cg-ts" hidden><button type="button" class="cn-link cg-ts-line" aria-expanded="false"></button><ul class="cg-ts-list" hidden></ul></div></div>' +
         '<div class="sx-ctl"><button type="button" class="toggle-switch" id="setting-experimental-team-skills" role="switch" data-guide="team-skills"></button></div></div>';
       panel.querySelector('.cg-flag .toggle-switch').addEventListener('click', flipTeamSkills);
       panel.querySelector('.cg-left button').addEventListener('click', clearTeamSkills);
+      panel.querySelector('.cg-ts-line').addEventListener('click', () => { C.tsOpen = !C.tsOpen; renderTS(); });
       const box = panel.querySelector('.cg-search input');
       box.addEventListener('input', () => { C.q = box.value; C.why = ''; renderList(); });
       box.addEventListener('keydown', e => { if (e.key === 'Escape' && box.value) { e.preventDefault(); e.stopPropagation(); box.value = ''; C.q = ''; renderList(); } });
@@ -338,6 +340,7 @@
     panel.querySelector('.cg-flag .sx-hint').textContent = t('For a team that runs its own library of skills. Turned on, it is listed above: connect it, and your AIs can look skills up there. Off by default.',
       '給自己架了 skill 庫的團隊。打開後會列在上面，連結好 AI 就能去那裡查 skill。預設關閉。');
     renderLeft();
+    renderTS();
     const tab = doc.querySelector('#settings-tabs-bar [data-tab="connect"]');
     if (tab) tab.textContent = t('Connect', '連結') + (attention().length ? ' ●' : '');
   }
@@ -361,6 +364,61 @@
     renderList();
     await a.save_settings(json(s));
     await showList();
+  }
+  // The team skill library's update check (api_connect.team_skills_updates): read only, it offers nothing to press.
+  let tsTimer = 0;
+  async function loadTS(look, tries) {
+    clearTimeout(tsTimer);
+    if (!teamSkillsOn()) { C.ts = null; renderTS(); return; }
+    const r = await call('team_skills_updates', json({ look: !!look }));
+    C.ts = r && r.success && r.on ? r : null;
+    renderTS();
+    if (C.ts && C.ts.running && (tries || 0) < 20 && panelShown()) tsTimer = setTimeout(() => loadTS(false, (tries || 0) + 1), 3000);
+  }
+  const tsWhen = at => new Date(at * 1000).toLocaleString(isZh() ? 'zh-TW' : undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  function tsWhere(w) {
+    w = String(w || '');
+    if (w.startsWith('bot:')) return 'bot ' + w.slice(4);
+    return { claude: 'Claude Code', codex: 'Codex', grok: 'Grok', agents: t('shared (.agents)', '共用（.agents）') }[w] || w;
+  }
+  function tsState(x) {
+    const lv = x.latest_version, iv = x.installed_version;
+    const words = {
+      latest: t('Up to date', '已是最新'),
+      update: lv ? t(`A newer one: v${lv}`, `有新版：v${lv}`) : t('A newer one', '有新版'),
+      older: iv && lv ? t(`v${iv} kept; the newest is v${lv}`, `裝的是 v${iv}，最新是 v${lv}`) : t('An older version, kept', '留著舊版'),
+      gone: t('Taken down, or no longer visible to you', '已下架，或你看不到了'),
+    }[x.state] || t('Not known', '狀態不明');
+    const more = [];
+    if (x.fresh_on === 'this') more.push(x.fresh === 'retire' ? t('marked to retire', '淘汰候選') : t('reported broken', '被回報壞掉'));
+    else if (x.fresh_on === 'newest') more.push(x.fresh === 'retire' ? t('the newest is marked to retire', '最新版是淘汰候選')
+      : lv ? t(`v${lv} is reported broken`, `最新版 v${lv} 被回報有問題`) : t('the newest is reported broken', '最新版被回報有問題'));
+    if (x.archived) more.push(t('archived', '已封存'));
+    return words + (more.length ? ' · ' + more.join(' · ') : '');
+  }
+  function renderTS() {
+    const box = panel && panel.querySelector('.cg-ts');
+    if (!box) return;
+    const T = teamSkillsOn() ? C.ts : null;
+    box.hidden = !T || (!T.checked_at && !T.error && !T.running);
+    if (box.hidden) return;
+    const S = T.summary || {}, line = box.querySelector('.cg-ts-line'), list = box.querySelector('.cg-ts-list');
+    const counts = t(`${S.installed} installed, ${S.update} with a newer one, ${S.older} older`, `已裝 ${S.installed}、有新版 ${S.update}、舊版 ${S.older}`) +
+      (S.gone ? t(`, ${S.gone} taken down`, `、已下架 ${S.gone}`) : '') + (S.trouble ? t(`, ${S.trouble} reported broken or to retire`, `、被回報 ${S.trouble}`) : '');
+    let text = !T.checked_at ? (T.running ? t('Checking the team skills for newer versions…', '正在檢查團隊 skill 有沒有新版…')
+      : T.error === 'auth' ? t('The library did not accept the saved key; nothing checked yet.', 'skill 庫不接受存著的金鑰，還沒查到結果。')
+        : t('The library could not be reached; nothing checked yet.', '連不上 skill 庫，還沒查到結果。'))
+      : !S.installed ? t(`No skill from the library is installed here (looked ${tsWhen(T.checked_at)}).`, `這台還沒有從 skill 庫裝的 skill（${tsWhen(T.checked_at)} 查過）。`)
+        : t(`${counts} (looked ${tsWhen(T.checked_at)})`, `${counts}（${tsWhen(T.checked_at)} 查過）`);
+    if (T.checked_at && T.error) text += ' ' + t('It cannot be reached now: this is the last answer.', '現在連不上，這是上次的結果。');
+    const open = !!C.tsOpen && !!(T.items || []).length;
+    line.textContent = text + ((T.items || []).length ? (open ? ' ▴' : ' ›') : '');
+    line.disabled = !(T.items || []).length;
+    line.setAttribute('aria-expanded', String(open));
+    list.hidden = !open;
+    list.innerHTML = open ? T.items.map(x => `<li data-state="${esc(x.state)}"><b>${esc(x.name || x.folder)}</b> <span class="cg-ts-where">${esc(tsWhere(x.where))}</span>` +
+      ` · <span class="cg-ts-state">${esc(tsState(x))}</span></li>`).join('') +
+      `<li class="cg-ts-note">${esc(t('Read only: updating is up to you, and an older version you keep is never pushed.', '只看不改：要不要更新由你決定，刻意留著的舊版不會被催。'))}</li>` : '';
   }
   function renderLeft() {
     const left = panel.querySelector('.cg-left'), saved = !teamSkillsOn() && (L.off || []).includes('teamskills');
@@ -404,6 +462,7 @@
     renderList();
     renderSide();
     watchDetect(true);
+    loadTS(true);
     L.order.forEach(id => { if (entry(id).available) describe(id).then(() => renderList()); });
     clearInterval(settingsTimer);
     refreshStatuses();

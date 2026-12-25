@@ -2,7 +2,7 @@
 reach the connector core (connectors/, rules in docs/connectors.md) through here.
 
 js_api: connect_list, connect_describe, connect_status, connect_start, connect_step, connect_test,
-        connect_disconnect, connect_signal, connect_detect.
+        connect_disconnect, connect_signal, connect_detect, team_skills_updates.
 Also: _connect_refresh_now (the status monitor calls `_connect_tick` once a pass; it starts a
 one-shot thread at most once an hour), `_connect_sfctl` (sfctl connect list|status|start|test|disconnect),
 `_connect_compact` (the phone's /link/bots `connections`), `_connect_line` (one sentence for a RED tag).
@@ -12,6 +12,11 @@ thread started here: on the first connect_list, then at most every DETECT_EVERY_
 (`connect_list` with {"detect": true}), and on demand (`connect_detect`, not more often than DETECT_FLOOR_S). Not with
 the hourly check: a look makes Claude start every MCP server it has, which is not worth doing unasked every hour.
 No call waits for it; `connect_list` says whether a look is running and when the last one was.
+
+The team skill library's update check (team_skills.py) runs on a one-shot thread too: `_team_skills_tick` (from
+`_connect_tick`) every TEAM_SKILLS_TICK_S starts it when the last try is 6 hours old, and `team_skills_updates` with
+{"look": true} (the Connect page) when it is 10 minutes old. It asks the library through ShellBot's own door
+(teamskills_upstream.Library), never an AI's. Switched off or not set up: nothing is asked and nothing is kept.
 
 Every method answers a JSON string with `success`; a failure has a `code` and `message` {text, next}
 (both languages: the page has its own language setting). Nothing secret is ever in an answer, a log
@@ -26,7 +31,10 @@ import threading
 import time
 
 import agent_status
+import bots
 import sf_lang
+import team_skills
+import teamskills_upstream
 from api_host import main
 from connect_tabs import TabKit
 from connectors import clis as clis_mod, engine as eng_mod, health, registry as reg_mod, secrets
@@ -37,6 +45,7 @@ HOURLY_S = 3600.0
 FIRST_TICK_S = 120.0
 DETECT_EVERY_S = 300.0
 DETECT_FLOOR_S = 15.0
+TEAM_SKILLS_TICK_S = 600.0
 _LOCK = threading.Lock()
 
 
@@ -294,6 +303,7 @@ class ConnectApiMixin:
     def _connect_tick(self, now: float) -> None:
         """Called by the status monitor on every pass: cheap. Once an hour (first one a couple of minutes
         after the app starts) a one-shot thread refreshes every connected service, so the monitor never waits."""
+        self._team_skills_tick(now)
         nxt = getattr(self, "_connect_next", 0.0)
         if not nxt:
             self._connect_next = now + FIRST_TICK_S
@@ -325,6 +335,100 @@ class ConnectApiMixin:
                 told.add((sid, state))
         if now:
             _dlog("connect", "needs attention: " + ", ".join(sorted({i for i, _ in now})))
+
+    def team_skills_updates(self, args: str = "") -> str:
+        """The Connect page's line about the team skill library: which installed skills came from it and what it says
+        about each, and when that was asked. {"look": true}: ask again when the last try is 10 minutes old (not waited
+        for: `running` says a check is on its way)."""
+        a = _args(args)
+        on = self._team_skills_on()
+        if a.get("look"):
+            self._team_skills_kick(page=True)
+        st = self._team_skills_state() if on else {}
+        items = [{k: x.get(k) for k in team_skills.SHOWN if k != "id"} for x in st.get("items") or [] if isinstance(x, dict)]
+        return _answer(success=True, on=on, running=bool(getattr(self, "_team_skills_busy", False)),
+                       checked_at=st.get("checked_at") or 0, tried_at=st.get("tried_at") or 0,
+                       error=str(st.get("error") or ""), summary=team_skills.summary(items), items=items)
+
+    def _team_skills_path(self):
+        return main.CONFIG_DIR / "team_skills_updates.json"
+
+    def _team_skills_config(self) -> dict:
+        return main.load_config()
+
+    def _team_skills_on(self) -> bool:
+        return teamskills_upstream.switched_on(self._team_skills_config())
+
+    def _team_skills_library(self) -> str:
+        """The fingerprint of the library saved on the Connect page, or "" when there is no address and key."""
+        address, token = teamskills_upstream.stored(self._connect().backend)      # the key store the Connect page saved to
+        return team_skills.fingerprint(address) if address and token else ""
+
+    def _team_skills_state(self, lib: str = None) -> dict:
+        """What was kept, when it is the saved library's answer; otherwise it is removed (disconnected, another address)."""
+        path = self._team_skills_path()
+        lib = self._team_skills_library() if lib is None else lib
+        st = team_skills.load(path)
+        if not lib or st.get("library") != lib:
+            team_skills.forget(path)
+            return {}
+        return st
+
+    def _team_skills_roots(self) -> list:
+        """[(label, folder)]: each AI program's skills folder, then each bot's own. Labels, never paths, reach the page."""
+        roots = [(p.parent.name.lstrip(".") or "skills", p) for p in bots.skill_roots()]
+        roster = self._team_skills_config().get("agent_roster") or {}
+        roots += [(f"bot:{role}", bots.skills_dir(role)) for role, entry in sorted(roster.items()) if bots.is_memory_bot(entry)]
+        return roots
+
+    def _team_skills_tick(self, now: float) -> None:
+        nxt = getattr(self, "_team_skills_next", 0.0)
+        if not nxt:
+            self._team_skills_next = now + FIRST_TICK_S
+            return
+        if now < nxt:
+            return
+        self._team_skills_next = now + TEAM_SKILLS_TICK_S
+        try:
+            self._team_skills_kick()
+        except Exception:
+            _swallow("team-skills:tick")
+
+    def _team_skills_kick(self, page: bool = False) -> bool:
+        """Start a check when one is due; switched off, forget what was kept. True when a check was started."""
+        path = self._team_skills_path()
+        if not self._team_skills_on():
+            team_skills.forget(path)
+            return False
+        if getattr(self, "_team_skills_busy", False):
+            return False
+        lib = self._team_skills_library()                    # reads the key store: not under the lock
+        st = self._team_skills_state(lib)
+        if not lib:
+            return False
+        with _LOCK:
+            if getattr(self, "_team_skills_busy", False) or not team_skills.due(st, time.time(), page):
+                return False
+            self._team_skills_busy = True
+        threading.Thread(target=self._team_skills_run, daemon=True, name="team-skills").start()
+        return True
+
+    def _team_skills_run(self) -> None:
+        lib, path = None, self._team_skills_path()
+        try:
+            address, token = teamskills_upstream.stored(self._connect().backend)      # the key store the Connect page saved to
+            lib = teamskills_upstream.Library(address, token) if address and token else None
+            fp = team_skills.fingerprint(address) if lib else ""
+            team_skills.run(path, self._team_skills_roots(), lib.check_updates if lib else None, library=fp)
+            # switched off, disconnected or pointed elsewhere while it was asking: what came back is not kept
+            if not self._team_skills_on() or self._team_skills_library() != fp:
+                team_skills.forget(path)
+        except Exception:
+            _swallow("team-skills")
+        finally:
+            if lib is not None:
+                lib.close()
+            self._team_skills_busy = False
 
     def _connect_refresh_now(self) -> str:
         """The same check on demand (what the monitor does once an hour): {"success", "checked", "attention"}."""

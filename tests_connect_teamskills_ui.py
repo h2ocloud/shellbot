@@ -6,6 +6,8 @@ for every AI program and an in-memory key store. Made-up key, nothing real.
   1. the switch is on the page and off; the library is not listed; turning it on saves the setting and lists it
   2. the address can be seen as it is typed, the key cannot; a bad address says why and stays; the card names the host
   3. add, test, connected; turning the switch off takes the row away
+  4. connected, the switch row says which installed skills have something newer (read only), and opens to a list
+  5. the switch is off and the key is still here
 WebKit, headless, zh-TW. Screenshots: qa-shots/connect-teamskills-*-zh.png. SKIP without playwright.
 Run: .venv/bin/python tests_connect_teamskills_ui.py
 """
@@ -70,6 +72,12 @@ class Api(api_connect.ConnectApiMixin):
             clis=clis.Clis(runner=HomeRunner(None, pi_file=files.paths["pi"]), finder=fake.finder(), files=files, profiles=lambda cli: [],
                            paths={"python": "/install/.venv/bin/python", "gateway": "/install/shellbot_mcp.py"}), config_set=lambda k, v: None)
 
+    def _team_skills_path(self):
+        return self.home / "team_skills_updates.json"
+
+    def _team_skills_roots(self):
+        return [("claude", self.home / "skills" / "claude"), ("bot:helper", self.home / "skills" / "helper")]
+
     def get_config(self):
         return json.dumps(CFG)
 
@@ -82,7 +90,7 @@ STUB = r"""
 window.pywebview = { api: new Proxy({}, { get: (t, prop) => {
   if (prop === 'then') return undefined;
   return (...args) => {
-    if (String(prop).startsWith('connect_') || prop === 'get_config' || prop === 'save_settings') return window.__py(String(prop), JSON.stringify(args));
+    if (String(prop).startsWith('connect_') || String(prop).startsWith('team_skills_') || prop === 'get_config' || prop === 'save_settings') return window.__py(String(prop), JSON.stringify(args));
     const R = v => Promise.resolve(typeof v === 'string' ? v : JSON.stringify(v));
     switch (prop) {
       case 'list_sessions': return R([{sid: 's501', cmd: 'claude', alive: true, label: '示範分頁'}]);
@@ -168,11 +176,40 @@ def run(browser):
     if not page.locator(SWITCH).is_visible():
         page.click("#btn-settings")
         page.click('#settings-tabs-bar [data-tab="connect"]')
+
+    print("4. which installed skills have something newer")
+    for where, folder, meta in (("claude", "tidy-notes", {"id": 1, "contentHash": "h1", "version": 2}), ("helper", "tidy-notes", {"id": 1, "contentHash": "h1", "version": 2}),
+                                ("claude", "old-one", {"id": 3, "contentHash": "h3", "version": 1}), ("claude", "fine", {"id": 5, "contentHash": "h5", "version": 4})):
+        d = api.home / "skills" / where / folder
+        d.mkdir(parents=True, exist_ok=True)
+        (d / ".skillhub.json").write_text(json.dumps({"source": "Example Library", **meta}), encoding="utf-8")
+    library.updates = {1: {"name": "Tidy notes", "status": "update_available", "latestVersion": 3},
+                       3: {"name": "Old one", "status": "older_version", "latestVersion": 2, "installedVersion": 1, "fresh": {"status": "broken"}},
+                       5: {"name": "Fine", "status": "up_to_date", "latestVersion": 4}}
+    page.click('#settings-tabs-bar [data-tab="connect"]')
+    line = page.locator("#settings-panel-connect .cg-ts-line")
+    page.wait_for_function("document.querySelector('#settings-panel-connect .cg-ts-line').textContent.includes('已裝 4')", timeout=10000)
+    check("the line under the switch: 4 installed, 2 with a newer one, 1 older, and when", "有新版 2" in line.inner_text() and "舊版 1" in line.inner_text() and "查過" in line.inner_text(), line.inner_text())
+    check("asked with check_updates only, once for the two copies of one install", library.called()[1:] == ["check_updates"] and len(library.sent("check_updates")[0]["installed"]) == 3, library.called())
+    check("the list is closed until asked", not page.locator("#settings-panel-connect .cg-ts-list").is_visible() and line.get_attribute("aria-expanded") == "false")
+    line.click()
+    lst = page.locator("#settings-panel-connect .cg-ts-list")
+    lst.wait_for(state="visible", timeout=3000)
+    text = lst.inner_text()
+    check("open: each copy, where it is, and what the library says", "Tidy notes" in text and "有新版：v3" in text and "bot helper" in text and "Claude Code" in text, text)
+    check("an older one kept: both versions, never pushed; the newest one's trouble is said as the newest's", "裝的是 v1，最新是 v2" in text and "最新版 v2 被回報有問題" in text, text)
+    check("and it says it is read only", "只看不改" in text and not lst.locator("button").count(), text)
+    page.locator("#settings-panel-connect .cg-ts").scroll_into_view_if_needed()
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(SHOTS / "connect-teamskills-updates-zh.png"), clip=page.locator("#settings-panel-connect .cg-flag").bounding_box())
+    check("no key, address or path on the page", KEY not in page.content() and str(api.home) not in page.content())
     page.locator(SWITCH).evaluate("b => b.click()")
     page.wait_for_function("s => !document.querySelector(s)", arg=ROW, timeout=5000)
+    page.wait_for_function("document.querySelector('#settings-panel-connect .cg-ts').hidden", timeout=5000)
+    check("switch off: the line is gone", not page.locator("#settings-panel-connect .cg-ts").is_visible())
     check("switch off: the row is gone, the setting is off", CFG["settings"].get("experimental_team_skills") is False)
 
-    print("4. the switch is off and the key is still here")
+    print("5. the switch is off and the key is still here")
     left = page.locator("#settings-panel-connect .cg-left")
     page.wait_for_function("!document.querySelector('#settings-panel-connect .cg-left').hidden", timeout=5000)
     check("the page says so and offers to remove them", "還存在這台電腦的鑰匙圈" in left.inner_text() and left.locator("button").inner_text() == "移除" and api.backend.get("teamskills", "token") == KEY, left.inner_text())

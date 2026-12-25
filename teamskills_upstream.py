@@ -9,8 +9,8 @@ Two doors, never mixed:
     name. The library's own "read-only" marks are not asked: installing is marked read-only there (it hands back files the
     AI would then write itself), and a read-only key may still report how often a skill was used. A tool the library adds
     later is not offered until it is named here.
-  * `Library`: what ShellBot itself asks for the person (the connection test now; the list and the updates next). It is
-    never handed to an AI. NEVER_AI names what no setting may ever give one.
+  * `Library`: what ShellBot itself asks for the person (the connection test, and the update check in team_skills.py).
+    It is never handed to an AI. NEVER_AI names what no setting may ever give one.
 
 What comes back was written by other people: it is data for the AI, and GUIDE says so.
 stdlib only, apart from shellbot_mcp.
@@ -221,3 +221,27 @@ class Library:
         finally:
             self._client.close()
         return "ok" if isinstance(data.get("items"), list) else "not_library"
+
+    def check_updates(self, installed: list) -> list:
+        """The library's rows for these installed copies (each {"id", "contentHash"[, "version"]}, at most 200), in the
+        order sent. Never `get_skill` or `install_skill` from here: the library counts each of those as somebody looking
+        or downloading."""
+        data = self._ask("check_updates", {"installed": installed})
+        if not isinstance(data.get("items"), list):
+            raise UpstreamError("protocol", "the library's answer cannot be read")
+        return data["items"]
+
+    def close(self) -> None:
+        self._client.close()
+
+
+def stored(backend=None) -> tuple:
+    """(address, key) as saved on the Connect page, or ("", "") when either is missing or cannot be read."""
+    from connectors import secrets
+    try:
+        store = secrets.SecretStore(SERVICE, backend)
+        address = clean_address(store.get("address"))
+        token = str(store.get("token") or "").strip() if address else ""
+    except Exception:
+        return "", ""
+    return (address, token) if address and token else ("", "")

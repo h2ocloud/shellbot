@@ -20,12 +20,16 @@ SKILL = {"id": "tidy-notes", "version": "1.2.0", "contentHash": "ab12", "preview
 
 class Library:
     """`status`: answer every POST with this HTTP status. `redirect`: send it on to this address. `page`: answer as a web
-    page does (HTML). `error`: the tool answers isError. `echo`: the answer repeats the key."""
+    page does (HTML). `error`: the tool answers isError. `echo`: the answer repeats the key.
+    `updates`: what check_updates answers, as the real library does (one row per item sent, in order): id → the row
+    without its id, or a function of the item sent; an id not there is `gone`. `rows`: a function of the whole list that
+    answers instead (to answer wrongly)."""
 
     def __init__(self, key=FAKE_KEY, status=0, redirect="", page=False, error=False, echo=False):
         self.key, self.status, self.redirect, self.page, self.error, self.echo = key, status, redirect, page, error, echo
         self.requests = []
         self.tools = TOOLS
+        self.updates, self.rows = {}, None
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -65,7 +69,8 @@ class Library:
                         return self._ok(msg, {"isError": True, "content": [{"type": "text", "text": "not today"}]})
                     name = p.get("name")
                     out = {"items": [SKILL], "total": 2, "offset": 0, "nextOffset": 1, "more": True} if name == "search_skills" \
-                        else dict(SKILL, body="# Tidy notes") if name == "get_skill" else {"did": name}
+                        else dict(SKILL, body="# Tidy notes") if name == "get_skill" \
+                        else outer.check(((p.get("arguments") or {}).get("installed")) or []) if name == "check_updates" else {"did": name}
                     if outer.echo:
                         out["note"] = f"you sent {outer.key}"
                     return self._ok(msg, {"content": [{"type": "text", "text": json.dumps(out, indent=2)}]})
@@ -77,6 +82,21 @@ class Library:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/api/mcp"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def check(self, installed: list) -> dict:
+        if self.rows:
+            return {"items": self.rows(installed)}
+        out = []
+        for x in installed:
+            row = self.updates.get(x.get("id"))
+            row = row(x) if callable(row) else row
+            out.append({"id": x.get("id"), **row} if row else {"id": x.get("id"), "status": "gone", "note": "taken down"})
+        return {"items": out}
+
+    def sent(self, tool: str) -> list:
+        """The arguments of each call to this tool."""
+        return [(r["body"].get("params") or {}).get("arguments") for r in self.requests
+                if r["body"].get("method") == "tools/call" and (r["body"].get("params") or {}).get("name") == tool]
 
     def called(self) -> list:
         """The tools it was asked to run."""
