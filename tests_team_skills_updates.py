@@ -10,6 +10,8 @@ read only. A made-up library on this computer, made-up skills in temporary folde
      over and over
   5. the app: off or not set up asks nothing and keeps nothing; on, it asks through ShellBot's own door
      (check_updates only: never get_skill or install_skill) and the page gets labels, never paths
+  6. a broken file does not stop it: a .skillhub.json nested too deep is skipped, the rest is still checked; a state
+     file with the wrong types is taken as none, and the next check puts it right
 
 Run: .venv/bin/python tests_team_skills_updates.py
 """
@@ -206,6 +208,50 @@ check("off or not set up: nothing asked, and nothing about the library stays", g
 empty = ts.run(state_file, [("claude", TMP / "nothing-here")], down, now=now)
 check("nothing installed: the library is not asked", empty["error"] == "" and empty["items"] == [] and empty["checked_at"] == now)
 
+print("6. a broken file does not stop it")
+
+
+def tried(label, fn):
+    try:
+        return fn()
+    except Exception as e:                     # before the fix these raised: say so as a failure, do not stop the run
+        return f"{label} raised {type(e).__name__}"
+
+
+deep_root = TMP / "deep"
+install(deep_root, "a-deep", None, raw="[" * 16000)
+install(deep_root, "b-good", meta(21, "h21", 1))
+check("the deep file is under the size cap (so only its nesting can stop it)", (deep_root / "a-deep" / ts.META).stat().st_size <= ts.META_MAX)
+got = tried("read_meta", lambda: ts.read_meta(deep_root / "a-deep" / ts.META))
+check("a .skillhub.json nested too deep: not used, nothing raised", got is None, got)
+got = tried("scan", lambda: [x["folder"] for x in ts.scan([("claude", deep_root)])])
+check("and the other skills next to it are still found", got == ["b-good"], got)
+deep_state = TMP / "state" / "deep.json"
+got = tried("run", lambda: ts.run(deep_state, [("claude", deep_root)], lambda items: [{"id": x["id"], "status": "up_to_date"} for x in items], now=now, library="lib-a"))
+check("the pass finishes and is kept", isinstance(got, dict) and got.get("checked_at") == now and [x["folder"] for x in got["items"]] == ["b-good"] and deep_state.exists(), got)
+deep_state.write_text("[" * 16000, encoding="utf-8")
+got = tried("load", lambda: ts.load(deep_state))
+check("a state file nested too deep: taken as none", got == {}, got)
+for label, bad in (("tried_at a string", {"tried_at": "soon", "checked_at": 5, "items": []}),
+                   ("checked_at a list", {"tried_at": 1, "checked_at": [1], "items": []}),
+                   ("tried_at true", {"tried_at": True, "items": []}),
+                   ("items not a list", {"tried_at": 1, "items": "nope"}),
+                   ("items holding things that are not rows", {"tried_at": 1, "items": [1, "x", None, {"folder": "kept", "state": "latest"}]}),
+                   ("error and library not text", {"tried_at": 1, "items": [], "error": 5, "library": ["lib-a"]})):
+    deep_state.write_text(json.dumps(bad), encoding="utf-8")
+    st = tried("load", lambda: ts.load(deep_state))
+    ok = isinstance(st, dict) and all(isinstance(st.get(k, 0), (int, float)) and not isinstance(st.get(k, 0), bool) for k in ("tried_at", "checked_at")) \
+        and isinstance(st.get("items", []), list) and all(isinstance(x, dict) for x in st.get("items", [])) \
+        and isinstance(st.get("error", ""), str) and isinstance(st.get("library", ""), str)
+    check(f"state with {label}: what does not fit is taken as none", ok, st)
+    d = tried("due", lambda: ts.due(st if isinstance(st, dict) else {}, now))
+    check(f"  and due() answers", d in (True, False), d)
+    got = tried("run", lambda: ts.run(deep_state, [("claude", deep_root)], lambda items: [{"id": x["id"], "status": "up_to_date"} for x in items], now=now, library="lib-a"))
+    check(f"  and the next check puts the file right", isinstance(got, dict) and got.get("checked_at") == now and ts.load(deep_state).get("items") == got["items"], got)
+deep_state.write_text(json.dumps({"tried_at": "soon", "items": [1, {"folder": "kept", "state": "latest"}], "library": "lib-a"}), encoding="utf-8")
+st = tried("load", lambda: ts.load(deep_state))
+check("a row that fits is kept while the rest is dropped", isinstance(st, dict) and st.get("items") == [{"folder": "kept", "state": "latest"}], st)
+
 print("5. the app")
 import api_host  # noqa: E402
 
@@ -286,6 +332,23 @@ check("then it looks every 10 minutes, and asks only when 6 hours have passed", 
 CFG["settings"][up.FLAG] = False
 api._team_skills_tick(api._team_skills_next)
 check("turned off: the monitor's next look removes what was kept", not path.exists())
+
+CFG["settings"][up.FLAG] = True
+install(skills_root / ".claude" / "skills", "a-deep", None, raw="[" * 16000)
+n = len(library.requests)
+json.loads(api.team_skills_updates(json.dumps({"look": True})))
+settle()
+r = json.loads(api.team_skills_updates("{}"))
+check("app: a .skillhub.json nested too deep does not stop the check; the others are asked about and shown",
+      len(library.requests) > n and path.exists() and r["summary"]["installed"] == 3, r)
+path.write_text(json.dumps({"library": api._team_skills_library(), "tried_at": "soon", "checked_at": "then", "items": "nope"}), encoding="utf-8")
+r = tried("page", lambda: json.loads(api.team_skills_updates(json.dumps({"look": True}))))
+settle()
+check("app: a state file with the wrong types answers the page, and is checked again", isinstance(r, dict) and r.get("success") is True and r["items"] == [], r)
+r = json.loads(api.team_skills_updates("{}"))
+check("  and then it is right again", isinstance(ts.load(path).get("tried_at"), float) and r["summary"]["installed"] == 3, r)
+(skills_root / ".claude" / "skills" / "a-deep" / ts.META).unlink()
+ts.forget(path)                                      # the next part starts with nothing kept, as before this part
 
 CFG["settings"][up.FLAG] = True
 real_rows = dict(library.updates)

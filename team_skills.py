@@ -82,7 +82,7 @@ def read_meta(path: Path):
             return None
         with open(path, encoding="utf-8") as f:
             data = json.loads(f.read(META_MAX + 1))
-    except (OSError, ValueError, UnicodeDecodeError):
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError):      # nested too deep: one bad file must not stop the rest
         return None
     if not isinstance(data, dict):
         return None
@@ -197,12 +197,25 @@ def summary(items: list) -> dict:
 
 # --- state -------------------------------------------------------------------------------------------------------------
 
+def _when(v) -> float:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else 0.0
+
+
 def load(path: Path) -> dict:
+    """The kept state, with what does not have the right type taken as none: a file broken by hand or by an AI must not
+    stop the next check, which writes it right again."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    out = {"tried_at": _when(data.get("tried_at")), "checked_at": _when(data.get("checked_at")),
+           "items": [x for x in data.get("items") if isinstance(x, dict)] if isinstance(data.get("items"), list) else []}
+    for k in ("error", "library"):
+        if isinstance(data.get(k), str):
+            out[k] = data[k]
+    return out
 
 
 def save(path: Path, state: dict) -> None:
@@ -235,7 +248,7 @@ def fingerprint(address: str) -> str:
 
 
 def due(state: dict, now: float, page: bool = False) -> bool:
-    tried = state.get("tried_at") or 0
+    tried = _when(state.get("tried_at"))
     return now - tried >= (PAGE_STALE_S if page else CHECK_EVERY_S) or now < tried
 
 
