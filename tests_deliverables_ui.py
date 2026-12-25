@@ -402,15 +402,20 @@ def run(browser, base, engine):
     print(f"{tag} the office: desks and the button")
     page = new_page(browser, errors)
     fr = H.open_office(page)
-    page.wait_for_function("""() => { const f = document.querySelector('#sfo-overlay iframe'); try { return f.contentWindow.__office.objects().objects.length === 3; } catch (e) { return false; } }""", timeout=10000)
+    page.wait_for_function("""() => { const f = document.querySelector('#sfo-overlay iframe'); try { return f.contentWindow.__office.objects().objects.some(o => o.id === 'deliverables'); } catch (e) { return false; } }""", timeout=10000)
     st = fr.evaluate("__office.objects()")
-    check("the third object is the deliverables desk, with no furniture of its own", [o["id"] for o in st["objects"]] == ["bookshelf", "personnel", "deliverables"], st)
+    check("the third object is the deliverables desk, with no furniture of its own (the skill machine comes after it)",
+          [o["id"] for o in st["objects"]][:3] == ["bookshelf", "personnel", "deliverables"]
+          and next(o for o in st["objects"] if o["id"] == "deliverables")["furniture"] == "generic", st)
     badge = {o["id"]: o["badge"] for o in st["objects"]}
     want = len([r for r in dv.listing(states=("new",)) if r["seen_at"] is None])
     check("its red number is everything new and never opened, closed tabs and resting bots included; candidates are not", badge["deliverables"] == want and want >= 6, (badge, want))
     tb = fr.evaluate("[...document.querySelectorAll('#tools button[data-obj]')].map(b => ({id: b.dataset.obj, text: b.textContent, badge: b.dataset.badge || '', guide: b.getAttribute('data-guide')}))")
-    check("the toolbar has 交付物 with the number, marked for the guide", tb[-1]["id"] == "deliverables" and tb[-1]["text"] == "交付物" and tb[-1]["badge"] == str(want) and tb[-1]["guide"] == "office-deliverables", tb)
-    check("…and no piece of furniture on the lobby wall for it (button only; the other two stand there)", [(o["id"], o["onWall"]) for o in st["objects"]] == [("bookshelf", True), ("personnel", True), ("deliverables", False)] and st["objects"][2]["place"] == "button", st["objects"])
+    dbtn = next((b for b in tb if b["id"] == "deliverables"), {})
+    check("the toolbar has 交付物 with the number, marked for the guide", dbtn.get("text") == "交付物" and dbtn.get("badge") == str(want) and dbtn.get("guide") == "office-deliverables", tb)
+    check("…and no piece of furniture on the lobby wall for it (button only; the bookshelf, the cabinet and the skill machine stand there)",
+          {o["id"]: o["onWall"] for o in st["objects"]} == {"bookshelf": True, "personnel": True, "deliverables": False, "arcade": True}
+          and next(o for o in st["objects"] if o["id"] == "deliverables")["place"] == "button", st["objects"])
     fr.evaluate("__office.setMode('iso', true)")
     page.wait_for_timeout(500)
     piles = fr.evaluate("__office.piles()")
@@ -613,9 +618,9 @@ def run(browser, base, engine):
     errors = []
     page = new_page(browser, errors, lang="en")
     fr = H.open_office(page)
-    page.wait_for_function("""() => { const f = document.querySelector('#sfo-overlay iframe'); try { return f.contentWindow.__office.objects().objects.length === 3; } catch (e) { return false; } }""", timeout=10000)
-    tb = fr.evaluate("[...document.querySelectorAll('#tools button[data-obj]')].map(b => b.textContent)")
-    check("the toolbar button is in English", tb[-1] == "Deliverables", tb)
+    page.wait_for_function("""() => { const f = document.querySelector('#sfo-overlay iframe'); try { return f.contentWindow.__office.objects().objects.some(o => o.id === 'deliverables'); } catch (e) { return false; } }""", timeout=10000)
+    tb = fr.evaluate("Object.fromEntries([...document.querySelectorAll('#tools button[data-obj]')].map(b => [b.dataset.obj, b.textContent]))")
+    check("the toolbar button is in English", tb.get("deliverables") == "Deliverables", tb)
     fr.evaluate("__office.objOpen('deliverables')")
     page.wait_for_function("document.querySelector('#sfo-overlay iframe').contentDocument.querySelectorAll('.oo-it').length >= 5", timeout=10000)
     check("the popup's title, groups and filters are in English", fr.evaluate("document.getElementById('ooTitle').textContent") == "Deliverables"
