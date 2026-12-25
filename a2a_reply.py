@@ -368,6 +368,10 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     max_conns = MAX_CONNS
+    # The kernel's queue of connections not accepted yet (Python's default is 5). When the accept loop falls behind on
+    # a busy machine, a full queue makes the system reset new connections before the server sees them, so the cap's
+    # own 503 never gets a chance. It holds the cap twice over; the cap and its 503 are unchanged.
+    request_queue_size = MAX_CONNS * 2
 
     def __init__(self, *args, **kwargs):
         self._slots = threading.BoundedSemaphore(self.max_conns)

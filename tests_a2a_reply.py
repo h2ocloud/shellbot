@@ -211,6 +211,37 @@ for _ in range(40):
         break
     time.sleep(0.1)
 check("…and once they close, requests are served again", ok_after)
+# A busy machine: the accept loop falls behind while connections arrive. They wait in the kernel's listen queue,
+# which must hold the cap and one more, or the system resets them before the server ever sees them (12/25 full
+# suite: a reset while opening the 16 above, at a load of 90+). Not serving yet stands in for the slow accept loop.
+behind = AR.make_server(LOOP, 0, svc)
+port_b = behind.server_address[1]
+socks, reset = [], 0
+for _ in range(AR.MAX_CONNS + 1):
+    sk = socket.socket()
+    sk.settimeout(3)
+    try:
+        sk.connect((LOOP, port_b))
+        socks.append(sk)
+    except OSError:
+        reset += 1
+        sk.close()
+check(f"with the accept loop behind, {AR.MAX_CONNS + 1} connections all get in (none reset), listen queue "
+      f"{behind.request_queue_size}", reset == 0 and len(socks) == AR.MAX_CONNS + 1, (reset, behind.request_queue_size))
+threading.Thread(target=behind.serve_forever, daemon=True).start()
+last = b""
+if socks:
+    try:
+        socks[-1].settimeout(5)
+        last = socks[-1].recv(64)
+    except OSError:
+        last = b""
+check("…and once it catches up, the one over the cap is answered 503, never served",
+      last.startswith(b"HTTP/1.1 503") or (last == b"" and sys.platform == "win32"), last[:40])
+for sk in socks:
+    sk.close()
+behind.shutdown()
+behind.server_close()
 
 print("size limits")
 s, r = call("POST", "/v1/a2a/reply", {"id": "m3", "text": "x" * (AR.MAX_TEXT + 1)}, TOK_A)
