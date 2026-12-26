@@ -272,6 +272,23 @@ tu.count(led, HOMES, ROOTS, c["since"], at(D1, 0, 5))
 seen = counts(led)
 check("the person's own date: 23:59 is that day, 00:01 the next (not the UTC date)",
       seen.get((1, D0.isoformat(), "claude-opus-5-5")) == 8 and seen.get((1, D1.isoformat(), "claude-opus-5-5")) == 1, seen)
+odd = TMP / "home" / ".claude" / "projects" / "-odd" / "odd.jsonl"
+far = json.loads(skill_line(t1, "sess-far", "tidy-notes"))
+lines = []
+for i, when in enumerate(("9999-12-31T23:59:59Z", "0001-01-01T00:00:00Z", "9999-12-31T23:59:59-23:59", "2030-01-01T00:00:00Z")):
+    lines.append(json.dumps({**far, "timestamp": when, "sessionId": f"sess-far{i}"}))
+write(odd, *lines, skill_line(at(D1, 0, 2), "sess-after-odd", "tidy-notes"))
+before_odd = counts(led)
+try:
+    tu.count(led, HOMES, ROOTS, c["since"], at(D1, 0, 6))
+    odd_err = None
+except Exception as e:
+    odd_err = repr(e)
+after_odd = counts(led)
+check("record times out of range (year 9999, year 1, a day still to come) are skipped; the pass goes on to the next line",
+      odd_err is None and after_odd.get((1, D1.isoformat(), "claude-opus-5-5")) == 2
+      and not [k for k in after_odd if k[1] > D1.isoformat()] and {k: v for k, v in after_odd.items() if k[1] != D1.isoformat()} == {k: v for k, v in before_odd.items() if k[1] != D1.isoformat()},
+      odd_err or after_odd)
 spaced = json.dumps(json.loads(skill_line(t1, "sess-s", "tidy-notes"))).encode()
 cap = tu._empty("m_" + "3" * 16)
 tally = tu._Tally(cap["counts"])
@@ -564,6 +581,7 @@ check("a computer that never turned it on (library switched off, never connected
       app_mem.calls == [] and not upath.exists(), app_mem.calls)
 r = ui()
 check("the page: off, not connected", r["on"] is False and r["connected"] is False, r)
+check("  and showing the page did not ask the key store", app_mem.calls == [], app_mem.calls)
 r = ui("on")
 check("its button with the library switched off: refused, nothing kept", not r["success"] and r["code"] == "not_connected" and tu.consent(ustore) == {} and not upath.exists(), r)
 CFG["settings"][up.FLAG] = True
@@ -596,6 +614,13 @@ check("'what would be sent': the rows as sent, and each skill's name here for th
 old_code = cc["machine"]
 r = ui("new_code")
 check("a new code: another code, nothing waiting", r["success"] and r["machine"] != old_code and r["waiting"] == 0, r)
+code_before = tu.consent(ustore)["machine"]
+upath.unlink()
+r = ui()
+check("its kept file removed: the page shows off", r["on"] is False and tu.consent(ustore), r)
+r = ui("on")
+check("  and its button turns it on again, with a new code (not a dead button)",
+      r["success"] and r["on"] is True and upath.exists() and r.get("machine") not in (None, code_before) and r["machine"] == tu.consent(ustore)["machine"], r)
 r = ui("off")
 check("off: out of the key store, nothing kept", r["success"] and r["on"] is False and tu.consent(ustore) == {} and not upath.exists(), r)
 ui("on")

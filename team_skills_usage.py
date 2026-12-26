@@ -186,9 +186,10 @@ def _stamp(v) -> float:
         return 0.0
     try:
         t = datetime.fromisoformat(v.replace("Z", "+00:00"))
-    except ValueError:
+        ts = t.timestamp() if t.tzinfo else 0.0
+    except (ValueError, OverflowError):
         return 0.0
-    return t.timestamp() if t.tzinfo else 0.0
+    return ts if 0 < ts < 1e11 else 0.0                     # year 9999 or 0001 would stop the local date
 
 
 def _model(v) -> str:
@@ -282,7 +283,7 @@ class _Tally:
         models.add(model)
 
 
-def _read(path, off, budget, home, by_real, cache, tally, since, oldest):
+def _read(path, off, budget, home, by_real, cache, tally, since, oldest, until):
     """Read complete lines from `off`; (where it stopped, bytes read). A line still being written is left for next time."""
     used, skipping = 0, False
     with open(path, "rb") as f:
@@ -305,8 +306,10 @@ def _read(path, off, budget, home, by_real, cache, tally, since, oldest):
             if not got:
                 continue
             hits, model, ts, sid = got
+            if ts < since or ts > until:
+                continue                                 # before it was on, or a day not here yet
             day = datetime.fromtimestamp(ts).date().isoformat()
-            if ts < since or day < oldest:
+            if day < oldest:
                 continue
             who = hashlib.sha256(sid.encode("utf-8", "surrogatepass")).hexdigest()[:12]
             for hit in hits:
@@ -338,7 +341,7 @@ def count(ledger: dict, homes, roots, since: float, now: float = None, budget: i
             off = st.st_size                                 # nothing here came from the library: nothing to look for
         elif off < st.st_size and budget > 0:
             try:
-                off, used = _read(p, off, budget, home, by_real, cache, tally, since, oldest)
+                off, used = _read(p, off, budget, home, by_real, cache, tally, since, oldest, now + 86400)
             except OSError:
                 pass
             else:
@@ -565,9 +568,12 @@ def summary(ledger: dict, c: dict) -> dict:
 
 
 def look(path, store, library: str) -> dict:
-    """What the page shows, without reading any record: {"on", …summary(), "rows": what would be sent next}."""
+    """What the page shows, without reading any record: {"on", …summary(), "rows": what would be sent next}. Without
+    the kept file it is off, and the key store is not asked (turning on writes the file first)."""
+    if not Path(path).exists():
+        return {"on": False}
     c = consent(store)
-    if not c or not library or c["library"] != library or not Path(path).exists():
+    if not c or not library or c["library"] != library:
         return {"on": False if c is not None else None}
     ledger = load(path, c["machine"])
     return {"on": True, **summary(ledger, c), "rows": [r for _k, r in due(ledger)][:CHUNK]}

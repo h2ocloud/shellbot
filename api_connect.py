@@ -368,9 +368,8 @@ class ConnectApiMixin:
             if not lib:
                 return _answer(success=False, code="not_connected", connected=False, on=False)
             try:
-                if do == "new_code":
-                    team_skills_usage.turn_off(store, path)
-                if not team_skills_usage.consent(store):
+                if do == "new_code" or not team_skills_usage.look(path, store, lib).get("on"):
+                    team_skills_usage.turn_off(store, path)  # what the page showed as off is cleared first, then on afresh
                     team_skills_usage.turn_on(store, path, self._team_skills_homes(), lib)
                 self._team_skills_usage_gone = False         # on now: switching the library off must turn it off again
             except Exception:
