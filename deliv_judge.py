@@ -28,18 +28,23 @@ import state_store as ss
 JUDGE_MAX = 40
 SENTENCE_MAX = 160
 
-_ABS = re.compile(r"(?<![\w~.\-])(?:(?:[A-Za-z]:[\\/])(?:[^\s\\/「」『』()（）\[\]<>\"']+[\\/])*[^\s\\/「」『』()（）\[\]<>\"'，。；、]+"
-                  r"|/(?:[^\s/「」『』()（）\[\]<>\"']+/)+[^\s/「」『』()（）\[\]<>\"'，。；、]+)")
+# A stored sentence is masked (deliverables.add): a folder named like a key (32 letters, digits, `_` and `-`) is `<redacted>` in
+# it. That token is part of a path here, or the path would not be seen and would go out whole.
+_M = re.escape(dv._MASK)
+_ABS = re.compile(r"(?<![\w~.\-])(?:(?:[A-Za-z]:[\\/])(?:(?:[^\s\\/「」『』()（）\[\]<>\"']|" + _M + r")+[\\/])*"
+                  r"(?:[^\s\\/「」『』()（）\[\]<>\"'，。；、]|" + _M + r")+"
+                  r"|/(?:(?:[^\s/「」『』()（）\[\]<>\"']|" + _M + r")+/)+(?:[^\s/「」『』()（）\[\]<>\"'，。；、]|" + _M + r")+)")
 
 
 def _home_rel(path, home) -> str:
-    """`~/rest` for a path inside the home folder, else ''."""
+    """`~/rest` for a path inside the home folder, else ''. The home folder is also tried masked as a stored sentence is."""
     h = os.path.normpath(str(home)).rstrip("/\\")
     p = os.path.normpath(str(path))
-    if p == h:
-        return "~"
-    if p.startswith(h + os.sep) or p.startswith(h + "/"):
-        return "~" + p[len(h):].replace("\\", "/")
+    for h in dict.fromkeys((h, dv.mask(h))):
+        if p == h:
+            return "~"
+        if p.startswith(h + os.sep) or p.startswith(h + "/"):
+            return "~" + p[len(h):].replace("\\", "/")
     return ""
 
 
