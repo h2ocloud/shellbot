@@ -10,11 +10,13 @@
      `Library.install_files` for the version the check named). Used only when the check says there is a newer one
      (`team_skills.judge` → "update"), the answer's `.skillhub.json` has this id and the contentHash and version the check
      named, and the library's folder name for it is this folder's name.
-  3. `clean(answer, …)` — the files: each path relative and plain (no `..`, `\\`, `:`, control character, `.git`), not
+  3. `clean(answer, …)` — the files: each path relative and plain (no `..`, `\\`, `:`, `.git`, no control or invisible
+     character: a name that reads as another), not
      twice (case and Unicode form aside), not both a file and a folder; within FILES_MAX, FILE_MAX and TOTAL_MAX; text
      only (no U+FFFD, no NUL). Not when the library left files out (`missing`, `_skillhub/` notes: binary files it keeps
      no copy of, or a newer version waiting for approval): the update would lose them. The library's own
-     `.skillhub.json` is not written; ShellBot writes its own from the values it checked (`meta_text`).
+     `.skillhub.json` is not written; ShellBot writes its own from the values it checked (`meta_text`). That the id,
+     contentHash and version match is the library agreeing with itself: it does not prove the bytes.
   4. `diff(files, local)` — what the person sees before anything is written: the files that are new, that change (bytes
      or whether it is a script), and that are only here (they go with the old copy into the backup), which are scripts
      (written 0755, never run), which the library masked. The library's contentHash covers more than the files it hands
@@ -23,7 +25,9 @@
   5. `apply(plan, backup_dir)` — only that plan (no second download), once, and only while the folder is the one it
      looked at (same folder, same files, `.skillhub.json` included). The new copy is written beside it in a hidden
      folder, the old one is moved into `backup_dir` (outside every skills folder: one there would be a second skill),
-     the new one is moved in; if that last move fails the old one goes back. BACKUP_KEEP backups are kept.
+     the new one is moved in; if that last move fails the old one goes back. BACKUP_KEEP backups are kept. The backup
+     folder is in a folder an AI can write: it is not used when it is a link, not a folder, or in or around a skills
+     folder, and only folders named as ShellBot names them are ever removed there.
 
 Not on Windows yet (SUPPORTED): a folder with a file open in it cannot be moved there, and that has not been tried.
 stdlib only; leaf module apart from team_skills.
@@ -57,12 +61,14 @@ MASKS = ("***REDACTED***", "${IP_REDACTED}")        # what the library writes in
 NOTE_MAX = 300
 TEMP = ".shellbot-update-"
 _SEG = re.compile(r"^[^\x00-\x1f\x7f/\\:]{1,120}$")
+_BACKUP = re.compile(r"^\d{8}-\d{6}-[A-Za-z0-9_.-]{1,40}-.{1,120}-[0-9a-f]{6}$")
+_HIDDEN = ("Cc", "Cf", "Zl", "Zp", "Co", "Cs")       # control, format (zero-width, direction), separators, private, halves
 _NOTE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 class Refused(Exception):
     """Not done, and why (`code`, for the page): not_found, link, not_newer, answer, other_folder, missing, path, binary,
-    too_big, changed, expired, other_disk, unreadable."""
+    too_big, changed, expired, other_disk, backup, unreadable."""
 
     def __init__(self, code: str):
         super().__init__(code)
@@ -71,8 +77,17 @@ class Refused(Exception):
 
 # --- 1. which copy ------------------------------------------------------------------------------------------------------
 
+def _hidden(text: str) -> bool:
+    return any(unicodedata.category(ch) in _HIDDEN for ch in text)
+
+
+def visible(text) -> str:
+    """A name as the page shows it: a character that cannot be seen, or turns the text around, is written out."""
+    return "".join(f"<U+{ord(ch):04X}>" if unicodedata.category(ch) in _HIDDEN else ch for ch in str(text))
+
+
 def _plain(name: str) -> bool:
-    return bool(_SEG.match(name)) and not name.startswith(".") and name.strip() == name
+    return bool(_SEG.match(name)) and not name.startswith(".") and name.strip() == name and not _hidden(name)
 
 
 def find(roots, where: str, folder: str):
@@ -148,7 +163,7 @@ def safe_path(p) -> bool:
     if len(segs) > DEPTH_MAX:
         return False
     for s in segs:
-        if s in (".", "..") or not _SEG.match(s) or s.strip() != s:
+        if s in (".", "..") or not _SEG.match(s) or s.strip() != s or _hidden(s):
             return False
         if s.casefold() in (".git", team_skills.META.casefold()):
             return False
@@ -227,6 +242,8 @@ def prepare(lib, where: str, root: Path, folder: Path, meta: dict, library: str,
     """The plan for one copy: asks the library (check, then the files of the version it named), compares with the folder.
     `lib` is ShellBot's own `Library`; it raises when the library cannot be asked."""
     now = time.time() if now is None else now
+    local = local_files(folder)                             # first: a folder that is not updated costs the library nothing
+    st = os.lstat(folder)
     sent = team_skills._sent(meta)
     rows = lib.check_updates([sent])
     row = rows[0] if isinstance(rows, list) and rows else None
@@ -237,11 +254,10 @@ def prepare(lib, where: str, root: Path, folder: Path, meta: dict, library: str,
     if not isinstance(want_hash, str) or not team_skills.HASH_RE.match(want_hash):
         raise Refused("answer")
     got = clean(lib.install_files(meta["id"], want_version), meta["id"], want_hash, want_version, folder.name)
-    local = local_files(folder)
-    st = os.lstat(folder)
     return {"id": secrets.token_urlsafe(16), "made": now, "library": library, "where": str(where),
             "root": str(root), "folder": str(folder), "ident": [st.st_dev, st.st_ino], "local": fingerprint(local),
-            "sid": meta["id"], "hash": want_hash, "version": got["version"], "name": judged["name"],
+            "sid": meta["id"], "hash": want_hash, "version": got["version"],
+            "name": "".join(c for c in judged["name"] if unicodedata.category(c) not in _HIDDEN),
             "from_version": judged["installed_version"], "files": got["files"], "scripts_note": got["scripts_note"],
             "setup": got["setup"], "diff": diff(got["files"], local)}
 
@@ -264,9 +280,9 @@ def shown(plan: dict) -> dict:
     """What the page gets of a plan: names and counts, never a path on this computer."""
     d = plan["diff"]
     out = {k: len(d[k]) for k in ("added", "changed", "removed", "scripts", "masked")}
-    out.update({f"{k}_files": d[k][:SHOWN_MAX] for k in ("added", "changed", "removed", "scripts", "masked")})
-    out["scripts_changed"] = [p for p in d["scripts"] if p in d["added"] or p in d["changed"]][:SHOWN_MAX]
-    out.update(plan=plan["id"], same=d["same"], name=plan["name"], folder=team_skills._folder(Path(plan["folder"]).name),
+    out.update({f"{k}_files": [visible(p) for p in d[k][:SHOWN_MAX]] for k in ("added", "changed", "removed", "scripts", "masked")})
+    out["scripts_changed"] = [visible(p) for p in d["scripts"] if p in d["added"] or p in d["changed"]][:SHOWN_MAX]
+    out.update(plan=plan["id"], same=d["same"], name=plan["name"], folder=visible(team_skills._folder(Path(plan["folder"]).name)),
                where=plan["where"], version=plan["version"], from_version=plan["from_version"],
                scripts_note=plan["scripts_note"], setup=plan["setup"])
     return out
@@ -299,9 +315,29 @@ def _device(path: Path) -> int:
     return os.stat(path).st_dev
 
 
-def apply(plan: dict, backup_dir: Path, now: float = None) -> str:
-    """Write the plan; returns the backup's folder name. Refused when the folder is no longer the one planned for."""
+def _inside(a: str, b: str) -> bool:
+    return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
+
+
+def backup_ok(backup_dir: Path, roots) -> bool:
+    """The backup folder may be used: not a link, a folder (or not there yet), and neither in a skills folder nor around
+    one (old backups are removed there)."""
+    backup_dir = Path(backup_dir)
+    if os.path.islink(backup_dir) or (os.path.lexists(backup_dir) and not os.path.isdir(backup_dir)):
+        return False
+    mine = os.path.realpath(backup_dir)
+    for r in roots:
+        theirs = os.path.realpath(r)
+        if _inside(mine, theirs) or _inside(theirs, mine):
+            return False
+    return True
+
+
+def apply(plan: dict, backup_dir: Path, roots=(), now: float = None) -> str:
+    """Write the plan; returns the backup's folder name. Refused when the folder is no longer the one planned for, or
+    the backup folder cannot be trusted (`roots`: every skills folder; the plan's own is added)."""
     now = time.time() if now is None else now
+    roots = [plan["root"], *roots]
     if not (0 <= now - plan["made"] <= PLAN_TTL_S):
         raise Refused("expired")
     root, folder, backup_dir = Path(plan["root"]), Path(plan["folder"]), Path(backup_dir)
@@ -313,6 +349,8 @@ def apply(plan: dict, backup_dir: Path, now: float = None) -> str:
         raise Refused("changed")
     if [st.st_dev, st.st_ino] != plan["ident"] or fingerprint(local_files(folder)) != plan["local"]:
         raise Refused("changed")
+    if not backup_ok(backup_dir, roots):
+        raise Refused("backup")
     if _device(backup_dir) != st.st_dev:
         raise Refused("other_disk")
     tmp = root / (TEMP + secrets.token_hex(6))
@@ -323,6 +361,8 @@ def apply(plan: dict, backup_dir: Path, now: float = None) -> str:
         _write(tmp / team_skills.META, meta_text(plan, now), 0o644)
         os.chmod(tmp, 0o755)
         backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not backup_ok(backup_dir, roots):                  # made a link while this was writing
+            raise Refused("backup")
         where = re.sub(r"[^A-Za-z0-9_.-]", "-", plan["where"])[:40]
         backup = backup_dir / f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}-{where}-{folder.name}-{secrets.token_hex(3)}"
         os.rename(folder, backup)                            # fails: nothing has changed
@@ -334,14 +374,19 @@ def apply(plan: dict, backup_dir: Path, now: float = None) -> str:
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
-    prune(backup_dir)
+    prune(backup_dir, roots, spare=backup.name)
     return backup.name
 
 
-def prune(backup_dir: Path, keep: int = BACKUP_KEEP) -> None:
+def prune(backup_dir: Path, roots=(), keep: int = BACKUP_KEEP, spare: str = "") -> None:
+    """Remove the oldest backups beyond `keep` (`spare`, the one just made, counted and never removed): only folders
+    named as ShellBot names them, never a link, and nothing at all when the backup folder cannot be trusted."""
+    if not backup_ok(backup_dir, roots):
+        return
     try:
-        olds = sorted(p for p in Path(backup_dir).iterdir() if p.is_dir() and not p.is_symlink())
+        olds = sorted(p for p in Path(backup_dir).iterdir() if _BACKUP.match(p.name) and p.name != spare
+                      and stat.S_ISDIR(os.lstat(p).st_mode))
     except OSError:
         return
-    for p in olds[:-keep] if keep else olds:
+    for p in olds[:max(0, len(olds) - (keep - 1 if spare else keep))]:
         shutil.rmtree(p, ignore_errors=True)

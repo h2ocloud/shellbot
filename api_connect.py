@@ -397,7 +397,7 @@ class ConnectApiMixin:
                 return _answer(success=False, code="expired")
             if plan["library"] != lib_fp:
                 return _answer(success=False, code="changed")
-            backup = team_skills_update.apply(plan, self._team_skills_backup_dir())
+            backup = team_skills_update.apply(plan, self._team_skills_backup_dir(), [r for _w, r in self._team_skills_roots()])
             _dlog("connect", f"team skill updated: {plan['sid']} v{plan['version']} ({backup})")
             self._team_skills_kick(page=True, force=True)
             return _answer(success=True, done=True, name=plan["name"], version=plan["version"])

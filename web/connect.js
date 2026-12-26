@@ -422,6 +422,7 @@
     changed: ['The folder changed after it was looked at. Look again.', '確認前資料夾又被改過，請重新檢查。'],
     expired: ['That was a while ago. Look again.', '確認逾時了，請重新檢查。'],
     other_disk: ['The backup folder is on another disk: ShellBot does not update it.', '備份資料夾在另一個磁碟，ShellBot 不幫它更新。'],
+    backup: ['ShellBot\'s backup folder is a link, or is in or around a skills folder: nothing was updated.', 'ShellBot 的備份資料夾是連結，或在 skill 資料夾裡面或外面包著它：沒有更新。'],
     unreadable: ['Something in that folder cannot be read.', '這個資料夾裡有讀不到的東西。'],
     busy: ['An update is already on its way.', '正在更新另一個，請稍等。'],
     not_here: ['Updating from here is not on this computer yet.', '這台還不能從這裡更新。'],
@@ -453,7 +454,7 @@
     return shown + (more > (list || []).length ? t(` and ${more - list.length} more`, ` 等 ${more} 個`) : '');
   }
   function tsPlanHtml(P) {
-    const parts = [`<p><b>${esc(t(`Update ${P.name || P.folder} (${tsWhere(P.where)}) to v${P.version || '?'}?`, `把 ${P.name || P.folder}（${tsWhere(P.where)}）更新到 v${P.version || '?'}？`))}</b></p>`,
+    const parts = [`<p><b>${esc(t(`Update ${P.name || P.folder} (folder ${P.folder}, ${tsWhere(P.where)}) to v${P.version || '?'}?`, `把 ${P.name || P.folder}（資料夾 ${P.folder}，${tsWhere(P.where)}）更新到 v${P.version || '?'}？`))}</b></p>`,
       `<p>${esc(t(`${P.changed} change, ${P.added} new, ${P.removed} only here, ${P.same} the same.`, `改 ${P.changed}、新增 ${P.added}、只有這台有 ${P.removed}、相同 ${P.same}。`))}</p>`];
     if (P.changed) parts.push(`<p>${esc(t('Change:', '會改：'))} ${tsFiles(P.changed_files, P.changed)}</p>`);
     if (P.added) parts.push(`<p>${esc(t('New:', '新增：'))} ${tsFiles(P.added_files, P.added)}</p>`);

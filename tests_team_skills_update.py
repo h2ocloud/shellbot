@@ -14,6 +14,7 @@ made-up skills in temporary folders, an in-memory key store; nothing real.
   6. the app: page only (sfctl, the phone and the RPC do not name it), switched off or another library refuses, an AI
      still never gets install_skill; the kept state is cleaned again when it is read back
 
+The button is not on Windows yet (team_skills_update.SUPPORTED): this file is skipped there.
 Run: .venv/bin/python tests_team_skills_update.py
 """
 import json
@@ -38,6 +39,9 @@ import team_skills_update as tu  # noqa: E402
 import teamskills_upstream as up  # noqa: E402
 
 passed = failed = 0
+if not tu.SUPPORTED:
+    print("SKIP: the Update button is not on this system yet")
+    sys.exit(0)
 
 
 def check(name, ok, detail=""):
@@ -122,6 +126,8 @@ check("a hidden folder is never one (ShellBot's own temporary folders are hidden
 make(skills, "x" * 80 + "1", {"SKILL.md": "x"})
 make(skills, "x" * 80 + "2", {"SKILL.md": "x"})
 check("two folders shown with the same label (cut at 80): not found, not the first", refused(lambda: tu.find(roots, "claude", "x" * 80)) == "not_found")
+make(skills, "tidy\u202etxt.sh", {"SKILL.md": "x"})
+check("a folder whose real name has a character that cannot be seen or turns it around: not updated", refused(lambda: tu.find(roots, "claude", ts._folder("tidy\u202etxt.sh"))) == "not_found")
 make(skills, "no-meta", {"SKILL.md": "x"}).joinpath(ts.META).unlink()
 check("a folder with no .skillhub.json: not found", refused(lambda: tu.find(roots, "claude", "no-meta")) == "not_found")
 make(skills, "bad-meta", {"SKILL.md": "x"}).joinpath(ts.META).write_text('{"id": "1"}')
@@ -172,7 +178,8 @@ check("an answer as the real one gives it: its files, which are scripts, the ver
       and got["files"]["scripts/run.sh"][1] is True and got["files"]["SKILL.md"] == (b"# x\n", False) and got["version"] == 2, got)
 check("the library's own .skillhub.json is not among the files written", ts.META not in got["files"])
 for p in ("/etc/x", "../x", "a/../b", "a/./b", "a//b", "a\\b", "C:x", "a:b", "a\x01.md", "a\x7f", ".git/hooks/pre-commit", "sub/.git/config",
-          "sub/.skillhub.json", ".SKILLHUB.JSON", " lead.md", "trail.md ", "/".join(["d"] * (tu.DEPTH_MAX + 1)), "x" * 241, ""):
+          "sub/.skillhub.json", ".SKILLHUB.JSON", " lead.md", "trail.md ", "/".join(["d"] * (tu.DEPTH_MAX + 1)), "x" * 241, "",
+          "scripts/a\u202egnp.sh", "a\u200b.md", "\ufeffREADME.md", "soft\u00adhyphen.md", "a\u2028b.md", "priv\ue000.md"):
     check(f"  path {p[:40]!r}: refused", C(answer(files={"SKILL.md": "x", p: "x"})) == "path")
 check("the same path twice, by case: refused", C(answer(files={"SKILL.md": "x", "Readme.md": "a", "README.md": "b"})) == "path")
 nfc, nfd = unicodedata.normalize("NFC", "café.md"), unicodedata.normalize("NFD", "café.md")
@@ -218,6 +225,8 @@ check("the .skillhub.json here is not listed as only here", ts.META not in dd["r
 plan = {"id": "p", "diff": dd, "name": "Tidy notes", "folder": str(here), "where": "claude", "version": 2, "from_version": 1, "scripts_note": "", "setup": False}
 sh = tu.shown(plan)
 check("the page gets counts and names: the folder's name, never its path", sh["folder"] == "seen" and sh["changed"] == 3 and sh["scripts_changed"] == ["mode.sh"] and str(R) not in json.dumps(sh), sh)
+hid = dict(plan, diff=dict(dd, removed=["notes\u202egnp.sh", "a\u200bb.md"]))
+check("a name only here with a character that cannot be seen is written out on the page", tu.shown(hid)["removed_files"] == ["notes<U+202E>gnp.sh", "a<U+200B>b.md"], tu.shown(hid)["removed_files"])
 big = dict(plan, diff=dict(dd, added=[f"f{i}" for i in range(tu.SHOWN_MAX + 9)]))
 check("long lists are cut at SHOWN_MAX, with the count", len(tu.shown(big)["added_files"]) == tu.SHOWN_MAX and tu.shown(big)["added"] == tu.SHOWN_MAX + 9)
 
@@ -236,7 +245,12 @@ library.updates = {1: {"name": "Tidy notes", "status": "update_available", "cont
 check("an older version kept on purpose: not newer", refused(lambda: tu.prepare(lib, "claude", s5, d5, m5, "fp")) == "not_newer" and "install_skill" not in library.called())
 library.updates = {1: {"name": "Tidy notes", "status": "update_available", "contentHash": "not a hash!", "latestVersion": 2}}
 check("a check whose contentHash is not one: refused", refused(lambda: tu.prepare(lib, "claude", s5, d5, m5, "fp")) == "answer")
-library.updates = {1: {"name": "Tidy \u202enotes", "status": "update_available", "contentHash": H_NEW, "latestVersion": 2}}
+lk = make(R5 / "claude-link-inside", "tidy-notes", {"SKILL.md": "x"})
+os.symlink("/etc/hosts", lk / "hosts")
+_, dl, ml = tu.find([("claude", R5 / "claude-link-inside")], "claude", "tidy-notes")
+library.requests.clear()
+check("a folder with a link inside: refused before the library is asked (no download counted)", refused(lambda: tu.prepare(lib, "claude", lk.parent, dl, ml, "fp")) == "link" and library.called() == [], library.called())
+library.updates = {1: {"name": "Tidy \u202enotes\u00ad", "status": "update_available", "contentHash": H_NEW, "latestVersion": 2}}
 library.requests.clear()
 plan = tu.prepare(lib, "claude", s5, d5, m5, "fp")
 check("a newer one: the check, then the files of the version it named, once", library.called() == ["check_updates", "install_skill"]
@@ -340,16 +354,63 @@ check("  and never run", not (base / "RAN").exists())
 
 bk = TMP / "r5-prune"
 bk.mkdir()
-for i in range(tu.BACKUP_KEEP + 3):
-    (bk / f"2026010{i // 10}-{i % 10:02d}-x").mkdir()
+named = [f"20260101-1200{i:02d}-claude-tidy-notes-abcde{i % 10}" for i in range(tu.BACKUP_KEEP + 3)]
+for n in named:
+    (bk / n).mkdir()
+(bk / "my-own-folder").mkdir()
 target = TMP / "r5-prune-target"
 target.mkdir()
 (target / "keep.txt").write_text("x")
-os.symlink(target, bk / "zzzz-link")
+os.symlink(target, bk / "20991231-235959-claude-link-abcdef")
 tu.prune(bk)
 left = sorted(p.name for p in bk.iterdir())
-check("BACKUP_KEEP backups kept, the oldest go", len([x for x in left if not x.startswith("zzzz")]) == tu.BACKUP_KEEP and "20260100-00-x" not in left, left)
-check("  a link put there is not followed", (target / "keep.txt").exists())
+check("BACKUP_KEEP backups kept, the oldest go", [x for x in left if x in named] == named[-tu.BACKUP_KEEP:], left)
+check("  a folder not named as ShellBot names a backup is never removed", "my-own-folder" in left)
+check("  a link named like one is not followed", (target / "keep.txt").exists() and "20991231-235959-claude-link-abcdef" in left)
+
+base, sk, dd, p = fresh_plan()
+bd = base / "backup"
+bd.mkdir()
+for i in range(tu.BACKUP_KEEP + 2):
+    (bd / f"99991231-2359{i:02d}-claude-planted-abcde{i % 10}").mkdir()
+name = tu.apply(p, bd, now=p["made"] + 1)
+check("the backup just made is kept, however many sort after it", read(bd / name / "SKILL.md") == b"# v1\n" and len([x for x in bd.iterdir()]) == tu.BACKUP_KEEP, sorted(x.name for x in bd.iterdir()))
+
+home_like = TMP / "r5-home"
+precious = make(home_like, "precious", {"SKILL.md": "x"})
+for i in range(tu.BACKUP_KEEP + 2):
+    make(home_like, f"20260101-1200{i:02d}-claude-x-abcde{i % 10}", {"SKILL.md": "x"})
+base, sk, dd, p = fresh_plan()
+os.symlink(home_like, base / "backup")
+check("the backup folder made a link (to anywhere): refused, nothing written, nothing removed there", refused(lambda: tu.apply(p, base / "backup", now=p["made"] + 1)) == "backup"
+      and read(dd / "SKILL.md") == b"# v1\n" and len(list(home_like.iterdir())) == tu.BACKUP_KEEP + 3)
+tu.prune(base / "backup")
+check("  and prune does nothing through it", len(list(home_like.iterdir())) == tu.BACKUP_KEEP + 3)
+base, sk, dd, p = fresh_plan()
+elsewhere_bk = TMP / "r5-race-target"
+elsewhere_bk.mkdir()
+real_write = tu._write
+
+
+def link_meanwhile(path, data, mode):
+    if not os.path.lexists(base / "backup"):
+        os.symlink(elsewhere_bk, base / "backup")             # made a link after it was looked at, before it is used
+    return real_write(path, data, mode)
+
+
+tu._write = link_meanwhile
+r = refused(lambda: tu.apply(p, base / "backup", now=p["made"] + 1))
+tu._write = real_write
+check("the backup folder made a link while the new copy was being written: refused, the old copy stays", r == "backup" and read(dd / "SKILL.md") == b"# v1\n"
+      and not list(elsewhere_bk.iterdir()) and not [x for x in sk.iterdir() if x.name.startswith(tu.TEMP)], r)
+base, sk, dd, p = fresh_plan()
+check("the backup folder inside a skills folder: refused (it would be a second skill)", refused(lambda: tu.apply(p, sk / "backup", now=p["made"] + 1)) == "backup" and read(dd / "SKILL.md") == b"# v1\n")
+other_root = base / "agents"
+other_root.mkdir()
+check("  inside another skills folder: refused", refused(lambda: tu.apply(p, other_root / "backup", [other_root], now=p["made"] + 1)) == "backup")
+check("  around a skills folder (old backups are removed there): refused", refused(lambda: tu.apply(p, base, now=p["made"] + 1)) == "backup")
+(base / "a-file").write_text("x")
+check("  a file where the backup folder goes: refused", refused(lambda: tu.apply(p, base / "a-file", now=p["made"] + 1)) == "backup" and read(dd / "SKILL.md") == b"# v1\n")
 
 print("6. the app")
 import api_host  # noqa: E402
@@ -365,6 +426,7 @@ mem = secrets.MemoryBackend()
 mem.set("teamskills", "address", library.url)
 mem.set("teamskills", "token", lib_fake.FAKE_KEY)
 A6 = TMP / "r6" / "claude"
+A6B = TMP / "r6" / "agents"
 
 
 class Api(api_connect.ConnectApiMixin):
@@ -372,7 +434,7 @@ class Api(api_connect.ConnectApiMixin):
         self._connect_engine = type("E", (), {"backend": mem})()
 
     def _team_skills_roots(self):
-        return [("claude", A6)]
+        return [("claude", A6), ("agents", A6B)]
 
 
 api = Api()
@@ -397,6 +459,11 @@ check("  the backup is in ShellBot's own folder", (CONF / "team_skills_backup").
 check("apply the same plan again: refused (once)", call(do="apply", plan=r["plan"]).get("code") == "expired")
 
 (app_copy / ts.META).write_text(json.dumps(meta(1, H_OLD, 1)))
+r = call(do="plan", where="claude", folder="tidy-notes")
+api._team_skills_backup_dir = lambda: A6B / "backup"
+check("a backup folder inside another of ShellBot's skills folders: refused (every one is passed down)", call(do="apply", plan=r["plan"]).get("code") == "backup"
+      and not (A6B / "backup").exists())
+del api._team_skills_backup_dir
 r = call(do="plan", where="claude", folder="tidy-notes")
 other = lib_fake.Library()
 mem.set("teamskills", "address", other.url)
