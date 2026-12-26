@@ -198,7 +198,9 @@ def summary(items: list) -> dict:
 # --- state -------------------------------------------------------------------------------------------------------------
 
 def _when(v) -> float:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else 0.0
+    """A time as kept, or 0 when it is not one: a number from 0 up to the year 5138 (a huge whole number would stop float(),
+    and one that is not finite would reach the page as Infinity)."""
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e11 else 0.0
 
 
 def load(path: Path) -> dict:

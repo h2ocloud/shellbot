@@ -237,10 +237,13 @@ for label, bad in (("tried_at a string", {"tried_at": "soon", "checked_at": 5, "
                    ("tried_at true", {"tried_at": True, "items": []}),
                    ("items not a list", {"tried_at": 1, "items": "nope"}),
                    ("items holding things that are not rows", {"tried_at": 1, "items": [1, "x", None, {"folder": "kept", "state": "latest"}]}),
-                   ("error and library not text", {"tried_at": 1, "items": [], "error": 5, "library": ["lib-a"]})):
+                   ("error and library not text", {"tried_at": 1, "items": [], "error": 5, "library": ["lib-a"]}),
+                   ("tried_at a 400-digit number", {"tried_at": 10 ** 400, "items": []}),
+                   ("checked_at not finite", {"tried_at": 1, "checked_at": float("inf"), "items": []})):
     deep_state.write_text(json.dumps(bad), encoding="utf-8")
     st = tried("load", lambda: ts.load(deep_state))
-    ok = isinstance(st, dict) and all(isinstance(st.get(k, 0), (int, float)) and not isinstance(st.get(k, 0), bool) for k in ("tried_at", "checked_at")) \
+    ok = isinstance(st, dict) and all(isinstance(st.get(k, 0), (int, float)) and not isinstance(st.get(k, 0), bool) and 0 <= st.get(k, 0) < 1e11
+                                      for k in ("tried_at", "checked_at")) \
         and isinstance(st.get("items", []), list) and all(isinstance(x, dict) for x in st.get("items", [])) \
         and isinstance(st.get("error", ""), str) and isinstance(st.get("library", ""), str)
     check(f"state with {label}: what does not fit is taken as none", ok, st)
