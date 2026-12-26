@@ -703,6 +703,18 @@ check("a bot's conversation goes with its name; one without a bot, or with a nam
 bwire = json.dumps(tu.payload(bc["machine"], brows), ensure_ascii=False)
 check("  as sent: the bot's name and nothing about the conversation", '"bot": "helper"' in bwire and "sess-b" not in bwire and "gone-bot" not in bwire, bwire)
 check("no names of this computer's bots: no bot at all", tu.bots(BL, []) == {} and tu.bots(BL, ["a\nb"]) == {})
+made_up = json.dumps([1, H1, 2, date.fromtimestamp(bnow).isoformat(), "claude-code", "claude-opus-5-5", "made-up name"], ensure_ascii=False)
+bl["counts"][made_up] = {"aaaaaaaaaaaa"}                    # as if the kept file had been edited
+bot_keys = sorted(k for k in bl["counts"] if json.loads(k)[6])
+check("sending checks the name again: a counted row whose bot is not among this computer's bots now waits",
+      sorted(json.loads(k)[6] for k, _r in tu.due(bl, ["helper"]) if json.loads(k)[6]) == ["helper"]
+      and not [k for k, _r in tu.due(bl, []) if json.loads(k)[6]] and not [k for k, _r in tu.due(bl, ["other"]) if json.loads(k)[6]])
+check("  and stays kept as it is (not moved to a row without a bot, not deleted)", sorted(k for k in bl["counts"] if json.loads(k)[6]) == bot_keys
+      and len(bot_keys) == 2)
+bsent = []
+tu.send(lambda pl: bsent.append(pl) or {"accepted": len(pl["rows"]), "rejected": []}, bl, bc["machine"], bnow + 6, names=["helper"])
+check("  what goes: the bot that is here; the made-up name does not", any(r.get("bot") == "helper" for pl in bsent for r in pl["rows"])
+      and "made-up" not in json.dumps(bsent, ensure_ascii=False), bsent)
 good = BP.read_text(encoding="utf-8")
 BP.write_text(json.dumps({"zz": ["helper", 1], tu._who("x"): ["a\nb", 1], tu._who("y"): ["helper", 10 ** 400], tu._who("z"): "helper",
                           tu._who("w"): ["helper", 5]}))
@@ -756,16 +768,34 @@ settle()
 sent = library.sent("report_usage")
 got = sorted((x.get("bot", ""), x["uses"]) for x in (sent[-1]["rows"] if sent else []))
 check("app, the pass: the bot's conversation goes with its name, the other without", got == [("", 1), ("helper", 1)], sent)
-CFG["agent_roster"] = {}
-write(REC, skill_line(time.time() + 5, "sess-h3", "tidy-notes", model="claude-haiku-5-5"))
 tu.note_bot(upath, "sess-h5", "helper")
-write(REC, skill_line(time.time() + 6, "sess-h5", "tidy-notes"))
+write(REC, skill_line(time.time() + 6, "sess-h5", "tidy-notes", model="claude-haiku-5-5"), skill_line(time.time() + 7, "sess-h6", "tidy-notes"))
+api._team_skills_usage_run(up.Library(library.url, lib_fake.FAKE_KEY), ts.fingerprint(library.url), api._team_skills_roots(), sending=False)
+r = ui()
+check("app: counted, not sent yet: the page shows the bot's row", any(x.get("bot") == "helper" for x in r.get("rows") or []), r.get("rows"))
+CFG["agent_roster"] = {}
+r = ui()
+check("app: the bot taken off this computer before sending: its row is not shown as going", not any(x.get("bot") for x in r.get("rows") or []), r.get("rows"))
 library.requests.clear()
 api._team_skills_run()
 settle()
 sent = library.sent("report_usage")
-check("app: a bot no longer on this computer: its name is not sent", sent and all("bot" not in x for x in sent[-1]["rows"]), sent)
+check("app: and the pass does not send its name (the row without a bot goes)",
+      sent and all("bot" not in x for x in sent[-1]["rows"]) and "helper" not in json.dumps(sent, ensure_ascii=False), sent)
 CFG["agent_roster"] = TAB_BOT_ROSTER
+library.requests.clear()
+api._team_skills_run()
+settle()
+sent = library.sent("report_usage")
+check("app: the bot back: its row goes then", sent and [x.get("bot") for x in sent[-1]["rows"]] == ["helper"], sent)
+api._on_agent_event({"sid": "s2", "event": "SessionStart", "session_id": "sess-h7"})
+TAB_BOT["s2"] = "helper"
+api._on_agent_event({"sid": "s2", "event": "SessionStart", "session_id": "sess-h7"})
+check("app: a tab made a bot while it runs: not looked up again at once", tu._who("sess-h7") not in tu._load_bots(ubp))
+api._team_skills_usage_noted["sess-h7"] -= api_connect.NOTE_AGAIN_S + 1
+api._on_agent_event({"sid": "s2", "event": "SessionStart", "session_id": "sess-h7"})
+check("  but after a while it is", tu._load_bots(ubp).get(tu._who("sess-h7"), [""])[0] == "helper")
+del TAB_BOT["s2"]
 ui("off")
 check("app, off: the bot list goes", not ubp.exists())
 CFG["agent_roster"] = {"helper": {"bot": {}}, "plain-role": {"cmd": "claude"}, "far-bot": {"bot": {"external": {"url": "x"}}}}

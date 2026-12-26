@@ -246,7 +246,6 @@ def run(browser):
     CFG["agent_roster"] = {"整理員": {"bot": {}}}
     _tsu.note_bot(api._team_skills_usage_path(), "ui-1", "整理員")       # as a bot tab's hook event would
     api._team_skills_usage_run(_up.Library(library.url, KEY), _ts.fingerprint(library.url), api._team_skills_roots(), sending=False)
-    CFG["agent_roster"] = roster_before
     page.click('#settings-tabs-bar [data-tab="connect"]')
     page.wait_for_function("document.querySelector('#settings-panel-connect .cg-tu-line').textContent.includes('1 筆等著送')", timeout=5000)
     if not tu.locator(".cg-tu-box").is_visible():
@@ -265,6 +264,7 @@ def run(browser):
     tu.locator('[data-tu="off"]').click()
     page.wait_for_function("document.querySelector('#settings-panel-connect .cg-tu-line').textContent.includes('使用回報：關')", timeout=5000)
     check("turned off: out of the key store, nothing kept", not api.backend.get("teamskills", "usage") and not (api.home / "team_skills_usage.json").exists())
+    CFG["agent_roster"] = roster_before
     check("still no key, address or path on the page", KEY not in page.content() and str(api.home) not in page.content())
     page.locator(SWITCH).evaluate("b => b.click()")
     page.wait_for_function("s => !document.querySelector(s)", arg=ROW, timeout=5000)

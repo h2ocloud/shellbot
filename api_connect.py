@@ -50,6 +50,7 @@ FIRST_TICK_S = 120.0
 DETECT_EVERY_S = 300.0
 DETECT_FLOOR_S = 15.0
 TEAM_SKILLS_TICK_S = 600.0
+NOTE_AGAIN_S = 600.0                    # the usage report looks up a conversation's bot again after this
 _LOCK = threading.Lock()
 
 
@@ -380,7 +381,7 @@ class ConnectApiMixin:
         elif do == "off":
             ok = team_skills_usage.turn_off(store, path)
             self._team_skills_usage_noted = {}
-        st = team_skills_usage.look(path, store, lib)
+        st = team_skills_usage.look(path, store, lib, self._team_skills_usage_bots())
         names = {x.get("id"): x.get("name") or x.get("folder") for x in self._team_skills_state(lib).get("items") or [] if isinstance(x, dict)}
         rows = st.pop("rows", [])
         if rows:
@@ -432,20 +433,21 @@ class ConnectApiMixin:
 
     def _team_skills_usage_note(self, sid: str, csid: str) -> None:
         """A tab told us its Claude conversation (a hook event): while the usage report is on, note which bot it is.
-        Off (no kept file): nothing is noted or remembered, so turning on notes it then. Once per conversation."""
+        Off (no kept file): nothing is noted or remembered, so turning on notes it then. A conversation is looked up again
+        after NOTE_AGAIN_S (a tab made a bot, or a bot renamed, while it runs)."""
         noted = getattr(self, "_team_skills_usage_noted", None)
         if noted is None:
             noted = self._team_skills_usage_noted = {}
-        if not csid or csid in noted:
+        now = time.time()
+        if not csid or now - noted.get(csid, -1e18) < NOTE_AGAIN_S:
             return
         path = self._team_skills_usage_path()
         if not path.exists():
             return
-        role = self._bots_role_of(sid)
-        team_skills_usage.note_bot(path, csid, role)
+        team_skills_usage.note_bot(path, csid, self._bots_role_of(sid), now)
         if len(noted) > team_skills_usage.BOTS_KEPT:
             noted.clear()
-        noted[csid] = role
+        noted[csid] = now
 
     def _team_skills_usage_note_tabs(self) -> None:
         """Just turned on: each open tab's present conversation, so a bot that is only waiting is known too. Never fails

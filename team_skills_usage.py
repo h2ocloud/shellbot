@@ -557,12 +557,17 @@ def row(key: str, uses: int) -> dict:
     return out
 
 
-def due(ledger: dict) -> list:
-    """[(key, row)] whose count is not what the library was last told (or turned away)."""
-    out = []
+def due(ledger: dict, names=()) -> list:
+    """[(key, row)] whose count is not what the library was last told (or turned away). A row with a bot goes only while
+    that name is one of this computer's bots (`names`); otherwise it waits, kept (not moved to a row without a bot, which
+    would count it twice where it was sent already; not deleted, so one roster that could not be read loses nothing)."""
+    names, out = set(names or ()), []
     for k in sorted(ledger["counts"]):
         uses = min(len(ledger["counts"][k]), MAX_USES)
         if uses < 1 or ledger["sent"].get(k) == uses or ledger["rejected"].get(k) == uses:
+            continue
+        bot = json.loads(k)[6]
+        if bot and bot not in names:
             continue
         out.append((k, row(k, uses)))
     return out
@@ -592,13 +597,13 @@ def _answer(ans, n: int):
     return rejected, held
 
 
-def send(ask, ledger: dict, machine: str, now: float, still_on=None) -> None:
+def send(ask, ledger: dict, machine: str, now: float, still_on=None, names=()) -> None:
     """Tell the library the counts that changed, CHUNK rows a time. `ask(payload) -> answer` raises when it cannot be
     asked. The library's own words are never kept: only which rows it turned away."""
     today = date.fromtimestamp(now).isoformat()
     if ledger.get("paused") == today:
         return
-    rows = due(ledger)
+    rows = due(ledger, names)
     for i in range(0, len(rows), CHUNK):
         part = rows[i:i + CHUNK]
         if still_on is not None and not still_on():
@@ -652,20 +657,20 @@ def run(path, store, ask, roots, homes, library: str, now: float = None, still_o
     prune(ledger, now)
     count(ledger, homes, roots, c["since"], now, bots=bots(path, bots_now))
     if ask is not None:
-        send(ask, ledger, c["machine"], now, still)
+        send(ask, ledger, c["machine"], now, still, bots_now)
     if not still():
         forget(path)
         return {"on": False}
     save(path, ledger)
-    return {"on": True, **summary(ledger, c)}
+    return {"on": True, **summary(ledger, c, bots_now)}
 
 
-def summary(ledger: dict, c: dict) -> dict:
-    return {"since": c["since"], "machine": c["machine"], "waiting": len(due(ledger)), "sent_at": ledger.get("sent_at") or 0.0,
+def summary(ledger: dict, c: dict, names=()) -> dict:
+    return {"since": c["since"], "machine": c["machine"], "waiting": len(due(ledger, names)), "sent_at": ledger.get("sent_at") or 0.0,
             "counted_at": ledger.get("counted_at") or 0.0, "error": ledger.get("error") or "", "paused": bool(ledger.get("paused"))}
 
 
-def look(path, store, library: str) -> dict:
+def look(path, store, library: str, names=()) -> dict:
     """What the page shows, without reading any record: {"on", …summary(), "rows": what would be sent next}. Without
     the kept file it is off, and the key store is not asked (turning on writes the file first)."""
     if not Path(path).exists():
@@ -674,4 +679,4 @@ def look(path, store, library: str) -> dict:
     if not c or not library or c["library"] != library:
         return {"on": False if c is not None else None}
     ledger = load(path, c["machine"])
-    return {"on": True, **summary(ledger, c), "rows": [r for _k, r in due(ledger)][:CHUNK]}
+    return {"on": True, **summary(ledger, c, names), "rows": [r for _k, r in due(ledger, names)][:CHUNK]}
