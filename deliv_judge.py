@@ -81,7 +81,7 @@ _SCHEME = re.compile(r"(?<![A-Za-z0-9+.\-])([A-Za-z][A-Za-z0-9+.\-]*):$")
 _HOMES = re.compile(r"(?:Users|Volumes)[\\/]")                     # not a folder's name in a path in home
 _FILE_THEN_WORD = re.compile(r"[/\\][^/\\]*\.[A-Za-z0-9]{1,8}[^\x00-\x7f]+$")    # `…/a.md結果`: a file's name, then a word
 _ROOTS = re.compile(r"(?:tmp|private|var|srv|data|opt|mnt|home|etc|usr|root)[\\/]")    # a system folder glued to a word
-_LATIN_START = re.compile(r"[A-Za-z0-9_.\-]+(?: [A-Za-z0-9_.\-]+)+[/\\](?=[^\s/\\])")   # `backup 2026/客戶甲/…`
+_LATIN_START = re.compile(r"[A-Za-z0-9_.\-]+(?: [A-Za-z0-9_.\-]+)+[/\\][^\s，。；：、！？（）「」]*?(?![\x00-\x7f])\w")  # `backup 2026/客戶甲/…`
 
 
 def _latin(ch) -> bool:
@@ -149,9 +149,10 @@ def _home_at(text, p, home) -> bool:
 
 
 def _cut_start(text) -> bool:
-    """True when the sentence starts inside a path (an older stored sentence cut at a dot in a folder's name): its
-    first word has a separator, or it starts with words in Latin letters and then one (`backup 2026/客戶甲/…`, from
-    `/Volumes/甲方.backup 2026/…`; also `see docs/a.md`, which is left out with it)."""
+    """True when the sentence starts inside a path (a stored sentence cut at a dot in a folder's name): its first word
+    has a separator, or it starts with words in Latin letters and then a path with a letter of another script in it
+    (`backup 2026/客戶甲/…`, from `/Volumes/甲方.backup 2026/…`; `Updated docs/說明.md` is left out with it). A path in
+    Latin letters only after them is sent (`acme.old files v2/ClientA/…` cannot be told from `Updated src/app.py`)."""
     t = text.replace(dv._MASK, "x" * len(dv._MASK)).lstrip()
     if _LATIN_START.match(t):
         return True
@@ -160,14 +161,18 @@ def _cut_start(text) -> bool:
     return k > 0 and not word.startswith("~") and not re.match(r"[A-Za-z]:[\\/]|[A-Za-z][A-Za-z0-9+.\-]*://", word)
 
 
-_UP = re.compile(r"[/\\]\.\.(?=[/\\])")                     # `~/../other/…`, `~/專案/../../x/…`: out of home again
+def _goes_up(text, home) -> bool:
+    """True when a path that begins in home goes up with `..` (`~/../other/…`, `~/專案/../../x/…`): out of home again."""
+    seg = r"[^\s/\\，。；：、！？（）「」]+"
+    return any(re.search(re.escape(h) + r"[/\\](?:" + seg + r"[/\\])*?\.\.(?=[/\\])", text)
+               for h in dict.fromkeys(("~", home, dv.mask(home))) if h)
 
 
 def leaves_home(text, home=None) -> bool:
-    """True when `text` names a path outside home, or may (it starts inside a path, or goes up with `/../`): then it is
-    not sent. A relative path going up from its start (`../lib/x.py`) is sent as before."""
+    """True when `text` names a path outside home, or may (it starts inside a path, or one in home goes up with `..`):
+    then it is not sent. Other paths with `..` (`../../lib/x.py`, `src/../x.py`) are sent as before."""
     home = str(home or Path.home())
-    return _cut_start(text) or bool(_UP.search(text)) or any(not _home_at(text, p, home) for p in _path_starts(text))
+    return _cut_start(text) or _goes_up(text, home) or any(not _home_at(text, p, home) for p in _path_starts(text))
 
 
 def short_paths(text, home=None) -> str:

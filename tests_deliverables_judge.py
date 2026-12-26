@@ -494,7 +494,8 @@ gone2 = {"after a date (12/26已存到/tmp/…)": f"報告 12/26已存到/tmp/ou
          "in a path in home, a system folder glued to a word": f"詳見 ~/專案/子資料夾和/tmp/客戶甲/報價.pdf，摘要在 {mine}",
          "a drive glued to a Latin word after a date": f"見 12/26keepC:\\Data\\客戶甲\\a.pdf，摘要在 {mine}",
          "a stored sentence cut in a folder's name with a dot and a space": f"backup 2026/客戶甲/合約 裡，摘要在 {mine}",
-         "  the same, Latin words only": f"old files v2/客戶甲/x 已整理，摘要在 {mine}"}
+         "  the same, Latin words only": f"old files v2/客戶甲/x 已整理，摘要在 {mine}",
+         "  the same, the other script deeper in": f"backup 2026/2026Q4/客戶甲/a.pdf 裡，摘要在 {mine}"}
 gone2["after a relative path and one space, a top folder in no list"] = f"見 docs/說明 12/26版放在/客戶甲資料/a/b.pdf，摘要在 {mine}"
 for root in ("tmp", "private", "var", "srv", "data", "opt", "mnt", "home", "etc", "usr", "root"):
     gone2[f"  in a path in home, /{root}/ glued to a word"] = f"詳見 ~/專案/子資料夾和/{root}/客戶甲/a.pdf，摘要在 {mine}"
@@ -503,31 +504,36 @@ for why, said in gone2.items():
     check(f"left out: {why}", "客戶甲" in stored and deliv_judge.source_line({"source": stored, "ref": mine}, HOME) == "",
           deliv_judge.source_line({"source": stored, "ref": mine}, HOME))
 reset()
-said = f"原檔在 /Volumes/甲方.backup 2026/客戶甲/合約 裡。摘要在 {mine}，請看"
-got = dv.find_candidates(said, now=NOW, home=HOME)["candidates"]
-g2 = cand(RES, mine, got[0]["source"] if got else said)
-st2 = str(dv.get(g2, DB)["source"])
-check("(stored as it is today: some sentences start inside that folder's name)", [c["ref"] for c in got] == [str(mine)], got)
-for piece in [x for x in re.split(r"(?<=[。.])", said) if "客戶甲" in x]:
-    cut_at = piece[piece.find(".") + 1:] if "." in piece else piece
-    check(f"left out, as stored after a cut: {cut_at[:22]}…", deliv_judge.source_line({"source": dv.mask_line(cut_at, dv.SOURCE_MAX), "ref": mine}, HOME) == "")
-check("end to end: what is sent for that candidate has no 客戶甲", "客戶甲" not in deliv_judge.source_line(dv.get(g2, DB), HOME))
+for said in (f"原檔在 /Volumes/甲方.backup 2026/客戶甲/合約 裡，摘要在 {mine}，請看",
+             f"原檔在 /srv/acme.old files v2/客戶甲/x 裡，摘要在 {mine}，請看"):
+    reset()
+    got = dv.find_candidates(said, now=NOW, home=HOME)["candidates"]
+    g2 = cand(RES, mine, got[0]["source"] if got else said)
+    st2 = str(dv.get(g2, DB)["source"])
+    check(f"(stored as it is today, cut at the dot in the folder's name: {st2[:18]}…)",
+          [c["ref"] for c in got] == [str(mine)] and st2.startswith(("backup 2026/", "old files v2/")) and "客戶甲" in st2, st2)
+    check("end to end: nothing is sent for that candidate's sentence", deliv_judge.source_line(dv.get(g2, DB), HOME) == "",
+          deliv_judge.source_line(dv.get(g2, DB), HOME))
 kept2 = {f"見 ~/報告/附件/z.md，摘要在 {mine}": ("~/報告/附件/z.md",),
          f"存在 {HOME}/報告/2026/a.md 了": ("~/報告/2026/a.md",),
          f"總結 12/26 的會議，摘要在 {mine}": ("12/26",),
          f"見 12/26 的版本 ~/docs/說明.md，摘要在 {mine}": ("~/docs/說明.md",),
          f"存在 {HOME}/My Docs/報告/2026/a.md 了": ("報告/2026/a.md",),
          f"摘要在 {mine}，也存在~/a.b/報告/2026/報告.pdf": ("報告/2026/報告.pdf",),
-         f"見 https://example.com/說明/x 和 {mine}": ("~/專案/摘要/摘要三.csv",)}
+         f"見 https://example.com/說明/x 和 {mine}": ("~/專案/摘要/摘要三.csv",),
+         f"Updated src/app.py and saved the summary to {mine}.": ("src/app.py", "~/專案/摘要/摘要三.csv"),
+         f"Fixed the bug in lib/util/x.ts — the final file is {mine}": ("lib/util/x.ts",),
+         f"Fixed src/app.py，摘要在 {mine}": ("src/app.py",)}
 for said, want in kept2.items():
     got = deliv_judge.source_line({"source": dv.mask_line(said, dv.SOURCE_MAX), "ref": mine}, HOME)
-    check(f"kept: a path in home with folders in Chinese, one with a space, one glued to a word; a date ({said[:12]}…)", got and all(w in got for w in want), got)
+    check(f"kept: a path in home in Chinese, with a space, glued to a word; a date; English, Latin words then a path ({said[:12]}…)", got and all(w in got for w in want), got)
 for said in (f"見 ~/../other/客戶甲/x.pdf，摘要在 {mine}", f"見 {HOME}/專案/../../other/客戶甲/x.pdf，摘要在 {mine}",
              f"見 ~/專案\\..\\..\\other\\客戶甲\\x.pdf，摘要在 {mine}"):
     got = deliv_judge.source_line({"source": dv.mask_line(said, dv.SOURCE_MAX), "ref": mine}, HOME)
     check(f"left out: a path in home that goes up out of it with /../ ({said[2:16]}…)", got == "", got)
-got = deliv_judge.source_line({"source": f"改了 ../lib/x.py，摘要在 {mine}", "ref": mine}, HOME)
-check("kept: a relative path that starts by going up (../lib/x.py)", "../lib/x.py" in got, got)
+for said in ("改了 ../lib/x.py", "改了 ../../lib/x.py", "改了 src/../x.py"):
+    got = deliv_judge.source_line({"source": f"{said}，摘要在 {mine}", "ref": mine}, HOME)
+    check(f"kept: a relative path with .. ({said[3:]})", said[3:] in got, got)
 got = deliv_judge.source_line({"source": f"見 12/26{H2}/專案/out.csv，再看 docs/b.md", "ref": f"{H2}/專案/out.csv"}, H2)
 check("kept: a path in home glued to a date, a relative path after it", got == "見 12/26~/專案/out.csv，再看 docs/b.md", got)
 check("left out on purpose: a system folder's name glued to a Chinese folder in home (~/報告/var/…) cannot be told from ~/專案/和/tmp/…",
