@@ -74,6 +74,7 @@ def value(fn):
         return f"raised {type(e).__name__}: {e}"
 
 
+label = lambda where: tu.backup_label(where) if hasattr(tu, "backup_label") else where      # as a backup's name has it
 TMP = Path(tempfile.mkdtemp(prefix="team-skills-update-", dir=os.environ.get("SHELLFRAME_TEST_ROOT") or None))
 H_OLD, H_NEW = "a" * 64, "b" * 64
 
@@ -451,9 +452,9 @@ base, sk, dd, p = fresh_plan()
 bd = base / "backup"
 bd.mkdir()
 for i in range(tu.BACKUP_KEEP + 2):
-    (bd / f"99991231-2359{i:02d}-{tu.backup_label('claude')}-tidy-notes-abcde{i % 10}").mkdir()
+    (bd / f"99991231-2359{i:02d}-{label('claude')}-tidy-notes-abcde{i % 10}").mkdir()
 for i in range(tu.BACKUP_KEEP):
-    (bd / f"20250101-1200{i:02d}-{tu.backup_label('claude')}-other-abcde{i % 10}").mkdir()
+    (bd / f"20250101-1200{i:02d}-{label('claude')}-other-abcde{i % 10}").mkdir()
 name = tu.apply(p, bd, now=p["made"] + 1)
 check("the backup just made is kept, however many sort after it", read(bd / name / "SKILL.md") == b"# v1\n"
       and len([x for x in bd.iterdir() if "-tidy-notes-" in x.name]) == tu.BACKUP_KEEP, sorted(x.name for x in bd.iterdir()))
@@ -543,7 +544,7 @@ def plan_at(where, home, folder, extra=None, base=None):
     library.updates = {1: {"name": "Tidy notes", "status": "update_available", "contentHash": H_NEW, "latestVersion": 2}}
     library.installs = {1: lambda a: answer(folder=folder, files={"SKILL.md": "# v2\n"})}
     _, fd, fm = tu.find([(where, sk)], where, folder)
-    return sk, dd, tu.prepare(lib, where, sk, fd, fm, "fp", base=base)
+    return sk, dd, tu.prepare(lib, where, sk, fd, fm, "fp", **({"base": base} if base is not None else {}))
 
 
 for a, b, fa, fb in (("bot:測試甲組", "bot:測試乙組", "notes", "notes"), ("bot:a-b", "bot:a", "c", "b-c")):
@@ -556,8 +557,8 @@ for a, b, fa, fb in (("bot:測試甲組", "bot:測試乙組", "notes", "notes"),
         tu.apply(pa, bk, now=pa["made"] + 1)
     check(f"two skills whose labels read the same once cleaned ({a} {fa} / {b} {fb}): backups not counted together, the other's kept",
           bool(list(bk.glob("*/only-here.md"))) and len(list(bk.iterdir())) == tu.BACKUP_KEEP + 1, sorted(x.name for x in bk.iterdir()))
-check("backup_label: readable, and a hash of the label itself", tu.backup_label("bot:測試甲組").startswith("bot-----")
-      and tu.backup_label("bot:測試甲組") != tu.backup_label("bot:測試乙組") and len(tu.backup_label("x" * 80)) == 40)
+check("backup_label: readable, and a hash of the label itself", value(lambda: tu.backup_label("bot:測試甲組").startswith("bot-----")
+      and tu.backup_label("bot:測試甲組") != tu.backup_label("bot:測試乙組") and len(tu.backup_label("x" * 80)) == 40) is True)
 
 bots5 = TMP / f"r5-bots-{time.time_ns()}"
 out5 = TMP / f"r5-out-{time.time_ns()}"
@@ -577,18 +578,18 @@ def swap_x(on):
 
 library.updates = {1: {"name": "Tidy notes", "status": "update_available", "contentHash": H_NEW, "latestVersion": 2}}
 library.installs = {1: lambda a: answer(files={"SKILL.md": "# v2\n"})}
-_, f5, m5b = tu.find([("bot:x", r5)], "bot:x", "tidy-notes", {"bot:x": bots5})
+_, f5, m5b = tu.find([("bot:x", r5)], "bot:x", "tidy-notes")
 swap_x(True)
 r = refused(lambda: tu.prepare(lib, "bot:x", r5, f5, m5b, "fp", base=bots5))
 swap_x(False)
 check("a bot's folder made a link to outside the bots' folder after it was found: no plan", r == "link", r)
-p5 = tu.prepare(lib, "bot:x", r5, f5, m5b, "fp", base=bots5)
+p5 = value(lambda: tu.prepare(lib, "bot:x", r5, f5, m5b, "fp", base=bots5))
 swap_x(True)
 r = refused(lambda: tu.apply(p5, bots5.parent / f"{bots5.name}-backup", now=p5["made"] + 1))
 swap_x(False)
 check("  made so after the plan, before yes: refused, the folder outside not touched", r == "link" and read(out5 / "skills" / "tidy-notes" / "SKILL.md") == b"# v1\n"
       and (out5 / "skills" / "tidy-notes" / "mine.md").exists(), r)
-real_open = tu._opendir
+real_open = getattr(tu, "_opendir", None)
 
 
 def open_outside(name, dir_fd=None):
@@ -601,7 +602,7 @@ def open_outside(name, dir_fd=None):
     return real_open(name, dir_fd)
 
 
-p5 = tu.prepare(lib, "bot:x", r5, f5, m5b, "fp", base=bots5)
+p5 = value(lambda: tu.prepare(lib, "bot:x", r5, f5, m5b, "fp", base=bots5))
 tu._opendir = open_outside
 r = refused(lambda: tu.apply(p5, bots5.parent / f"{bots5.name}-backup2", now=p5["made"] + 1))
 tu._opendir = real_open
