@@ -7,6 +7,7 @@ for every AI program and an in-memory key store. Made-up key, nothing real.
   2. the address can be seen as it is typed, the key cannot; a bad address says why and stays; the card names the host
   3. add, test, connected; turning the switch off takes the row away
   4. connected, the switch row says which installed skills have something newer (read only), and opens to a list
+     4b. the usage report: off, says what it would send before it can be turned on, shows what goes, turns off
   5. the switch is off and the key is still here
 WebKit, headless, zh-TW. Screenshots: qa-shots/connect-teamskills-*-zh.png. SKIP without playwright.
 Run: .venv/bin/python tests_connect_teamskills_ui.py
@@ -77,6 +78,9 @@ class Api(api_connect.ConnectApiMixin):
 
     def _team_skills_roots(self):
         return [("claude", self.home / "skills" / "claude"), ("bot:helper", self.home / "skills" / "helper")]
+
+    def _team_skills_homes(self):
+        return [self.home / "claude-home"]
 
     def get_config(self):
         return json.dumps(CFG)
@@ -203,10 +207,63 @@ def run(browser):
     page.wait_for_timeout(300)
     page.screenshot(path=str(SHOTS / "connect-teamskills-updates-zh.png"), clip=page.locator("#settings-panel-connect .cg-flag").bounding_box())
     check("no key, address or path on the page", KEY not in page.content() and str(api.home) not in page.content())
+
+    print("4b. the usage report")
+    import time as _time
+    import team_skills as _ts
+    d = api.home / "skills" / "claude" / "report-me"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "SKILL.md").write_text("---\nname: report-me\n---\n", encoding="utf-8")
+    (d / ".skillhub.json").write_text(json.dumps({"source": "Example Library", "id": 7, "contentHash": "d" * 64, "version": 1}), encoding="utf-8")
+    library.updates[7] = {"name": "Report me", "status": "up_to_date", "latestVersion": 1}
+    api._team_skills_run()
+    page.click('#settings-tabs-bar [data-tab="connect"]')
+    tu = page.locator("#settings-panel-connect .cg-tu")
+    tu.wait_for(state="visible", timeout=5000)
+    check("connected: the usage report is there and off", "使用回報：關" in tu.inner_text() and not api.backend.get("teamskills", "usage"), tu.inner_text())
+    check("its box is closed, and nothing to turn it on is shown before what it sends", not tu.locator(".cg-tu-box").is_visible() and not tu.locator('[data-tu="on"]').count())
+    tu.locator(".cg-tu-what").click()
+    tu.locator(".cg-tu-box").wait_for(state="visible", timeout=3000)
+    box = tu.locator(".cg-tu-box").inner_text()
+    check("open: what is sent, what is not, who sees it, when", all(w in box for w in ("送出：", "不送：", "對話內容、檔案路徑、金鑰", "bot 名字", "誰看得到：", "管理者", "已經送到 skill 庫的會留在那裡")), box)
+    tu.scroll_into_view_if_needed()
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(SHOTS / "connect-teamskills-usage-off-zh.png"), clip=page.locator("#settings-panel-connect .cg-flag").bounding_box())
+    sent_before = len(library.sent("report_usage"))
+    tu.locator('[data-tu="on"]').click()
+    page.wait_for_function("document.querySelector('#settings-panel-connect .cg-tu-line').textContent.includes('使用回報：開')", timeout=5000)
+    kept = json.loads(api.backend.get("teamskills", "usage") or "{}")
+    check("turned on with its button: in the key store with a random code, not in the settings",
+          str(kept.get("machine", "")).startswith("m_") and "usage" not in json.dumps(CFG["settings"]) and kept["machine"] in tu.inner_text(), (kept, CFG["settings"]))
+    rec = api.home / "claude-home" / "projects" / "-p" / "s.jsonl"
+    rec.parent.mkdir(parents=True, exist_ok=True)
+    stamp = _time.strftime("%Y-%m-%dT%H:%M:%S.000Z", _time.gmtime(_time.time() + 1))
+    rec.write_text(json.dumps({"type": "assistant", "timestamp": stamp, "sessionId": "ui-1", "message": {"model": "claude-opus-5-5", "content": [
+        {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": str(d / "SKILL.md")}}]}}) + "\n", encoding="utf-8")
+    import teamskills_upstream as _up
+    api._team_skills_usage_run(_up.Library(library.url, KEY), _ts.fingerprint(library.url), api._team_skills_roots(), sending=False)
+    print("DEBUG", api.team_skills_usage("{}"), list((api.home / "claude-home").rglob("*")))
+    page.click('#settings-tabs-bar [data-tab="connect"]')
+    page.wait_for_function("document.querySelector('#settings-panel-connect .cg-tu-line').textContent.includes('1 筆等著送')", timeout=5000)
+    if not tu.locator(".cg-tu-box").is_visible():
+        tu.locator(".cg-tu-what").click()
+    tu.locator(".cg-tu-rows").wait_for(state="visible", timeout=3000)
+    rows = tu.locator(".cg-tu-rows").inner_text()
+    check("what goes next: the skill by its name here, the date, the model, how many conversations", "Report me" in rows and "claude-opus-5-5" in rows, rows)
+    raw = tu.locator(".cg-tu-raw pre").evaluate("e => e.textContent")
+    check("and exactly as it is sent: the code and the library's id, no name or path", kept["machine"] in raw and '"skill": 7' in raw and "Report me" not in raw and str(api.home) not in raw, raw)
+    check("nothing was sent while it only counted", len(library.sent("report_usage")) == sent_before)
+    tu.scroll_into_view_if_needed()
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(SHOTS / "connect-teamskills-usage-on-zh.png"), clip=page.locator("#settings-panel-connect .cg-flag").bounding_box())
+    tu.locator('[data-tu="off"]').click()
+    page.wait_for_function("document.querySelector('#settings-panel-connect .cg-tu-line').textContent.includes('使用回報：關')", timeout=5000)
+    check("turned off: out of the key store, nothing kept", not api.backend.get("teamskills", "usage") and not (api.home / "team_skills_usage.json").exists())
+    check("still no key, address or path on the page", KEY not in page.content() and str(api.home) not in page.content())
     page.locator(SWITCH).evaluate("b => b.click()")
     page.wait_for_function("s => !document.querySelector(s)", arg=ROW, timeout=5000)
     page.wait_for_function("document.querySelector('#settings-panel-connect .cg-ts').hidden", timeout=5000)
-    check("switch off: the line is gone", not page.locator("#settings-panel-connect .cg-ts").is_visible())
+    check("switch off: the line is gone", not page.locator("#settings-panel-connect .cg-ts").is_visible() and not page.locator("#settings-panel-connect .cg-tu").is_visible())
     check("switch off: the row is gone, the setting is off", CFG["settings"].get("experimental_team_skills") is False)
 
     print("5. the switch is off and the key is still here")

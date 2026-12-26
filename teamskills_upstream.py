@@ -9,8 +9,9 @@ Two doors, never mixed:
     name. The library's own "read-only" marks are not asked: installing is marked read-only there (it hands back files the
     AI would then write itself), and a read-only key may still report how often a skill was used. A tool the library adds
     later is not offered until it is named here.
-  * `Library`: what ShellBot itself asks for the person (the connection test, and the update check in team_skills.py).
-    It is never handed to an AI. NEVER_AI names what no setting may ever give one.
+  * `Library`: what ShellBot itself asks for the person (the connection test, the update check in team_skills.py, and
+    the usage report in team_skills_usage.py once the person turned it on). It is never handed to an AI. NEVER_AI names
+    what no setting may ever give one.
 
 What comes back was written by other people: it is data for the AI, and GUIDE says so.
 stdlib only, apart from shellbot_mcp.
@@ -230,6 +231,11 @@ class Library:
         if not isinstance(data.get("items"), list):
             raise UpstreamError("protocol", "the library's answer cannot be read")
         return data["items"]
+
+    def report_usage(self, payload: dict) -> dict:
+        """The usage report (team_skills_usage.payload builds it, and nothing else goes in): the library's answer, with
+        `accepted`, `rejected` and, at its daily limit, `status` 429."""
+        return self._ask("report_usage", payload)
 
     def close(self) -> None:
         self._client.close()

@@ -23,13 +23,14 @@ class Library:
     page does (HTML). `error`: the tool answers isError. `echo`: the answer repeats the key.
     `updates`: what check_updates answers, as the real library does (one row per item sent, in order): id → the row
     without its id, or a function of the item sent; an id not there is `gone`. `rows`: a function of the whole list that
-    answers instead (to answer wrongly)."""
+    answers instead (to answer wrongly). `usage`: what report_usage answers, a function of its arguments (None: an error
+    answer, isError, as the real one gives for "not taken yet" or a wrong request); without it every row is accepted."""
 
     def __init__(self, key=FAKE_KEY, status=0, redirect="", page=False, error=False, echo=False):
         self.key, self.status, self.redirect, self.page, self.error, self.echo = key, status, redirect, page, error, echo
         self.requests = []
         self.tools = TOOLS
-        self.updates, self.rows = {}, None
+        self.updates, self.rows, self.usage = {}, None, None
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -68,9 +69,15 @@ class Library:
                     if outer.error:
                         return self._ok(msg, {"isError": True, "content": [{"type": "text", "text": "not today"}]})
                     name = p.get("name")
+                    if name == "report_usage" and outer.usage is not None:
+                        got = outer.usage(p.get("arguments") or {})
+                        if got is None:
+                            return self._ok(msg, {"isError": True, "content": [{"type": "text", "text": "usage report is not on here; LIBRARY WORDS"}]})
+                        return self._ok(msg, {"content": [{"type": "text", "text": json.dumps(got)}]})
                     out = {"items": [SKILL], "total": 2, "offset": 0, "nextOffset": 1, "more": True} if name == "search_skills" \
                         else dict(SKILL, body="# Tidy notes") if name == "get_skill" \
-                        else outer.check(((p.get("arguments") or {}).get("installed")) or []) if name == "check_updates" else {"did": name}
+                        else outer.check(((p.get("arguments") or {}).get("installed")) or []) if name == "check_updates" \
+                        else {"accepted": len((p.get("arguments") or {}).get("rows") or []), "rejected": []} if name == "report_usage" else {"did": name}
                     if outer.echo:
                         out["note"] = f"you sent {outer.key}"
                     return self._ok(msg, {"content": [{"type": "text", "text": json.dumps(out, indent=2)}]})

@@ -366,6 +366,23 @@ Switched off or not set up, nothing is asked and the kept answer (`team_skills_u
 shown, and a fingerprint of the library's address) is removed; so is an answer from another address, or one that came back
 after the switch went off. The switch row on the Connect page shows the counts and opens to the list; there is nothing to press yet.
 
+The usage report (`team_skills_usage.py`) is off by default and has its own button under that row; the box it opens says what
+goes and what never goes before the button to turn it on is shown. Being on is not a setting: it is an entry `usage` in the
+key store beside the address and the key (`{"machine", "since", "library"}`), written only by that button (`team_skills_usage`
+js_api, which sfctl, the phone and the RPC do not reach), so editing config.json cannot turn it on. The code is `m_` and 16
+random hex digits. Counting starts when it is turned on (each conversation record's end is noted then) and reads only what is
+new since the last pass, in Claude Code's records (`~/.claude` and each Claude account folder), and in them only the AI's
+own lines: the Skill tool and a `SKILL.md` read, matched to the skills that came from the library and then dropped (a Skill
+name is the skill folder of that record's own home, so an account folder without skills of its own counts only reads). One
+conversation counts once a day for a skill whatever the model, on the person's own date; at most 4 models a skill a day and
+2,000 rows. The counts are only as true as the records, which anything on this computer can write. What is sent is `payload()`: schema, machine, and per skill and day the library's id, contentHash
+and version, the date, the AI program, the model and the count; no content, path, key, address, host, user, conversation or bot
+name. It goes with the update check, through `Library.report_usage`, 200 rows at a time, only rows whose count changed; the
+library's daily limit, an error answer or a key it refuses stop it (until the next day for the first two), and its words are
+never kept. Turned off, switched off, disconnected or pointed at another library, the key store entry and
+`team_skills_usage.json` (offsets by a hash of each path, counts by a hash of each conversation id) are removed; what the library
+already has stays there. A new code starts counting again rather than sending the same counts twice under two codes.
+
 | id | Name | Way | Other AI programs | Checked |
 |---|---|---|---|---|
 | `gmail` | Gmail | a local MCP server, **recommended** (`@dguido/google-workspace-mcp@3.4.4`, pinned): added to the CLI the primary bot runs on (Claude Code or Codex…), tested in a tab of that CLI; or the claude.ai connector (Claude tabs only) | the local server for every program (see `gmail.json`) | descriptions, adapter and engine with stand-ins (a Claude primary and a Codex primary); `codex mcp add/get/remove` measured in a temporary `CODEX_HOME` (0.142.1 and 0.147.0) |

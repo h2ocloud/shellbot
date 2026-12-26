@@ -172,7 +172,7 @@
   const routeOf = (d, id) => ((d && d.routes) || []).find(r => r.id === id) || null;
 
   let panel = null, settingsTimer = 0;
-  const C = { q: '', cat: 'all', view: 'home', more: false, why: '', ts: null, tsOpen: false };
+  const C = { q: '', cat: 'all', view: 'home', more: false, why: '', ts: null, tsOpen: false, tu: null, tuOpen: false, tuMsg: '' };
   const REC_MAX = 6;
   const PILL_MAX = 4;
   async function refreshList(args) {
@@ -299,11 +299,17 @@
         `<label class="cg-search">${icon('search')}<input type="search" autocomplete="off" spellcheck="false"></label>` +
         '<div class="cg-pills" role="group"></div><div class="cg-body"></div>' +
         '<div class="sx-row cg-flag"><div class="sx-txt"><div class="sx-label"></div><div class="sx-hint"></div><p class="cg-left" role="status" hidden><span></span> <button type="button" class="cn-link"></button></p>' +
-        '<div class="cg-ts" hidden><button type="button" class="cn-link cg-ts-line" aria-expanded="false"></button><ul class="cg-ts-list" hidden></ul></div></div>' +
+        '<div class="cg-ts" hidden><button type="button" class="cn-link cg-ts-line" aria-expanded="false"></button><ul class="cg-ts-list" hidden></ul></div>' +
+        '<div class="cg-tu" hidden><p class="cg-tu-line"><span></span> <button type="button" class="cn-link cg-tu-what" aria-expanded="false"></button></p><div class="cg-tu-box" hidden></div></div></div>' +
         '<div class="sx-ctl"><button type="button" class="toggle-switch" id="setting-experimental-team-skills" role="switch" data-guide="team-skills"></button></div></div>';
       panel.querySelector('.cg-flag .toggle-switch').addEventListener('click', flipTeamSkills);
       panel.querySelector('.cg-left button').addEventListener('click', clearTeamSkills);
       panel.querySelector('.cg-ts-line').addEventListener('click', () => { C.tsOpen = !C.tsOpen; renderTS(); });
+      panel.querySelector('.cg-tu').addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.classList.contains('cg-tu-what')) { C.tuOpen = !C.tuOpen; renderTU(); } else if (b.dataset.tu) usageDo(b.dataset.tu);
+      });
       const box = panel.querySelector('.cg-search input');
       box.addEventListener('input', () => { C.q = box.value; C.why = ''; renderList(); });
       box.addEventListener('keydown', e => { if (e.key === 'Escape' && box.value) { e.preventDefault(); e.stopPropagation(); box.value = ''; C.q = ''; renderList(); } });
@@ -341,6 +347,7 @@
       '給自己架了 skill 庫的團隊。打開後會列在上面，連結好 AI 就能去那裡查 skill。預設關閉。');
     renderLeft();
     renderTS();
+    renderTU();
     const tab = doc.querySelector('#settings-tabs-bar [data-tab="connect"]');
     if (tab) tab.textContent = t('Connect', '連結') + (attention().length ? ' ●' : '');
   }
@@ -373,6 +380,7 @@
     const r = await call('team_skills_updates', json({ look: !!look }));
     C.ts = r && r.success && r.on ? r : null;
     renderTS();
+    loadTU();
     if (C.ts && C.ts.running && (tries || 0) < 20 && panelShown()) tsTimer = setTimeout(() => loadTS(false, (tries || 0) + 1), 3000);
   }
   const tsWhen = at => new Date(at * 1000).toLocaleString(isZh() ? 'zh-TW' : undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -421,6 +429,70 @@
     list.innerHTML = open ? T.items.map(x => `<li data-state="${esc(x.state)}"><b>${esc(x.name || x.folder)}</b> <span class="cg-ts-where">${esc(tsWhere(x.where))}</span>` +
       ` · <span class="cg-ts-state">${esc(tsState(x))}</span></li>`).join('') +
       `<li class="cg-ts-note">${esc(t('Read only: updating is up to you, and an older version you keep is never pushed.', '只看不改：要不要更新由你決定，刻意留著的舊版不會被催。'))}</li>` : '';
+  }
+  // The usage report (api_connect.team_skills_usage): off until its own button here; the box says what goes and shows it.
+  async function loadTU() {
+    if (!teamSkillsOn()) { C.tu = null; renderTU(); return; }
+    const r = await call('team_skills_usage', '{}');
+    C.tu = r && typeof r.on !== 'undefined' ? r : null;
+    renderTU();
+  }
+  async function usageDo(what) {
+    const r = await call('team_skills_usage', json({ do: what }));
+    C.tuMsg = r && r.success ? '' : r && r.code === 'busy' ? t('A report is on its way; try again in a moment.', '正在送出，請稍後再試。')
+      : r && r.code === 'not_connected' ? t('Connect the library first.', '請先連結 skill 庫。') : t('It did not work. Try again.', '沒有成功，請再試一次。');
+    if (r && typeof r.on !== 'undefined') C.tu = r;
+    renderTU();
+  }
+  const tuDay = at => new Date(at * 1000).toLocaleDateString(isZh() ? 'zh-TW' : undefined, { month: 'numeric', day: 'numeric' });
+  function renderTU() {
+    const box = panel && panel.querySelector('.cg-tu');
+    if (!box) return;
+    const U = teamSkillsOn() ? C.tu : null;
+    box.hidden = !U || !U.connected;
+    if (box.hidden) return;
+    const on = U.on === true, parts = [];
+    if (U.on === null) parts.push(t('Usage report: the key store could not be read.', '使用回報：讀不到鑰匙圈。'));
+    else if (!on) parts.push(t('Usage report: off.', '使用回報：關。'));
+    else {
+      parts.push(t(`Usage report: on since ${tuDay(U.since)}, code ${U.machine}.`, `使用回報：開（${tuDay(U.since)} 起，代號 ${U.machine}）。`));
+      if (U.waiting) parts.push(t(`${U.waiting} waiting to be sent.`, `有 ${U.waiting} 筆等著送。`));
+      parts.push(U.sent_at ? t(`Last sent ${tsWhen(U.sent_at)}.`, `上次送出 ${tsWhen(U.sent_at)}。`) : t('Nothing sent yet.', '還沒送過。'));
+      if (U.error === 'refused') parts.push(t('The library did not take it; ShellBot tries again tomorrow.', 'skill 庫沒有收下，明天再送。'));
+      else if (U.error === 'auth') parts.push(t('The library did not accept the saved key.', 'skill 庫不接受存著的金鑰。'));
+      else if (U.error) parts.push(t('It could not be sent; ShellBot tries again later.', '沒送出去，稍後再試。'));
+      else if (U.paused) parts.push(t('The library\'s daily limit is reached: the rest goes tomorrow.', '今天的量到上限了，其餘明天送。'));
+    }
+    if (C.tuMsg) parts.push(C.tuMsg);
+    box.querySelector('.cg-tu-line span').textContent = parts.join(isZh() ? '' : ' ');
+    const what = box.querySelector('.cg-tu-what'), inner = box.querySelector('.cg-tu-box');
+    what.textContent = (on ? t('What is sent', '送出什麼') : t('What it would send', '會送什麼')) + (C.tuOpen ? ' ▴' : ' ›');
+    what.setAttribute('aria-expanded', String(!!C.tuOpen));
+    inner.hidden = !C.tuOpen;
+    if (!C.tuOpen) { inner.innerHTML = ''; return; }
+    const facts = [
+      [t('Goes to the library', '送出'), t('for each skill installed from the library, one line a day: its number, content hash and version there, the date here, the AI program (Claude Code for now), the model, and in how many conversations it was used. And a random code for this computer.',
+        '從 skill 庫裝的每個 skill 每天一筆：它在庫裡的編號、內容雜湊和版本、這裡的日期、AI 程式（目前只數 Claude Code）、模型、有幾段對話用到它。還有這台電腦的亂數代號。')],
+      [t('Never sent', '不送'), t('what was said or written, file paths, keys, host or user names, bot names. A skill that did not come from the library: nothing at all.',
+        '對話內容、檔案路徑、金鑰、主機名稱、帳號、bot 名字。不是從 skill 庫裝的 skill：什麼都不送。')],
+      [t('Who sees it', '誰看得到'), t('colleagues who can see a skill see its totals; you and the library\'s administrators see each line.',
+        '看得到這個 skill 的同事看得到總數；你自己和 skill 庫的管理者看得到每一筆。')],
+      [t('When', '什麼時候'), t('counting starts when it is turned on, nothing before; it is sent with the update check. Turned off, it stops at once and what was not sent is deleted; what the library already has stays there.',
+        '打開那一刻才開始算，之前的不算；跟著檢查更新一起送。關掉就立刻停，還沒送的刪掉；已經送到 skill 庫的會留在那裡。')],
+    ];
+    let html = '<ul class="cg-tu-facts">' + facts.map(([k, v]) => `<li><b>${esc(k)}</b>${esc(isZh() ? '：' : ': ')}${esc(v)}</li>`).join('') + '</ul>';
+    if (on) {
+      const rows = U.rows || [];
+      html += rows.length ? `<table class="cg-tu-rows"><thead><tr><th>${esc(t('Skill', 'Skill'))}</th><th>${esc(t('Date', '日期'))}</th><th>${esc(t('Model', '模型'))}</th><th>${esc(t('Conversations', '對話數'))}</th></tr></thead><tbody>` +
+        rows.map(x => `<tr><td>${esc(x.name || '#' + x.skill)}</td><td>${esc(x.date)}</td><td>${esc(x.model || '-')}</td><td>${esc(String(x.uses))}</td></tr>`).join('') + '</tbody></table>' +
+        `<details class="cg-tu-raw"><summary>${esc(t('Exactly as it is sent', '原樣（實際送出的內容）'))}</summary><pre>${esc(JSON.stringify(U.as_sent, null, 1))}</pre></details>`
+        : `<p class="cg-tu-none">${esc(t('Nothing is waiting to be sent.', '目前沒有等著送的。'))}</p>`;
+      html += `<p class="cg-tu-act"><button type="button" class="cn-btn" data-tu="new_code" title="${esc(t('A new code starts counting again from now.', '換代號會從現在重新開始算。'))}">${esc(t('New code', '換一個代號'))}</button> ` +
+        `<button type="button" class="cn-btn" data-tu="off">${esc(t('Turn off', '關掉'))}</button></p>`;
+    } else if (U.on === false) {
+      html += `<p class="cg-tu-act"><button type="button" class="cn-btn primary" data-tu="on">${esc(t('Turn the usage report on', '打開使用回報'))}</button></p>`;
+    }
+    inner.innerHTML = html;
   }
   function renderLeft() {
     const left = panel.querySelector('.cg-left'), saved = !teamSkillsOn() && (L.off || []).includes('teamskills');

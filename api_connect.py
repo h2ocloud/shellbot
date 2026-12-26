@@ -2,7 +2,7 @@
 reach the connector core (connectors/, rules in docs/connectors.md) through here.
 
 js_api: connect_list, connect_describe, connect_status, connect_start, connect_step, connect_test,
-        connect_disconnect, connect_signal, connect_detect, team_skills_updates.
+        connect_disconnect, connect_signal, connect_detect, team_skills_updates, team_skills_usage.
 Also: _connect_refresh_now (the status monitor calls `_connect_tick` once a pass; it starts a
 one-shot thread at most once an hour), `_connect_sfctl` (sfctl connect list|status|start|test|disconnect),
 `_connect_compact` (the phone's /link/bots `connections`), `_connect_line` (one sentence for a RED tag).
@@ -17,6 +17,8 @@ The team skill library's update check (team_skills.py) runs on a one-shot thread
 `_connect_tick`) every TEAM_SKILLS_TICK_S starts it when the last try is 6 hours old, and `team_skills_updates` with
 {"look": true} (the Connect page) when it is 10 minutes old. It asks the library through ShellBot's own door
 (teamskills_upstream.Library), never an AI's. Switched off or not set up: nothing is asked and nothing is kept.
+The same pass counts and sends the usage report (team_skills_usage.py) when the person turned that on with the Connect
+page's own button (`team_skills_usage`); switched off or disconnected, that is turned off too.
 
 Every method answers a JSON string with `success`; a failure has a `code` and `message` {text, next}
 (both languages: the page has its own language setting). Nothing secret is ever in an answer, a log
@@ -29,11 +31,13 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import agent_status
 import bots
 import sf_lang
 import team_skills
+import team_skills_usage
 import teamskills_upstream
 from api_host import main
 from connect_tabs import TabKit
@@ -350,8 +354,73 @@ class ConnectApiMixin:
                        checked_at=st.get("checked_at") or 0, tried_at=st.get("tried_at") or 0,
                        error=str(st.get("error") or ""), summary=team_skills.summary(items), items=items)
 
+    def team_skills_usage(self, args: str = "") -> str:
+        """The Connect page's usage report. {"do": "on" | "off" | "new_code"} are its buttons (an AI has no way here: sfctl
+        and the phone do not reach this, and being on is kept in the key store, not in config.json); without one it only
+        says how it stands and what the next report would carry, as sent (`as_sent`) and with each skill's name here."""
+        a = _args(args)
+        do, ok = str(a.get("do") or ""), True
+        store, path = self._team_skills_store(), self._team_skills_usage_path()
+        lib = self._team_skills_library() if self._team_skills_on() else ""
+        if do in ("on", "new_code") and getattr(self, "_team_skills_usage_busy", False):      # off always goes
+            return _answer(success=False, code="busy", connected=bool(lib), on=None)
+        if do in ("on", "new_code"):
+            if not lib:
+                return _answer(success=False, code="not_connected", connected=False, on=False)
+            try:
+                if do == "new_code":
+                    team_skills_usage.turn_off(store, path)
+                if not team_skills_usage.consent(store):
+                    team_skills_usage.turn_on(store, path, self._team_skills_homes(), lib)
+                self._team_skills_usage_gone = False         # on now: switching the library off must turn it off again
+            except Exception:
+                _swallow("team-skills:usage-on")
+                ok = False
+        elif do == "off":
+            ok = team_skills_usage.turn_off(store, path)
+        st = team_skills_usage.look(path, store, lib)
+        names = {x.get("id"): x.get("name") or x.get("folder") for x in self._team_skills_state(lib).get("items") or [] if isinstance(x, dict)}
+        rows = st.pop("rows", [])
+        if rows:
+            st["as_sent"] = team_skills_usage.payload(st["machine"], rows)
+            st["rows"] = [{**r, "name": str(names.get(r["skill"]) or "")} for r in rows]
+        return _answer(success=ok, connected=bool(lib), **st)
+
     def _team_skills_path(self):
         return main.CONFIG_DIR / "team_skills_updates.json"
+
+    def _team_skills_usage_path(self):
+        return self._team_skills_path().parent / "team_skills_usage.json"
+
+    def _team_skills_store(self):
+        return secrets.SecretStore(teamskills_upstream.SERVICE, self._connect().backend)
+
+    def _team_skills_homes(self) -> list:
+        """Claude Code's homes, whose conversation records the usage report counts: ~/.claude and each account folder."""
+        homes = [Path.home() / ".claude"]
+        try:
+            more = sorted(p for p in (self._team_skills_path().parent / "account-profiles" / "claude").iterdir() if p.is_dir())
+        except OSError:
+            more = []
+        return homes + more
+
+    def _team_skills_usage_drop(self, on: bool) -> None:
+        """Switched off or disconnected: the usage report is turned off too, once. Never turned on here (no kept file), a
+        key store that cannot be read, or one that still has the address and the key: nothing is done."""
+        if getattr(self, "_team_skills_usage_gone", False):
+            return
+        if not self._team_skills_usage_path().exists():
+            self._team_skills_usage_gone = True          # turning it on writes this first: never on here, the key store is not asked
+            return
+        store = self._team_skills_store()
+        if on:
+            try:
+                if store.get("address") and store.get("token"):
+                    return
+            except Exception:
+                return
+        if team_skills_usage.turn_off(store, self._team_skills_usage_path()):
+            self._team_skills_usage_gone = True
 
     def _team_skills_config(self) -> dict:
         return main.load_config()
@@ -396,16 +465,19 @@ class ConnectApiMixin:
 
     def _team_skills_kick(self, page: bool = False) -> bool:
         """Start a check when one is due; switched off, forget what was kept. True when a check was started."""
-        path = self._team_skills_path()
-        if not self._team_skills_on():
+        path, on = self._team_skills_path(), self._team_skills_on()
+        if not on:
             team_skills.forget(path)
+            self._team_skills_usage_drop(on)
             return False
         if getattr(self, "_team_skills_busy", False):
             return False
         lib = self._team_skills_library()                    # reads the key store: not under the lock
         st = self._team_skills_state(lib)
         if not lib:
+            self._team_skills_usage_drop(on)
             return False
+        self._team_skills_usage_gone = False
         with _LOCK:
             if getattr(self, "_team_skills_busy", False) or not team_skills.due(st, time.time(), page):
                 return False
@@ -419,16 +491,31 @@ class ConnectApiMixin:
             address, token = teamskills_upstream.stored(self._connect().backend)      # the key store the Connect page saved to
             lib = teamskills_upstream.Library(address, token) if address and token else None
             fp = team_skills.fingerprint(address) if lib else ""
-            team_skills.run(path, self._team_skills_roots(), lib.check_updates if lib else None, library=fp)
+            roots = self._team_skills_roots()
+            st = team_skills.run(path, roots, lib.check_updates if lib else None, library=fp)
             # switched off, disconnected or pointed elsewhere while it was asking: what came back is not kept
             if not self._team_skills_on() or self._team_skills_library() != fp:
                 team_skills.forget(path)
+            elif lib:
+                self._team_skills_usage_run(lib, fp, roots, sending=not st.get("error"))
         except Exception:
             _swallow("team-skills")
         finally:
             if lib is not None:
                 lib.close()
             self._team_skills_busy = False
+
+    def _team_skills_usage_run(self, lib, fp: str, roots: list, sending: bool) -> None:
+        """The usage report's pass (off: it only makes sure nothing is kept). Sent only when the update check got through."""
+        self._team_skills_usage_busy = True
+        try:
+            team_skills_usage.run(self._team_skills_usage_path(), self._team_skills_store(), lib.report_usage if sending else None,
+                                  roots, self._team_skills_homes(), fp,
+                                  still_on=lambda: self._team_skills_on() and self._team_skills_library() == fp)
+        except Exception:
+            _swallow("team-skills:usage")
+        finally:
+            self._team_skills_usage_busy = False
 
     def _connect_refresh_now(self) -> str:
         """The same check on demand (what the monitor does once an hour): {"success", "checked", "attention"}."""
