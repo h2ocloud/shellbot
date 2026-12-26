@@ -173,6 +173,10 @@ def open_lobby(page):
     return fr
 
 
+# counts the office's pushes (office.js calls the frame's Office.update every 3 s)
+PUSHES = """() => { if (window.__pushes != null) return; const u = Office.update; window.__pushes = 0;
+  Office.update = function () { window.__pushes++; return u.apply(this, arguments); }; }"""
+
 # pixels of the TV's quad on the canvas, by colour family
 TV_PIX = """() => {
   const pts = __office.opsTv(); if (!pts) return null;
@@ -434,16 +438,25 @@ def run(browser, base, engine):
         if reduced:
             check("reduce motion: the banner's red does not move", rng[True] < 0.6, rng)
         else:
-            # A late refresh on a busy machine wakes the office once, on purpose: measure again. A pulse that kept it awake fails every round.
-            for _ in range(6):
-                fr.evaluate("__office.forceIdle()")
-                page.wait_for_timeout(300)
-                f0 = fr.evaluate("__office.frames()")
-                page.wait_for_timeout(2000)
-                drawn, awake = fr.evaluate("__office.frames()") - f0, fr.evaluate("__office.isActive()")
-                if awake is False:
-                    break
-            check("idle with a pulsing alert up: the office still draws at about 5 fps (not 20)", awake is False and 5 <= drawn <= 14, (drawn, awake))
+            # The office is pushed the same objects every 3 s (office.js tick). Measured across at least one push: before #514 each
+            # push woke it for 20 s (the TV's setObject kicked), so with the office open it never went down to 5 fps.
+            fr.evaluate(PUSHES)
+            fr.evaluate("__office.forceIdle()")
+            page.wait_for_timeout(300)
+            f0, p0, t0 = fr.evaluate("__office.frames()"), fr.evaluate("window.__pushes"), time.time()
+            while time.time() - t0 < 9 and (fr.evaluate("window.__pushes") == p0 or time.time() - t0 < 2.4):
+                page.wait_for_timeout(200)
+            page.wait_for_timeout(500)                        # what a push would wake shows by now
+            secs = time.time() - t0
+            drawn, awake, pushes = fr.evaluate("__office.frames()") - f0, fr.evaluate("__office.isActive()"), fr.evaluate("window.__pushes") - p0
+            check("idle with a pulsing alert up: the office still draws at about 5 fps (not 20), through the 3 s pushes",
+                  awake is False and pushes >= 1 and 2.5 <= drawn / secs <= 7.5, (drawn, round(secs, 1), awake, pushes))
+            set_objects(page, [BOOKSHELF, PERSONNEL, decl_t("alert", 71.0, 52.0, reason="記憶體壓力高 12 分鐘")], "alert")
+            fr.evaluate("__office.forceIdle()")
+            set_objects(page, [BOOKSHELF, PERSONNEL, decl_t("alert", 74.0, 55.0, reason="記憶體壓力高 13 分鐘", updated=NOW - 5)], "alert")
+            check("  new numbers on the TV's face do not wake it", fr.evaluate("__office.isActive()") is False)
+            set_objects(page, [BOOKSHELF, PERSONNEL, decl("warn", "記憶體壓力偏高")], "warn")
+            check("  the TV changing level does", fr.evaluate("__office.isActive()") is True)
         page.context.close()
     check("normal motion: the banner's red pulses", rng[False] > rng[True] + 0.6 and rng[False] > 1.0, rng)
 

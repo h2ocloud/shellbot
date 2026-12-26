@@ -370,12 +370,16 @@
       if (alert) b.dataset.alert = '1'; else delete b.dataset.alert;
       b.classList.toggle('on', !!S);
     }
+    // The office pushes every 3 s with the same object: only the TV coming, going or changing level wakes it (20 fps for a while).
+    // New numbers on its face are drawn at the idle rate, as everything else that changes in a push is.
+    let woke;
     function setObject(o) {
       obj = o && o.id === ID ? o : null;
       paintButton();
       if (S && !obj) close();
       else if (S && S.view) { S.bsig = ''; paint(S.view); }
-      kick();
+      const look = obj ? 'tv:' + String(obj.level || '') : '';
+      if (look !== woke) { woke = look; kick(); }
     }
     const active = () => !!obj;
     const state = () => { const s = tvState(obj); return { active: !!obj, level: s.level, reason: s.reason, open: !!S, hasFace: !!s.face }; };

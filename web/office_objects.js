@@ -183,9 +183,11 @@
     }
     function setObjects(list) {
       const next = (Array.isArray(list) ? list : []).filter(o => o && typeof o.id === 'string').map(o => Object.assign({ badge: 0, filters: [], sorts: [], actions: [] }, o));
-      const s = JSON.stringify(next);
+      // a TV is the ops board's (office_ops wakes the office for it): the numbers on its face, new every refresh, do not wake it here
+      const s = JSON.stringify(next.map(o => o.furniture === 'tv' ? { id: o.id, furniture: o.furniture, place: o.place } : o));
+      objs = next;
       if (s === sig) return;
-      sig = s; objs = next;
+      sig = s;
       paintButtons();
       if (S && !find(S.id)) close();
       kick();
