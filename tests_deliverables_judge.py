@@ -307,17 +307,22 @@ print("the message")
 reset()
 inside = make("專案/報告/示範週報.md", "x", base=HOME)
 outside = make("export/示範輸出.csv", "a,b\n", base=OUT)
-secret_say = f"也看 /usr/local/share/demo/notes.txt，連線用 API_TOKEN=abc123xyz 結果存在 {inside}。"
+secret_say = f"連線用 API_TOKEN=abc123xyz 結果存在 {inside}。"
 i1 = cand(ENG, inside, secret_say)
 i2 = cand(RES, outside, f"匯出到 {outside}。")
 i3 = cand(TAB, make("專案/無來源.png", "x", base=HOME), "")
+inside2 = make("專案/報告/示範月報.md", "x", base=HOME)
+i4 = cand(ENG, inside2, f"也看 /usr/local/share/demo/notes.txt，月報存在 {inside2}。")
 rows = deliv_judge.cleanup(NOW, DB)["left"]
 text = deliv_judge.judge_text(rows, home=HOME, lang="zh")
-check("every id is in it, as #<id>", all(f"#{i} " in text for i in (i1, i2, i3)), text)
+check("every id is in it, as #<id>", all(f"#{i} " in text for i in (i1, i2, i3, i4)), text)
+line_of = lambda i, txt: next((l for l in txt.split("\n") if l.startswith(f"#{i} ")), "")      # noqa: E731
 check("file name, whose, size and date on each line", "示範週報.md — 示範工程師 — " in text and "示範輸出.csv — 示範研究員 — " in text and re.search(r"— \d+ B, \d\d-\d\d \d\d:\d\d", text), text)
 check("the sentence it came from is quoted in 「」", "結果存在 ~/專案/報告/示範週報.md" in text, text)
 check("a path inside the home folder is ~/…", "~/專案/報告/示範週報.md" in text and str(HOME) not in text and "sf-deliv-judge" not in text and "/home/" not in text, text)
-check("a path outside it is cut to the file name (also one the person never named)", str(OUT) not in text and "/elsewhere" not in text and "/usr/local" not in text and "notes.txt" in text and "export/" not in text, text)
+check("a sentence that names a path outside home is left out, only the file's name is sent (its own path, or one the person never named)",
+      "「" not in line_of(i2, text) + line_of(i4, text) and "示範輸出.csv" in line_of(i2, text) and "示範月報.md" in line_of(i4, text)
+      and str(OUT) not in text and "/elsewhere" not in text and "/usr/local" not in text and "notes.txt" not in text and "export/" not in text, text)
 check("a secret in the sentence is masked", "abc123xyz" not in text)
 check("the no-source line has no empty 「」", "無來源.png — 示範分頁 — " in text and "「」" not in text)
 check("it asks for one command per item, keep or skip with a reason, and says it only records a suggestion", "sfctl deliver judge <編號> keep" in text and "skip" in text and "由使用者決定" in text)
@@ -337,8 +342,9 @@ k2 = cand(RES, k_out, f"匯出到 {k_out}，備份在 D:\\備份\\{KEYISH}\\舊\
 check("the stored sentence has that folder masked", KEYISH not in str(dv.get(k1, DB)["source"]) and "<redacted>" in str(dv.get(k1, DB)["source"]))
 ktext = deliv_judge.judge_text(deliv_judge.cleanup(NOW, DB)["left"], home=HOME, lang="zh")
 check("a path inside the home folder through such a folder is still ~/…", "結果存在 ~/<redacted>/週報/示範週報.md" in ktext and "sf-deliv-judge" not in ktext and "/home/" not in ktext, ktext)
-check("a path outside it through such a folder is cut to the file name", "匯出到 示範輸出.csv，" in ktext and "/elsewhere" not in ktext and "export" not in ktext, ktext)
-check("a Windows path through such a folder too", "備份在 備份.zip。" in ktext and "D:" not in ktext and "舊" not in ktext, ktext)
+check("a candidate outside home through such a folder: its sentence (with a Windows path too) is left out, the name is there",
+      "「" not in line_of(k2, ktext) and "示範輸出.csv" in line_of(k2, ktext) and "/elsewhere" not in ktext and "export" not in ktext
+      and "D:" not in ktext and "舊" not in ktext, ktext)
 check("short_paths: a masked folder outside home leaves the file name only", deliv_judge.short_paths("在 /Volumes/Client-X/<redacted>/export.csv 了", home=HOME) == "在 export.csv 了")
 check("short_paths: a masked folder with more after it (as `<redacted>.bak`) is still one path, inside home and out",
       deliv_judge.short_paths(dv.mask_line(f"在 {HOME}/{KEYISH}.bak/客戶/a.md 與 /Volumes/Disk/{KEYISH}.bak/客戶/b.md 了", 300), home=HOME)
@@ -351,12 +357,12 @@ check("short_paths stays quick on a long run of masks", time.time() - t0 < 1)
 
 print("the message: another path in the sentence with a space or a bracket in a folder's name")
 reset()
-plain = make("export/摘要.csv", "a,b\n", base=OUT)
+plain = make("export/摘要.csv", "a,b\n", base=HOME)
 real = [make("My Disk/客戶甲/報價.pdf", "x", base=OUT), make("d/專案（客戶乙）/a.pdf", "x", base=OUT), make("d/專案 (客戶丙)/b.pdf", "x", base=OUT)]
 found = dv.find_candidates(f"摘要匯出到 {plain} ，原檔在 {real[0]} 和 {real[1]} 和 {real[2]} 裡", now=NOW, home=HOME)["candidates"]
 check("a file whose folders have a space or a bracket is never a candidate itself (the reply's file paths have none): only the plain one",
       all(p.is_file() for p in real) and [c["ref"] for c in found] == [str(plain)], found)
-plain2 = make("export/摘要二.csv", "a,b\n", base=OUT)
+plain2 = make("export/摘要二.csv", "a,b\n", base=HOME)
 said = [f"報價單在 /Volumes/My Disk/客戶甲/合約/報價單（客戶乙）/v2 裡，摘要匯出到 {plain}",
         f"原始資料在 /srv/proj alpha/secretdir/raw 跟 C:\\Users\\John Smith\\Documents\\備份 裡，另一份在 {plain2}"]
 for p, t in zip((plain, plain2), said):
@@ -366,8 +372,9 @@ stored = " ".join(str(r.get("source") or "") for r in dv.listing(states=("candid
 words = ("客戶甲", "合約", "Disk", "客戶乙", "alpha", "secretdir", "Smith", "Documents")
 check("(the stored sentences still have those folders: nothing below passes for having been cut off)", all(w in stored for w in words), stored)
 stext = deliv_judge.judge_text(deliv_judge.cleanup(NOW, DB)["left"], home=HOME, lang="zh")
-check("the folders of the other paths are not in the message, only their last part", "摘要.csv" in stext and "摘要二.csv" in stext
-      and "v2 裡" in stext and "raw 跟 備份 裡" in stext and not any(w in stext for w in words + ("/elsewhere",)), stext)
+check("a sentence naming those paths is left out: none of their folders, only the candidates' names",
+      "摘要.csv" in stext and "摘要二.csv" in stext and not any("「" in l for l in stext.split("\n") if l.startswith("#"))
+      and not any(w in stext for w in words + ("/elsewhere", "v2 裡", "raw")), stext)
 for glued in (f"摘要在 {plain} 結果/Volumes/客戶甲/合約/報價.pdf", f"摘要在 {plain} keep/Volumes/客戶甲/合約/報價.pdf"):
     said = deliv_judge.source_line({"source": dv.mask_line(glued, 200), "ref": str(plain)}, HOME)
     check(f"a path glued to a word right after the file's own path is not given away ({glued[-26:-14]}…)",
@@ -407,6 +414,88 @@ try:
 except subprocess.TimeoutExpired:
     quick = False
 check("short_paths stays quick on a long run of spaces or brackets after a path (no run that can be split)", quick)
+
+print("the message: a sentence that names a path outside home is left out (#607)")
+reset()
+mine = make("專案/摘要/摘要三.csv", "a,b\n", base=HOME)
+said = f"原檔已存到/Volumes/客戶甲/合約，摘要在 {mine}"
+got = dv.find_candidates(said, now=NOW, home=HOME)["candidates"]
+g1 = cand(RES, mine, got[0]["source"] if got else said)
+check("(the stored sentence still has that folder: nothing below passes for having been cut off)",
+      [c["ref"] for c in got] == [str(mine)] and "客戶甲" in str(dv.get(g1, DB)["source"]), got)
+gtext = deliv_judge.judge_text(deliv_judge.cleanup(NOW, DB)["left"], home=HOME, lang="zh")
+check("a path glued to the word before it (已存到/Volumes/…) leaves the sentence out, the name is there",
+      "摘要三.csv" in line_of(g1, gtext) and "「" not in line_of(g1, gtext) and not any(w in gtext for w in ("客戶甲", "合約", "/Volumes")), gtext)
+own = str(make("export/摘要四.csv", "a,b\n", base=OUT))
+mine = str(mine)
+gone = {"glued to a word in another script": f"摘要在 {mine}，原檔已存到/Volumes/客戶甲/合約/報價.pdf",
+        "glued, not under a known top folder": f"摘要在 {mine}，原檔在備份碟/srv2/客戶甲/a.pdf 也在存到/data/客戶甲/b.pdf",
+        "glued to a Latin word, a known top folder": f"摘要在 {mine} keep/Volumes/客戶甲/合約/報價.pdf",
+        "a path in home, then ，/another": f"見 {mine}，/Volumes/客戶甲/x.pdf",
+        "~/…, then ，/another not under a known top folder": f"見 ~/a/b.md，/data/客戶甲/x.pdf，摘要在 {mine}",
+        "a quote in a folder's name": f"在 /Volumes/John's Disk/客戶甲/x.pdf，摘要在 {mine}",
+        "square brackets": f"在 /Volumes/d/[客戶甲] 合約/x.pdf，摘要在 {mine}",
+        "double quotes": f"在 /Volumes/d/\"客戶甲\" 合約/x.pdf，摘要在 {mine}",
+        "「」": f"在 /Volumes/d/「客戶甲」/x.pdf，摘要在 {mine}",
+        "a colon and a space": f"在 /Volumes/d/客戶甲: 合約/x.pdf，摘要在 {mine}",
+        "、 and a space": f"在 /Volumes/d/客戶甲、 合約/x.pdf，摘要在 {mine}",
+        "a space, then 、 in one name": f"在 /Volumes/d/2026 客戶甲、乙/報價.pdf，摘要在 {mine}",
+        "UNC": f"在 \\\\fileserver\\share\\客戶甲\\a.pdf，摘要在 {mine}",
+        "UNC glued": f"存在\\\\fileserver\\share\\客戶甲\\a.pdf，摘要在 {mine}",
+        "UNC with /": f"在 //fileserver/share/客戶甲/a.pdf，摘要在 {mine}",
+        "UNC glued to a Latin word": f"見 copy\\\\fileserver\\share\\客戶甲\\a.pdf，摘要在 {mine}",
+        "a drive glued": f"存到C:\\Data\\客戶甲\\a.pdf，摘要在 {mine}",
+        "a drive with /": f"在 D:/客戶甲/a.pdf，摘要在 {mine}",
+        "a file:// link": f"開 file:///Volumes/客戶甲/a.pdf，摘要在 {mine}",
+        "a top folder of its own": f"在 /客戶甲 資料/合約/a.pdf，摘要在 {mine}",
+        "a folder next to home, named as it and more": f"在 {HOME}-old/客戶甲/a.pdf 了",
+        "glued onto the end of a path in home, a known top folder": f"已存到 ~/x/a.md和/Volumes/客戶甲/b.pdf",
+        "glued onto the end of a path in home, after a file's name and a word": f"已存到 ~/x/a.md結果/data/客戶甲/b.pdf",
+        "glued onto the end of a path in home, UNC": f"已存到 ~/x/報告.pdf\\\\fileserver\\share\\客戶甲\\a.pdf",
+        "glued onto the end of a path in home, /Volumes/ right after a Latin letter": f"已存到 ~/x/報告.pdf/Volumes/客戶甲/a.pdf",
+        "an smb:// link": f"在 smb://fileserver/share/客戶甲/a.pdf，摘要在 {mine}",
+        "an afp:// link": f"在 afp://fileserver/share/客戶甲/a.pdf，摘要在 {mine}",
+        "a drive glued to a Latin word": f"在 x.mdD:/客戶甲/a.pdf，摘要在 {mine}",
+        "a folder next to home whose name goes on after a space": f"在 {HOME} backup/客戶甲/a.pdf，摘要在 {mine}"}
+for why, said in gone.items():
+    stored = dv.mask_line(said, dv.SOURCE_MAX)
+    check(f"left out: {why}", "客戶甲" in stored and deliv_judge.source_line({"source": stored, "ref": mine}, HOME) == "",
+          deliv_judge.source_line({"source": stored, "ref": mine}, HOME))
+stored = dv.mask_line(f"Saved to {own} and updated src/app.py", dv.SOURCE_MAX)
+check("left out: the candidate's own path is outside home", (str(OUT) in stored or dv.mask(str(OUT)) in stored) and deliv_judge.source_line({"source": stored, "ref": own}, HOME) == "")
+for said in (f"結果{HOME}/客戶甲/a.md，摘要在 {mine}", f"也在 x.md{HOME}/客戶甲/a.md，摘要在 {mine}"):
+    got = deliv_judge.source_line({"source": dv.mask_line(said, dv.SOURCE_MAX), "ref": mine}, HOME)
+    check(f"a path in home glued to a word is not sent whole ({said[:6]}…)", str(HOME) not in got and dv.mask(str(HOME)) not in got, got)
+check("a home folder named like a key (masked in the sentence) is still home: kept",
+      deliv_judge.source_line({"source": dv.mask_line(f"存在 {long_home}/a/b.md 了", dv.SOURCE_MAX), "ref": f"{long_home}/a/b.md"}, long_home)
+      == "存在 ~/a/b.md 了")
+check("a sentence stored cut at a dot in a folder's name (it starts inside a path) is left out",
+      deliv_judge.source_line({"source": f"backup/報價/合約 裡，摘要在 {mine}", "ref": mine}, HOME) == "")
+kept = {f"已更新 {mine}，見 docs/b.md、and/or、12/26、是/否": ("~/專案/摘要/摘要三.csv", "docs/b.md", "and/or", "12/26", "是/否"),
+        f"請用 /new 開新對話，檔案在 {mine}": ("/new", "~/專案/摘要/摘要三.csv"),
+        f"見 https://example.com/x/y，存在 {mine}": ("存在 ~/專案/摘要/摘要三.csv",),
+        f"另見 ~/報告/x_y/a.md 和 ~/專案（客戶乙）/a.pdf，存在 {mine}": ("~/報告/x_y/a.md", "~/專案（客戶乙）/a.pdf"),
+        f"另見 {HOME}/Library/Application Support/x/y.md 了": ("~/Library/Application Support/x/y.md 了",),
+        f"**`{mine}`**（見附件）": ("**`~/專案/摘要/摘要三.csv`**",),
+        f"存在 ~/proj/tmp/x.md 和 ~/proj/Library/y.md 和 ~/報告/var/z.md": ("~/proj/tmp/x.md", "~/proj/Library/y.md", "~/報告/var/z.md"),
+        f"選 是/否，{mine} 已更新": ("選 是/否，~/專案/摘要/摘要三.csv 已更新",),
+        "在 ~/Library/Application Support/x/y.md 和 ~/tmp/x.md 和 ~/Applications/y.md 和 ~/Volumes/z.md 了":
+            ("~/Library/Application Support/x/y.md", "~/tmp/x.md", "~/Applications/y.md", "~/Volumes/z.md"),
+        f"見 static/media/a.png 和 pages/home/b.md 和 build/tmp/c.log，存在 {mine}": ("static/media/a.png", "pages/home/b.md", "build/tmp/c.log")}
+for said, want in kept.items():
+    got = deliv_judge.source_line({"source": dv.mask_line(said, dv.SOURCE_MAX), "ref": mine}, HOME)
+    check(f"kept: only paths in home, relative ones, words with a / or a web link ({said[:10]}…)", all(w in got for w in want), got)
+got = deliv_judge.source_line({"source": r"存在 C:\Users\John Smith\Documents\報告.docx 了", "ref": r"C:\Users\John Smith\Documents\報告.docx"},
+                              r"C:\Users\John Smith")
+check("a home folder on Windows is home: the sentence is kept (and the folder not given away)", got.startswith("存在 ") and "報告.docx" in got
+      and "John" not in got and "Users" not in got, got)
+quick = ("import deliv_judge as d; d.leaves_home('/a' * 2000 + ' x', '/h'); d.leaves_home('已存到' + '/x' * 3000, '/h'); "
+         "d.leaves_home(('是/否 ' * 1000), '/h')")
+try:
+    quick = subprocess.run([sys.executable, "-c", quick], cwd=str(HERE), timeout=20, capture_output=True).returncode == 0
+except subprocess.TimeoutExpired:
+    quick = False
+check("the check stays quick on a long sentence", quick)
 
 print("the message: the excerpt is data, neutralised")
 reset()

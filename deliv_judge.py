@@ -59,6 +59,93 @@ def _home_rel(path, home) -> str:
     return ""
 
 
+# A sentence that names a path outside home is not sent at all, only the file's name (#607). Where such a path ends
+# cannot be told for sure (a space, a bracket, a quote or a clause mark in a folder's name; glued to the word before
+# it; `\\server\share`), so it is not cut, it is left out, the candidate's own path included. Where one starts is a guess
+# the safe way: a sentence is left out more often than needed (`上午/下午/晚上`), never sent with such a path.
+# - A `/` or `\` that does not go on a path already begun in the same word (`docs/a.md`, `~/…`), followed by more of a
+#   path: a next separator that goes on it (`/Volumes/…`, `\\server`), not one that starts a word or a clause of its own
+#   (`請用 /new，檔案在 ~/x.md`: one word, then a path in home).
+# - The word right before it may be in another script (`已存到/Volumes/…`); in Latin letters or digits only when
+#   `/Users/`, `/Volumes/` or a second separator follows (`keep/Volumes/…`; not `and/or`, `12/26`, `static/media/…`).
+#   Never right after `~` (`~/Library/…` is in home).
+# - In a path already begun: `\\`, `//`, `/Users/`, `/Volumes/`, `C:\` after a word not in Latin letters, or anything
+#   after a file's name and such a word (`~/x/a.md結果/data/…`); not any other folder (`~/報告/tmp/…` is one path).
+# - `C:\` (also glued to a word), and a link other than a web one (`file://`, `smb://`, `afp://`); never http(s).
+# - The home folder is home only when what follows it is a separator, a mark or the end: `/Users/demo backup/…` is not.
+_SCHEME = re.compile(r"(?<![A-Za-z0-9+.\-])([A-Za-z][A-Za-z0-9+.\-]*):$")
+_HOMES = re.compile(r"(?:Users|Volumes)[\\/]")                     # not a folder's name in a path in home
+_FILE_THEN_WORD = re.compile(r"[/\\][^/\\]*\.[A-Za-z0-9]{1,8}[^\x00-\x7f]+$")    # `…/a.md結果`: a file's name, then a word
+
+
+def _latin(ch) -> bool:
+    return ch.isascii() and (ch.isalnum() or ch in "_.~-")
+
+
+def _path_starts(text):
+    r"""Where a path that is not relative may start in `text`: a position of `/` or `\`, or of the drive letter of `C:\`."""
+    t = text.replace(dv._MASK, "x" * len(dv._MASK))        # a masked folder name is a word
+    begun = False                                           # a separator already in this word
+    for i, ch in enumerate(t):
+        if ch.isspace() or not (ch.isalnum() or ch in "_.~-:/\\"):
+            begun = False
+        elif ch in "/\\":
+            p = _start(t, i, begun)
+            begun = True
+            if p is not None:
+                yield p
+
+
+def _start(t, i, begun):
+    """The start of a path at the separator `t[i]`, or None (see above)."""
+    prev, nxt = (t[i - 1] if i else " "), t[i + 1:i + 2]
+    if not nxt or nxt.isspace() or prev in "/\\~":           # `~/…` is in home
+        return None
+    if prev == ":":
+        m = _SCHEME.search(t, 0, i)
+        if m and nxt == "/":                                # a link: a web one is not a path; file://, smb://, afp:// … are
+            if m.group(1).lower() in ("http", "https"):
+                return None
+            return i + 2 if m.group(1).lower() == "file" and t[i + 2:i + 3] == "/" else i
+        if i >= 2 and t[i - 2].isascii() and t[i - 2].isalpha():
+            return i - 2                                    # C:\, also glued to a word (`x.mdD:/…`)
+    if begun:                                               # in a path already begun: only one glued to it (`a.md和/Volumes/…`)
+        glued = not _latin(prev) and prev != ":" and bool(_FILE_THEN_WORD.search(t, 0, i))
+        return i if nxt in "/\\" or glued or _HOMES.match(t, i + 1) else None
+    if _latin(prev):                                        # a relative path (`static/media/…`), unless /Users/, /Volumes/ or \\
+        return i if nxt in "/\\" or _HOMES.match(t, i + 1) else None
+    k = min([x for x in (t.find("/", i + 1), t.find("\\", i + 1)) if x >= 0] or [-1])
+    if k < 0 or t[k - 1].isspace() or t[k - 1] in "~，。；！？、":
+        return None                                         # one word (`/new`, `是/否`): the next separator starts its own
+    return i
+
+
+def _home_at(text, p, home) -> bool:
+    """True when the path at `text[p:]` is the home folder or inside it."""
+    for h in dict.fromkeys((home, dv.mask(home))):
+        win = bool(re.match(r"[A-Za-z]:", h))
+        seg, want = text[p:p + len(h)].replace("\\", "/"), h.replace("\\", "/")
+        if (seg.casefold() == want.casefold()) if win else (seg == want):
+            after = text[p + len(h):p + len(h) + 1]             # not `/Users/demo backup/…` (a folder next to it)
+            if not after or after in "/\\" or not (after.isspace() or _latin(after)):
+                return True
+    return False
+
+
+def _cut_start(text) -> bool:
+    """True when the sentence starts inside a path (an older stored sentence cut at a dot in a folder's name)."""
+    t = text.replace(dv._MASK, "x" * len(dv._MASK)).lstrip()
+    word = re.match(r"[^\s]*?(?=[^\w.~\-:/\\]|$)", t).group(0)    # the first word, as in _path_starts
+    k = min([x for x in (word.find("/"), word.find("\\")) if x >= 0] or [-1])
+    return k > 0 and not word.startswith("~") and not re.match(r"[A-Za-z]:[\\/]|[A-Za-z][A-Za-z0-9+.\-]*://", word)
+
+
+def leaves_home(text, home=None) -> bool:
+    """True when `text` names a path outside home, or may (it starts inside a path): then it is not sent."""
+    home = str(home or Path.home())
+    return _cut_start(text) or any(not _home_at(text, p, home) for p in _path_starts(text))
+
+
 def short_paths(text, home=None) -> str:
     """`text` with every absolute path made safe to send: inside the home folder `~/…`, anywhere else only the file's name."""
     home = str(home or Path.home())
@@ -91,16 +178,19 @@ def neutralise(text) -> str:
 
 
 def source_line(row, home=None) -> str:
-    """The sentence the candidate was picked from, masked and with its paths made safe; '' when there is none."""
+    """The sentence the candidate was picked from, masked, with paths in home as `~/…`; '' when there is none, or when it
+    names a path outside home (then only the file's name is sent), or a home path is still there whole."""
+    home = str(home or Path.home())
     s = dv.mask_line(row.get("source") or "", SENTENCE_MAX * 2, strict=False)
-    if not s:
+    if not s or leaves_home(s, home):
         return ""
     s = short_paths(s, home)
     ref = str(row.get("ref") or "")
     if ref:
-        rel = _home_rel(ref, home or Path.home())
+        rel = _home_rel(ref, home)
         s = s.replace(ref, rel or os.path.basename(ref))
-    return dv.mask_line(s, SENTENCE_MAX, strict=False)
+    s = dv.mask_line(s, SENTENCE_MAX, strict=False)
+    return "" if any(h in s.replace("\\", "/") for h in {home.replace("\\", "/"), dv.mask(home).replace("\\", "/")}) else s
 
 
 def _ignore(did, now, path) -> bool:
