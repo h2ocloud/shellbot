@@ -364,7 +364,26 @@ retire marks the copy only when it is the newest version. Every 6 hours (`api_co
 Connect page opens and the last try is 10 minutes old; a library that cannot be reached keeps the last answer and its time.
 Switched off or not set up, nothing is asked and the kept answer (`team_skills_updates.json` in the config folder: what is
 shown, and a fingerprint of the library's address) is removed; so is an answer from another address, or one that came back
-after the switch went off. The switch row on the Connect page shows the counts and opens to the list; there is nothing to press yet.
+after the switch went off. The switch row on the Connect page shows the counts and opens to the list. What is kept is cleaned
+again when it is read back (`team_skills.shown`): the config folder can be written by an AI.
+
+The Update button (`team_skills_update.py`, js_api `team_skills_update`, which sfctl, the phone and the RPC do not reach) is
+on a row the library has something newer for, and nowhere else. It writes, so each step says what decides it. *Which copy*:
+the page sends only the row's two labels; ShellBot looks again in its own skills folders and picks the folder from the
+listing, never from the kept file, the `.skillhub.json` or the library's answer. A skills folder, skill folder or
+`.skillhub.json` that is a link, or a link inside the folder, is not updated (it would write somewhere else). *What comes
+back*: ShellBot asks `check_updates` again, and only on "newer" asks `install_skill` (as `Library.install_files`, never an
+AI's) for the version it named; the answer's `.skillhub.json` must have that id, contentHash and version, and its folder name
+this folder's name. Every path relative and plain (no `..`, `\`, `:`, control character or `.git`), not twice by case or
+Unicode form, text only, within 200 files, 512 KB a file and 6 MB in all; files the library left out (binary files, a version
+waiting for approval) mean no update, since it would lose them. *What the person sees*: every file that is new, changes (its
+bytes, or whether it is a script) or is only here, which are scripts (written 0755, never run) and which the library masked;
+the library's contentHash covers more than the files, so a change made here cannot be told from one made there, and all are
+listed. *Writing*: on yes, that plan only (no second download), once, within 10 minutes, and only while the folder is the
+same one with the same files; the new copy is written beside it in a hidden folder, the old one moved whole into
+`team_skills_backup` in the config folder (10 kept; one inside a skills folder would be a second skill), the new one moved
+in, and if that fails the old one goes back. ShellBot writes its own `.skillhub.json` from what it checked. Then the check
+runs again at once. Not on Windows yet: a folder with a file open in it cannot be moved there, and that has not been tried.
 
 The usage report (`team_skills_usage.py`) is off by default and has its own button under that row; the box it opens says what
 goes and what never goes before the button to turn it on is shown. Being on is not a setting: it is an entry `usage` in the

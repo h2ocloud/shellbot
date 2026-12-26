@@ -232,6 +232,15 @@ class Library:
             raise UpstreamError("protocol", "the library's answer cannot be read")
         return data["items"]
 
+    def install_files(self, skill_id: int, version: int = None) -> dict:
+        """The files the library hands back for one skill (at `version` when given), for the person's Update button only
+        (team_skills_update checks every one before anything is written). The library counts it as a download. Never an
+        AI's: install_skill stays in NEVER_AI."""
+        args = {"skill": str(int(skill_id))}
+        if version is not None:
+            args["version"] = int(version)
+        return self._ask("install_skill", args)
+
     def report_usage(self, payload: dict) -> dict:
         """The usage report (team_skills_usage.payload builds it, and nothing else goes in): the library's answer, with
         `accepted`, `rejected` and, at its daily limit, `status` 429."""

@@ -283,3 +283,9 @@
 .cn-proto.tone-bad .cn-proto-mark { color: var(--c-red); }
 .cn-back .sfi { width: 20px; height: 20px; vertical-align: -5px; }
 .cn-link .sfi-lead { width: 12px; height: 12px; vertical-align: -2px; }
+.cn-panel .cg-ts-upd { margin-left: 6px; }
+.cn-panel .cg-ts-msg, .cn-panel .cg-ts-plan { list-style: none; margin: 4px 0 8px -16px; padding: 8px 10px; border-radius: 6px; background: rgba(127, 127, 127, .08); }
+.cn-panel .cg-ts-plan p { margin: 0 0 6px; }
+.cn-panel .cg-ts-plan code { font-size: 11px; }
+.cn-panel .cg-ts-warn { font-weight: 600; }
+.cn-panel .cg-ts-quote, .cn-panel .cg-ts-note2 { opacity: .75; }

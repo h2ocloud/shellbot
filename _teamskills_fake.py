@@ -24,13 +24,14 @@ class Library:
     `updates`: what check_updates answers, as the real library does (one row per item sent, in order): id → the row
     without its id, or a function of the item sent; an id not there is `gone`. `rows`: a function of the whole list that
     answers instead (to answer wrongly). `usage`: what report_usage answers, a function of its arguments (None: an error
-    answer, isError, as the real one gives for "not taken yet" or a wrong request); without it every row is accepted."""
+    answer, isError, as the real one gives for "not taken yet" or a wrong request); without it every row is accepted.
+    `installs`: what install_skill answers, id → the answer, or a function of the arguments (None: an error answer)."""
 
     def __init__(self, key=FAKE_KEY, status=0, redirect="", page=False, error=False, echo=False):
         self.key, self.status, self.redirect, self.page, self.error, self.echo = key, status, redirect, page, error, echo
         self.requests = []
         self.tools = TOOLS
-        self.updates, self.rows, self.usage = {}, None, None
+        self.updates, self.rows, self.usage, self.installs = {}, None, None, {}
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -69,6 +70,13 @@ class Library:
                     if outer.error:
                         return self._ok(msg, {"isError": True, "content": [{"type": "text", "text": "not today"}]})
                     name = p.get("name")
+                    if name == "install_skill" and outer.installs:
+                        args = p.get("arguments") or {}
+                        got = outer.installs.get(int(args.get("skill") or 0))
+                        got = got(args) if callable(got) else got
+                        if got is None:
+                            return self._ok(msg, {"isError": True, "content": [{"type": "text", "text": "no such skill; LIBRARY WORDS"}]})
+                        return self._ok(msg, {"content": [{"type": "text", "text": json.dumps(got, ensure_ascii=False)}]})
                     if name == "report_usage" and outer.usage is not None:
                         got = outer.usage(p.get("arguments") or {})
                         if got is None:
