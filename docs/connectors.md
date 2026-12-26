@@ -376,11 +376,14 @@ own lines: the Skill tool and a `SKILL.md` read, matched to the skills that came
 name is the skill folder of that record's own home, so an account folder without skills of its own counts only reads). One
 conversation counts once a day for a skill whatever the model, on the person's own date; at most 4 models a skill a day and
 2,000 rows. The counts are only as true as the records, which anything on this computer can write. What is sent is `payload()`: schema, machine, and per skill and day the library's id, contentHash
-and version, the date, the AI program, the model and the count; no content, path, key, address, host, user, conversation or bot
-name. It goes with the update check, through `Library.report_usage`, 200 rows at a time, only rows whose count changed; the
+and version, the date, the bot's name, the AI program, the model and the count; no content, path, key, address, host, user or
+conversation. The bot: while it is on, each tab's hook event that names its Claude conversation notes a hash of that id and the
+tab's bot (`note_bot`, in `team_skills_usage_bots.json`; nothing while off); a pass sends a noted name only when it is one of
+this computer's bots now and the library would take it (seen characters and spaces, 64 at most). A conversation outside a
+bot's tab, or one ShellBot did not start, goes without one. It goes with the update check, through `Library.report_usage`, 200 rows at a time, only rows whose count changed; the
 library's daily limit, an error answer or a key it refuses stop it (until the next day for the first two), and its words are
 never kept. Turned off, switched off, disconnected or pointed at another library, the key store entry and
-`team_skills_usage.json` (offsets by a hash of each path, counts by a hash of each conversation id) are removed; what the library
+`team_skills_usage.json` (offsets by a hash of each path, counts by a hash of each conversation id) and the bot list are removed; what the library
 already has stays there. A new code starts counting again rather than sending the same counts twice under two codes.
 
 | id | Name | Way | Other AI programs | Checked |

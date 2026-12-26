@@ -16,12 +16,17 @@ are never read. A name or a path is only compared with the skills that came from
 `.skillhub.json`) and then dropped. One conversation counts once a day for a skill, whatever the model.
 
 What is sent (payload(), nothing else): schema, machine, and per skill and day the library's own id, contentHash and version,
-the person's local date, the AI program, the model and how many conversations used it. No content, path, key, address, host
-or user name, conversation id, bot name, and nothing about skills that did not come from the library.
+the person's local date, the bot whose conversation it was (its name, when it is one of this computer's bots now), the AI
+program, the model and how many conversations used it. No content, path, key, address, host or user name, conversation id,
+and nothing about skills that did not come from the library.
+
+Which bot a conversation is: while it is on, ShellBot notes it as a tab tells it its Claude conversation (note_bot): a hash
+of the conversation id and the bot's name, in <settings folder>/team_skills_usage_bots.json. A conversation outside a bot's
+tab has no bot. Off, nothing is noted.
 
 What is kept (<settings folder>/team_skills_usage.json): where each record was read to (by a hash of its path), the counts
-(by a hash of each conversation id), what was last sent, and the day a pause runs to. Turning it off removes it and the key
-store entry. What reached the library stays there.
+(by a hash of each conversation id), what was last sent, and the day a pause runs to. Turning it off removes it, the bot
+list and the key store entry. What reached the library stays there.
 
 Leaf module: stdlib and team_skills only.
 """
@@ -32,7 +37,9 @@ import os
 import re
 import secrets as _random
 import tempfile
+import threading
 import time
+import unicodedata
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -50,7 +57,12 @@ READ_MAX = 512 * 1024 * 1024           # bytes of records read in one pass; the 
 LINE_MAX = 16 * 1024 * 1024            # a longer line is skipped
 FILES_MAX = 20000
 PATH_MAX = 4096
-ROW_KEYS = ("skill", "contentHash", "version", "date", "client", "model", "uses")
+BOT_MAX = 64                           # the library's limit, in characters
+BOTS_KEPT = 5000                       # conversations whose bot is kept (the newest)
+BOTS_FILE_MAX = 2 * 1024 * 1024
+ROW_KEYS = ("skill", "contentHash", "version", "date", "bot", "client", "model", "uses")
+_NOTE = threading.Lock()               # the bot list: noted from the tabs, read by the pass; held for file work only
+_UNSEEN = {"Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp", "Zs"}
 ERRORS = ("", "refused", "auth", "network", "protocol")
 READ_TOOLS = ("Read",)
 
@@ -90,6 +102,8 @@ def turn_on(store, path, homes, library: str, now: float = None) -> dict:
         raise ValueError("no library")
     now = time.time() if now is None else now
     c = {"machine": "m_" + _random.token_hex(8), "since": now, "library": library}
+    with _NOTE:
+        _unlink(bots_path(path))                             # bots noted for an earlier code are not this one's
     save(path, {**_empty(c["machine"]), "files": baseline(homes, now)})
     try:
         store.set(KEY, json.dumps(c, separators=(",", ":")))
@@ -246,8 +260,9 @@ def _resolve(hit, home: str, by_real: dict, cache: dict):
     return cache[folder]
 
 
-def _key(copy: dict, day: str, model: str) -> str:
-    return json.dumps([copy["id"], copy["contentHash"], copy.get("version"), day, CLIENT, model], separators=(",", ":"))
+def _key(copy: dict, day: str, model: str, bot: str = "") -> str:
+    return json.dumps([copy["id"], copy["contentHash"], copy.get("version"), day, CLIENT, model, bot], separators=(",", ":"),
+                      ensure_ascii=False)
 
 
 class _Tally:
@@ -264,14 +279,14 @@ class _Tally:
             self.models.setdefault(base, set()).add(x[5])
             self.who.setdefault(base, set()).update(sessions)
 
-    def add(self, copy: dict, day: str, model: str, who: str) -> None:
+    def add(self, copy: dict, day: str, model: str, who: str, bot: str = "") -> None:
         base = (copy["id"], copy["contentHash"], copy.get("version"), day)
         seen, models = self.who.setdefault(base, set()), self.models.setdefault(base, set())
         if who in seen:
             return
         if model not in models and len(models) >= MODELS_MAX:
             model = ""
-        k = _key(copy, day, model)
+        k = _key(copy, day, model, bot)
         if k not in self.counts:
             if len(self.counts) >= KEYS_MAX:
                 return
@@ -283,7 +298,7 @@ class _Tally:
         models.add(model)
 
 
-def _read(path, off, budget, home, by_real, cache, tally, since, oldest, until):
+def _read(path, off, budget, home, by_real, cache, tally, since, oldest, until, bots):
     """Read complete lines from `off`; (where it stopped, bytes read). A line still being written is left for next time."""
     used, skipping = 0, False
     with open(path, "rb") as f:
@@ -311,17 +326,18 @@ def _read(path, off, budget, home, by_real, cache, tally, since, oldest, until):
             day = datetime.fromtimestamp(ts).date().isoformat()
             if day < oldest:
                 continue
-            who = hashlib.sha256(sid.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+            who = _who(sid)
             for hit in hits:
                 copy = _resolve(hit, home, by_real, cache)
                 if copy:
-                    tally.add(copy, day, model, who)
+                    tally.add(copy, day, model, who, bots.get(who, ""))
     return off, used
 
 
-def count(ledger: dict, homes, roots, since: float, now: float = None, budget: int = READ_MAX) -> None:
-    """Add what is new in the records since the last pass to ledger["counts"], and move where reading starts."""
-    now = time.time() if now is None else now
+def count(ledger: dict, homes, roots, since: float, now: float = None, budget: int = READ_MAX, bots: dict = None) -> None:
+    """Add what is new in the records since the last pass to ledger["counts"], and move where reading starts. `bots`:
+    {conversation hash: bot name}, from bots()."""
+    now, bots = time.time() if now is None else now, bots or {}
     oldest = _oldest(now)
     by_real, cache, seen, files, tally = installed(roots), {}, {}, ledger["files"], _Tally(ledger["counts"])
     keep_from = _day_start(now) - (DAYS + 1) * 86400                 # older than this, nothing in it can still be sent
@@ -341,7 +357,7 @@ def count(ledger: dict, homes, roots, since: float, now: float = None, budget: i
             off = st.st_size                                 # nothing here came from the library: nothing to look for
         elif off < st.st_size and budget > 0:
             try:
-                off, used = _read(p, off, budget, home, by_real, cache, tally, since, oldest, now + 86400)
+                off, used = _read(p, off, budget, home, by_real, cache, tally, since, oldest, now + 86400, bots)
             except OSError:
                 pass
             else:
@@ -371,9 +387,10 @@ def _row_key(k) -> bool:
         x = json.loads(k)
     except (ValueError, RecursionError):
         return False
-    return (isinstance(x, list) and len(x) == 6 and isinstance(x[0], int) and not isinstance(x[0], bool) and x[0] > 0
+    return (isinstance(x, list) and len(x) == 7 and isinstance(x[0], int) and not isinstance(x[0], bool) and x[0] > 0
             and isinstance(x[1], str) and HASH_RE.match(x[1]) and (x[2] is None or (isinstance(x[2], int) and 0 < x[2] <= 999_999))
-            and isinstance(x[3], str) and DAY_RE.match(x[3]) and x[4] == CLIENT and isinstance(x[5], str) and (x[5] == "" or MODEL_RE.match(x[5])))
+            and isinstance(x[3], str) and DAY_RE.match(x[3]) and x[4] == CLIENT and isinstance(x[5], str) and (x[5] == "" or MODEL_RE.match(x[5]))
+            and isinstance(x[6], str) and (x[6] == "" or bot_name(x[6]) == x[6]))
 
 
 def load(path, machine: str) -> dict:
@@ -407,7 +424,10 @@ def load(path, machine: str) -> dict:
 
 
 def save(path, ledger: dict) -> None:
-    data = {**ledger, "counts": {k: sorted(v) for k, v in ledger.get("counts", {}).items()}}
+    _write(path, {**ledger, "counts": {k: sorted(v) for k, v in ledger.get("counts", {}).items()}})
+
+
+def _write(path, data: dict) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".team_skills_usage.", dir=str(path.parent))
@@ -423,11 +443,86 @@ def save(path, ledger: dict) -> None:
         raise
 
 
-def forget(path) -> None:
+def _unlink(path) -> None:
     try:
         Path(path).unlink()
     except OSError:
         pass
+
+
+def forget(path) -> None:
+    """What is kept here goes: the counts first (so no bot is noted after), then the bot list."""
+    _unlink(path)
+    with _NOTE:
+        _unlink(bots_path(path))
+
+
+# --- which bot -----------------------------------------------------------------------------------------------------------
+
+def bot_name(v) -> str:
+    """A bot's name as the library takes it (characters that are seen, and plain spaces; at most 64), else ""."""
+    if not isinstance(v, str):
+        return ""
+    v = v.strip()
+    if not v or len(v) > BOT_MAX or any(ch != " " and (ch.isspace() or unicodedata.category(ch) in _UNSEEN) for ch in v):
+        return ""
+    return v
+
+
+def bots_path(path) -> Path:
+    p = Path(path)
+    return p.with_name(p.stem + "_bots" + p.suffix)
+
+
+def _who(sid: str) -> str:
+    return hashlib.sha256(sid.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+
+
+def _load_bots(bp) -> dict:
+    """{conversation hash: [bot name, when noted]}, anything of the wrong shape left out."""
+    try:
+        if Path(bp).stat().st_size > BOTS_FILE_MAX:
+            return {}
+        data = json.loads(Path(bp).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: [v[0], float(v[1])] for k, v in data.items()
+            if isinstance(k, str) and re.fullmatch(r"[0-9a-f]{12}", k) and isinstance(v, list) and len(v) == 2
+            and bot_name(v[0]) == v[0] and v[0] and _num(v[1], 1e11)}
+
+
+def note_bot(path, session_id, role, now: float = None) -> bool:
+    """While it is on (its kept file is there), note which bot a Claude conversation belongs to: a hash of the
+    conversation id and the bot's name. Off, no bot, or a name the library would not take: nothing is written."""
+    name = bot_name(role)
+    if not name or not isinstance(session_id, str) or not session_id or len(session_id) > 200:
+        return False
+    now = time.time() if now is None else now
+    bp, who = bots_path(path), _who(session_id)
+    with _NOTE:
+        if not Path(path).exists():
+            return False
+        kept = _load_bots(bp)
+        old = kept.get(who)
+        if old and old[0] == name and now - old[1] < 86400:
+            return False
+        kept[who] = [name, now]
+        if len(kept) > BOTS_KEPT:
+            kept = dict(sorted(kept.items(), key=lambda kv: kv[1][1])[-BOTS_KEPT:])
+        _write(bp, kept)
+    return True
+
+
+def bots(path, names) -> dict:
+    """{conversation hash: bot name} for the pass: only names that are this computer's bots now (`names`)."""
+    names = {n for n in (names or ()) if bot_name(n) == n and n}
+    if not names:
+        return {}
+    with _NOTE:
+        kept = _load_bots(bots_path(path))
+    return {who: v[0] for who, v in kept.items() if v[0] in names}
 
 
 def _oldest(now: float) -> str:
@@ -448,11 +543,14 @@ def prune(ledger: dict, now: float) -> None:
 # --- sending -----------------------------------------------------------------------------------------------------------
 
 def row(key: str, uses: int) -> dict:
-    skill, h, version, day, client, model = json.loads(key)
+    skill, h, version, day, client, model, bot = json.loads(key)
     out = {"skill": skill, "contentHash": h}
     if version is not None:
         out["version"] = version
-    out.update({"date": day, "client": client})
+    out["date"] = day
+    if bot:
+        out["bot"] = bot
+    out["client"] = client
     if model:
         out["model"] = model
     out["uses"] = min(int(uses), MAX_USES)
@@ -531,10 +629,10 @@ def send(ask, ledger: dict, machine: str, now: float, still_on=None) -> None:
 
 # --- one pass ----------------------------------------------------------------------------------------------------------
 
-def run(path, store, ask, roots, homes, library: str, now: float = None, still_on=None) -> dict:
+def run(path, store, ask, roots, homes, library: str, now: float = None, still_on=None, bots_now=()) -> dict:
     """One pass: count what is new and, when `ask` is given, tell the library. Off, or turned on for another library (or
-    none): nothing is read, and what is kept here goes. {"on": bool[, …summary()]}; {"on": None} when the key store could
-    not be read."""
+    none): nothing is read, and what is kept here goes. `bots_now`: the names of this computer's bots now (a noted name
+    not among them is not sent). {"on": bool[, …summary()]}; {"on": None} when the key store could not be read."""
     now = time.time() if now is None else now
     c = consent(store)
     if c is None:
@@ -552,7 +650,7 @@ def run(path, store, ask, roots, homes, library: str, now: float = None, still_o
         return {"on": False}
     ledger = load(path, c["machine"])
     prune(ledger, now)
-    count(ledger, homes, roots, c["since"], now)
+    count(ledger, homes, roots, c["since"], now, bots=bots(path, bots_now))
     if ask is not None:
         send(ask, ledger, c["machine"], now, still)
     if not still():

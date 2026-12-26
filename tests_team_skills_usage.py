@@ -314,7 +314,7 @@ check("what is kept has no path, conversation id, skill name or conversation wor
 led2 = tu.load(LEDGER, c["machine"])
 check("what is kept reads back the same", counts(led2) == counts(led) and led2["files"] == led["files"])
 check("kept for another code: a fresh start", tu.load(LEDGER, "m_" + "1" * 16)["counts"] == {})
-LEDGER.write_text(json.dumps({"machine": c["machine"], "files": {"x": "y"}, "counts": {"not a key": ["z"], json.dumps([1, H1, None, day, "claude-code", ""], separators=(",", ":")): "abc"},
+LEDGER.write_text(json.dumps({"machine": c["machine"], "files": {"x": "y"}, "counts": {"not a key": ["z"], json.dumps([1, H1, None, day, "claude-code", "", ""], separators=(",", ":")): "abc"},
                               "sent": [], "rejected": {"k": True}, "paused": 5, "error": "LIBRARY WORDS", "sent_at": "now"}))
 bad = tried("load", lambda: tu.load(LEDGER, c["machine"]))
 check("a kept file with the wrong types is taken as none, without stopping",
@@ -328,7 +328,7 @@ LEDGER.write_text("[" * 100000 + "]" * 100000)
 check("a kept file nested too deep is taken as none", tried("load", lambda: tu.load(LEDGER, c["machine"]))["counts"] == {})
 tu.save(LEDGER, led)
 old = {k: v for k, v in led["counts"].items()}
-led["counts"][json.dumps([1, H1, 2, (D0 - timedelta(days=20)).isoformat(), "claude-code", ""], separators=(",", ":"))] = {"aaaaaaaaaaaa"}
+led["counts"][json.dumps([1, H1, 2, (D0 - timedelta(days=20)).isoformat(), "claude-code", "", ""], separators=(",", ":"))] = {"aaaaaaaaaaaa"}
 tu.prune(led, at(D1, 1))
 check("days the library would no longer take are dropped", led["counts"] == old, sorted(led["counts"]))
 none = tu.load(TMP / "no.json", "m_" + "2" * 16)
@@ -392,7 +392,8 @@ check("a new use: only that row, with the day's total (not the increase)",
       len(again) == 2 and again[1]["rows"] == [{"skill": 1, "contentHash": H1, "version": 2, "date": day, "client": "claude-code", "model": "claude-opus-5-5", "uses": 2}], again[-1:])
 check("payload() refuses a code of the wrong shape", str(tried("payload", lambda: tu.payload("Office-MacBook", []))).startswith("payload raised ValueError"))
 check("payload() drops a key a row should not have", tu.payload(c["machine"], [{"skill": 1, "contentHash": H1, "date": day, "client": "claude-code", "uses": 1,
-                                                                                 "bot": "helper", "path": "/x"}])["rows"] == [{"skill": 1, "contentHash": H1, "date": day, "client": "claude-code", "uses": 1}])
+                                                                                 "bot": "helper", "path": "/x", "name": "tidy-notes"}])["rows"]
+      == [{"skill": 1, "contentHash": H1, "date": day, "client": "claude-code", "uses": 1, "bot": "helper"}])
 
 print("4. the library's answers")
 
@@ -400,7 +401,7 @@ print("4. the library's answers")
 def ledger_with(n, machine=c["machine"]):
     led = tu._empty(machine)
     for i in range(n):
-        led["counts"][json.dumps([100 + i, H3, None, day, "claude-code", ""], separators=(",", ":"))] = {"aaaaaaaaaaa" + str(i % 10)}
+        led["counts"][json.dumps([100 + i, H3, None, day, "claude-code", "", ""], separators=(",", ":"))] = {"aaaaaaaaaaa" + str(i % 10)}
     return led
 
 
@@ -526,6 +527,7 @@ CFG = {"settings": {}, "agent_roster": {"helper": {"bot": {}}}}
 CONF = TMP / "config"
 api_host.bind({"load_config": lambda: CFG, "CONFIG_DIR": CONF})
 import api_connect  # noqa: E402
+import api_status  # noqa: E402
 import bots  # noqa: E402
 
 class Recording(secrets.MemoryBackend):
@@ -549,12 +551,27 @@ class Recording(secrets.MemoryBackend):
 app_mem = Recording()
 
 
-class Api(api_connect.ConnectApiMixin):
+class Tab:
+    def __init__(self, csid=""):
+        self.session_id, self.alive = csid, True
+
+
+TAB_BOT = {"s1": "helper"}                                   # what the bot binding says (api_bots._bots_role_of)
+
+
+class Api(api_status.StatusApiMixin, api_connect.ConnectApiMixin):
     def __init__(self):
         self._connect_engine = type("E", (), {"backend": app_mem})()
+        self.sessions, self._hook_events = {}, {}
 
     def _team_skills_homes(self):
         return HOMES
+
+    def _bots_role_of(self, sid, cfg=None):
+        return TAB_BOT.get(sid, "")
+
+    def _persist_session_manifest(self):
+        pass
 
 
 api = Api()
@@ -658,6 +675,105 @@ check("an AI never gets report_usage, whatever is switched on", "report_usage" i
 named = [f.name for f in sorted(HERE.glob("*.py")) if not f.name.startswith(("tests_", "_"))
          and any(q in f.read_text(encoding="utf-8") for q in ('"team_skills_usage"', "'team_skills_usage'"))]
 check("sfctl, the phone and the RPC do not name the page's buttons (only pywebview reaches them)", not named, named)
+
+print("7. which bot")
+check("bot names as the library takes them (seen characters and plain spaces, 64 at most)",
+      [tu.bot_name(x) for x in ("note taker", "總務幫手", " padded ", "a\nb", "a\tb", "a\u200bb", "a\u3000b", "x" * 65, "x" * 64, "", None, 5)]
+      == ["note taker", "總務幫手", "padded", "", "", "", "", "", "x" * 64, "", "", ""])
+BL = TMP / "bots-run" / "team_skills_usage.json"
+BP = tu.bots_path(BL)
+bstore = secrets.SecretStore(up.SERVICE, secrets.MemoryBackend())
+check("off (no kept file): nothing is noted", tu.note_bot(BL, "sess-b1", "helper") is False and not BP.exists())
+bnow = time.time()
+bc = tu.turn_on(bstore, BL, HOMES, "f" * 16, now=bnow - 5)
+check("on: a conversation's bot is noted", tu.note_bot(BL, "sess-b1", "helper") is True)
+raw = BP.read_text(encoding="utf-8")
+check("  as a hash of the conversation id and the bot's name, never the id", "sess-b1" not in raw and "helper" in raw and tu._who("sess-b1") in raw, raw)
+check("  noted again the same day: not written again", tu.note_bot(BL, "sess-b1", "helper") is False)
+check("no bot, or a name the library would not take: nothing noted",
+      tu.note_bot(BL, "sess-b2", "") is False and tu.note_bot(BL, "sess-b3", "a\nb") is False and tu._who("sess-b3") not in BP.read_text())
+tu.note_bot(BL, "sess-b4", "gone-bot")
+write(HOME / "projects" / "-bots" / "b.jsonl", skill_line(bnow - 3, "sess-b1", "tidy-notes"), skill_line(bnow - 2, "sess-b5", "tidy-notes"),
+      skill_line(bnow - 1, "sess-b4", "tidy-notes"))
+bl = tu.load(BL, bc["machine"])
+tu.count(bl, HOMES, ROOTS, bc["since"], bnow + 5, bots=tu.bots(BL, ["helper", "other"]))
+brows = sorted((tu.row(k, len(v)) for k, v in bl["counts"].items()), key=lambda r: r.get("bot", ""))
+check("a bot's conversation goes with its name; one without a bot, or with a name not among this computer's bots now, without",
+      [(r.get("bot"), r["uses"]) for r in brows] == [(None, 2), ("helper", 1)], brows)
+bwire = json.dumps(tu.payload(bc["machine"], brows), ensure_ascii=False)
+check("  as sent: the bot's name and nothing about the conversation", '"bot": "helper"' in bwire and "sess-b" not in bwire and "gone-bot" not in bwire, bwire)
+check("no names of this computer's bots: no bot at all", tu.bots(BL, []) == {} and tu.bots(BL, ["a\nb"]) == {})
+good = BP.read_text(encoding="utf-8")
+BP.write_text(json.dumps({"zz": ["helper", 1], tu._who("x"): ["a\nb", 1], tu._who("y"): ["helper", 10 ** 400], tu._who("z"): "helper",
+                          tu._who("w"): ["helper", 5]}))
+check("a bot list with the wrong shapes: only what fits is used, without stopping",
+      tried("bots", lambda: tu.bots(BL, ["helper"])) == {tu._who("w"): "helper"})
+BP.write_text("[" * 100000)
+check("  nested too deep: none, without stopping", tried("bots", lambda: tu.bots(BL, ["helper"])) == {})
+BP.write_text(good, encoding="utf-8")
+old_max = tu.BOTS_FILE_MAX
+tu.BOTS_FILE_MAX = 10
+too_big = tu.bots(BL, ["helper"])
+tu.BOTS_FILE_MAX = old_max
+check("  bigger than its limit: not read", too_big == {} and tu.bots(BL, ["helper"]) != {})
+old_kept = tu.BOTS_KEPT
+tu.BOTS_KEPT = 3
+for i in range(5):
+    tu.note_bot(BL, f"cap-{i}", "helper", now=bnow + 10 + i)
+capped = tu._load_bots(BP)
+tu.BOTS_KEPT = old_kept
+check("at most BOTS_KEPT conversations are kept, the newest", set(capped) == {tu._who(f"cap-{i}") for i in (2, 3, 4)}, capped)
+BK = TMP / "bots-run" / "keys.json"
+tu.save(BK, {**tu._empty(bc["machine"]), "counts": {
+    json.dumps([1, H1, None, day, "claude-code", "", "a\nb"]): {"aaaaaaaaaaaa"},
+    json.dumps([1, H1, None, day, "claude-code", "", "x" * 65]): {"aaaaaaaaaaaa"},
+    json.dumps([1, H1, None, day, "claude-code", "", "helper"], ensure_ascii=False): {"aaaaaaaaaaaa"}}})
+check("kept rows with a bot the library would not take are dropped on reading", [json.loads(k)[6] for k in tu.load(BK, bc["machine"])["counts"]] == ["helper"])
+tu.turn_off(bstore, BL)
+check("off: the bot list goes too", not BP.exists() and not BL.exists())
+BP.write_text(good, encoding="utf-8")                        # left from an earlier code
+tu.turn_on(bstore, BL, HOMES, "f" * 16)
+check("turned on: a bot list from before is not this code's", not BP.exists())
+tu.turn_off(bstore, BL)
+
+ubp = tu.bots_path(upath)
+api.sessions = {"s1": Tab("sess-h1"), "s2": Tab("sess-h2")}
+ui("off")
+api._on_agent_event({"sid": "s1", "event": "SessionStart", "session_id": "sess-h0"})
+check("app, off: a tab's hook event notes nothing", not ubp.exists() and not upath.exists())
+r = ui("on")
+check("app, turned on: each open tab's present conversation is noted (a bot's only; s1 is on sess-h0 since that event)",
+      r["on"] and set(tu._load_bots(ubp)) == {tu._who("sess-h0")}, tu._load_bots(ubp) if ubp.exists() else None)
+api._on_agent_event({"sid": "s1", "event": "SessionStart", "session_id": "sess-h3"})
+api._on_agent_event({"sid": "s2", "event": "SessionStart", "session_id": "sess-h4"})
+check("app: a tab's hook event with a new conversation notes its bot; a tab that is no bot is not noted",
+      set(tu._load_bots(ubp)) == {tu._who("sess-h0"), tu._who("sess-h3")})
+write(REC, skill_line(time.time() + 3, "sess-h3", "tidy-notes"), skill_line(time.time() + 4, "sess-h4", "tidy-notes"))
+TAB_BOT_ROSTER = CFG["agent_roster"]
+library.requests.clear()
+api._team_skills_run()
+settle()
+sent = library.sent("report_usage")
+got = sorted((x.get("bot", ""), x["uses"]) for x in (sent[-1]["rows"] if sent else []))
+check("app, the pass: the bot's conversation goes with its name, the other without", got == [("", 1), ("helper", 1)], sent)
+CFG["agent_roster"] = {}
+write(REC, skill_line(time.time() + 5, "sess-h3", "tidy-notes", model="claude-haiku-5-5"))
+tu.note_bot(upath, "sess-h5", "helper")
+write(REC, skill_line(time.time() + 6, "sess-h5", "tidy-notes"))
+library.requests.clear()
+api._team_skills_run()
+settle()
+sent = library.sent("report_usage")
+check("app: a bot no longer on this computer: its name is not sent", sent and all("bot" not in x for x in sent[-1]["rows"]), sent)
+CFG["agent_roster"] = TAB_BOT_ROSTER
+ui("off")
+check("app, off: the bot list goes", not ubp.exists())
+CFG["agent_roster"] = {"helper": {"bot": {}}, "plain-role": {"cmd": "claude"}, "far-bot": {"bot": {"external": {"url": "x"}}}}
+check("this computer's bots: a bot here, not a plain role or a bot on another computer", api._team_skills_usage_bots() == ["helper"],
+      api._team_skills_usage_bots())
+CFG["agent_roster"] = TAB_BOT_ROSTER
+check("the hook path notes only through the usage report (api_status calls it, the report decides)",
+      "self._team_skills_usage_note(sid, csid)" in (HERE / "api_status.py").read_text(encoding="utf-8"))
 
 library.stop()
 print(f"\n{passed} passed, {failed} failed")

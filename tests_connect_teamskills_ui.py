@@ -225,7 +225,7 @@ def run(browser):
     tu.locator(".cg-tu-what").click()
     tu.locator(".cg-tu-box").wait_for(state="visible", timeout=3000)
     box = tu.locator(".cg-tu-box").inner_text()
-    check("open: what is sent, what is not, who sees it, when", all(w in box for w in ("送出：", "不送：", "對話內容、檔案路徑、金鑰", "bot 名字", "誰看得到：", "管理者", "已經送到 skill 庫的會留在那裡")), box)
+    check("open: what is sent, what is not, who sees it, when", all(w in box for w in ("送出：", "哪個 bot 用的（bot 的名字", "不送：對話內容、檔案路徑、金鑰、主機名稱、帳號。", "誰看得到：", "管理者", "已經送到 skill 庫的會留在那裡")), box)
     tu.scroll_into_view_if_needed()
     page.wait_for_timeout(300)
     page.screenshot(path=str(SHOTS / "connect-teamskills-usage-off-zh.png"), clip=page.locator("#settings-panel-connect .cg-flag").bounding_box())
@@ -241,17 +241,23 @@ def run(browser):
     rec.write_text(json.dumps({"type": "assistant", "timestamp": stamp, "sessionId": "ui-1", "message": {"model": "claude-opus-5-5", "content": [
         {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": str(d / "SKILL.md")}}]}}) + "\n", encoding="utf-8")
     import teamskills_upstream as _up
+    import team_skills_usage as _tsu
+    roster_before = CFG["agent_roster"]
+    CFG["agent_roster"] = {"整理員": {"bot": {}}}
+    _tsu.note_bot(api._team_skills_usage_path(), "ui-1", "整理員")       # as a bot tab's hook event would
     api._team_skills_usage_run(_up.Library(library.url, KEY), _ts.fingerprint(library.url), api._team_skills_roots(), sending=False)
-    print("DEBUG", api.team_skills_usage("{}"), list((api.home / "claude-home").rglob("*")))
+    CFG["agent_roster"] = roster_before
     page.click('#settings-tabs-bar [data-tab="connect"]')
     page.wait_for_function("document.querySelector('#settings-panel-connect .cg-tu-line').textContent.includes('1 筆等著送')", timeout=5000)
     if not tu.locator(".cg-tu-box").is_visible():
         tu.locator(".cg-tu-what").click()
     tu.locator(".cg-tu-rows").wait_for(state="visible", timeout=3000)
     rows = tu.locator(".cg-tu-rows").inner_text()
-    check("what goes next: the skill by its name here, the date, the model, how many conversations", "Report me" in rows and "claude-opus-5-5" in rows, rows)
+    check("what goes next: the skill by its name here, the date, the bot, the model, how many conversations",
+          "Report me" in rows and "整理員" in rows and "claude-opus-5-5" in rows, rows)
     raw = tu.locator(".cg-tu-raw pre").evaluate("e => e.textContent")
-    check("and exactly as it is sent: the code and the library's id, no name or path", kept["machine"] in raw and '"skill": 7' in raw and "Report me" not in raw and str(api.home) not in raw, raw)
+    check("and exactly as it is sent: the code, the library's id and the bot, no skill name or path",
+          kept["machine"] in raw and '"skill": 7' in raw and '"bot": "整理員"' in raw and "Report me" not in raw and str(api.home) not in raw and "ui-1" not in raw, raw)
     check("nothing was sent while it only counted", len(library.sent("report_usage")) == sent_before)
     tu.scroll_into_view_if_needed()
     page.wait_for_timeout(300)

@@ -471,10 +471,10 @@
     inner.hidden = !C.tuOpen;
     if (!C.tuOpen) { inner.innerHTML = ''; return; }
     const facts = [
-      [t('Goes to the library', '送出'), t('for each skill installed from the library, one line a day: its number, content hash and version there, the date here, the AI program (Claude Code for now), the model, and in how many conversations it was used. And a random code for this computer.',
-        '從 skill 庫裝的每個 skill 每天一筆：它在庫裡的編號、內容雜湊和版本、這裡的日期、AI 程式（目前只數 Claude Code）、模型、有幾段對話用到它。還有這台電腦的亂數代號。')],
-      [t('Never sent', '不送'), t('what was said or written, file paths, keys, host or user names, bot names. A skill that did not come from the library: nothing at all.',
-        '對話內容、檔案路徑、金鑰、主機名稱、帳號、bot 名字。不是從 skill 庫裝的 skill：什麼都不送。')],
+      [t('Goes to the library', '送出'), t("for each skill installed from the library, one line a day: its number, content hash and version there, the date here, the bot's name when a bot's conversation used it, the AI program (Claude Code for now), the model, and in how many conversations it was used. And a random code for this computer.",
+        '從 skill 庫裝的每個 skill 每天一筆：它在庫裡的編號、內容雜湊和版本、這裡的日期、哪個 bot 用的（bot 的名字；不是 bot 的對話不帶）、AI 程式（目前只數 Claude Code）、模型、有幾段對話用到它。還有這台電腦的亂數代號。')],
+      [t('Never sent', '不送'), t('what was said or written, file paths, keys, host or user names. A skill that did not come from the library: nothing at all.',
+        '對話內容、檔案路徑、金鑰、主機名稱、帳號。不是從 skill 庫裝的 skill：什麼都不送。')],
       [t('Who sees it', '誰看得到'), t('colleagues who can see a skill see its totals; you and the library\'s administrators see each line.',
         '看得到這個 skill 的同事看得到總數；你自己和 skill 庫的管理者看得到每一筆。')],
       [t('When', '什麼時候'), t('counting starts when it is turned on, nothing before; it is sent with the update check. Turned off, it stops at once and what was not sent is deleted; what the library already has stays there.',
@@ -483,8 +483,8 @@
     let html = '<ul class="cg-tu-facts">' + facts.map(([k, v]) => `<li><b>${esc(k)}</b>${esc(isZh() ? '：' : ': ')}${esc(v)}</li>`).join('') + '</ul>';
     if (on) {
       const rows = U.rows || [];
-      html += rows.length ? `<table class="cg-tu-rows"><thead><tr><th>${esc(t('Skill', 'Skill'))}</th><th>${esc(t('Date', '日期'))}</th><th>${esc(t('Model', '模型'))}</th><th>${esc(t('Conversations', '對話數'))}</th></tr></thead><tbody>` +
-        rows.map(x => `<tr><td>${esc(x.name || '#' + x.skill)}</td><td>${esc(x.date)}</td><td>${esc(x.model || '-')}</td><td>${esc(String(x.uses))}</td></tr>`).join('') + '</tbody></table>' +
+      html += rows.length ? `<table class="cg-tu-rows"><thead><tr><th>${esc(t('Skill', 'Skill'))}</th><th>${esc(t('Date', '日期'))}</th><th>${esc(t('Bot', 'Bot'))}</th><th>${esc(t('Model', '模型'))}</th><th>${esc(t('Conversations', '對話數'))}</th></tr></thead><tbody>` +
+        rows.map(x => `<tr><td>${esc(x.name || '#' + x.skill)}</td><td>${esc(x.date)}</td><td>${esc(x.bot || '-')}</td><td>${esc(x.model || '-')}</td><td>${esc(String(x.uses))}</td></tr>`).join('') + '</tbody></table>' +
         `<details class="cg-tu-raw"><summary>${esc(t('Exactly as it is sent', '原樣（實際送出的內容）'))}</summary><pre>${esc(JSON.stringify(U.as_sent, null, 1))}</pre></details>`
         : `<p class="cg-tu-none">${esc(t('Nothing is waiting to be sent.', '目前沒有等著送的。'))}</p>`;
       html += `<p class="cg-tu-act"><button type="button" class="cn-btn" data-tu="new_code" title="${esc(t('A new code starts counting again from now.', '換代號會從現在重新開始算。'))}">${esc(t('New code', '換一個代號'))}</button> ` +

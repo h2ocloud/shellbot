@@ -371,12 +371,15 @@ class ConnectApiMixin:
                 if do == "new_code" or not team_skills_usage.look(path, store, lib).get("on"):
                     team_skills_usage.turn_off(store, path)  # what the page showed as off is cleared first, then on afresh
                     team_skills_usage.turn_on(store, path, self._team_skills_homes(), lib)
+                    self._team_skills_usage_noted = {}
+                    self._team_skills_usage_note_tabs()
                 self._team_skills_usage_gone = False         # on now: switching the library off must turn it off again
             except Exception:
                 _swallow("team-skills:usage-on")
                 ok = False
         elif do == "off":
             ok = team_skills_usage.turn_off(store, path)
+            self._team_skills_usage_noted = {}
         st = team_skills_usage.look(path, store, lib)
         names = {x.get("id"): x.get("name") or x.get("folder") for x in self._team_skills_state(lib).get("items") or [] if isinstance(x, dict)}
         rows = st.pop("rows", [])
@@ -420,6 +423,44 @@ class ConnectApiMixin:
                 return
         if team_skills_usage.turn_off(store, self._team_skills_usage_path()):
             self._team_skills_usage_gone = True
+            self._team_skills_usage_noted = {}
+
+    def _team_skills_usage_bots(self) -> list:
+        """The names of this computer's own bots now (not ones on another computer): only these go with a report."""
+        roster = self._team_skills_config().get("agent_roster") or {}
+        return sorted(r for r, e in roster.items() if bots.is_bot(e) and not bots.is_external(e))
+
+    def _team_skills_usage_note(self, sid: str, csid: str) -> None:
+        """A tab told us its Claude conversation (a hook event): while the usage report is on, note which bot it is.
+        Off (no kept file): nothing is noted or remembered, so turning on notes it then. Once per conversation."""
+        noted = getattr(self, "_team_skills_usage_noted", None)
+        if noted is None:
+            noted = self._team_skills_usage_noted = {}
+        if not csid or csid in noted:
+            return
+        path = self._team_skills_usage_path()
+        if not path.exists():
+            return
+        role = self._bots_role_of(sid)
+        team_skills_usage.note_bot(path, csid, role)
+        if len(noted) > team_skills_usage.BOTS_KEPT:
+            noted.clear()
+        noted[csid] = role
+
+    def _team_skills_usage_note_tabs(self) -> None:
+        """Just turned on: each open tab's present conversation, so a bot that is only waiting is known too. Never fails
+        the button: a tab that cannot be looked up is noted at its next hook event."""
+        try:
+            tabs = list(self.sessions.items())
+        except Exception:
+            tabs = []
+        for sid, s in tabs:
+            csid = getattr(s, "session_id", "") or ""
+            if csid and getattr(s, "alive", True):
+                try:
+                    self._team_skills_usage_note(sid, str(csid))
+                except Exception:
+                    _swallow("team-skills:usage-note")
 
     def _team_skills_config(self) -> dict:
         return main.load_config()
@@ -510,7 +551,8 @@ class ConnectApiMixin:
         try:
             team_skills_usage.run(self._team_skills_usage_path(), self._team_skills_store(), lib.report_usage if sending else None,
                                   roots, self._team_skills_homes(), fp,
-                                  still_on=lambda: self._team_skills_on() and self._team_skills_library() == fp)
+                                  still_on=lambda: self._team_skills_on() and self._team_skills_library() == fp,
+                                  bots_now=self._team_skills_usage_bots())
         except Exception:
             _swallow("team-skills:usage")
         finally:

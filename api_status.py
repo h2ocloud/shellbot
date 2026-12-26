@@ -131,6 +131,11 @@ class StatusApiMixin:
                 changed = True
             if changed:
                 self._persist_session_manifest()
+            if csid:
+                try:
+                    self._team_skills_usage_note(sid, csid)     # the usage report, while on: which bot this conversation is
+                except Exception:
+                    sf_log._swallow("agent_event:usage-note")
         if event == "Stop":
             threading.Thread(target=bridge_home.on_turn_end, args=(self, sid), daemon=True).start()
         state = self._hook_state_for(
