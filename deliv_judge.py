@@ -35,6 +35,17 @@ _ABS = re.compile(r"(?<![\w~.\-])(?:(?:[A-Za-z]:[\\/])(?:(?:[^\s\\/「」『』(
                   r"(?:[^\s\\/「」『』()（）\[\]<>\"'，。；、]|" + _M + r")+"
                   r"|/(?:(?:[^\s/「」『』()（）\[\]<>\"']|" + _M + r")+/)+(?:[^\s/「」『』()（）\[\]<>\"'，。；、]|" + _M + r")+)")
 
+# A path outside home may go on after a space or a bracket (`/Volumes/My Disk/專案（客戶乙）/a.pdf`): what follows, up to a
+# separator and a strict last part, is taken with it, so only `a.pdf` is left, not `Disk/專案（客戶乙）/a.pdf`. Not a word that
+# starts another path (`/`, `~`, `C:\`) after a space or an opening bracket, never past a colon (a URL), and in a folder's name
+# no space after a `，。；、！？` (a clause has ended: `x.pdf，結果 keep …/b` is not one name). Where such a path ends is a
+# guess, so it is only ever made longer (cut more); a path inside home is left as it was. One character at a time: no run
+# that can be split.
+_NEW = r"(?![~/\\]|[A-Za-z]:[\\/])"
+_A = r"(?:[^\s\\/「」『』\[\]<>\"'(（，。；、！？：:]|[(（]" + _NEW + r"|" + _M + r")"
+_SEG = r"(?:" + _A + r"|[ \t\u3000]" + _NEW + r")*(?:[，。；、！？]" + _NEW + _A + r"*)*"
+_CONT = re.compile(r"(?:" + _SEG + r"[\\/])+(?:[^\s\\/「」『』()（）\[\]<>\"'，。；、]|" + _M + r")+")
+
 
 def _home_rel(path, home) -> str:
     """`~/rest` for a path inside the home folder, else ''. The home folder is also tried masked as a stored sentence is."""
@@ -52,14 +63,20 @@ def short_paths(text, home=None) -> str:
     """`text` with every absolute path made safe to send: inside the home folder `~/…`, anywhere else only the file's name."""
     home = str(home or Path.home())
 
-    def one(m):
-        raw = m.group(0)
-        rel = _home_rel(raw, home)
-        if rel:
-            return rel
-        name = re.split(r"[\\/]", raw.rstrip("\\/"))[-1]
-        return name or raw
-    return _ABS.sub(one, str(text or ""))
+    text, spans = str(text or ""), []
+    for m in _ABS.finditer(text):
+        if spans and m.start() < spans[-1][1]:        # inside what the path before it took on: taken with it
+            spans[-1][1] = max(spans[-1][1], m.end())
+            continue
+        rel = _home_rel(m.group(0), home)
+        more = None if rel else _CONT.match(text, m.end())
+        spans.append([m.start(), more.end() if more else m.end(), rel])
+    out, pos = [], 0
+    for start, end, rel in spans:
+        raw = text[start:end]
+        out.append(text[pos:start] + (rel or re.split(r"[\\/]", raw.rstrip("\\/"))[-1] or raw))
+        pos = end
+    return "".join(out) + text[pos:]
 
 
 _QUOTE_MAP = {ord(c): ord(d) for c, d in (("「", "〈"), ("」", "〉"), ("『", "〈"), ("』", "〉"))}

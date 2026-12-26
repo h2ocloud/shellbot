@@ -23,6 +23,7 @@ Temp folders only. Demo data. Run: .venv/bin/python tests_deliverables_judge.py
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -347,6 +348,50 @@ check("short_paths: a masked home folder is still the home folder", dv.mask(long
 t0 = time.time()
 deliv_judge.short_paths("/" + "<redacted>" * 3000 + "<x " + ("/a" * 2000) + "<", home=HOME)
 check("short_paths stays quick on a long run of masks", time.time() - t0 < 1)
+
+print("the message: another path in the sentence with a space or a bracket in a folder's name")
+reset()
+plain = make("export/摘要.csv", "a,b\n", base=OUT)
+said = (f"報價單在 /Volumes/My Disk/客戶甲/合約/報價單（客戶乙）/v2 裡，摘要匯出到 {plain}，原始資料在 /srv/proj alpha/secretdir/raw"
+        f" 跟 C:\\Users\\John Smith\\Documents\\備份 裡")
+found = dv.find_candidates(said, now=NOW, home=HOME)["candidates"]
+check("such a path is never a candidate itself (the reply's file paths have no space or bracket): only the plain one is",
+      [c["ref"] for c in found] == [str(plain)], found)
+s1 = cand(RES, plain, found[0]["source"] if found else said)
+stext = deliv_judge.judge_text(deliv_judge.cleanup(NOW, DB)["left"], home=HOME, lang="zh")
+check("the folders of the other paths are not in the message, only their last part", "摘要.csv" in stext
+      and not any(w in stext for w in ("客戶甲", "合約", "Disk", "客戶乙", "alpha", "secretdir", "Smith", "Documents", "/elsewhere")), stext)
+H2 = "/Users/demo"
+for said2, want in (("在 /Volumes/My Disk/客戶甲/合約/報價.pdf，好", "在 報價.pdf，好"),
+                    ("在 /srv/proj alpha/secretdir/x.txt 了", "在 x.txt 了"),
+                    ("在 C:\\Users\\John Smith\\Documents\\x.docx 了", "在 x.docx 了"),
+                    ("在 /Volumes/d/專案（客戶乙）/a.pdf 了", "在 a.pdf 了"),
+                    ("在 /Volumes/d/專案 (客戶乙)/a.pdf 了", "在 a.pdf 了"),
+                    ("在 /Volumes/My Big Disk/客戶 甲/b.csv 了", "在 b.csv 了")):
+    check(f"short_paths: {said2[2:24]}… outside home is its file name only", deliv_judge.short_paths(said2, home=H2) == want,
+          deliv_judge.short_paths(said2, home=H2))
+check("short_paths: a path that starts inside what was taken and goes on is taken with it",
+      deliv_judge.short_paths("在 /Volumes/My Disk/a，b/c.pdf 了", home=H2) == "在 c.pdf 了", deliv_judge.short_paths("在 /Volumes/My Disk/a，b/c.pdf 了", home=H2))
+check("short_paths: … and one that goes on past where the guess stopped (a colon in a folder's name after a bracket)",
+      deliv_judge.short_paths("在 /Volumes/My Disk/專案（乙）/x:y/a.pdf 了", home=H2) == "在 a.pdf 了")
+check("short_paths: a home folder with a space in it is not given away (only the file name)",
+      deliv_judge.short_paths("在 /Users/John Smith/Documents/報告.md 了", home="/Users/John Smith") == "在 報告.md 了")
+check("short_paths: inside home a space is kept as it was (~/Library/Application Support/…)",
+      deliv_judge.short_paths(f"在 {H2}/Library/Application Support/x/y.md 了", home=H2) == "在 ~/Library/Application Support/x/y.md 了")
+for said2, want in (("見 /tmp/a.md，再看 docs/b.md", "見 a.md，再看 docs/b.md"),
+                    ("見 /tmp/a.md ~/x/y.md 與 C:\\z\\w.md", "見 a.md ~/x/y.md 與 w.md"),
+                    ("見 /tmp/a.md（~/x/y.md）", "見 a.md（~/x/y.md）"),
+                    ("見 /Volumes/My Disk/a.md、/opt/b.md", "見 a.md、b.md"),
+                    ("見 /tmp/a.md 與 https://example.com/x/y", "見 a.md 與 https:/y")):
+    check(f"short_paths: it stops at a clause, another path or a URL ({said2[2:14]}…)", deliv_judge.short_paths(said2, home=H2) == want,
+          deliv_judge.short_paths(said2, home=H2))
+quick = ("import deliv_judge as d; d.short_paths('在 /tmp/x' + ' ' * 40 + 'a 了', home='/h'); "
+         "d.short_paths('在 /tmp/x ' + '（' * 40 + 'a', home='/h'); d.short_paths('在 /tmp/x' + ' w' * 3000 + ' 了', home='/h')")
+try:
+    quick = subprocess.run([sys.executable, "-c", quick], cwd=str(HERE), timeout=20, capture_output=True).returncode == 0
+except subprocess.TimeoutExpired:
+    quick = False
+check("short_paths stays quick on a long run of spaces or brackets after a path (no run that can be split)", quick)
 
 print("the message: the excerpt is data, neutralised")
 reset()
