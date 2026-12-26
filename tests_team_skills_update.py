@@ -21,6 +21,7 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -116,6 +117,11 @@ def answer(sid=1, digest=H_NEW, version=2, files=None, folder="tidy-notes", scri
     a.update(more)
     return a
 
+
+imp = subprocess.run([sys.executable, "-c", "import os\nfor n in ('O_DIRECTORY', 'O_NOFOLLOW'):\n    if hasattr(os, n): delattr(os, n)\nimport team_skills_update"],
+                     cwd=str(Path(__file__).resolve().parent), capture_output=True, text=True, timeout=60)
+check("the module loads where os has no O_DIRECTORY or O_NOFOLLOW (Windows): the Connect page's code imports it",
+      imp.returncode == 0, imp.stderr.strip().splitlines()[-1:] if imp.stderr else "")
 
 print("1. which copy")
 R = TMP / "r1"

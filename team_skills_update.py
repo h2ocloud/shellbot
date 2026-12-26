@@ -69,7 +69,7 @@ _BACKUP = re.compile(r"^\d{8}-\d{6}-[A-Za-z0-9_.-]{1,40}-.{1,120}-[0-9a-f]{6}$")
 _HIDDEN = ("Cc", "Cf", "Zl", "Zp", "Co", "Cs")       # control, format (zero-width, direction), separators, private, halves
 _BLANK = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0")   # letters and marks that show nothing
 _SCRIPT_EXT = (".sh", ".bash", ".zsh", ".command", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".ps1", ".bat", ".cmd")
-_DIR = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+_DIR = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)   # not on Windows (not SUPPORTED there)
 _NOTE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
 
