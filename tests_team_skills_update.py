@@ -451,9 +451,9 @@ base, sk, dd, p = fresh_plan()
 bd = base / "backup"
 bd.mkdir()
 for i in range(tu.BACKUP_KEEP + 2):
-    (bd / f"99991231-2359{i:02d}-claude-tidy-notes-abcde{i % 10}").mkdir()
+    (bd / f"99991231-2359{i:02d}-{tu.backup_label('claude')}-tidy-notes-abcde{i % 10}").mkdir()
 for i in range(tu.BACKUP_KEEP):
-    (bd / f"20250101-1200{i:02d}-claude-other-abcde{i % 10}").mkdir()
+    (bd / f"20250101-1200{i:02d}-{tu.backup_label('claude')}-other-abcde{i % 10}").mkdir()
 name = tu.apply(p, bd, now=p["made"] + 1)
 check("the backup just made is kept, however many sort after it", read(bd / name / "SKILL.md") == b"# v1\n"
       and len([x for x in bd.iterdir() if "-tidy-notes-" in x.name]) == tu.BACKUP_KEEP, sorted(x.name for x in bd.iterdir()))
@@ -536,6 +536,77 @@ check("the skills folder swapped for a link while writing: the folder that was c
       os.path.islink(sk) and read(victim / "tidy-notes" / "SKILL.md") == b"not this one" and (victim / "tidy-notes" / "unrelated.txt").exists()
       and read(base / "claude-held" / "tidy-notes" / "SKILL.md") == b"# v2\n" and len(held) == 1 and read(held[0] / "SKILL.md") == b"# v1\n"
       and sorted(x.name for x in victim.iterdir()) == ["tidy-notes"], (r, held))
+
+def plan_at(where, home, folder, extra=None, base=None):
+    sk = home / "skills"
+    dd = make(sk, folder, {"SKILL.md": "# v1\n", **(extra or {})})
+    library.updates = {1: {"name": "Tidy notes", "status": "update_available", "contentHash": H_NEW, "latestVersion": 2}}
+    library.installs = {1: lambda a: answer(folder=folder, files={"SKILL.md": "# v2\n"})}
+    _, fd, fm = tu.find([(where, sk)], where, folder)
+    return sk, dd, tu.prepare(lib, where, sk, fd, fm, "fp", base=base)
+
+
+for a, b, fa, fb in (("bot:測試甲組", "bot:測試乙組", "notes", "notes"), ("bot:a-b", "bot:a", "c", "b-c")):
+    G = TMP / f"r5-groups-{time.time_ns()}"
+    bk = G / "backup"
+    _, _, pb = plan_at(b, G / "b", fb, {"only-here.md": "local\n"})
+    tu.apply(pb, bk, now=pb["made"] + 1)
+    for i in range(tu.BACKUP_KEEP):
+        _, _, pa = plan_at(a, G / f"a{i}", fa)
+        tu.apply(pa, bk, now=pa["made"] + 1)
+    check(f"two skills whose labels read the same once cleaned ({a} {fa} / {b} {fb}): backups not counted together, the other's kept",
+          bool(list(bk.glob("*/only-here.md"))) and len(list(bk.iterdir())) == tu.BACKUP_KEEP + 1, sorted(x.name for x in bk.iterdir()))
+check("backup_label: readable, and a hash of the label itself", tu.backup_label("bot:測試甲組").startswith("bot-----")
+      and tu.backup_label("bot:測試甲組") != tu.backup_label("bot:測試乙組") and len(tu.backup_label("x" * 80)) == 40)
+
+bots5 = TMP / f"r5-bots-{time.time_ns()}"
+out5 = TMP / f"r5-out-{time.time_ns()}"
+make(out5 / "skills", "tidy-notes", {"SKILL.md": "# v1\n", "mine.md": "outside\n"})
+r5 = bots5 / "x" / "skills"
+make(r5, "tidy-notes", {"SKILL.md": "# v1\n"})
+
+
+def swap_x(on):
+    if on:
+        os.rename(bots5 / "x", bots5 / "x.real")
+        os.symlink(out5, bots5 / "x")
+    else:
+        os.unlink(bots5 / "x")
+        os.rename(bots5 / "x.real", bots5 / "x")
+
+
+library.updates = {1: {"name": "Tidy notes", "status": "update_available", "contentHash": H_NEW, "latestVersion": 2}}
+library.installs = {1: lambda a: answer(files={"SKILL.md": "# v2\n"})}
+_, f5, m5b = tu.find([("bot:x", r5)], "bot:x", "tidy-notes", {"bot:x": bots5})
+swap_x(True)
+r = refused(lambda: tu.prepare(lib, "bot:x", r5, f5, m5b, "fp", base=bots5))
+swap_x(False)
+check("a bot's folder made a link to outside the bots' folder after it was found: no plan", r == "link", r)
+p5 = tu.prepare(lib, "bot:x", r5, f5, m5b, "fp", base=bots5)
+swap_x(True)
+r = refused(lambda: tu.apply(p5, bots5.parent / f"{bots5.name}-backup", now=p5["made"] + 1))
+swap_x(False)
+check("  made so after the plan, before yes: refused, the folder outside not touched", r == "link" and read(out5 / "skills" / "tidy-notes" / "SKILL.md") == b"# v1\n"
+      and (out5 / "skills" / "tidy-notes" / "mine.md").exists(), r)
+real_open = tu._opendir
+
+
+def open_outside(name, dir_fd=None):
+    if dir_fd is None and str(name) == str(r5):              # the link there only while the folder is opened
+        swap_x(True)
+        try:
+            return real_open(name, dir_fd)
+        finally:
+            swap_x(False)
+    return real_open(name, dir_fd)
+
+
+p5 = tu.prepare(lib, "bot:x", r5, f5, m5b, "fp", base=bots5)
+tu._opendir = open_outside
+r = refused(lambda: tu.apply(p5, bots5.parent / f"{bots5.name}-backup2", now=p5["made"] + 1))
+tu._opendir = real_open
+check("  opened through a link that is gone again: the folder held is not the one in the bots' folder, refused",
+      r == "link" and read(out5 / "skills" / "tidy-notes" / "SKILL.md") == b"# v1\n" and read(r5 / "tidy-notes" / "SKILL.md") == b"# v1\n", r)
 
 lb = TMP / "r5-bk-link"
 os.symlink(TMP, lb)
@@ -699,6 +770,27 @@ tu.apply = lambda *a, **k: (_ for _ in ()).throw(tu.Refused("stuck", backup="202
 got = call(do="apply", plan=r.get("plan"))
 tu.apply = real_apply
 check("stuck: the page is told which backup holds the old copy", got.get("code") == "stuck" and got.get("backup") == "20261227-120000-claude-tidy-notes-abc123", got)
+os.environ[bots.ROOT_ENV] = str(TMP / "r6" / "bots")
+near = make(TMP / "r6" / "bots" / "near" / "skills", "tidy-notes", {"SKILL.md": "# v1\n"})
+Api._team_skills_roots = lambda self: [("claude", A6), ("bot:near", near.parent)]
+real_find = tu.find
+
+
+def find_then_away(*a, **k):
+    got = real_find(*a, **k)
+    os.rename(TMP / "r6" / "bots" / "near", TMP / "r6" / "near-real")
+    os.symlink(TMP / "r6" / "far-away", TMP / "r6" / "bots" / "near")
+    return got
+
+
+make(TMP / "r6" / "far-away" / "skills", "tidy-notes", {"SKILL.md": "# v1\n"})
+tu.find = find_then_away
+got = call(do="plan", where="bot:near", folder="tidy-notes")
+tu.find = real_find
+os.unlink(TMP / "r6" / "bots" / "near")
+os.rename(TMP / "r6" / "near-real", TMP / "r6" / "bots" / "near")
+del os.environ[bots.ROOT_ENV]
+check("the app passes the bots' folder on to the plan: a bot's folder made a link after it was found gets no plan", got.get("code") == "link", got)
 far = make(TMP / "r6" / "far-bot" / "skills", "tidy-notes", {"SKILL.md": "# v1\n"})
 Api._team_skills_roots = lambda self: [("claude", A6), ("agents", A6B), ("bot:far", far.parent)]
 check("a bot's skills folder that is not in the bots' folder: not updated, nothing asked of the library",

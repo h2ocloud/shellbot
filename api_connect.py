@@ -384,13 +384,13 @@ class ConnectApiMixin:
             if do == "plan":
                 self._team_skills_plan = None
                 where = str(a.get("where") or "")
-                root, folder, meta = team_skills_update.find(self._team_skills_roots(), where, str(a.get("folder") or ""),
-                                                             self._team_skills_inside())
+                inside = self._team_skills_inside()
+                root, folder, meta = team_skills_update.find(self._team_skills_roots(), where, str(a.get("folder") or ""), inside)
                 address, token = teamskills_upstream.stored(self._connect().backend)
                 if not address or not token or team_skills.fingerprint(address) != lib_fp:
                     return _answer(success=False, code="not_connected")
                 lib = teamskills_upstream.Library(address, token)
-                plan = team_skills_update.prepare(lib, where, root, folder, meta, lib_fp)
+                plan = team_skills_update.prepare(lib, where, root, folder, meta, lib_fp, base=inside.get(where))
                 self._team_skills_plan = plan
                 return _answer(success=True, **team_skills_update.shown(plan))
             plan, self._team_skills_plan = getattr(self, "_team_skills_plan", None), None       # once, whatever happens

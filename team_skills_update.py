@@ -6,7 +6,8 @@
      picked from the listing by its label, never a path made from what the page, the kept state, the `.skillhub.json` or
      the library said. A skills folder, a skill folder or a `.skillhub.json` that is a link is not updated (it would write
      somewhere else), and neither is a folder with a link inside, a bot's skills folder that is really somewhere outside
-     the bots' folder (`inside`), or a folder kept in git (`.git`: its history would go into the backup, and be lost).
+     the bots' folder (`inside`; looked at again when the plan is made and once the folder is held open), or a folder
+     kept in git (`.git`: its history would go into the backup, and be lost).
   2. `prepare(lib, …)` — what the library hands back, asked through ShellBot's own door (`Library.check_updates`, then
      `Library.install_files` for the version the check named). Used only when the check says there is a newer one
      (`team_skills.judge` → "update"), the answer's `.skillhub.json` has this id and the contentHash and version the check
@@ -27,7 +28,8 @@
      looked at (same folder, same files, `.skillhub.json` included). The new copy is written beside it in a hidden
      folder, the old one is moved into `backup_dir` (outside every skills folder: one there would be a second skill),
      the new one is moved in; if that last move fails the old one goes back (or, when it cannot, the page is told which
-     backup holds it). BACKUP_KEEP backups are kept for each skill. Every write and move is made relative to the skills
+     backup holds it). BACKUP_KEEP backups are kept for each skill: a backup's name carries its folder and its label,
+     readable and as a hash (`backup_label`), so two skills never share them. Every write and move is made relative to the skills
      folder and the backup folder as they were opened and checked (held open, `dir_fd`): a folder made a link, or swapped
      for one, while this runs is not followed. The backup folder is in a folder an AI can write: it is not used when it
      is a link, not a folder, or in or around a skills folder, and only folders named as ShellBot names them are ever
@@ -104,6 +106,11 @@ def _plain(name: str) -> bool:
     return bool(_SEG.match(name)) and not name.startswith(".") and name.strip() == name and not _hidden(name)
 
 
+def _root_ok(root, base) -> bool:
+    """A bot's skills folder is really in the bots' folder (`base`), whatever links lead there; no `base`: any."""
+    return base is None or _inside(os.path.realpath(root), os.path.realpath(base))
+
+
 def find(roots, where: str, folder: str, inside=None):
     """(root, folder path, meta) for the copy the page named by its labels, or Refused. `inside`: {label: folder} a
     skills folder must really be in (a bot's: in the bots' folder, whatever links lead there)."""
@@ -113,8 +120,7 @@ def find(roots, where: str, folder: str, inside=None):
     root = hits[0]
     if os.path.islink(root):
         raise Refused("link")
-    base = (inside or {}).get(str(where))
-    if base is not None and not _inside(os.path.realpath(root), os.path.realpath(base)):
+    if not _root_ok(root, (inside or {}).get(str(where))):
         raise Refused("link")
     try:
         found = [d for d in root.iterdir() if not d.name.startswith(".") and team_skills._folder(d.name) == folder]
@@ -258,10 +264,13 @@ def clean(answer, sid: int, want_hash: str, want_version, folder_name: str) -> d
             "setup": isinstance(answer.get("setup"), dict)}
 
 
-def prepare(lib, where: str, root: Path, folder: Path, meta: dict, library: str, now: float = None) -> dict:
+def prepare(lib, where: str, root: Path, folder: Path, meta: dict, library: str, now: float = None, base=None) -> dict:
     """The plan for one copy: asks the library (check, then the files of the version it named), compares with the folder.
-    `lib` is ShellBot's own `Library`; it raises when the library cannot be asked."""
+    `lib` is ShellBot's own `Library`; it raises when the library cannot be asked. `base`: the folder `root` must really
+    be in (a bot's: the bots' folder), as `find`'s `inside`."""
     now = time.time() if now is None else now
+    if not _root_ok(root, base):
+        raise Refused("link")
     local = local_files(folder)                             # first: a folder that is not updated costs the library nothing
     st = os.lstat(folder)
     sent = team_skills._sent(meta)
@@ -275,7 +284,8 @@ def prepare(lib, where: str, root: Path, folder: Path, meta: dict, library: str,
         raise Refused("answer")
     got = clean(lib.install_files(meta["id"], want_version), meta["id"], want_hash, want_version, folder.name)
     return {"id": secrets.token_urlsafe(16), "made": now, "library": library, "where": str(where),
-            "root": str(root), "folder": str(folder), "ident": [st.st_dev, st.st_ino], "local": fingerprint(local),
+            "root": str(root), "base": None if base is None else str(base), "folder": str(folder),
+            "ident": [st.st_dev, st.st_ino], "local": fingerprint(local),
             "sid": meta["id"], "hash": want_hash, "version": got["version"],
             "name": "".join(c for c in judged["name"] if unicodedata.category(c) not in _HIDDEN),
             "from_version": judged["installed_version"], "files": got["files"], "scripts_note": got["scripts_note"],
@@ -438,6 +448,13 @@ def apply(plan: dict, backup_dir: Path, roots=(), now: float = None) -> str:
         raise Refused("link")
     rfd = _opendir(root)                                    # from here on, everything in the skills folder goes through it
     try:
+        if plan.get("base") is not None:                    # a bot's: the one held is the one in the bots' folder
+            try:
+                held, now_at = os.fstat(rfd), os.stat(root)
+            except OSError:
+                raise Refused("link")
+            if (held.st_dev, held.st_ino) != (now_at.st_dev, now_at.st_ino) or not _root_ok(root, plan["base"]):
+                raise Refused("link")
         try:
             ident = _ident(folder.name, rfd)
         except OSError:
@@ -476,8 +493,7 @@ def _moved(plan: dict, rfd: int, bfd: int, here: str, now: float) -> str:
                 raise Refused("link")
         finally:
             os.close(tfd)
-        where = re.sub(r"[^A-Za-z0-9_.-]", "-", plan["where"])[:40]
-        name = f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}-{where}-{here}-{secrets.token_hex(3)}"
+        name = f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}-{backup_label(plan['where'])}-{here}-{secrets.token_hex(3)}"
         if _ident(here, rfd) != plan["ident"]:
             raise Refused("changed")
         os.rename(here, name, src_dir_fd=rfd, dst_dir_fd=bfd)  # fails: nothing has changed
@@ -493,6 +509,12 @@ def _moved(plan: dict, rfd: int, bfd: int, here: str, now: float) -> str:
         _remove(tmp, rfd)
         raise
     return name
+
+
+def backup_label(where: str) -> str:
+    """The label in a backup's name: readable (letters other than Latin ones become `-`) and a hash of the label itself,
+    so that `bot:測試甲` and `bot:測試乙`, or `bot:a` with `b-c` and `bot:a-b` with `c`, are never counted as one skill."""
+    return re.sub(r"[^A-Za-z0-9_.-]", "-", where)[:31] + "." + hashlib.sha256(where.encode("utf-8")).hexdigest()[:8]
 
 
 def _group(name: str) -> str:
