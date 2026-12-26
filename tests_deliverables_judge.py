@@ -352,15 +352,26 @@ check("short_paths stays quick on a long run of masks", time.time() - t0 < 1)
 print("the message: another path in the sentence with a space or a bracket in a folder's name")
 reset()
 plain = make("export/摘要.csv", "a,b\n", base=OUT)
-said = (f"報價單在 /Volumes/My Disk/客戶甲/合約/報價單（客戶乙）/v2 裡，摘要匯出到 {plain}，原始資料在 /srv/proj alpha/secretdir/raw"
-        f" 跟 C:\\Users\\John Smith\\Documents\\備份 裡")
-found = dv.find_candidates(said, now=NOW, home=HOME)["candidates"]
-check("such a path is never a candidate itself (the reply's file paths have no space or bracket): only the plain one is",
-      [c["ref"] for c in found] == [str(plain)], found)
-s1 = cand(RES, plain, found[0]["source"] if found else said)
+real = [make("My Disk/客戶甲/報價.pdf", "x", base=OUT), make("d/專案（客戶乙）/a.pdf", "x", base=OUT), make("d/專案 (客戶丙)/b.pdf", "x", base=OUT)]
+found = dv.find_candidates(f"摘要匯出到 {plain} ，原檔在 {real[0]} 和 {real[1]} 和 {real[2]} 裡", now=NOW, home=HOME)["candidates"]
+check("a file whose folders have a space or a bracket is never a candidate itself (the reply's file paths have none): only the plain one",
+      all(p.is_file() for p in real) and [c["ref"] for c in found] == [str(plain)], found)
+plain2 = make("export/摘要二.csv", "a,b\n", base=OUT)
+said = [f"報價單在 /Volumes/My Disk/客戶甲/合約/報價單（客戶乙）/v2 裡，摘要匯出到 {plain}",
+        f"原始資料在 /srv/proj alpha/secretdir/raw 跟 C:\\Users\\John Smith\\Documents\\備份 裡，另一份在 {plain2}"]
+for p, t in zip((plain, plain2), said):
+    got = dv.find_candidates(t, now=NOW, home=HOME)["candidates"]
+    cand(RES, p, got[0]["source"] if got else t)
+stored = " ".join(str(r.get("source") or "") for r in dv.listing(states=("candidate",), limit=50, path=DB))
+words = ("客戶甲", "合約", "Disk", "客戶乙", "alpha", "secretdir", "Smith", "Documents")
+check("(the stored sentences still have those folders: nothing below passes for having been cut off)", all(w in stored for w in words), stored)
 stext = deliv_judge.judge_text(deliv_judge.cleanup(NOW, DB)["left"], home=HOME, lang="zh")
-check("the folders of the other paths are not in the message, only their last part", "摘要.csv" in stext
-      and not any(w in stext for w in ("客戶甲", "合約", "Disk", "客戶乙", "alpha", "secretdir", "Smith", "Documents", "/elsewhere")), stext)
+check("the folders of the other paths are not in the message, only their last part", "摘要.csv" in stext and "摘要二.csv" in stext
+      and "v2 裡" in stext and "raw 跟 備份 裡" in stext and not any(w in stext for w in words + ("/elsewhere",)), stext)
+for glued in (f"摘要在 {plain} 結果/Volumes/客戶甲/合約/報價.pdf", f"摘要在 {plain} keep/Volumes/客戶甲/合約/報價.pdf"):
+    said = deliv_judge.source_line({"source": dv.mask_line(glued, 200), "ref": str(plain)}, HOME)
+    check(f"a path glued to a word right after the file's own path is not given away ({glued[-26:-14]}…)",
+          "客戶甲" not in said and "合約" not in said and "/Volumes" not in said, said)
 H2 = "/Users/demo"
 for said2, want in (("在 /Volumes/My Disk/客戶甲/合約/報價.pdf，好", "在 報價.pdf，好"),
                     ("在 /srv/proj alpha/secretdir/x.txt 了", "在 x.txt 了"),
@@ -370,6 +381,10 @@ for said2, want in (("在 /Volumes/My Disk/客戶甲/合約/報價.pdf，好", "
                     ("在 /Volumes/My Big Disk/客戶 甲/b.csv 了", "在 b.csv 了")):
     check(f"short_paths: {said2[2:24]}… outside home is its file name only", deliv_judge.short_paths(said2, home=H2) == want,
           deliv_judge.short_paths(said2, home=H2))
+for said2, want in (("在 /Volumes/d/2026 客戶甲、乙/報價.pdf 了", "在 報價.pdf 了"),
+                    ("在 /srv/proj alpha，客戶甲/secretdir/x.txt 了", "在 x.txt 了")):
+    check(f"short_paths: a folder's name with a space and then a clause mark is still cut ({said2[2:22]}…)",
+          deliv_judge.short_paths(said2, home=H2) == want, deliv_judge.short_paths(said2, home=H2))
 check("short_paths: a path that starts inside what was taken and goes on is taken with it",
       deliv_judge.short_paths("在 /Volumes/My Disk/a，b/c.pdf 了", home=H2) == "在 c.pdf 了", deliv_judge.short_paths("在 /Volumes/My Disk/a，b/c.pdf 了", home=H2))
 check("short_paths: … and one that goes on past where the guess stopped (a colon in a folder's name after a bracket)",
