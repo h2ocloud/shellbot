@@ -496,6 +496,7 @@ class ConnectApiMixin:
         nxt = getattr(self, "_team_skills_next", 0.0)
         if not nxt:
             self._team_skills_next = now + FIRST_TICK_S
+            self._team_skills_sync()                         # switched off while ShellBot was closed: off now, not 2 minutes later
             return
         if now < nxt:
             return
@@ -504,6 +505,15 @@ class ConnectApiMixin:
             self._team_skills_kick()
         except Exception:
             _swallow("team-skills:tick")
+
+    def _team_skills_sync(self) -> None:
+        """The settings were saved (main.Api.save_settings), or ShellBot has just started: the library switched off turns
+        the usage report off now, as the page says, not at the next background pass. Never fails the save."""
+        try:
+            if not self._team_skills_on():
+                self._team_skills_kick()
+        except Exception:
+            _swallow("team-skills:sync")
 
     def _team_skills_kick(self, page: bool = False) -> bool:
         """Start a check when one is due; switched off, forget what was kept. True when a check was started."""

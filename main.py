@@ -3365,6 +3365,7 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
         self._even_sync()
         self._voice_control_sync()
         self._voice_mode_sync()
+        self._team_skills_sync()
         # don't need to restart for the setting to take effect.
         new_hotkey = cfg["settings"].get("global_hotkey_enabled", True)
         if old_hotkey != new_hotkey:

@@ -298,8 +298,27 @@ class _Tally:
         models.add(model)
 
 
+def _take(raw: bytes, home, by_real, cache, tally, since, oldest, until, bots) -> None:
+    """One complete record line: add its uses."""
+    got = uses_in(raw)
+    if not got:
+        return
+    hits, model, ts, sid = got
+    if ts < since or ts > until:
+        return                                       # before it was on, or a day not here yet
+    day = datetime.fromtimestamp(ts).date().isoformat()
+    if day < oldest:
+        return
+    who = _who(sid)
+    for hit in hits:
+        copy = _resolve(hit, home, by_real, cache)
+        if copy:
+            tally.add(copy, day, model, who, bots.get(who, ""))
+
+
 def _read(path, off, budget, home, by_real, cache, tally, since, oldest, until, bots):
-    """Read complete lines from `off`; (where it stopped, bytes read). A line still being written is left for next time."""
+    """Read complete lines from `off`; (where it stopped, bytes read). A line still being written is left for next time.
+    A line that cannot be taken (a path no system can hold, …) is passed over: it never stops the pass or comes back."""
     used, skipping = 0, False
     with open(path, "rb") as f:
         f.seek(off)
@@ -317,20 +336,10 @@ def _read(path, off, budget, home, by_real, cache, tally, since, oldest, until, 
             if skipping:
                 skipping = False
                 continue
-            got = uses_in(raw)
-            if not got:
-                continue
-            hits, model, ts, sid = got
-            if ts < since or ts > until:
-                continue                                 # before it was on, or a day not here yet
-            day = datetime.fromtimestamp(ts).date().isoformat()
-            if day < oldest:
-                continue
-            who = _who(sid)
-            for hit in hits:
-                copy = _resolve(hit, home, by_real, cache)
-                if copy:
-                    tally.add(copy, day, model, who, bots.get(who, ""))
+            try:
+                _take(raw, home, by_real, cache, tally, since, oldest, until, bots)
+            except Exception:
+                continue                                     # this line only; where reading starts has moved past it
     return off, used
 
 

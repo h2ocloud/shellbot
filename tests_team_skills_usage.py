@@ -289,6 +289,15 @@ check("record times out of range (year 9999, year 1, a day still to come) are sk
       odd_err is None and after_odd.get((1, D1.isoformat(), "claude-opus-5-5")) == 2
       and not [k for k in after_odd if k[1] > D1.isoformat()] and {k: v for k, v in after_odd.items() if k[1] != D1.isoformat()} == {k: v for k, v in before_odd.items() if k[1] != D1.isoformat()},
       odd_err or after_odd)
+badpath = TMP / "home" / ".claude" / "projects" / "-badpath" / "b.jsonl"
+write(badpath, read_line(at(D1, 0, 3), "sess-nul", "~\x00/x/SKILL.md"), read_line(at(D1, 0, 3), "sess-sur", "~\ud800/x/SKILL.md"),
+      skill_line(at(D1, 0, 4), "sess-after-bad", "tidy-notes"))
+bad_err = tried("count", lambda: tu.count(led, HOMES, ROOTS, c["since"], at(D1, 0, 7)))
+check("a Read of a path no system can hold (~ with a NUL, ~ with a lone surrogate) is passed over: the pass goes on to the next line",
+      bad_err is None and counts(led).get((1, D1.isoformat(), "claude-opus-5-5")) == 3, bad_err or counts(led))
+check("  and reading starts after it next time (it does not stop every pass from then on)",
+      led["files"].get(tu._fkey(str(badpath)), [0, -1])[1] == badpath.stat().st_size and tried("count again", lambda: tu.count(led, HOMES, ROOTS, c["since"], at(D1, 0, 8))) is None,
+      led["files"].get(tu._fkey(str(badpath))))
 spaced = json.dumps(json.loads(skill_line(t1, "sess-s", "tidy-notes"))).encode()
 cap = tu._empty("m_" + "3" * 16)
 tally = tu._Tally(cap["counts"])
@@ -669,6 +678,33 @@ app_mem.get = lambda a, n: (_ for _ in ()).throw(OSError("locked"))
 api._team_skills_kick()
 app_mem.get = real_get
 check("a key store that cannot be read is not 'disconnected': it stays on", tu.consent(ustore) != {})
+library.requests.clear()
+CFG["settings"][up.FLAG] = False
+getattr(api, "_team_skills_sync", lambda: None)()           # what main.Api.save_settings does once the settings are saved
+check("the library switched off on the page: the usage report is off at once, not at the next background pass",
+      tu.consent(ustore) == {} and not upath.exists() and not library.requests, library.requests)
+CFG["settings"][up.FLAG] = True
+getattr(api, "_team_skills_sync", lambda: None)()
+r = ui()
+check("  switched on again before any pass: the usage report stays off (no old code, nothing counted in between goes)",
+      r["on"] is False and tu.consent(ustore) == {}, r)
+ui("on")
+on_code = tu.consent(ustore).get("machine")
+getattr(api, "_team_skills_sync", lambda: None)()
+check("  saving other settings while it is on changes nothing", tu.consent(ustore).get("machine") == on_code and upath.exists())
+CFG["settings"][up.FLAG] = False                             # as if config.json said off while ShellBot was closed
+api._team_skills_next = 0.0
+api._team_skills_tick(time.time())
+check("ShellBot started with the library switched off: the usage report is off at the first background tick, not 2 minutes later",
+      tu.consent(ustore) == {} and not upath.exists() and api._team_skills_next > time.time() + 60)
+CFG["settings"][up.FLAG] = True
+import ast  # noqa: E402
+save = next((f for n in ast.parse((HERE / "main.py").read_text(encoding="utf-8")).body if isinstance(n, ast.ClassDef) and n.name == "Api"
+             for f in n.body if isinstance(f, ast.FunctionDef) and f.name == "save_settings"), None)
+synced = [s for s in (save.body if save else []) if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)
+          and isinstance(s.value.func, ast.Attribute) and s.value.func.attr == "_team_skills_sync"]
+check("main.Api.save_settings calls it after the settings are saved, outside the config lock (the key store is not asked under it)",
+      len(synced) == 1 and save.body.index(synced[0]) > next(i for i, s in enumerate(save.body) if isinstance(s, ast.With)))
 from connectors.services import teamskills as svc  # noqa: E402
 check("a new address takes the usage report out with the old key", "usage" in svc.TeamSkillsAdapter.resets["address"])
 check("an AI never gets report_usage, whatever is switched on", "report_usage" in up.NEVER_AI and "report_usage" not in up.AI_TOOLS)

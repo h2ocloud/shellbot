@@ -87,6 +87,7 @@ class Api(api_connect.ConnectApiMixin):
 
     def save_settings(self, text):
         CFG["settings"] = json.loads(text)
+        getattr(self, "_team_skills_sync", lambda: None)()   # as main.Api.save_settings does
         return "{}"
 
 
@@ -266,11 +267,16 @@ def run(browser):
     check("turned off: out of the key store, nothing kept", not api.backend.get("teamskills", "usage") and not (api.home / "team_skills_usage.json").exists())
     CFG["agent_roster"] = roster_before
     check("still no key, address or path on the page", KEY not in page.content() and str(api.home) not in page.content())
+    tu.locator('[data-tu="on"]').click()
+    page.wait_for_function("document.querySelector('#settings-panel-connect .cg-tu-line').textContent.includes('使用回報：開')", timeout=5000)
+    on_again = bool(api.backend.get("teamskills", "usage")) and (api.home / "team_skills_usage.json").exists()
     page.locator(SWITCH).evaluate("b => b.click()")
     page.wait_for_function("s => !document.querySelector(s)", arg=ROW, timeout=5000)
     page.wait_for_function("document.querySelector('#settings-panel-connect .cg-ts').hidden", timeout=5000)
     check("switch off: the line is gone", not page.locator("#settings-panel-connect .cg-ts").is_visible() and not page.locator("#settings-panel-connect .cg-tu").is_visible())
     check("switch off: the row is gone, the setting is off", CFG["settings"].get("experimental_team_skills") is False)
+    check("switch off with the usage report on: it is off at once (out of the key store, nothing kept), not at the next pass",
+          on_again and not api.backend.get("teamskills", "usage") and not (api.home / "team_skills_usage.json").exists(), on_again)
 
     print("5. the switch is off and the key is still here")
     left = page.locator("#settings-panel-connect .cg-left")
