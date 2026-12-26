@@ -375,17 +375,21 @@ listing, never from the kept file, the `.skillhub.json` or the library's answer.
 back*: ShellBot asks `check_updates` again, and only on "newer" asks `install_skill` (as `Library.install_files`, never an
 AI's) for the version it named; the answer's `.skillhub.json` must have that id, contentHash and version, and its folder name
 this folder's name (that only shows the library agreeing with itself, not that the bytes are right). Every path relative
-and plain (no `..`, `\`, `:`, `.git`, control or invisible character), not twice by case or
+and plain (no `..`, `\`, `:`, `.git`, control, invisible or blank-looking character), not twice by case or
 Unicode form, text only, within 200 files, 512 KB a file and 6 MB in all; files the library left out (binary files, a version
 waiting for approval) mean no update, since it would lose them. *What the person sees*: every file that is new, changes (its
-bytes, or whether it is a script) or is only here, which are scripts (written 0755, never run) and which the library masked;
+bytes, or whether it is a script) or is only here, which are scripts (marked so, named as one or starting with `#!`; only
+those marked are written 0755; none is run) and which the library masked;
 the library's contentHash covers more than the files, so a change made here cannot be told from one made there, and all are
 listed. *Writing*: on yes, that plan only (no second download), once, within 10 minutes, and only while the folder is the
 same one with the same files; the new copy is written beside it in a hidden folder, the old one moved whole into
-`team_skills_backup` in the config folder (10 kept; one inside a skills folder would be a second skill), the new one moved
-in, and if that fails the old one goes back. That folder can be written by an AI: it is not used when it is a link, not a
-folder, or in or around a skills folder, and only folders named as ShellBot names its backups are ever removed there (never
-the one just made). The folder is read before the library is asked, so one that is not updated costs no download. ShellBot writes its own `.skillhub.json` from what it checked. Then the check
+`team_skills_backup` in the config folder (the last 5 of each skill kept, as the box says; one inside a skills folder would
+be a second skill), the new one moved in, and if that fails the old one goes back (when even that fails, the page names the
+backup that holds it). Every write and move goes through the skills folder and the backup folder as they were opened and
+checked, held open: a folder made a link, or swapped for one, while it runs is not followed. That folder can be written by
+an AI: it is not used when it is a link, not a folder, or in or around a skills folder, and only folders named as ShellBot
+names its backups are ever removed there (never the one just made). A folder kept in git is not updated (its history would
+go into the backup), and a bot's skills folder only while it really is in the bots' folder. The folder is read before the library is asked, so one that is not updated costs no download. ShellBot writes its own `.skillhub.json` from what it checked. Then the check
 runs again at once. Not on Windows yet: a folder with a file open in it cannot be moved there, and that has not been tried.
 
 The usage report (`team_skills_usage.py`) is off by default and has its own button under that row; the box it opens says what

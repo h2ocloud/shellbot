@@ -384,7 +384,8 @@ class ConnectApiMixin:
             if do == "plan":
                 self._team_skills_plan = None
                 where = str(a.get("where") or "")
-                root, folder, meta = team_skills_update.find(self._team_skills_roots(), where, str(a.get("folder") or ""))
+                root, folder, meta = team_skills_update.find(self._team_skills_roots(), where, str(a.get("folder") or ""),
+                                                             self._team_skills_inside())
                 address, token = teamskills_upstream.stored(self._connect().backend)
                 if not address or not token or team_skills.fingerprint(address) != lib_fp:
                     return _answer(success=False, code="not_connected")
@@ -402,7 +403,7 @@ class ConnectApiMixin:
             self._team_skills_kick(page=True, force=True)
             return _answer(success=True, done=True, name=plan["name"], version=plan["version"])
         except team_skills_update.Refused as e:
-            return _answer(success=False, code=e.code)
+            return _answer(success=False, code=e.code, **({"backup": e.backup} if e.backup else {}))
         except teamskills_upstream.UpstreamError as e:
             return _answer(success=False, code={"auth": "auth", "rpc": "library_no"}.get(e.kind, "network"))
         except Exception:
@@ -546,6 +547,10 @@ class ConnectApiMixin:
             team_skills.forget(path)
             return {}
         return st
+
+    def _team_skills_inside(self) -> dict:
+        """{label: folder} a skills folder must really be in to be updated: a bot's, in the bots' folder."""
+        return {label: bots.memory_root() for label, _r in self._team_skills_roots() if label.startswith("bot:")}
 
     def _team_skills_roots(self) -> list:
         """[(label, folder)]: each AI program's skills folder, then each bot's own. Labels, never paths, reach the page."""

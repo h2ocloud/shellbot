@@ -412,6 +412,7 @@
   const TS_NO = {
     not_found: ['That copy is not there any more. Look again.', '找不到這一份了，請重新整理。'],
     link: ['That folder is a link, or has one inside: ShellBot does not update it. Update it where it really is.', '這個資料夾是連結，或裡面有連結：ShellBot 不幫它更新，請到它真正的位置更新。'],
+    git: ['That folder is kept in git: ShellBot does not update it (its history would go into the backup). Update it with git.', '這個資料夾用 git 管理：ShellBot 不幫它更新（版本紀錄會跟著進備份），請用 git 更新。'],
     not_newer: ['The library has nothing newer for it now.', 'skill 庫現在沒有比它新的版本。'],
     other_folder: ['The library names this skill\'s folder differently: ShellBot does not update it, so as not to replace the wrong one.', 'skill 庫給這個 skill 的資料夾名稱不一樣：為了不蓋錯，ShellBot 不幫它更新。'],
     missing: ['The library does not hand back every file of it (binary files, or a version waiting for approval): an update would lose them.', 'skill 庫沒有給齊它的檔案（二進位檔，或新版還在等核准）：更新會少檔，所以不更新。'],
@@ -443,7 +444,9 @@
     if (what === 'plan' && r && r.success) { C.tsPlan = Object.assign({ key }, r); C.tsMsg = null; }
     else {
       C.tsPlan = null;
-      const no = TS_NO[r && r.code] || ['It did not work. Try again.', '沒有成功，請再試一次。'];
+      const b = r && r.code === 'stuck' ? String(r.backup || '') : '';
+      const no = b ? [`The new copy could not be moved in, and the old one could not go back to its place: it is in ShellBot's backup folder, as ${b}.`,
+        `新的換不上去，舊的也搬不回原位：舊的在 ShellBot 備份資料夾裡的 ${b}。`] : TS_NO[r && r.code] || ['It did not work. Try again.', '沒有成功，請再試一次。'];
       C.tsMsg = { key, text: r && r.success ? t(`Updated to v${r.version}. The old copy is in ShellBot's backup folder.`, `已更新到 v${r.version}，舊的整份放在 ShellBot 的備份資料夾。`) : t(no[0], no[1]) };
     }
     renderTS();
@@ -459,12 +462,13 @@
     if (P.changed) parts.push(`<p>${esc(t('Change:', '會改：'))} ${tsFiles(P.changed_files, P.changed)}</p>`);
     if (P.added) parts.push(`<p>${esc(t('New:', '新增：'))} ${tsFiles(P.added_files, P.added)}</p>`);
     if (P.removed) parts.push(`<p>${esc(t('Only here (they go into the backup with the old copy):', '只有這台有（跟舊的一起放進備份）：'))} ${tsFiles(P.removed_files, P.removed)}</p>`);
-    if (P.scripts) parts.push(`<p class="cg-ts-warn">${esc(t(`${P.scripts} scripts: written as programs, never run by ShellBot.`, `含腳本 ${P.scripts} 個：會寫成可執行檔，ShellBot 不會執行。`))}` +
-      (P.scripts_changed.length ? ` ${esc(t('New or changed this time:', '這次新增或改到的：'))} ${tsFiles(P.scripts_changed, P.scripts_changed.length)}` : '') + '</p>');
+    if (P.scripts) parts.push(`<p class="cg-ts-warn">${esc(t(`${P.scripts} scripts (those the library marks as programs are written as programs); ShellBot never runs them.`, `含腳本 ${P.scripts} 個（skill 庫標為可執行的會寫成可執行檔）；ShellBot 不會執行。`))}` +
+      (P.scripts_changed_count ? ` ${esc(t('New or changed this time:', '這次新增或改到的：'))} ${tsFiles(P.scripts_changed, P.scripts_changed_count)}` : '') + '</p>');
     if (P.scripts_note) parts.push(`<p class="cg-ts-quote">${esc(t('The library on its scripts:', 'skill 庫對腳本的說明：'))} ${esc(P.scripts_note)}</p>`);
     if (P.masked) parts.push(`<p class="cg-ts-warn">${esc(t('The library masked part of these (a key or an inside address); if the copy here has the real text, put it back after the update (the old copy is in the backup):', 'skill 庫遮掉了這些檔的一部分（帳密或內網位址）；這台那份如果有原文，更新後要自己補回（舊的在備份）：'))} ${tsFiles(P.masked_files, P.masked)}</p>`);
     if (P.setup) parts.push(`<p>${esc(t('The library says it needs something set up to run: see it in the library.', 'skill 庫說它要另外準備執行環境，請到 skill 庫看說明。'))}</p>`);
-    parts.push(`<p class="cg-ts-note2">${esc(t('ShellBot cannot tell a change made here from one made in the library, so every file that will differ is listed. The whole old folder goes into ShellBot\'s backup first.', 'ShellBot 分不出差異是在這台改的還是 skill 庫改的，所以每個會變的檔都列出來。舊的整個資料夾會先放進 ShellBot 的備份。'))}</p>`);
+    const keep = P.backup_keep || 5;
+    parts.push(`<p class="cg-ts-note2">${esc(t(`ShellBot cannot tell a change made here from one made in the library, so every file that will differ is listed. The whole old folder goes into ShellBot's backup first; the last ${keep} backups of each skill are kept, older ones are removed.`, `ShellBot 分不出差異是在這台改的還是 skill 庫改的，所以每個會變的檔都列出來。舊的整個資料夾會先放進 ShellBot 的備份；每個 skill 留最近 ${keep} 份，更早的會刪掉。`))}</p>`);
     parts.push(`<p><button type="button" class="cn-btn primary small" data-ts="apply"${C.tsBusy ? ' disabled' : ''}>${esc(t('Update', '確定更新'))}</button> ` +
       `<button type="button" class="cn-btn ghost small" data-ts="cancel"${C.tsBusy ? ' disabled' : ''}>${esc(t('Cancel', '取消'))}</button></p>`);
     return `<li class="cg-ts-plan" role="group">${parts.join('')}</li>`;

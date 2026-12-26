@@ -80,6 +80,9 @@ class Api(api_connect.ConnectApiMixin):
     def _team_skills_roots(self):
         return [("claude", self.home / "skills" / "claude"), ("bot:helper", self.home / "skills" / "helper")]
 
+    def _team_skills_inside(self):
+        return {"bot:helper": self.home / "skills"}         # this test's bots' folder
+
     def _team_skills_homes(self):
         return [self.home / "claude-home"]
 
@@ -228,7 +231,7 @@ def run(browser):
     check("pressed: it says what would change before anything is written", "更新到 v3" in ptext and "新增 2" in ptext and "SKILL.md" in ptext and "scripts/tidy.sh" in ptext
           and not (mine / "SKILL.md").exists(), ptext)
     check("  the scripts, that they are never run, and the library's own words on them", "含腳本 1 個" in ptext and "ShellBot 不會執行" in ptext and "1 script; it reads files only" in ptext, ptext)
-    check("  and that the old copy goes into a backup first", "舊的整個資料夾會先放進 ShellBot 的備份" in ptext, ptext)
+    check("  and that the old copy goes into a backup first, and how many each skill keeps", "舊的整個資料夾會先放進 ShellBot 的備份" in ptext and "每個 skill 留最近 5 份" in ptext, ptext)
     check("  asked by labels: the library got the check, then the files once", library.called()[-2:] == ["check_updates", "install_skill"], library.called()[-3:])
     check("  no key, address or path on the page", KEY not in page.content() and str(api.home) not in page.content() and library.url not in page.content())
     plan.scroll_into_view_if_needed()
@@ -247,6 +250,13 @@ def run(browser):
     plan.locator('button[data-ts="cancel"]').click()
     page.wait_for_function("!document.querySelector('#settings-panel-connect .cg-ts-plan')", timeout=5000)
     check("cancel: the box goes, nothing written", (theirs / ".skillhub.json").read_bytes() == before and not (theirs / "SKILL.md").exists() and len(library.sent("install_skill")) == n + 1)
+    (theirs / ".git").mkdir()
+    lst.locator('li', has_text="bot helper").filter(has_text="Tidy notes").locator('button[data-ts="plan"]').click()
+    page.wait_for_function("(document.querySelector('#settings-panel-connect .cg-ts-msg') || {}).textContent?.includes('git')", timeout=8000)
+    msg = page.locator("#settings-panel-connect .cg-ts-msg").inner_text()
+    check("a copy kept in git: said so, nothing asked of the library, nothing written", "用 git 管理" in msg and len(library.sent("install_skill")) == n + 1
+          and (theirs / ".skillhub.json").read_bytes() == before, msg)
+    (theirs / ".git").rmdir()
 
     print("4b. the usage report")
     import time as _time

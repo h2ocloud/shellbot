@@ -65,6 +65,14 @@ def refused(fn):
     return f"done: {str(got)[:120]}"
 
 
+def value(fn):
+    """What fn returns, or what it raised (a check then fails instead of stopping the file)."""
+    try:
+        return fn()
+    except Exception as e:                                   # noqa: BLE001
+        return f"raised {type(e).__name__}: {e}"
+
+
 TMP = Path(tempfile.mkdtemp(prefix="team-skills-update-", dir=os.environ.get("SHELLFRAME_TEST_ROOT") or None))
 H_OLD, H_NEW = "a" * 64, "b" * 64
 
@@ -144,6 +152,23 @@ check("a skills folder that is a link: not updated", refused(lambda: tu.find([("
 f = skills / "a-file"
 f.write_text("x")
 check("a file, not a folder: not found", refused(lambda: tu.find(roots, "claude", "a-file")) == "not_found")
+bots_home = R / "bots"
+make(bots_home / "helper" / "skills", "tidy-notes", {"SKILL.md": "x"})
+away = R / "away"
+make(away / "skills", "tidy-notes", {"SKILL.md": "x"})
+os.symlink(bots_home / "helper", bots_home / "linked")
+(bots_home / "out").mkdir()
+os.symlink(away / "skills", bots_home / "out" / "skills")
+os.symlink(away, bots_home / "out-parent")
+inside = {"bot:helper": bots_home, "bot:linked": bots_home, "bot:out": bots_home, "bot:out-parent": bots_home}
+broots = [("bot:helper", bots_home / "helper" / "skills"), ("bot:linked", bots_home / "linked" / "skills"),
+          ("bot:out", bots_home / "out" / "skills"), ("bot:out-parent", bots_home / "out-parent" / "skills")]
+check("a bot's skills folder in the bots' folder: found", value(lambda: tu.find(broots, "bot:helper", "tidy-notes", inside)[1]) == bots_home / "helper" / "skills" / "tidy-notes")
+check("  one reached through a link that leads back into the bots' folder: found",
+      value(lambda: tu.find(broots, "bot:linked", "tidy-notes", inside)[1]) == bots_home / "linked" / "skills" / "tidy-notes")
+check("  its skills folder itself a link: not updated", refused(lambda: tu.find(broots, "bot:out", "tidy-notes", inside)) == "link")
+check("  a folder on the way to it that is a link to outside the bots' folder: not updated",
+      refused(lambda: tu.find(broots, "bot:out-parent", "tidy-notes", inside)) == "link")
 
 print("2. what is here")
 local = tu.local_files(good)
@@ -168,6 +193,10 @@ old_max = tu.LOCAL_FILES_MAX
 tu.LOCAL_FILES_MAX = 5
 check("too many files here: not updated", refused(lambda: tu.local_files(many)) == "too_big")
 tu.LOCAL_FILES_MAX = old_max
+gd = make(R / "x2", "in-git", {"SKILL.md": "x", ".git/HEAD": "ref: refs/heads/main\n"})
+check("a folder kept in git: not updated (its history would go into the backup)", refused(lambda: tu.local_files(gd)) == "git")
+gw = make(R / "x2", "git-worktree", {"SKILL.md": "x", "sub/.GIT": "gitdir: /elsewhere\n"})
+check("  a .git file (a worktree), at any depth, any case: not updated", refused(lambda: tu.local_files(gw)) == "git")
 deep = make(R / "x2", "deep", {"/".join(["d"] * (tu.DEPTH_MAX + 1)) + "/x.md": "x"})
 check("folders deeper than DEPTH_MAX: not updated", refused(lambda: tu.local_files(deep)) == "too_big")
 
@@ -179,7 +208,8 @@ check("an answer as the real one gives it: its files, which are scripts, the ver
 check("the library's own .skillhub.json is not among the files written", ts.META not in got["files"])
 for p in ("/etc/x", "../x", "a/../b", "a/./b", "a//b", "a\\b", "C:x", "a:b", "a\x01.md", "a\x7f", ".git/hooks/pre-commit", "sub/.git/config",
           "sub/.skillhub.json", ".SKILLHUB.JSON", " lead.md", "trail.md ", "/".join(["d"] * (tu.DEPTH_MAX + 1)), "x" * 241, "",
-          "scripts/a\u202egnp.sh", "a\u200b.md", "\ufeffREADME.md", "soft\u00adhyphen.md", "a\u2028b.md", "priv\ue000.md"):
+          "scripts/a\u202egnp.sh", "a\u200b.md", "\ufeffREADME.md", "soft\u00adhyphen.md", "a\u2028b.md", "priv\ue000.md",
+          "a\u3164b.md", "a\u2800b.md", "a\ufe0fb.md", "a\u034fb.md", "a\u00a0b.md", "a\u3000b.md", "a\u115fb.md", "a\U000e0100b.md"):
     check(f"  path {p[:40]!r}: refused", C(answer(files={"SKILL.md": "x", p: "x"})) == "path")
 check("the same path twice, by case: refused", C(answer(files={"SKILL.md": "x", "Readme.md": "a", "README.md": "b"})) == "path")
 nfc, nfd = unicodedata.normalize("NFC", "café.md"), unicodedata.normalize("NFD", "café.md")
@@ -227,6 +257,14 @@ sh = tu.shown(plan)
 check("the page gets counts and names: the folder's name, never its path", sh["folder"] == "seen" and sh["changed"] == 3 and sh["scripts_changed"] == ["mode.sh"] and str(R) not in json.dumps(sh), sh)
 hid = dict(plan, diff=dict(dd, removed=["notes\u202egnp.sh", "a\u200bb.md"]))
 check("a name only here with a character that cannot be seen is written out on the page", tu.shown(hid)["removed_files"] == ["notes<U+202E>gnp.sh", "a<U+200B>b.md"], tu.shown(hid)["removed_files"])
+check("  how many backups each skill keeps", sh.get("backup_keep") == tu.BACKUP_KEEP)
+check("a script the library did not mark: named as one, or starting with #!, it is counted (written 0644)",
+      tu.diff({"SKILL.md": (b"x", False), "a.sh": (b"echo\n", False), "b.txt": (b"#!/bin/sh\n", False), "c.PY": (b"x", False), "d.md": (b"x", False)}, {})["scripts"]
+      == ["a.sh", "b.txt", "c.PY"])
+many_sh = dict(plan, diff=dict(dd, added=[f"s{i}.sh" for i in range(tu.SHOWN_MAX + 4)], scripts=[f"s{i}.sh" for i in range(tu.SHOWN_MAX + 4)]))
+check("new or changed scripts: cut at SHOWN_MAX, with the count", len(tu.shown(many_sh)["scripts_changed"]) == tu.SHOWN_MAX and tu.shown(many_sh).get("scripts_changed_count") == tu.SHOWN_MAX + 4)
+check("a name with a blank that shows nothing (U+3164, U+2800, a variation selector, a no-break space) is written out",
+      tu.visible("a\u3164b\u2800c\ufe0fd\u00a0e") == "a<U+3164>b<U+2800>c<U+FE0F>d<U+00A0>e", tu.visible("a\u3164b\u2800c\ufe0fd\u00a0e"))
 big = dict(plan, diff=dict(dd, added=[f"f{i}" for i in range(tu.SHOWN_MAX + 9)]))
 check("long lists are cut at SHOWN_MAX, with the count", len(tu.shown(big)["added_files"]) == tu.SHOWN_MAX and tu.shown(big)["added"] == tu.SHOWN_MAX + 9)
 
@@ -311,7 +349,8 @@ check("a file added after: refused", refused(lambda: tu.apply(p, base / "backup"
 base, sk, dd, p = fresh_plan()
 os.rename(dd, sk / "moved-away")
 shutil.copytree(sk / "moved-away", dd)
-check("another folder with the same files put in its place: refused", refused(lambda: tu.apply(p, base / "backup", now=p["made"] + 1)) == "changed")
+check("another folder with the same files put in its place: refused, nothing written", refused(lambda: tu.apply(p, base / "backup", now=p["made"] + 1)) == "changed"
+      and untouched(base, dd))
 base, sk, dd, p = fresh_plan()
 os.rename(dd, base / "real")
 os.symlink(base / "real", dd)
@@ -326,11 +365,11 @@ base, sk, dd, p = fresh_plan()
 real_rename, calls = os.rename, []
 
 
-def second_fails(a, b):
+def second_fails(a, b, **kw):
     calls.append((a, b))
     if len(calls) == 2:
         raise OSError("a file in it is open")
-    return real_rename(a, b)
+    return real_rename(a, b, **kw)
 
 
 os.rename = second_fails
@@ -340,11 +379,33 @@ check("the new copy cannot be moved in: the old one goes back, nothing hidden le
       and not [x for x in sk.iterdir() if x.name.startswith(tu.TEMP)], (r, list(sk.iterdir())))
 base, sk, dd, p = fresh_plan()
 calls.clear()
-os.rename = lambda a, b: (_ for _ in ()).throw(OSError("busy"))
+os.rename = lambda a, b, **kw: (_ for _ in ()).throw(OSError("busy"))
 r = refused(lambda: tu.apply(p, base / "backup", now=p["made"] + 1))
 os.rename = real_rename
 check("the old copy cannot be moved out: nothing changed, nothing hidden left", r.startswith("raised OSError") and read(dd / "SKILL.md") == b"# v1\n"
       and [x.name for x in sk.iterdir()] == ["tidy-notes"], (r, list(sk.iterdir())))
+base, sk, dd, p = fresh_plan()
+calls.clear()
+
+
+def place_taken(a, b, **kw):
+    calls.append((a, b))
+    if len(calls) == 2:                                       # between the two moves, something made in the old one's place
+        make(sk, "tidy-notes", {"SKILL.md": "someone else's"})
+    return real_rename(a, b, **kw)
+
+
+os.rename = place_taken
+try:
+    tu.apply(p, base / "backup", now=p["made"] + 1)
+    r, held = "done", ""
+except tu.Refused as e:
+    r, held = e.code, e.backup
+except Exception as e:
+    r, held = f"raised {type(e).__name__}", ""
+os.rename = real_rename
+check("the new copy cannot be moved in and the old one not back: stuck, naming the backup that holds the old one",
+      r == "stuck" and held and read(base / "backup" / held / "SKILL.md") == b"# v1\n" and not [x for x in sk.iterdir() if x.name.startswith(tu.TEMP)], (r, held))
 
 base, sk, dd, p = fresh_plan(scripts=("scripts/run.sh",))
 tu.apply(p, base / "backup", now=p["made"] + 1)
@@ -358,6 +419,8 @@ named = [f"20260101-1200{i:02d}-claude-tidy-notes-abcde{i % 10}" for i in range(
 for n in named:
     (bk / n).mkdir()
 (bk / "my-own-folder").mkdir()
+for i in range(tu.BACKUP_KEEP + 2):
+    (bk / f"my-own-folder-{i}").mkdir()
 target = TMP / "r5-prune-target"
 target.mkdir()
 (target / "keep.txt").write_text("x")
@@ -365,16 +428,30 @@ os.symlink(target, bk / "20991231-235959-claude-link-abcdef")
 tu.prune(bk)
 left = sorted(p.name for p in bk.iterdir())
 check("BACKUP_KEEP backups kept, the oldest go", [x for x in left if x in named] == named[-tu.BACKUP_KEEP:], left)
-check("  a folder not named as ShellBot names a backup is never removed", "my-own-folder" in left)
+check("  a folder not named as ShellBot names a backup is never removed", "my-own-folder" in left and len([x for x in left if x.startswith("my-own-folder-")]) == tu.BACKUP_KEEP + 2)
 check("  a link named like one is not followed", (target / "keep.txt").exists() and "20991231-235959-claude-link-abcdef" in left)
+bk2 = TMP / "r5-prune-each"
+bk2.mkdir()
+for i in range(tu.BACKUP_KEEP + 4):
+    (bk2 / f"20260101-1200{i:02d}-claude-busy-abcde{i % 10}").mkdir()
+for i in range(2):
+    (bk2 / f"20250101-1200{i:02d}-bot-helper-quiet-abcde{i % 10}").mkdir()
+tu.prune(bk2)
+left2 = sorted(p.name for p in bk2.iterdir())
+check("BACKUP_KEEP for each skill: one updated often does not push out another's backups",
+      len([x for x in left2 if "-busy-" in x]) == tu.BACKUP_KEEP and len([x for x in left2 if "-quiet-" in x]) == 2, left2)
 
 base, sk, dd, p = fresh_plan()
 bd = base / "backup"
 bd.mkdir()
 for i in range(tu.BACKUP_KEEP + 2):
-    (bd / f"99991231-2359{i:02d}-claude-planted-abcde{i % 10}").mkdir()
+    (bd / f"99991231-2359{i:02d}-claude-tidy-notes-abcde{i % 10}").mkdir()
+for i in range(tu.BACKUP_KEEP):
+    (bd / f"20250101-1200{i:02d}-claude-other-abcde{i % 10}").mkdir()
 name = tu.apply(p, bd, now=p["made"] + 1)
-check("the backup just made is kept, however many sort after it", read(bd / name / "SKILL.md") == b"# v1\n" and len([x for x in bd.iterdir()]) == tu.BACKUP_KEEP, sorted(x.name for x in bd.iterdir()))
+check("the backup just made is kept, however many sort after it", read(bd / name / "SKILL.md") == b"# v1\n"
+      and len([x for x in bd.iterdir() if "-tidy-notes-" in x.name]) == tu.BACKUP_KEEP, sorted(x.name for x in bd.iterdir()))
+check("  another skill's backups are not counted with it", len([x for x in bd.iterdir() if "-other-" in x.name]) == tu.BACKUP_KEEP)
 
 home_like = TMP / "r5-home"
 precious = make(home_like, "precious", {"SKILL.md": "x"})
@@ -392,17 +469,148 @@ elsewhere_bk.mkdir()
 real_write = tu._write
 
 
-def link_meanwhile(path, data, mode):
-    if not os.path.lexists(base / "backup"):
-        os.symlink(elsewhere_bk, base / "backup")             # made a link after it was looked at, before it is used
-    return real_write(path, data, mode)
+for i in range(tu.BACKUP_KEEP + 2):
+    make(elsewhere_bk, f"20260101-1200{i:02d}-claude-tidy-notes-abcde{i % 10}", {"SKILL.md": "x"})
+
+
+def link_meanwhile(dir_fd, rel, data, mode):
+    if not os.path.islink(base / "backup"):                   # swapped for a link after it was looked at, before it is used
+        os.rename(base / "backup", base / "backup-held")
+        os.symlink(elsewhere_bk, base / "backup")
+    return real_write(dir_fd, rel, data, mode)
 
 
 tu._write = link_meanwhile
 r = refused(lambda: tu.apply(p, base / "backup", now=p["made"] + 1))
 tu._write = real_write
-check("the backup folder made a link while the new copy was being written: refused, the old copy stays", r == "backup" and read(dd / "SKILL.md") == b"# v1\n"
-      and not list(elsewhere_bk.iterdir()) and not [x for x in sk.iterdir() if x.name.startswith(tu.TEMP)], r)
+held = [x.name for x in (base / "backup-held").iterdir()] if (base / "backup-held").exists() else []
+check("the backup folder swapped for a link while the new copy was being written: the old copy goes into the folder that was checked",
+      r.startswith("done") and read(dd / "SKILL.md") == b"# v2\n" and len(held) == 1 and read(base / "backup-held" / held[0] / "SKILL.md") == b"# v1\n", (r, held))
+check("  nothing written or removed where the link points", len(list(elsewhere_bk.iterdir())) == tu.BACKUP_KEEP + 2)
+
+outside = TMP / "r5-outside"
+
+
+def plant(name):
+    def write_and_plant(dir_fd, rel, data, mode):
+        if not os.path.lexists(outside):
+            outside.mkdir()
+            os.symlink(outside, name, dir_fd=dir_fd)            # a link put in the hidden folder while it is written
+        return real_write(dir_fd, rel, data, mode)
+    return write_and_plant
+
+
+for name in ("scripts", "references"):
+    shutil.rmtree(outside, ignore_errors=True)
+    base, sk, dd, p = fresh_plan(ans=lambda a: answer(files={"SKILL.md": "# v2\n", "references/how.md": "h\n", "scripts/run.sh": "#!/bin/sh\n"}, scripts=("scripts/run.sh",)))
+    tu._write = plant(name)
+    r = refused(lambda: tu.apply(p, base / "backup", now=p["made"] + 1))
+    tu._write = real_write
+    check(f"a link put in the hidden folder as {name}/ while writing: refused, nothing written through it, the old copy stays",
+          r == "link" and outside.exists() and not list(outside.iterdir()) and read(dd / "SKILL.md") == b"# v1\n"
+          and not [x for x in sk.iterdir() if x.name.startswith(tu.TEMP)], (r, sorted(x.name for x in outside.iterdir()) if outside.exists() else "no link put"))
+
+base, sk, dd, p = fresh_plan()
+victim = TMP / f"r5-victim-{time.time_ns()}"
+make(victim, "tidy-notes", {"SKILL.md": "not this one", "unrelated.txt": "keep"})
+
+
+def swap_root(dir_fd, rel, data, mode):
+    if not os.path.islink(sk):                                # the skills folder swapped for a link to another one
+        os.rename(sk, base / "claude-held")
+        os.symlink(victim, sk)
+    return real_write(dir_fd, rel, data, mode)
+
+
+tu._write = swap_root
+r = refused(lambda: tu.apply(p, base / "backup", now=p["made"] + 1))
+tu._write = real_write
+held = list((base / "backup").iterdir()) if (base / "backup").exists() else []
+check("the skills folder swapped for a link while writing: the folder that was checked is updated, the other one is not touched",
+      os.path.islink(sk) and read(victim / "tidy-notes" / "SKILL.md") == b"not this one" and (victim / "tidy-notes" / "unrelated.txt").exists()
+      and read(base / "claude-held" / "tidy-notes" / "SKILL.md") == b"# v2\n" and len(held) == 1 and read(held[0] / "SKILL.md") == b"# v1\n"
+      and sorted(x.name for x in victim.iterdir()) == ["tidy-notes"], (r, held))
+
+lb = TMP / "r5-bk-link"
+os.symlink(TMP, lb)
+check("backup_ok: a link is not used, wherever it points", tu.backup_ok(lb, []) is False and tu.backup_ok(TMP / "r5-bk-plain", []) is True)
+base, sk, dd, p = fresh_plan()
+(base / "cfg").mkdir()
+real_ok, seen = tu.backup_ok, []
+
+
+def parent_swapped(path, roots):
+    ok = real_ok(path, roots)
+    seen.append(ok)
+    if len(seen) == 2:                                        # checked, then a folder on the way made a link into the skills folder
+        os.rename(base / "cfg", base / "cfg-held")
+        os.symlink(sk, base / "cfg")
+        (sk / "backup").mkdir()
+    return ok
+
+
+tu.backup_ok = parent_swapped
+r = refused(lambda: tu.apply(p, base / "cfg" / "backup", now=p["made"] + 1))
+tu.backup_ok = real_ok
+check("a folder on the way to the backup folder made a link between the check and the opening: refused, nothing moved into the skills folder",
+      r == "backup" and not list((sk / "backup").iterdir()) and read(dd / "SKILL.md") == b"# v1\n", (r, seen))
+
+
+def after_meta(act):
+    def write(dir_fd, rel, data, mode):
+        real_write(dir_fd, rel, data, mode)
+        if rel == ts.META:                                    # the last file written
+            act()
+    return write
+
+
+base, sk, dd, p = fresh_plan()
+away5 = TMP / f"r5-away-{time.time_ns()}"
+away5.mkdir()
+
+
+def swap_tmp():
+    t = [x for x in sk.iterdir() if x.name.startswith(tu.TEMP)][0]
+    os.rename(t, base / "tmp-held")
+    os.symlink(away5, t)
+
+
+tu._write = after_meta(swap_tmp)
+r = refused(lambda: tu.apply(p, base / "backup", now=p["made"] + 1))
+tu._write = real_write
+check("the hidden folder swapped for a link once written: refused, the skill is not made a link, the old copy stays",
+      r == "link" and not os.path.islink(dd) and read(dd / "SKILL.md") == b"# v1\n" and not [x for x in sk.iterdir() if x.name.startswith(tu.TEMP)], r)
+base, sk, dd, p = fresh_plan()
+
+
+def swap_folder():
+    os.rename(dd, base / "dd-held")
+    make(sk, "tidy-notes", {"SKILL.md": "another folder"})
+
+
+tu._write = after_meta(swap_folder)
+r = refused(lambda: tu.apply(p, base / "backup", now=p["made"] + 1))
+tu._write = real_write
+check("the skill folder swapped for another while the new copy was written: refused, neither moved",
+      r == "changed" and read(dd / "SKILL.md") == b"another folder" and read(base / "dd-held" / "SKILL.md") == b"# v1\n"
+      and not ((base / "backup").exists() and list((base / "backup").iterdir())), r)
+base, sk, dd, p = fresh_plan()
+target5 = TMP / f"r5-file-{time.time_ns()}.md"
+target5.write_text("theirs\n")
+
+
+def plant_file(dir_fd, rel, data, mode):
+    if rel == "keep.md" and not os.path.lexists(str(target5) + ".planted"):
+        open(str(target5) + ".planted", "w").close()
+        os.symlink(target5, "keep.md", dir_fd=dir_fd)         # a link where a file is about to be written
+    return real_write(dir_fd, rel, data, mode)
+
+
+tu._write = plant_file
+r = refused(lambda: tu.apply(p, base / "backup", now=p["made"] + 1))
+tu._write = real_write
+check("a link put where a file is about to be written: refused, nothing written through it",
+      r == "link" and target5.read_text() == "theirs\n" and read(dd / "SKILL.md") == b"# v1\n", r)
 base, sk, dd, p = fresh_plan()
 check("the backup folder inside a skills folder: refused (it would be a second skill)", refused(lambda: tu.apply(p, sk / "backup", now=p["made"] + 1)) == "backup" and read(dd / "SKILL.md") == b"# v1\n")
 other_root = base / "agents"
@@ -478,6 +686,19 @@ mem.set("teamskills", "token", "")
 check("no key: no plan made", call(do="plan", where="claude", folder="tidy-notes").get("code") == "not_connected")
 mem.set("teamskills", "token", lib_fake.FAKE_KEY)
 check("a row the page made up: not found", call(do="plan", where="claude", folder="../../etc").get("code") == "not_found")
+(app_copy / ts.META).write_text(json.dumps(meta(1, H_OLD, 1)))
+r = call(do="plan", where="claude", folder="tidy-notes")
+real_apply = tu.apply
+tu.apply = lambda *a, **k: (_ for _ in ()).throw(tu.Refused("stuck", backup="20261227-120000-claude-tidy-notes-abc123"))
+got = call(do="apply", plan=r.get("plan"))
+tu.apply = real_apply
+check("stuck: the page is told which backup holds the old copy", got.get("code") == "stuck" and got.get("backup") == "20261227-120000-claude-tidy-notes-abc123", got)
+far = make(TMP / "r6" / "far-bot" / "skills", "tidy-notes", {"SKILL.md": "# v1\n"})
+Api._team_skills_roots = lambda self: [("claude", A6), ("agents", A6B), ("bot:far", far.parent)]
+check("a bot's skills folder that is not in the bots' folder: not updated, nothing asked of the library",
+      value(lambda: api._team_skills_inside()) == {"bot:far": bots.memory_root()} and call(do="plan", where="bot:far", folder="tidy-notes").get("code") == "link"
+      and (far / "SKILL.md").read_bytes() == b"# v1\n", value(lambda: api._team_skills_inside()))
+Api._team_skills_roots = lambda self: [("claude", A6), ("agents", A6B)]
 check("something that is not a step: refused", call(do="rm").get("code") == "unknown")
 api._team_skills_update_busy = True
 check("one at a time", call(do="plan", where="claude", folder="tidy-notes").get("code") == "busy")
