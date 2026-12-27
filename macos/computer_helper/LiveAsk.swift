@@ -445,11 +445,20 @@ enum FullTrust {
     }
 
     static let seconds = 10
+    /// Money words full trust adds to GrantRules.moneyWords (a bid, a debit), and the names of a card's fields: Enter in one
+    /// of these, or in a field named with a money word, submits a payment.
+    static let moreMoneyWords = ["下標", "扣繳", "扣款"]
+    static let cardWords = ["卡號", "信用卡", "安全碼", "有效期限", "cvv", "cvc", "card number", "security code", "expiry", "expiration"]
+    static func paysField(_ names: [String?]) -> Bool {
+        names.contains { GrantRules.has($0, GrantRules.moneyWords) || GrantRules.has($0, moreMoneyWords) || GrantRules.has($0, cardWords) }
+    }
 
     /// `names`: every name of the target (and of where a drag ends). `pays`: the AI said the step pays.
     static func outcome(reasons: Set<AskReason>, names: [String?], pays: Bool = false) -> Outcome {
         if pays || reasons.contains(.moneyTitle)
-            || names.contains(where: { GrantRules.has($0, GrantRules.moneyWords) || CommitRules.hasWholeWord($0) }) { return .money }
+            || names.contains(where: { GrantRules.has($0, GrantRules.moneyWords) || GrantRules.has($0, moreMoneyWords) || CommitRules.hasWholeWord($0) }) {
+            return .money
+        }
         if reasons.isEmpty { return .goesOn }       // it asks for something no reason names: not run unseen
         return reasons.contains(where: pauses) ? .goesOn : .runs
     }

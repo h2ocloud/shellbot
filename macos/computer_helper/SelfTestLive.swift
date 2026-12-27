@@ -248,6 +248,8 @@ extension SelfTest {
         ("test_full_trust_delete_goes_on_after_10_seconds_unless_denied", testFullTrustGoesOn),
         ("test_full_trust_payment_is_skipped_without_an_answer", testFullTrustMoney),
         ("test_full_trust_finance_apps_still_refused", testFullTrustFinance),
+        ("test_full_trust_enter_in_a_payment_or_card_field_pays", testFullTrustPaymentFields),
+        ("test_full_trust_going_on_by_itself_checks_the_front_app_and_the_person_again", testFullTrustGoesOnChecksAgain),
         ("test_free_run_is_logged_and_ends_with_lock_stop_or_time", testFreeRunLogAndEnd),
         ("test_real_backend_image_helpers_without_permissions", testRealImageHelpers),
         ("test_fx_flags_absent_or_odd_is_on_only_false_is_off", testFxFlags),
@@ -2955,9 +2957,12 @@ extension SelfTest {
         try expect(!PanelStrings.en.fullBox.isEmpty && !PanelStrings.zhHant.fullBox.isEmpty && PanelStrings.zhHant.fullMoneyWaits.contains("%d"),
                    "the box and the step lines have their words in both languages")
         // the window does not promise more than it keeps: sending is not asked, and a payment is known only by its name or the AI's mark
+        try expect(PanelResult.whenUnanswered(denyTried: true) == .deny && PanelResult.whenUnanswered(denyTried: false) == .unanswered,
+                   "a Deny the click gate ignored stops the countdown")
         for t in [PanelStrings.en.fullNote, PanelStrings.zhHant.fullNote] {
-            try expect((t.contains("Confirm") || t.contains("確認")) && (t.contains("misled") || t.contains("誤導")),
-                       "the note says what is not asked and what is not known to pay: \(t)")
+            try expect((t.contains("Confirm") || t.contains("確認")) && (t.contains("misled") || t.contains("誤導"))
+                       && (t.contains("terminal") || t.contains("終端機")) && (t.contains("other apps") || t.contains("清單外")),
+                       "the note says what is not asked, what is not known to pay, other apps and the terminal: \(t)")
         }
     }
 
@@ -2976,6 +2981,10 @@ extension SelfTest {
         try expect(FullTrust.outcome(reasons: [.cannotRead], names: [nil], pays: true) == .money, "the AI says it pays: money, even unread")
         try expect(FullTrust.outcome(reasons: [.moneyTitle], names: [nil]) == .money, "the money reason alone: money, whatever the names")
         try expect(FullTrust.outcome(reasons: [.mixedTitle, .moneyTitle, .deleteTitle], names: [nil]) == .money, "money with another kind: money")
+        try expect(FullTrust.outcome(reasons: [.moneyTitle], names: ["立即下標"]) == .money && FullTrust.outcome(reasons: [.aiMarked], names: ["確認扣繳"]) == .money,
+                   "a bid and a debit: money")
+        try expect(FullTrust.paysField(["卡號"]) && FullTrust.paysField(["CVV"]) && FullTrust.paysField(["付款金額"]) && !FullTrust.paysField(["地址"]),
+                   "card and payment fields")
         try expect(FullTrust.outcome(reasons: [.formEnter], names: ["Confirm"]) == .runs,
                    "the known limit: a page's plain Confirm or Enter is not known to pay (the window and the AI's guide say so)")
     }
@@ -3092,6 +3101,80 @@ extension SelfTest {
         rig.services.results[id]?(.unanswered)
         r = rig.settle(callerIn(paneA), id)
         try expect(r.status == "skipped_no_answer" && fake.performed.count == before, "the AI's pays: skipped without an answer")
+    }
+
+    /// Enter in a payment or card field pays; Enter in another field of the page is the known limit.
+    static func testFullTrustPaymentFields() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake, full: true)
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 500, active: true)
+        func enter(_ title: String, _ tool: String = "key", _ args: [String: Any] = ["keys": "return"]) throws -> Reply {
+            _ = rig.lookSeq(callerIn(paneA))
+            fake.focusedHit = HitInfo(role: "AXTextField", title: title, pid: 500, bundleID: "com.google.Chrome")
+            return rig.broker.handle(line: req(tool, args), caller: callerIn(paneA))
+        }
+        for name in ["卡號", "Security code", "付款金額"] {
+            let before = fake.performed.count
+            var r = try enter(name)
+            try expect(r.status == "waiting_for_person" && r.result?["if_no_answer"] as? String == "skipped", "Enter in \(name): a payment: \(r.status) \(r.result ?? [:])")
+            guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step") }
+            rig.services.results[id]?(.unanswered)
+            r = rig.settle(callerIn(paneA), id)
+            try expect(r.status == "skipped_no_answer" && fake.performed.count == before, "Enter in \(name), no answer: not done: \(r.status)")
+        }
+        let typed = try enter("卡號", "type", ["text": "4111\n"])
+        try expect(typed.result?["if_no_answer"] as? String == "skipped", "a typed line break in a card field: a payment too")
+        if let id = typed.result?["approval_id"] as? String { rig.services.results[id]?(.deny) }
+        let other = try enter("地址")
+        try expect(other.status == "done", "the known limit: Enter in another field of the page runs: \(other.status)")
+        // a plain free run is as before (its own card: the window there says paying asks)
+        let plain = Rig()
+        let f2 = FakeLive()
+        plain.grantFree(callerIn(paneA), live: f2)
+        f2.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 500, active: true)
+        _ = plain.lookSeq(callerIn(paneA))
+        f2.focusedHit = HitInfo(role: "AXTextField", title: "卡號", pid: 500, bundleID: "com.google.Chrome")
+        let p = plain.broker.handle(line: req("key", ["keys": "return"]), caller: callerIn(paneA))
+        try expect(p.result?["if_no_answer"] == nil, "without full trust nothing here changes: \(p.status)")
+    }
+
+    /// Going on by itself, nobody said yes: what was checked when it was asked is checked again.
+    static func testFullTrustGoesOnChecksAgain() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake, full: true)
+        let chrome = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 500, active: true)
+        func cmdW() throws -> String {
+            fake.front = chrome
+            _ = rig.lookSeq(callerIn(paneA))
+            let r = rig.broker.handle(line: req("key", ["keys": "cmd+w"]), caller: callerIn(paneA))
+            guard r.result?["if_no_answer"] as? String == "goes_on", let id = r.result?["approval_id"] as? String else {
+                throw TestFailure(message: "cmd+w should go on: \(r.status) \(r.result ?? [:])")
+            }
+            return id
+        }
+        var before = fake.performed.count
+        var id = try cmdW()
+        fake.front = RunningApp(name: "Terminal", bundleID: "com.apple.Terminal", pid: 77, active: true)
+        rig.services.results[id]?(.unanswered)
+        var r = rig.settle(callerIn(paneA), id)
+        try expect(r.status == "screen_changed" && fake.performed.count == before, "another app came forward: not sent there: \(r.status)")
+        try expect((r.error ?? "").hasPrefix("Nobody answered") && !(r.error ?? "").contains("person allowed"),
+                   "the AI is not told the person allowed it: \(r.error ?? "")")
+        before = fake.performed.count
+        id = try cmdW()
+        fake.input = 0.2
+        fake.ownPost = 30
+        rig.services.results[id]?(.unanswered)
+        r = rig.settle(callerIn(paneA), id)
+        try expect(r.status == "person_active" && fake.performed.count == before, "the person is typing: it waits for them: \(r.status)")
+        fake.input = 100
+        before = fake.performed.count
+        id = try cmdW()
+        rig.services.results[id]?(.unanswered)
+        r = rig.settle(callerIn(paneA), id)
+        try expect(r.status == "approved" && fake.performed.count == before + 1, "same app, nobody typing: it goes on: \(r.status)")
     }
 
     static func testFullTrustFinance() throws {

@@ -124,7 +124,7 @@ struct PanelStrings: Equatable {
         webAppWarn: "This app does not let ShellBot read its buttons reliably, so its steps wait for you",
         freeHint: "Asked at every step? Next time you allow, leave \u{201C}%@\u{201D} ticked (sending, deleting, paying and terminals still ask)",
         fullBox: "Hand it all over to the AI (experimental)",
-        fullNote: "Nothing is asked step by step. Only deleting, closing, publishing, granting access, making a key or typing a password shows a window: if you do not answer in 10 seconds, it goes on. Paying or moving money waits for you: without an answer in 10 seconds that step is skipped and sent to your phone. Sending is not asked: an AI misled by text in a page or a message can send without asking you. A payment is known by a money word in its name or by the AI's own mark: a page's plain “Confirm” or Enter may not be.",
+        fullNote: "Nothing is asked step by step. Only deleting, closing, publishing, granting access, making a key or typing a password shows a window: if you do not answer in 10 seconds, it goes on. A step that can be seen to pay or move money waits for you: without an answer in 10 seconds it is skipped and sent to your phone. A button whose name cannot be read or does not show it pays (a plain “Confirm”) may run. With this box the apps listed above are no longer a limit: other apps are not asked either, and commands in a terminal run, deletes included. Sending is not asked: an AI misled by text in a page or a message can send without asking you.",
         fullGoesOn: "Hand it all over: without an answer this step goes on by itself in %d seconds. Deny to stop it.",
         fullMoneyWaits: "Hand it all over: this step pays or moves money. Without an answer in %d seconds it is skipped (not done) and sent to your phone.")
 
@@ -176,7 +176,7 @@ struct PanelStrings: Equatable {
         webAppWarn: "這個 App 的按鈕名稱讀不準，所以每一步都等你決定",
         freeHint: "每一步都要問？下次允許時讓「%@」保持勾選（傳送、刪除、付款、終端機仍會問）",
         fullBox: "全權交給 AI（實驗）",
-        fullNote: "不會一步一步問。只有刪除、關閉、發布、開權限、產生金鑰、打密碼會跳出視窗，10 秒內你沒回應就照做。付款、轉帳會等你：10 秒內沒回應，這一步就跳過不做，並通知你的手機。送出不會再問：AI 若被網頁或訊息裡的文字誤導，會直接送出。付款只認名稱裡的付款字樣或 AI 自己的標記，網頁上只寫「確認」的按鈕或按 Enter 不一定認得出來。",
+        fullNote: "不會一步一步問。只有刪除、關閉、發布、開權限、產生金鑰、打密碼會跳出視窗，10 秒內你沒回應就照做。看得出是付款或轉帳的步驟會等你：10 秒內沒回應就跳過不做，並通知你的手機；按鈕讀不到名稱、或名稱看不出是付款（例如只寫「確認」）時，可能直接做。勾了這格，上面「只限列出的 App」就不再適用：清單外的 App 也不再問，終端機裡的指令直接執行，包括刪除。送出不會再問：AI 若被網頁或訊息裡的文字誤導，會直接送出。",
         fullGoesOn: "全權交給 AI：你沒回應的話，這一步 %d 秒後自己繼續。要擋就按拒絕。",
         fullMoneyWaits: "全權交給 AI：這一步會付款或轉帳。%d 秒內沒回應就跳過不做，並通知你的手機。")
 
@@ -348,6 +348,10 @@ enum PanelResult: Equatable {
     case handBack
     /// A step's panel under "hand it all over": nobody answered within FullTrust.seconds (only the helper's timer closes it so).
     case unanswered
+
+    /// The countdown ran out. A Deny the click gate ignored (not a real click, or the window was covered as it was pressed) still
+    /// counts: the person tried to stop it, so it must not go on. Without one it is unanswered.
+    static func whenUnanswered(denyTried: Bool) -> PanelResult { denyTried ? .deny : .unanswered }
 }
 
 /// How the window for a live request opens. For a verified AI that named its apps both boxes, "Live" and "don't ask each
@@ -595,6 +599,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     private var liveBox: FirstClickButton?
     private var freeBox: FirstClickButton?
     private var fullBox: FirstClickButton?
+    private var denyTried = false
     private var minuteButtons: [FirstClickButton] = []
     private var grantSection: GrantSection?
     private var backgroundBox: FirstClickButton?
@@ -1018,7 +1023,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
 
     @objc private func denyClicked() {
         guard !finished else { return }
-        guard accepts(denyButton, "deny") else { return }
+        guard accepts(denyButton, "deny") else { denyTried = true; return }
         finish(.deny)
     }
 
@@ -1043,7 +1048,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
 
     /// "Hand it all over": nobody answered this step's panel in time. On the main thread, once: an answer that came first stands.
     func closeUnanswered() {
-        if !finished { finish(.unanswered) }
+        if !finished { finish(PanelResult.whenUnanswered(denyTried: denyTried)) }
     }
 
     private func finish(_ result: PanelResult) {

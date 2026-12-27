@@ -56,6 +56,8 @@ final class PendingStep {
     var state: State = .pending
     /// "Hand it all over": what happens when nobody answers its panel (nil: it waits for the person as always).
     var trust: FullTrust.Outcome?
+    /// The front app when the step was asked: a key or text that goes on by itself must still go to it.
+    var frontAtAsk: pid_t?
     /// Nobody answered in time: a payment skipped, or (`autoAllowed`) a step that went on by itself.
     var unanswered = false
     var autoAllowed = false
@@ -827,9 +829,15 @@ extension Broker {
         // "Hand it all over": what would still ask runs, but for a step that deletes, closes, publishes, grants, makes a key,
         // types a password or that the AI marked (a panel that goes on by itself) and one that pays (a panel, skipped without
         // an answer). Finance apps never get here (refused above).
+        // Enter (or a typed line break) in a payment or card field submits a payment: it is one, even where a free run does not ask
+        var paysField = false
+        if session.freeRun && session.fullTrust && LiveRules.enterSubmits(category: category, keys: keys, typed: typedByKeys, focused: focus),
+           FullTrust.paysField(focus?.names ?? []) {
+            paysField = true; reasons.insert(.moneyTitle); tier = .L3; covered = []
+        }
         var trusted: FullTrust.Outcome? = nil
         if session.freeRun && session.fullTrust && tier == .L3 && covered.isEmpty {
-            switch FullTrust.outcome(reasons: reasons, names: (hit?.names ?? [nil]) + (dropHit?.names ?? []), pays: pays) {
+            switch FullTrust.outcome(reasons: reasons, names: (hit?.names ?? [nil]) + (dropHit?.names ?? []), pays: pays || paysField) {
             case .runs:
                 let start = tierOf(free: true)
                 tier = start < .L3 ? start : (action == .coordinate ? .L2F : .L2)
@@ -885,6 +893,7 @@ extension Broker {
         step.background = session.background
         step.audit = audit
         step.trust = trusted
+        step.frontAtAsk = live.frontApp()?.pid
         step.after = AfterSpec(args, listedBefore: !(paneLook?.elements.isEmpty ?? true))
         liveState.add(step)
         var sessionName = ""
@@ -986,12 +995,14 @@ extension Broker {
     func resolveStep(_ stepId: String, _ result: PanelResult, caller: CallerInfo?) {
         guard let step = liveState.step(stepId), step.state == .pending else { return }
         var result = result
+        var auto = false
         if case .unanswered = result {
             // "Hand it all over", nobody answered: a step that goes on goes on; a payment (or anything else) is skipped
             if step.trust == .goesOn {
                 log?.record(caller: caller, tool: "panel", tier: "L3", decision: "auto_allowed:no_answer", session: step.sessionId, approval: stepId, apps: [], target: step.audit)
                 liveState.update(stepId) { $0.autoAllowed = true }
                 result = .allow(foreground: false, live: false)
+                auto = true
             } else {
                 liveState.update(stepId) { $0.state = .denied; $0.unanswered = true }
                 log?.record(caller: caller, tool: "panel", tier: "L3", decision: "skipped:no_answer" + (step.trust == .money ? ":money" : ""),
@@ -1021,6 +1032,13 @@ extension Broker {
                 } else if step.background && live.frontApp()?.pid == step.hit?.pid {
                     // the person switched to the app while the window was open (it shows no picture): they are in it now
                     error = "background_target_front"
+                } else if auto && !step.background && LiveRules.personActive(secondsSinceInput: live.secondsSinceInput(),
+                                                                             secondsSinceOwnPost: live.secondsSinceOwnPost()) {
+                    // went on by itself: nobody said yes, so the person at the keys now wins, as when it was asked
+                    error = "person_active"
+                } else if auto && !step.background && step.point == nil && live.frontApp()?.pid != step.frontAtAsk {
+                    // a key or text with no point: it goes to the front app, which must still be the one it was asked for
+                    error = "screen_changed"
                 } else if step.point != nil && !windowGone {
                     error = "screen_changed"
                     found = ("own_window", nil)
@@ -1108,7 +1126,9 @@ extension Broker {
         case .expired:
             return (Reply.fail(id, "expired", "Nobody answered: the time ran out, the session ended, or the screen locked, the Mac slept or ShellBot closed. The step is void."), .L3, step.sessionId, stepId, [])
         case .failed:
-            var no = Reply.fail(id, err ?? "failed", "The person allowed it, but the step could not be done: \(err ?? "?"). Look again.")
+            // gone on by itself: nobody allowed it, and the AI must not tell the person they did
+            let who = step.autoAllowed ? "Nobody answered within \(FullTrust.seconds) seconds, so it went on by itself" : "The person allowed it"
+            var no = Reply.fail(id, err ?? "failed", "\(who), but the step could not be done: \(err ?? "?"). Look again.")
             if !res.isEmpty { no.result = ["approval_id": stepId, "action": res] }
             return (no, .L3, step.sessionId, stepId, [])
         }
