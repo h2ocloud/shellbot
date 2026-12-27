@@ -795,6 +795,10 @@ extension Broker {
             (grant != nil && LiveRules.enterSubmits(category: category, keys: keys, typed: typedByKeys, focused: focus), .formEnter),
             // text that goes on after a line break: asked while a grant is in play, never covered
             (grant != nil && GrantRules.textAfterBreak(typedByKeys), .textAfterBreak),
+            // Enter (or a typed line break) in a payment or card field pays: it asks in every free run, no grant covers it,
+            // and with full trust it waits and is skipped without an answer
+            (session.freeRun && LiveRules.enterSubmits(category: category, keys: keys, typed: typedByKeys, focused: focus)
+                && FullTrust.paysField(focus?.names ?? []), .moneyTitle),
         ]
         for (yes, r) in facts where yes { reasons.insert(r) }
         var tier = session.freeRun ? (reasons.isEmpty ? tierOf(free: true) : .L3) : tierOf(free: false)
@@ -829,15 +833,9 @@ extension Broker {
         // "Hand it all over": what would still ask runs, but for a step that deletes, closes, publishes, grants, makes a key,
         // types a password or that the AI marked (a panel that goes on by itself) and one that pays (a panel, skipped without
         // an answer). Finance apps never get here (refused above).
-        // Enter (or a typed line break) in a payment or card field submits a payment: it is one, even where a free run does not ask
-        var paysField = false
-        if session.freeRun && session.fullTrust && LiveRules.enterSubmits(category: category, keys: keys, typed: typedByKeys, focused: focus),
-           FullTrust.paysField(focus?.names ?? []) {
-            paysField = true; reasons.insert(.moneyTitle); tier = .L3; covered = []
-        }
         var trusted: FullTrust.Outcome? = nil
         if session.freeRun && session.fullTrust && tier == .L3 && covered.isEmpty {
-            switch FullTrust.outcome(reasons: reasons, names: (hit?.names ?? [nil]) + (dropHit?.names ?? []), pays: pays || paysField) {
+            switch FullTrust.outcome(reasons: reasons, names: (hit?.names ?? [nil]) + (dropHit?.names ?? []), pays: pays) {
             case .runs:
                 let start = tierOf(free: true)
                 tier = start < .L3 ? start : (action == .coordinate ? .L2F : .L2)

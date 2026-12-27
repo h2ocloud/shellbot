@@ -211,6 +211,27 @@ extension SelfTest {
         try expect(r.status == "waiting_for_person" && r.result?["if_no_answer"] as? String == "goes_on"
                    && rig.services.unansweredTimers.last?.0 == r.result?["approval_id"] as? String, "a delete: a panel on a 10-second timer")
         if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny) }
+        // full trust and a grant that covers sending on a listed site: Enter in a form field runs under the grant, but Enter
+        // in a card field (or a line break partway through what is typed there) is a payment no grant covers
+        let rig3 = Rig()
+        rig3.services.sitesText = "\(site)\n"
+        let f3 = FakeLive()
+        f3.front = RunningApp(name: "Google Chrome", bundleID: chrome, pid: 505, active: true)
+        _ = ask(rig3, bound(), apps: [chrome], grant: GrantChoice(hours: 2, kinds: [.send], sites: true), live: f3, full: true)
+        try expect(rig3.policy.session(for: paneA)?.fullTrust == true, "full trust with a listed-site grant")
+        f3.pages = ["https://\(site)/form"]
+        f3.focusedHit = HitInfo(role: "AXTextField", title: "Name", pid: 505, bundleID: chrome)
+        try runs(try step(rig3, bound(), f3, "key", ["keys": "enter"]), f3, "full trust: Enter in a form field on a listed site, send granted", kinds: ["send"])
+        f3.focusedHit = HitInfo(role: "AXTextField", title: "Card number", pid: 505, bundleID: chrome)
+        for (tool, args) in [("key", ["keys": "enter"] as [String: Any]), ("type", ["text": "4111\n9"])] {
+            let (p, before) = try step(rig3, bound(), f3, tool, args)
+            try expect(p.status == "waiting_for_person" && p.result?["if_no_answer"] as? String == "skipped",
+                       "full trust, send granted, listed site: \(tool) in a card field waits as a payment: \(p.status) \(p.result ?? [:])")
+            guard let id = p.result?["approval_id"] as? String else { throw TestFailure(message: "no step") }
+            rig3.services.results[id]?(.unanswered)
+            let done = rig3.settle(bound(), id)
+            try expect(done.status == "skipped_no_answer" && f3.performed.count == before, "no answer: skipped, nothing done: \(done.status)")
+        }
         // a grant made without the box gives none
         let rig2 = Rig()
         _ = ask(rig2, bound(), apps: [chrome], grant: GrantChoice(hours: 2, kinds: [.send], sites: false), live: FakeLive())
@@ -426,6 +447,10 @@ extension SelfTest {
         try runs(try step(rig, c, fake, "key", ["keys": "enter"]), fake, "Enter in a form field on a listed site", kinds: ["send"])
         fake.pages = ["https://other.example.org/form"]
         try asks(rig, c, fake, try step(rig, c, fake, "key", ["keys": "enter"]), "Enter in a form field on another site")
+        // Enter in a card field on that same listed site: a payment, which no grant covers
+        fake.pages = ["https://\(site)/form"]
+        fake.focusedHit = HitInfo(role: "AXTextField", title: "Card number", pid: 505, bundleID: chrome)
+        try asks(rig, c, fake, try step(rig, c, fake, "key", ["keys": "enter"]), "Enter in a card field on a listed site, send granted")
         let (rs, fs) = try rigWith(GrantChoice(hours: 1, kinds: [.delete], sites: true), sites: "\(site)\n")
         fs.pages = ["https://\(site)/form"]
         fs.focusedHit = HitInfo(role: "AXTextField", title: "Name", pid: 505, bundleID: chrome)
