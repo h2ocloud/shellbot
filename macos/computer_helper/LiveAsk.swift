@@ -448,7 +448,8 @@ enum FullTrust {
 
     /// `names`: every name of the target (and of where a drag ends). `pays`: the AI said the step pays.
     static func outcome(reasons: Set<AskReason>, names: [String?], pays: Bool = false) -> Outcome {
-        if pays || names.contains(where: { GrantRules.has($0, GrantRules.moneyWords) || CommitRules.hasWholeWord($0) }) { return .money }
+        if pays || reasons.contains(.moneyTitle)
+            || names.contains(where: { GrantRules.has($0, GrantRules.moneyWords) || CommitRules.hasWholeWord($0) }) { return .money }
         if reasons.isEmpty { return .goesOn }       // it asks for something no reason names: not run unseen
         return reasons.contains(where: pauses) ? .goesOn : .runs
     }

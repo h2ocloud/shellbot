@@ -538,6 +538,31 @@ else:
                                                               if "commit" in t["inputSchema"]["properties"]))
     check("the guide tells the AI about full trust", "Full trust (\"full_trust\" in mac_status" in cu.LIVE_GUIDE)
 
+    started = []
+    real_popen = cu.subprocess.Popen
+    cu.subprocess.Popen = lambda argv, **kw: started.append((argv, kw))
+    try:
+        cu._phone(cu.PHONE_SKIPPED)
+    finally:
+        cu.subprocess.Popen = real_popen
+    argv, kw = started[0] if started else ([], {})
+    check("the phone: sfctl notify --status QUESTION with the message, started apart and not waited for",
+          len(started) == 1 and argv[0] == sys.executable and Path(argv[1]).name == "sfctl.py" and Path(argv[1]).is_file()
+          and argv[2:] == ["notify", "--status", "QUESTION", "--message", cu.PHONE_SKIPPED] and kw.get("start_new_session") is True
+          and kw.get("stdin") == subprocess.DEVNULL, (argv, kw))
+    rc = subprocess.run([sys.executable, str(Path(argv[1])), "notify", "--status", "QUESTION", "--message", "x", "--dry-run"],
+                        capture_output=True, text=True, timeout=60).returncode if argv else -1
+    check("sfctl takes that command line (dry run: nothing sent)", rc == 0, rc)
+    cu.subprocess.Popen = lambda *a, **k: (_ for _ in ()).throw(OSError("no"))
+    try:
+        cu._phone("x")
+        quiet = True
+    except Exception:
+        quiet = False
+    finally:
+        cu.subprocess.Popen = real_popen
+    check("a phone that cannot be told never breaks the reply", quiet)
+
     print("── every refusal code")
     bad = []
     for code in sorted(cu.SENTENCES):

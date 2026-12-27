@@ -41,6 +41,7 @@ extension SelfTest {
         ("test_a_delete_only_background_grant_closes_a_window_by_its_close_button_without_asking", testDeleteGrantClosesInBackground),
         ("test_background_only_when_asked_and_ticked_reads_a_named_apps_own_window_without_a_picture", testBackgroundMade),
         ("test_background_steps_by_element_only_re_read_no_pointer_and_stop_when_the_app_comes_forward", testBackgroundSteps),
+        ("test_a_full_trust_grant_starts_full_trust_sessions_that_keep_every_limit", testFullTrustGrantSessions),
     ]
 
     // MARK: the rules
@@ -167,13 +168,56 @@ extension SelfTest {
 
     /// A live free-run request with the window answered: `grant` is what the hand-over part says.
     private static func ask(_ rig: Rig, _ caller: CallerInfo, apps: [String] = [mail], grant: GrantChoice?, live fake: FakeLive? = nil,
-                            minutes: Int = 30) -> (Reply, PanelModel?) {
+                            minutes: Int = 30, full: Bool = false) -> (Reply, PanelModel?) {
         if let f = fake { rig.broker.live = f }
         let r = rig.broker.handle(line: req("session_request", ["apps": apps, "reason": "test", "live": true]), caller: caller)
         guard r.status == "waiting_for_person", let id = r.result?["approval_id"] as? String else { return (r, nil) }
         let model = rig.services.presented.last?.model
-        rig.services.results[id]?(.allow(foreground: false, live: true, freeMinutes: minutes, grant: grant))
+        rig.services.results[id]?(.allow(foreground: false, live: true, freeMinutes: minutes, grant: grant, fullTrust: full))
         return (r, model)
+    }
+
+    /// A grant made in a window with "hand it all over" ticked: the sessions it starts without a window have full trust, and
+    /// keep every limit of it (finance apps refused, a payment skipped without an answer, a delete on a 10-second timer).
+    static func testFullTrustGrantSessions() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        let chrome = "com.google.Chrome"
+        let (first, _) = ask(rig, bound(), apps: [chrome], grant: GrantChoice(hours: 2, kinds: [.send], sites: false), live: fake, full: true)
+        try expect(first.status == "waiting_for_person" && rig.policy.grant(for: paneA)?.fullTrust == true, "the window's grant carries full trust")
+        rig.clock.t += 600
+        let again = rig.broker.handle(line: req("session_request", ["apps": [chrome], "reason": "next", "live": true]), caller: bound())
+        let s = rig.policy.session(for: paneA)
+        try expect(again.status == "approved" && s?.byGrant == true && s?.freeRun == true && s?.fullTrust == true,
+                   "a session of the grant, without a window, has full trust: \(again.status)")
+        func click(_ hit: HitInfo, _ extra: [String: Any] = [:]) throws -> Reply {
+            guard let seq = rig.lookSeq(bound()) else { throw TestFailure(message: "no seq") }
+            fake.hit = hit
+            var a: [String: Any] = ["x": 400, "y": 300, "seq": seq]
+            a.merge(extra) { $1 }
+            return rig.broker.handle(line: req("click", a), caller: bound())
+        }
+        var before = fake.performed.count
+        var r = try click(HitInfo(role: "AXButton", title: "Chart", pid: 700, bundleID: "com.apple.stocks"))
+        try expect(r.status == "blocked_app" && fake.performed.count == before, "a finance app: refused: \(r.status)")
+        before = fake.performed.count
+        r = try click(HitInfo(role: "AXButton", title: "Pay now", pid: 500, bundleID: chrome))
+        try expect(r.status == "waiting_for_person" && r.result?["if_no_answer"] as? String == "skipped", "a payment waits: \(r.result ?? [:])")
+        guard let pay = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step") }
+        rig.services.results[pay]?(.unanswered)
+        r = rig.settle(bound(), pay)
+        try expect(r.status == "skipped_no_answer" && fake.performed.count == before, "no answer: the payment is skipped: \(r.status)")
+        r = try click(HitInfo(role: "AXButton", title: "Delete", pid: 500, bundleID: chrome))
+        try expect(r.status == "waiting_for_person" && r.result?["if_no_answer"] as? String == "goes_on"
+                   && rig.services.unansweredTimers.last?.0 == r.result?["approval_id"] as? String, "a delete: a panel on a 10-second timer")
+        if let id = r.result?["approval_id"] as? String { rig.services.results[id]?(.deny) }
+        // a grant made without the box gives none
+        let rig2 = Rig()
+        _ = ask(rig2, bound(), apps: [chrome], grant: GrantChoice(hours: 2, kinds: [.send], sites: false), live: FakeLive())
+        rig2.clock.t += 600
+        _ = rig2.broker.handle(line: req("session_request", ["apps": [chrome], "reason": "next", "live": true]), caller: bound())
+        try expect(rig2.policy.grant(for: paneA)?.fullTrust == false && rig2.policy.session(for: paneA)?.fullTrust == false,
+                   "without the box: neither the grant nor its sessions")
     }
 
     static func testMadeAndMatched() throws {

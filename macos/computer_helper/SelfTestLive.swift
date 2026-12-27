@@ -2969,7 +2969,10 @@ extension SelfTest {
         try expect(FullTrust.outcome(reasons: [.sendTitle], names: ["送出訂單"]) == .money, "a name with a money word wins over send")
         try expect(FullTrust.outcome(reasons: [.moneyTitle], names: ["Place a bid"]) == .money, "a whole money word: money")
         try expect(FullTrust.outcome(reasons: [.cannotRead], names: [nil], pays: true) == .money, "the AI says it pays: money, even unread")
-        try expect(FullTrust.outcome(reasons: [.moneyTitle], names: ["Confirm"]) == .goesOn, "an important word but no money word: goes on")
+        try expect(FullTrust.outcome(reasons: [.moneyTitle], names: [nil]) == .money, "the money reason alone: money, whatever the names")
+        try expect(FullTrust.outcome(reasons: [.mixedTitle, .moneyTitle, .deleteTitle], names: [nil]) == .money, "money with another kind: money")
+        try expect(FullTrust.outcome(reasons: [.formEnter], names: ["Confirm"]) == .runs,
+                   "the known limit: a page's plain Confirm or Enter is not known to pay (the window and the AI's guide say so)")
     }
 
     static func testFullTrustRuns() throws {

@@ -828,7 +828,7 @@ extension Broker {
         // types a password or that the AI marked (a panel that goes on by itself) and one that pays (a panel, skipped without
         // an answer). Finance apps never get here (refused above).
         var trusted: FullTrust.Outcome? = nil
-        if session.fullTrust && tier == .L3 && covered.isEmpty {
+        if session.freeRun && session.fullTrust && tier == .L3 && covered.isEmpty {
             switch FullTrust.outcome(reasons: reasons, names: (hit?.names ?? [nil]) + (dropHit?.names ?? []), pays: pays) {
             case .runs:
                 let start = tierOf(free: true)
