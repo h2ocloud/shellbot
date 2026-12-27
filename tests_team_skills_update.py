@@ -608,6 +608,30 @@ r = refused(lambda: tu.apply(p5, bots5.parent / f"{bots5.name}-backup2", now=p5[
 tu._opendir = real_open
 check("  opened through a link that is gone again: the folder held is not the one in the bots' folder, refused",
       r == "link" and read(out5 / "skills" / "tidy-notes" / "SKILL.md") == b"# v1\n" and read(r5 / "tidy-notes" / "SKILL.md") == b"# v1\n", r)
+real_realpath = os.path.realpath
+
+
+def resolved_without_link(path, *a, **k):
+    if str(path) != str(r5):
+        return real_realpath(path, *a, **k)
+    swap_x(False)                                            # the link is there all along, but while the path is resolved
+    try:
+        return real_realpath(path, *a, **k)
+    finally:
+        swap_x(True)
+
+
+swap_x(True)
+os.path.realpath = resolved_without_link
+try:
+    p5 = value(lambda: tu.prepare(lib, "bot:x", r5, f5, m5b, "fp", base=bots5))
+    r = refused(lambda: tu.apply(p5, bots5.parent / f"{bots5.name}-backup3", now=p5["made"] + 1))
+finally:
+    os.path.realpath = real_realpath
+    swap_x(False)
+check("  the link there all along but while the path is resolved (plan and yes): refused, outside not touched",
+      r == "link" and read(out5 / "skills" / "tidy-notes" / "SKILL.md") == b"# v1\n" and (out5 / "skills" / "tidy-notes" / "mine.md").exists()
+      and read(r5 / "tidy-notes" / "SKILL.md") == b"# v1\n", r)
 
 lb = TMP / "r5-bk-link"
 os.symlink(TMP, lb)

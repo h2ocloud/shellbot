@@ -399,6 +399,29 @@ def _device(path: Path) -> int:
     return os.stat(path).st_dev
 
 
+def _held_in(fd: int, root, base) -> bool:
+    """The folder held open (`fd`) is one in `base`: walked down from `base` to where `root` leads, one folder at a time
+    and never through a link, the folder reached is the one held. One look, so a link put back between two looks at the
+    path cannot pass."""
+    try:
+        real, top = os.path.realpath(root), os.path.realpath(base)
+        if not _inside(real, top):
+            return False
+        cur = _opendir(top)
+        try:
+            for part in Path(os.path.relpath(real, top)).parts:
+                if part != ".":
+                    nxt = _opendir(part, cur)
+                    os.close(cur)
+                    cur = nxt
+            a, b = os.fstat(cur), os.fstat(fd)
+        finally:
+            os.close(cur)
+    except (OSError, Refused):
+        return False
+    return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+
+
 def _inside(a: str, b: str) -> bool:
     return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
 
@@ -448,13 +471,8 @@ def apply(plan: dict, backup_dir: Path, roots=(), now: float = None) -> str:
         raise Refused("link")
     rfd = _opendir(root)                                    # from here on, everything in the skills folder goes through it
     try:
-        if plan.get("base") is not None:                    # a bot's: the one held is the one in the bots' folder
-            try:
-                held, now_at = os.fstat(rfd), os.stat(root)
-            except OSError:
-                raise Refused("link")
-            if (held.st_dev, held.st_ino) != (now_at.st_dev, now_at.st_ino) or not _root_ok(root, plan["base"]):
-                raise Refused("link")
+        if plan.get("base") is not None and not _held_in(rfd, root, plan["base"]):   # a bot's: the one held is in bots/
+            raise Refused("link")
         try:
             ident = _ident(folder.name, rfd)
         except OSError:
