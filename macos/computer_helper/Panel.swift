@@ -67,6 +67,12 @@ struct PanelStrings: Equatable {
     let webAppWarn: String
     /// A plain hint on a step panel (never a warning); %@ = the free-run checkbox's label as the session request panel shows it.
     let freeHint: String
+    /// "Hand it all over": its box and note on the session request panel; on a step's panel, what happens without an answer
+    /// (%d = FullTrust.seconds).
+    var fullBox = ""
+    var fullNote = ""
+    var fullGoesOn = ""
+    var fullMoneyWaits = ""
 
     static let en = PanelStrings(
         title: "An AI program asks to operate apps on this Mac",
@@ -116,7 +122,11 @@ struct PanelStrings: Equatable {
         noFocusWarn: "It could not be read which field or button this goes to, so this step waits for you",
         pageKeyWarn: "This key goes to something in a web page that is not a text field, where a page can give a key any meaning, so this step waits for you",
         webAppWarn: "This app does not let ShellBot read its buttons reliably, so its steps wait for you",
-        freeHint: "Asked at every step? Next time you allow, leave \u{201C}%@\u{201D} ticked (sending, deleting, paying and terminals still ask)")
+        freeHint: "Asked at every step? Next time you allow, leave \u{201C}%@\u{201D} ticked (sending, deleting, paying and terminals still ask)",
+        fullBox: "Hand it all over to the AI (experimental)",
+        fullNote: "Nothing is asked step by step. Only deleting, closing, publishing, granting access, making a key or typing a password shows a window: if you do not answer in 10 seconds, it goes on. A step that can be seen to pay or move money waits for you: without an answer in 10 seconds it is skipped and sent to your phone. A button whose name cannot be read or does not show it pays (a plain “Confirm”) may run. With this box the apps listed above are no longer a limit: other apps are not asked either, and commands in a terminal run, deletes included. Sending is not asked: an AI misled by text in a page or a message can send without asking you.",
+        fullGoesOn: "Hand it all over: without an answer this step goes on by itself in %d seconds. Deny to stop it.",
+        fullMoneyWaits: "Hand it all over: this step pays or moves money. Without an answer in %d seconds it is skipped (not done) and sent to your phone.")
 
     static let zhHant = PanelStrings(
         title: "有 AI 程式要求操作這台 Mac 上的 App",
@@ -164,7 +174,11 @@ struct PanelStrings: Equatable {
         noFocusWarn: "讀不到這會送到哪個欄位或按鈕，所以這一步等你決定",
         pageKeyWarn: "這個按鍵會送到網頁裡不是輸入欄的地方，網頁可以讓按鍵做任何事，所以這一步等你決定",
         webAppWarn: "這個 App 的按鈕名稱讀不準，所以每一步都等你決定",
-        freeHint: "每一步都要問？下次允許時讓「%@」保持勾選（傳送、刪除、付款、終端機仍會問）")
+        freeHint: "每一步都要問？下次允許時讓「%@」保持勾選（傳送、刪除、付款、終端機仍會問）",
+        fullBox: "全權交給 AI（實驗）",
+        fullNote: "不會一步一步問。只有刪除、關閉、發布、開權限、產生金鑰、打密碼會跳出視窗，10 秒內你沒回應就照做。看得出是付款或轉帳的步驟會等你：10 秒內沒回應就跳過不做，並通知你的手機；按鈕讀不到名稱、或名稱看不出是付款（例如只寫「確認」）時，可能直接做。勾了這格，上面「只限列出的 App」就不再適用：清單外的 App 也不再問，終端機裡的指令直接執行，包括刪除。送出不會再問：AI 若被網頁或訊息裡的文字誤導，會直接送出。",
+        fullGoesOn: "全權交給 AI：你沒回應的話，這一步 %d 秒後自己繼續。要擋就按拒絕。",
+        fullMoneyWaits: "全權交給 AI：這一步會付款或轉帳。%d 秒內沒回應就跳過不做，並通知你的手機。")
 
     /// The free-run checkbox's label as the panel shows it, without the colon that leads into the lengths beside it.
     var freeBoxName: String {
@@ -327,10 +341,17 @@ struct PanelModel: Equatable {
 }
 
 enum PanelResult: Equatable {
-    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0, grant: GrantChoice? = nil, background: Bool = false)
+    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0, grant: GrantChoice? = nil, background: Bool = false,
+               fullTrust: Bool = false)
     case deny
     /// A hand-over panel: the person clicked the button, or closed the window.
     case handBack
+    /// A step's panel under "hand it all over": nobody answered within FullTrust.seconds (only the helper's timer closes it so).
+    case unanswered
+
+    /// The countdown ran out. A Deny the click gate ignored (not a real click, or the window was covered as it was pressed) still
+    /// counts: the person tried to stop it, so it must not go on. Without one it is unanswered.
+    static func whenUnanswered(denyTried: Bool) -> PanelResult { denyTried ? .deny : .unanswered }
 }
 
 /// How the window for a live request opens. For a verified AI that named its apps both boxes, "Live" and "don't ask each
@@ -358,17 +379,21 @@ struct PanelBoxes: Equatable {
     /// "Hand it over" and its kinds (nil: not offered). The internal sites box is not part of "Select all".
     var grant: Bool? = nil
     var kinds: Set<GrantKind> = []
+    /// "Hand it all over" (nil: not offered). "Select all" leaves it as it is: it is ticked only on its own.
+    var full: Bool? = nil
 
     var foregroundShown: Bool { foreground || live == true }
     var foregroundIsChoice: Bool { live != true }
     /// Every box this panel has, ticked: the hand-over and its three kinds too. It adds no box.
     var selectingAll: PanelBoxes {
         PanelBoxes(foreground: true, live: live.map { _ in true }, free: free.map { _ in true }, grant: grant.map { _ in true },
-                   kinds: grant == nil ? kinds : Set(GrantKind.allCases))
+                   kinds: grant == nil ? kinds : Set(GrantKind.allCases), full: full)
     }
     var allShown: Bool { foregroundShown && live != false && free != false && grant != false && (grant == nil || kinds.count == GrantKind.allCases.count) }
     /// The hand-over counts only with Live and "don't ask each step" ticked.
     var grantAvailable: Bool { live == true && free == true }
+    /// "Hand it all over" counts only with Live and "don't ask each step" ticked.
+    var fullAvailable: Bool { live == true && free == true }
 }
 
 /// Does a click land inside a control? Both arguments are in window coordinates.
@@ -573,6 +598,8 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     private var foregroundChosen = false
     private var liveBox: FirstClickButton?
     private var freeBox: FirstClickButton?
+    private var fullBox: FirstClickButton?
+    private var denyTried = false
     private var minuteButtons: [FirstClickButton] = []
     private var grantSection: GrantSection?
     private var backgroundBox: FirstClickButton?
@@ -752,6 +779,19 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
                     let fn = label(s.freeNote + (model.apps.isEmpty ? s.freeForAll : s.freeForListed), size: 11)
                     fn.textColor = .systemRed
                     stack.addArrangedSubview(fn)
+                    // "Hand it all over": never ticked unless the person ticks it, gated like the other boxes.
+                    let fb = FirstClickButton()
+                    fb.setButtonType(.switch)
+                    fb.title = s.fullBox
+                    fb.target = self
+                    fb.action = #selector(fullToggled)
+                    fb.state = .off
+                    fb.onMouseDown = { [weak self] in self?.pressBegan(cleanFor: CoverGate.cleanSeconds) }
+                    fullBox = fb
+                    stack.addArrangedSubview(fb)
+                    let fln = label(s.fullNote, size: 11)
+                    fln.textColor = .systemRed
+                    stack.addArrangedSubview(fln)
                     if model.grantOffered {
                         let section = GrantSection(strings: GrantStrings.choose(languages: model.strings == .zhHant ? ["zh-Hant"] : ["en"]),
                                                    accepts: { [weak self] c, n in self?.accepts(c, n) ?? false },
@@ -898,7 +938,8 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
 
     private var boxes: PanelBoxes {
         PanelBoxes(foreground: foregroundChosen, live: liveBox.map { $0.state == .on }, free: freeBox.map { $0.state == .on },
-                   grant: grantSection.map { $0.boxes.grant }, kinds: grantSection?.boxes.kinds ?? [])
+                   grant: grantSection.map { $0.boxes.grant }, kinds: grantSection?.boxes.kinds ?? [],
+                   full: fullBox.map { $0.state == .on })
     }
 
     /// "Select all": ticks every box of this panel. A control like the others (a hardware click on a clean panel, or
@@ -919,6 +960,7 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         foregroundBox?.state = b.foregroundShown ? .on : .off
         foregroundBox?.isEnabled = b.foregroundIsChoice
         grantSection?.setAvailable(b.grantAvailable)
+        fullBox?.isEnabled = b.fullAvailable
         selectAllButton?.isEnabled = !b.allShown
         updateAllowTitle()
     }
@@ -935,6 +977,12 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         if !accepts(box, "live") {
             box.state = (box.state == .on) ? .off : .on
         }
+        boxesChanged()
+    }
+
+    @objc private func fullToggled() {
+        guard !finished, let box = fullBox else { return }
+        if !accepts(box, "full") { box.state = (box.state == .on) ? .off : .on }
         boxesChanged()
     }
 
@@ -968,13 +1016,14 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
             let live = liveBox?.state == .on
             let free = live && freeBox?.state == .on ? chosenMinutes : 0
             finish(.allow(foreground: foregroundChosen, live: live, freeMinutes: free, grant: free > 0 ? grantSection?.choice : nil,
-                          background: live && backgroundBox?.state == .on))
+                          background: live && backgroundBox?.state == .on,
+                          fullTrust: free > 0 && fullBox?.state == .on && boxes.fullAvailable))
         }
     }
 
     @objc private func denyClicked() {
         guard !finished else { return }
-        guard accepts(denyButton, "deny") else { return }
+        guard accepts(denyButton, "deny") else { denyTried = true; return }
         finish(.deny)
     }
 
@@ -995,6 +1044,11 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     /// Closes the panel without a person's answer (timeout, stop key, sleep): a denial, or handed back.
     func dismiss() {
         if !finished { finish(closeResult) }
+    }
+
+    /// "Hand it all over": nobody answered this step's panel in time. On the main thread, once: an answer that came first stands.
+    func closeUnanswered() {
+        if !finished { finish(PanelResult.whenUnanswered(denyTried: denyTried)) }
     }
 
     private func finish(_ result: PanelResult) {

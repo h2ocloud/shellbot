@@ -70,6 +70,8 @@ struct Grant {
     var stats = GrantStats()
     /// The window's background box was shown and ticked: only then may the grant's sessions be background ones.
     var background = false
+    /// "Hand it all over" was ticked with it: the grant's sessions have it too (Session.fullTrust).
+    var fullTrust = false
 }
 
 /// How one step of a grant's session went, for its count.

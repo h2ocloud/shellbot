@@ -157,12 +157,13 @@ extension Rig {
 
     /// A live session with "don't ask each step" for `minutes`, as the panel would give it.
     @discardableResult
-    func grantFree(_ caller: CallerInfo, live fake: FakeLive, minutes: Int = 30, liveTicked: Bool = true, apps: [String] = []) -> Session? {
+    func grantFree(_ caller: CallerInfo, live fake: FakeLive, minutes: Int = 30, liveTicked: Bool = true, apps: [String] = [],
+                   full: Bool = false) -> Session? {
         broker.live = fake
         let r = broker.handle(line: req("session_request", ["apps": apps, "reason": "test", "live": true]),
                               caller: caller)
         guard r.status == "waiting_for_person", let id = (r.result?["approval_id"]) as? String else { return nil }
-        services.results[id]?(.allow(foreground: false, live: liveTicked, freeMinutes: minutes))
+        services.results[id]?(.allow(foreground: false, live: liveTicked, freeMinutes: minutes, fullTrust: full))
         return policy.session(for: caller.pane)
     }
 
@@ -241,6 +242,14 @@ extension SelfTest {
         ("test_hit_under_the_frame_skips_macos_screen_layers_and_finds_the_app", testHitUnderFrameOwner),
         ("test_hit_under_the_frame_terminal_and_send_still_ask_unread_asks", testHitUnderFrameAsks),
         ("test_free_run_refuses_finance_apps", testFreeRunFinance),
+        ("test_full_trust_needs_a_free_run_and_its_own_box", testFullTrustGrant),
+        ("test_full_trust_sorts_every_reason", testFullTrustSorting),
+        ("test_full_trust_runs_what_a_free_run_asked", testFullTrustRuns),
+        ("test_full_trust_delete_goes_on_after_10_seconds_unless_denied", testFullTrustGoesOn),
+        ("test_full_trust_payment_is_skipped_without_an_answer", testFullTrustMoney),
+        ("test_full_trust_finance_apps_still_refused", testFullTrustFinance),
+        ("test_full_trust_enter_in_a_payment_or_card_field_pays", testFullTrustPaymentFields),
+        ("test_full_trust_going_on_by_itself_checks_the_front_app_and_the_person_again", testFullTrustGoesOnChecksAgain),
         ("test_free_run_is_logged_and_ends_with_lock_stop_or_time", testFreeRunLogAndEnd),
         ("test_real_backend_image_helpers_without_permissions", testRealImageHelpers),
         ("test_fx_flags_absent_or_odd_is_on_only_false_is_off", testFxFlags),
@@ -2921,5 +2930,261 @@ extension SelfTest {
         let text = files.isEmpty ? "" : ((try? String(contentsOfFile: dir + "/" + files[0], encoding: .utf8)) ?? "")
         try expect(text.contains("\"voice:switched:s408:0.92\"") && text.contains("\"voice:switched_off\""), "audit decisions")
         try expect(!text.contains("Research") && !text.contains("notes"), "the tab's name is never written down")
+    }
+
+    // MARK: "hand it all over" (full trust, 12/28)
+
+    static func testFullTrustGrant() throws {
+        let fake = FakeLive()
+        let a = Rig()
+        let full = a.grantFree(callerIn(paneA), live: fake, full: true)
+        try expect(full?.freeRun == true && full?.fullTrust == true, "free run + its box: full trust")
+        let st = a.broker.handle(line: req("status"), caller: callerIn(paneA))
+        try expect((st.result?["session"] as? [String: Any])?["full_trust"] as? Bool == true, "status says full_trust: \(st.result ?? [:])")
+        let b = Rig()
+        try expect(b.grantFree(callerIn(paneA), live: FakeLive(), full: false)?.fullTrust == false, "the box not ticked: no full trust")
+        let c = Rig()
+        let noFree = c.grantFree(callerIn(paneA), live: FakeLive(), minutes: 0, full: true)
+        try expect(noFree?.freeRun == false && noFree?.fullTrust == false, "without don't-ask-each-step the box counts for nothing")
+        let d = Rig()
+        let noLive = d.grantFree(callerIn(paneA), live: FakeLive(), liveTicked: false, full: true)
+        try expect(noLive?.fullTrust != true, "without live: no full trust")
+        // the window: never ticked by "Select all", offered only with live and a free run
+        let boxes = PanelBoxes(foreground: false, live: true, free: true, grant: nil, kinds: [], full: false)
+        try expect(boxes.selectingAll.full == false, "Select all leaves hand-it-all-over as it is")
+        try expect(boxes.fullAvailable && !PanelBoxes(foreground: false, live: true, free: false, full: false).fullAvailable
+                   && !PanelBoxes(foreground: false, live: false, free: true, full: false).fullAvailable, "offered only with live + free run")
+        try expect(!PanelStrings.en.fullBox.isEmpty && !PanelStrings.zhHant.fullBox.isEmpty && PanelStrings.zhHant.fullMoneyWaits.contains("%d"),
+                   "the box and the step lines have their words in both languages")
+        // the window does not promise more than it keeps: sending is not asked, and a payment is known only by its name or the AI's mark
+        try expect(PanelResult.whenUnanswered(denyTried: true) == .deny && PanelResult.whenUnanswered(denyTried: false) == .unanswered,
+                   "a Deny the click gate ignored stops the countdown")
+        for t in [PanelStrings.en.fullNote, PanelStrings.zhHant.fullNote] {
+            try expect((t.contains("Confirm") || t.contains("確認")) && (t.contains("misled") || t.contains("誤導"))
+                       && (t.contains("terminal") || t.contains("終端機")) && (t.contains("other apps") || t.contains("清單外")),
+                       "the note says what is not asked, what is not known to pay, other apps and the terminal: \(t)")
+        }
+    }
+
+    static func testFullTrustSorting() throws {
+        try expect(FullTrust.outcome(reasons: [], names: [nil]) == .goesOn, "asks for no named reason: a panel that goes on")
+        try expect(FullTrust.outcome(reasons: [.cannotRead, .outside, .browserUnmeasured, .unread], names: [nil]) == .runs,
+                   "could not read, outside the apps, a browser not measured: runs")
+        try expect(FullTrust.outcome(reasons: [.sendTitle, .webSend, .mailSend, .powerTool, .paste], names: ["Send"]) == .runs, "sending, terminals, a paste: run")
+        try expect(FullTrust.outcome(reasons: [.deleteTitle], names: ["Delete"]) == .goesOn, "delete: goes on")
+        try expect(FullTrust.outcome(reasons: [.closeKey], names: [nil]) == .goesOn, "cmd+w: goes on")
+        try expect(FullTrust.outcome(reasons: [.password], names: [nil]) == .goesOn && FullTrust.outcome(reasons: [.aiMarked], names: [nil]) == .goesOn,
+                   "a password, the AI's commit: go on")
+        try expect(FullTrust.outcome(reasons: [.moneyTitle], names: ["Pay now"]) == .money, "pay: money")
+        try expect(FullTrust.outcome(reasons: [.sendTitle], names: ["送出訂單"]) == .money, "a name with a money word wins over send")
+        try expect(FullTrust.outcome(reasons: [.moneyTitle], names: ["Place a bid"]) == .money, "a whole money word: money")
+        try expect(FullTrust.outcome(reasons: [.cannotRead], names: [nil], pays: true) == .money, "the AI says it pays: money, even unread")
+        try expect(FullTrust.outcome(reasons: [.moneyTitle], names: [nil]) == .money, "the money reason alone: money, whatever the names")
+        try expect(FullTrust.outcome(reasons: [.mixedTitle, .moneyTitle, .deleteTitle], names: [nil]) == .money, "money with another kind: money")
+        try expect(FullTrust.outcome(reasons: [.moneyTitle], names: ["立即下標"]) == .money && FullTrust.outcome(reasons: [.aiMarked], names: ["確認扣繳"]) == .money,
+                   "a bid and a debit: money")
+        try expect(FullTrust.paysField(["卡號"]) && FullTrust.paysField(["CVV"]) && FullTrust.paysField(["付款金額"]) && !FullTrust.paysField(["地址"]),
+                   "card and payment fields")
+        try expect(FullTrust.outcome(reasons: [.formEnter], names: ["Confirm"]) == .runs,
+                   "the known limit: a page's plain Confirm or Enter is not known to pay (the window and the AI's guide say so)")
+    }
+
+    static func testFullTrustRuns() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake, full: true)
+        func runs(_ tool: String, _ args: [String: Any], _ label: String) throws {
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            var a = args; a["seq"] = seq
+            let before = fake.performed.count
+            let r = rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
+            try expect(r.status == "done", "\(label) runs: \(r.status) \(r.error ?? "")")
+            try expect(fake.performed.count == before + 1, "\(label) posted")
+        }
+        fake.hit = HitInfo(role: "AXButton", title: "送出", pid: 500, bundleID: "com.google.Chrome")
+        try runs("click", ["x": 400, "y": 300], "a 送出 button in Chrome")
+        fake.front = RunningApp(name: "Slack", bundleID: "com.tinyspeck.slackmacgap", pid: 402, active: true)
+        try runs("key", ["keys": "return"], "Enter in Slack (sends)")
+        try runs("type", ["text": "hello\n"], "a line break typed in Slack")
+        fake.front = RunningApp(name: "Terminal", bundleID: "com.apple.Terminal", pid: 400, active: true)
+        try runs("type", ["text": "ls"], "typing in Terminal")
+        try runs("key", ["keys": "return"], "Enter in Terminal")
+        fake.hit = HitInfo(role: "AXButton", title: "Run", pid: 404, bundleID: "com.apple.ScriptEditor2")
+        try runs("click", ["x": 400, "y": 300], "a Run button in Script Editor")
+        try expect(rig.services.presented.count == 1 && rig.services.unansweredTimers.isEmpty, "no step panel, no timer (only the session window)")
+        // the same steps in a plain free run still ask, and no timer is set there
+        let plain = Rig()
+        let f2 = FakeLive()
+        plain.grantFree(callerIn(paneA), live: f2)
+        f2.hit = HitInfo(role: "AXButton", title: "送出", pid: 500, bundleID: "com.google.Chrome")
+        guard let seq = plain.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        let r = plain.broker.handle(line: req("click", ["x": 400, "y": 300, "seq": seq]), caller: callerIn(paneA))
+        try expect(r.status == "waiting_for_person" && plain.services.unansweredTimers.isEmpty && r.result?["if_no_answer"] == nil,
+                   "without full trust: asks as before, waits for the person: \(r.status) \(r.result ?? [:])")
+    }
+
+    static func testFullTrustGoesOn() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake, full: true)
+        func ask(_ tool: String, _ args: [String: Any], _ label: String) throws -> String {
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            var a = args; a["seq"] = seq
+            let before = fake.performed.count
+            let r = rig.broker.handle(line: req(tool, a), caller: callerIn(paneA))
+            try expect(r.status == "waiting_for_person", "\(label) shows a panel: \(r.status) \(r.error ?? "")")
+            try expect(r.result?["if_no_answer"] as? String == "goes_on" && r.result?["seconds"] as? Int == 10, "\(label): goes on in 10 s: \(r.result ?? [:])")
+            try expect(fake.performed.count == before, "\(label): nothing done before the answer or the 10 seconds")
+            guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step") }
+            try expect(rig.services.unansweredTimers.last.map { $0.0 == id && $0.1 == 10 } == true, "\(label): a 10-second timer for its panel")
+            let m = rig.services.presented.last?.model
+            try expect(m?.actionLines.contains { $0.warn && $0.text == String(format: m!.strings.fullGoesOn, 10) } == true, "\(label): the panel says it goes on")
+            return id
+        }
+        fake.hit = HitInfo(role: "AXButton", title: "Delete", pid: 500, bundleID: "com.google.Chrome")
+        var before = fake.performed.count
+        var id = try ask("click", ["x": 400, "y": 300], "a Delete button")
+        rig.services.results[id]?(.unanswered)
+        var r = rig.settle(callerIn(paneA), id)
+        try expect(r.status == "approved" && r.result?["auto"] as? String == "no_answer" && fake.performed.count == before + 1,
+                   "no answer in 10 s: it went on, and says so: \(r.status) \(r.result ?? [:])")
+        // the person's deny before the 10 seconds stands; the timer after it changes nothing
+        before = fake.performed.count
+        id = try ask("click", ["x": 400, "y": 300], "a Delete button again")
+        rig.services.results[id]?(.deny)
+        rig.services.results[id]?(.unanswered)
+        r = rig.settle(callerIn(paneA), id)
+        try expect(r.status == "denied" && fake.performed.count == before, "denied first: not done: \(r.status) \(r.error ?? "")")
+        // the person's allow before the 10 seconds: done, not marked auto
+        before = fake.performed.count
+        id = try ask("click", ["x": 400, "y": 300], "a Delete button, allowed")
+        rig.services.results[id]?(.allow(foreground: false, live: false))
+        r = rig.settle(callerIn(paneA), id)
+        try expect(r.status == "approved" && r.result?["auto"] == nil && fake.performed.count == before + 1, "allowed by the person: done: \(r.result ?? [:])")
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 500, active: true)
+        id = try ask("key", ["keys": "cmd+w"], "cmd+w")
+        rig.services.results[id]?(.deny)
+        fake.hit = HitInfo(role: "AXButton", title: "OK", pid: 321, bundleID: "com.apple.TextEdit")
+        id = try ask("click", ["x": 400, "y": 300, "commit": true], "a step the AI marked")
+        rig.services.results[id]?(.deny)
+    }
+
+    static func testFullTrustMoney() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake, full: true)
+        func ask(_ args: [String: Any], _ label: String) throws -> String {
+            guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+            var a = args; a["seq"] = seq
+            let r = rig.broker.handle(line: req("click", a), caller: callerIn(paneA))
+            try expect(r.status == "waiting_for_person" && r.result?["if_no_answer"] as? String == "skipped", "\(label): a panel, skipped without an answer: \(r.status) \(r.result ?? [:])")
+            let m = rig.services.presented.last?.model
+            try expect(m?.actionLines.contains { $0.warn && $0.text == String(format: m!.strings.fullMoneyWaits, 10) } == true, "\(label): the panel says it is skipped")
+            guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step") }
+            return id
+        }
+        fake.hit = HitInfo(role: "AXButton", title: "Pay now", pid: 500, bundleID: "com.google.Chrome")
+        var before = fake.performed.count
+        var id = try ask(["x": 400, "y": 300], "a Pay now button")
+        rig.services.results[id]?(.unanswered)
+        var r = rig.settle(callerIn(paneA), id)
+        try expect(r.status == "skipped_no_answer" && r.result?["money"] as? Bool == true && fake.performed.count == before,
+                   "no answer: skipped, nothing done, the AI is told: \(r.status) \(r.error ?? "") \(r.result ?? [:])")
+        before = fake.performed.count
+        id = try ask(["x": 400, "y": 300], "a Pay now button, allowed")
+        rig.services.results[id]?(.allow(foreground: false, live: false))
+        r = rig.settle(callerIn(paneA), id)
+        try expect(r.status == "approved" && fake.performed.count == before + 1, "the person allows: it pays: \(r.status)")
+        fake.hit = HitInfo(role: "AXButton", title: "", pid: 500, bundleID: "com.google.Chrome")
+        before = fake.performed.count
+        id = try ask(["x": 400, "y": 300, "pays": true], "a button without a name the AI says pays")
+        rig.services.results[id]?(.unanswered)
+        r = rig.settle(callerIn(paneA), id)
+        try expect(r.status == "skipped_no_answer" && fake.performed.count == before, "the AI's pays: skipped without an answer")
+    }
+
+    /// Enter in a payment or card field pays; Enter in another field of the page is the known limit.
+    static func testFullTrustPaymentFields() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake, full: true)
+        fake.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 500, active: true)
+        func enter(_ title: String, _ tool: String = "key", _ args: [String: Any] = ["keys": "return"]) throws -> Reply {
+            _ = rig.lookSeq(callerIn(paneA))
+            fake.focusedHit = HitInfo(role: "AXTextField", title: title, pid: 500, bundleID: "com.google.Chrome")
+            return rig.broker.handle(line: req(tool, args), caller: callerIn(paneA))
+        }
+        for name in ["卡號", "Security code", "付款金額"] {
+            let before = fake.performed.count
+            var r = try enter(name)
+            try expect(r.status == "waiting_for_person" && r.result?["if_no_answer"] as? String == "skipped", "Enter in \(name): a payment: \(r.status) \(r.result ?? [:])")
+            guard let id = r.result?["approval_id"] as? String else { throw TestFailure(message: "no step") }
+            rig.services.results[id]?(.unanswered)
+            r = rig.settle(callerIn(paneA), id)
+            try expect(r.status == "skipped_no_answer" && fake.performed.count == before, "Enter in \(name), no answer: not done: \(r.status)")
+        }
+        let typed = try enter("卡號", "type", ["text": "4111\n"])
+        try expect(typed.result?["if_no_answer"] as? String == "skipped", "a typed line break in a card field: a payment too")
+        if let id = typed.result?["approval_id"] as? String { rig.services.results[id]?(.deny) }
+        let other = try enter("地址")
+        try expect(other.status == "done", "the known limit: Enter in another field of the page runs: \(other.status)")
+        // a plain free run is as before (its own card: the window there says paying asks)
+        let plain = Rig()
+        let f2 = FakeLive()
+        plain.grantFree(callerIn(paneA), live: f2)
+        f2.front = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 500, active: true)
+        _ = plain.lookSeq(callerIn(paneA))
+        f2.focusedHit = HitInfo(role: "AXTextField", title: "卡號", pid: 500, bundleID: "com.google.Chrome")
+        let p = plain.broker.handle(line: req("key", ["keys": "return"]), caller: callerIn(paneA))
+        try expect(p.result?["if_no_answer"] == nil, "without full trust nothing here changes: \(p.status)")
+    }
+
+    /// Going on by itself, nobody said yes: what was checked when it was asked is checked again.
+    static func testFullTrustGoesOnChecksAgain() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake, full: true)
+        let chrome = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 500, active: true)
+        func cmdW() throws -> String {
+            fake.front = chrome
+            _ = rig.lookSeq(callerIn(paneA))
+            let r = rig.broker.handle(line: req("key", ["keys": "cmd+w"]), caller: callerIn(paneA))
+            guard r.result?["if_no_answer"] as? String == "goes_on", let id = r.result?["approval_id"] as? String else {
+                throw TestFailure(message: "cmd+w should go on: \(r.status) \(r.result ?? [:])")
+            }
+            return id
+        }
+        var before = fake.performed.count
+        var id = try cmdW()
+        fake.front = RunningApp(name: "Terminal", bundleID: "com.apple.Terminal", pid: 77, active: true)
+        rig.services.results[id]?(.unanswered)
+        var r = rig.settle(callerIn(paneA), id)
+        try expect(r.status == "screen_changed" && fake.performed.count == before, "another app came forward: not sent there: \(r.status)")
+        try expect((r.error ?? "").hasPrefix("Nobody answered") && !(r.error ?? "").contains("person allowed"),
+                   "the AI is not told the person allowed it: \(r.error ?? "")")
+        before = fake.performed.count
+        id = try cmdW()
+        fake.input = 0.2
+        fake.ownPost = 30
+        rig.services.results[id]?(.unanswered)
+        r = rig.settle(callerIn(paneA), id)
+        try expect(r.status == "person_active" && fake.performed.count == before, "the person is typing: it waits for them: \(r.status)")
+        fake.input = 100
+        before = fake.performed.count
+        id = try cmdW()
+        rig.services.results[id]?(.unanswered)
+        r = rig.settle(callerIn(paneA), id)
+        try expect(r.status == "approved" && fake.performed.count == before + 1, "same app, nobody typing: it goes on: \(r.status)")
+    }
+
+    static func testFullTrustFinance() throws {
+        let rig = Rig()
+        let fake = FakeLive()
+        rig.grantFree(callerIn(paneA), live: fake, full: true)
+        guard let seq = rig.lookSeq(callerIn(paneA)) else { throw TestFailure(message: "no seq") }
+        fake.hit = HitInfo(role: "AXButton", title: "Chart", pid: 700, bundleID: "com.apple.stocks")
+        let before = fake.performed.count
+        let r = rig.broker.handle(line: req("click", ["x": 400, "y": 300, "seq": seq]), caller: callerIn(paneA))
+        try expect(r.status == "blocked_app" && fake.performed.count == before, "a finance app is not touched: \(r.status) \(r.error ?? "")")
     }
 }

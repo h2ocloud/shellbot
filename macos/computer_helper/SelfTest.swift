@@ -80,6 +80,9 @@ final class FakeServices: Services {
         results[panelId] = onResult
     }
     func dismissPanel(panelId: String) { dismissed.append(panelId) }
+    /// "Hand it all over": the timers asked for; a test fires one with `results[id]?(.unanswered)`.
+    var unansweredTimers: [(String, TimeInterval)] = []
+    func closeUnanswered(panelId: String, after seconds: TimeInterval) { unansweredTimers.append((panelId, seconds)) }
     var sitesText: String? = nil
     var summaries: [[String]] = []
     func internalSitesText() -> String? { sitesText }

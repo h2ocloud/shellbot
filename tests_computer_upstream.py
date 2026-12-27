@@ -513,6 +513,56 @@ else:
     r = u.call("wait", {"approval_id": "ap-1"})
     check("approved says the mode and the time", r["isError"] is False and "background mode" in text_of(r) and "900" in text_of(r) and "not allowed" in text_of(r), text_of(r))
 
+    print("── full trust (hand it all over)")
+    rang = []
+    uf = up(H, notifier=rang.append)
+    H.replies["wait"] = {"ok": False, "status": "skipped_no_answer", "error": "helper words", "result": {"approval_id": "st-1", "money": True}}
+    r = uf.call("wait", {"approval_id": "st-1"})
+    check("a payment nobody answered: the AI reads it was not done and to go on, the phone is told once",
+          text_of(r).startswith(cu.SKIPPED_NO_ANSWER) and rang == [cu.PHONE_SKIPPED], (text_of(r), rang))
+    H.replies["wait"] = {"ok": True, "status": "still_waiting", "result": {"approval_id": "st-1"}}
+    uf.call("wait", {"approval_id": "st-1"})
+    H.replies["wait"] = {"ok": False, "status": "denied", "error": "x"}
+    uf.call("wait", {"approval_id": "st-1"})
+    check("other waits ring no phone", rang == [cu.PHONE_SKIPPED], rang)
+    H.replies["wait"] = {"ok": True, "status": "approved", "result": {"approval_id": "st-2", "auto": "no_answer", "action": {"done": True}}}
+    r = uf.call("wait", {"approval_id": "st-2"})
+    check("a step that went on by itself says so", "Nobody answered in 10 seconds" in text_of(r) and "Do not send it again" in text_of(r), text_of(r))
+    H.replies["wait"] = {"ok": True, "status": "approved", "result": {"approval_id": "ap-9", "session": {
+        "mode": "foreground", "seconds_left": 1800, "foreground_allowed": True, "live": True, "free_run": True, "full_trust": True}}}
+    r = uf.call("wait", {"approval_id": "ap-9"})
+    check("a session with full trust: what still shows a window, what waits, commit and pays",
+          "full_trust" in r["content"][0]["text"] and "\"pays\": true" in r["content"][0]["text"] and "free_run" not in r["content"][0]["text"],
+          r["content"][0]["text"])
+    check("the actions take \"pays\" next to \"commit\"", all("pays" in t["inputSchema"]["properties"] for t in cu.LIVE_TOOLS
+                                                              if "commit" in t["inputSchema"]["properties"]))
+    check("the guide tells the AI about full trust", "Full trust (\"full_trust\" in mac_status" in cu.LIVE_GUIDE)
+
+    started = []
+    real_popen = cu.subprocess.Popen
+    cu.subprocess.Popen = lambda argv, **kw: started.append((argv, kw))
+    try:
+        cu._phone(cu.PHONE_SKIPPED)
+    finally:
+        cu.subprocess.Popen = real_popen
+    argv, kw = started[0] if started else ([], {})
+    check("the phone: sfctl notify --status QUESTION with the message, started apart and not waited for",
+          len(started) == 1 and argv[0] == sys.executable and Path(argv[1]).name == "sfctl.py" and Path(argv[1]).is_file()
+          and argv[2:] == ["notify", "--status", "QUESTION", "--message", cu.PHONE_SKIPPED] and kw.get("start_new_session") is True
+          and kw.get("stdin") == subprocess.DEVNULL, (argv, kw))
+    rc = subprocess.run([sys.executable, str(Path(argv[1])), "notify", "--status", "QUESTION", "--message", "x", "--dry-run"],
+                        capture_output=True, text=True, timeout=60).returncode if argv else -1
+    check("sfctl takes that command line (dry run: nothing sent)", rc == 0, rc)
+    cu.subprocess.Popen = lambda *a, **k: (_ for _ in ()).throw(OSError("no"))
+    try:
+        cu._phone("x")
+        quiet = True
+    except Exception:
+        quiet = False
+    finally:
+        cu.subprocess.Popen = real_popen
+    check("a phone that cannot be told never breaks the reply", quiet)
+
     print("── every refusal code")
     bad = []
     for code in sorted(cu.SENTENCES):

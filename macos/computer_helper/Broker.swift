@@ -211,7 +211,7 @@ final class Broker {
 
     func summary(_ s: Session) -> [String: Any] {
         ["id": s.id, "ai": s.ai.rawValue, "verified": s.verified, "apps": s.apps, "mode": s.mode.rawValue,
-         "foreground_allowed": s.foregroundAllowed, "live": s.live, "free_run": s.freeRun, "background": s.background,
+         "foreground_allowed": s.foregroundAllowed, "live": s.live, "free_run": s.freeRun, "full_trust": s.fullTrust, "background": s.background,
          "seconds_left": max(0, Int(s.expiresAt - now()))]
     }
 
@@ -343,9 +343,10 @@ final class Broker {
     func applyPanelResult(approvalId: String, result: PanelResult, caller: CallerInfo?) {
         let outcome: PanelOutcome
         switch result {
-        case .allow(let fg, let live, let free, let grant, let background):
-            outcome = .allow(foreground: fg, live: live, freeMinutes: free, grant: grant, background: background)
-        case .deny, .handBack: outcome = .deny      // .handBack belongs to a hand-over panel; here it would only ever mean "no"
+        case .allow(let fg, let live, let free, let grant, let background, let full):
+            outcome = .allow(foreground: fg, live: live, freeMinutes: free, grant: grant, background: background, fullTrust: full)
+        // .handBack belongs to a hand-over panel, .unanswered to a step's: here either would only ever mean "no"
+        case .deny, .handBack, .unanswered: outcome = .deny
         }
         let approval = policy.approval(approvalId)
         let session = policy.resolve(approvalId: approvalId, outcome: outcome)
@@ -361,6 +362,7 @@ final class Broker {
         var decision: String
         if let s = session {
             decision = s.freeRun ? "approved:free=\(Int(((s.expiresAt - s.startedAt) / 60).rounded()))m" : "approved"
+            if s.fullTrust { decision += ":full_trust" }
             if let g = policy.grant(of: s) {
                 decision += ":grant=\(Int(((g.endsAt - g.createdAt) / 3600).rounded()))h:" + (g.kinds.isEmpty ? "none" : g.kinds.sorted().map { $0.rawValue }.joined(separator: "+"))
                     + ":sites=\(g.sites.count)"

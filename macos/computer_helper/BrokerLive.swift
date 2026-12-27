@@ -54,6 +54,13 @@ final class PendingStep {
     let createdAt: TimeInterval
     var audit: AuditTarget?
     var state: State = .pending
+    /// "Hand it all over": what happens when nobody answers its panel (nil: it waits for the person as always).
+    var trust: FullTrust.Outcome?
+    /// The front app when the step was asked: a key or text that goes on by itself must still go to it.
+    var frontAtAsk: pid_t?
+    /// Nobody answered in time: a payment skipped, or (`autoAllowed`) a step that went on by itself.
+    var unanswered = false
+    var autoAllowed = false
     /// Denied by the person's stop while it waited, not in its window.
     var stopped = false
     /// Void because the AI ended its own session (mac_stop) while it waited.
@@ -543,7 +550,9 @@ extension Broker {
             return (r, .L2F, session.id, nil, [])
         }
         let paneLook = liveState.look(pane)
-        let commit = (args["commit"] as? Bool) == true
+        // "pays": the AI says the step pays or moves money; it asks as a committing step, and under "hand it all over" it is a payment
+        let pays = (args["pays"] as? Bool) == true
+        let commit = (args["commit"] as? Bool) == true || pays
 
         func checkSeq() -> String? {
             let asked = number(args["seq"]).map { Int($0) }
@@ -817,6 +826,25 @@ extension Broker {
                                                                      verified: true, free: true) } ?? start)
             }
         }
+        // "Hand it all over": what would still ask runs, but for a step that deletes, closes, publishes, grants, makes a key,
+        // types a password or that the AI marked (a panel that goes on by itself) and one that pays (a panel, skipped without
+        // an answer). Finance apps never get here (refused above).
+        // Enter (or a typed line break) in a payment or card field submits a payment: it is one, even where a free run does not ask
+        var paysField = false
+        if session.freeRun && session.fullTrust && LiveRules.enterSubmits(category: category, keys: keys, typed: typedByKeys, focused: focus),
+           FullTrust.paysField(focus?.names ?? []) {
+            paysField = true; reasons.insert(.moneyTitle); tier = .L3; covered = []
+        }
+        var trusted: FullTrust.Outcome? = nil
+        if session.freeRun && session.fullTrust && tier == .L3 && covered.isEmpty {
+            switch FullTrust.outcome(reasons: reasons, names: (hit?.names ?? [nil]) + (dropHit?.names ?? []), pays: pays || paysField) {
+            case .runs:
+                let start = tierOf(free: true)
+                tier = start < .L3 ? start : (action == .coordinate ? .L2F : .L2)
+            case let other:
+                trusted = other
+            }
+        }
         let intent = StepNote.intent(args["intent"] as? String, typed: typed)
         let previousTarget = liveState.lastTarget(session.id)
         if let b = bundle { liveState.setLastTarget(session.id, b) }
@@ -864,6 +892,8 @@ extension Broker {
         step.intent = intent
         step.background = session.background
         step.audit = audit
+        step.trust = trusted
+        step.frontAtAsk = live.frontApp()?.pid
         step.after = AfterSpec(args, listedBefore: !(paneLook?.elements.isEmpty ?? true))
         liveState.add(step)
         var sessionName = ""
@@ -906,7 +936,9 @@ extension Broker {
             }
             lines.append(PanelLine(text: text, warn: true))
         }
-        if session.freeRun {
+        if let t = trusted {
+            lines.append(PanelLine(text: String(format: t == .money ? s.fullMoneyWaits : s.fullGoesOn, FullTrust.seconds), warn: true))
+        } else if session.freeRun {
             lines.append(PanelLine(text: outside ? s.outsideApps : (browserUnmeasured ? s.browserEveryStep : s.freeStillAsks), warn: true))
         }
         // From the third panel of a session on: where "don't ask each step" is. A hint only, no rule changes.
@@ -946,9 +978,11 @@ extension Broker {
             self?.log?.record(caller: caller, tool: "panel", tier: nil, decision: "ignored:" + why,
                               session: session.id, approval: stepId, apps: [], target: audit)
         })
+        if trusted != nil { services.closeUnanswered(panelId: stepId, after: TimeInterval(FullTrust.seconds)) }
         // Asked only because what is under the pointer could not be read: say so to the AI and in the audit log
         // (a fixed word), so it can be counted how often the screen-edge rule asks.
         var waiting: [String: Any] = ["approval_id": stepId]
+        if let t = trusted { waiting["if_no_answer"] = t == .money ? "skipped" : "goes_on"; waiting["seconds"] = FullTrust.seconds }
         if unread && cannotRead == nil { waiting["unread"] = true }
         if let why = cannotRead { waiting[why == .key ? "page_key" : "no_name"] = true }
         var reply = Reply(id: id, ok: true, status: "waiting_for_person", result: waiting, error: nil)
@@ -960,6 +994,22 @@ extension Broker {
     /// the panel showed; the result waits for the AI's `wait`.
     func resolveStep(_ stepId: String, _ result: PanelResult, caller: CallerInfo?) {
         guard let step = liveState.step(stepId), step.state == .pending else { return }
+        var result = result
+        var auto = false
+        if case .unanswered = result {
+            // "Hand it all over", nobody answered: a step that goes on goes on; a payment (or anything else) is skipped
+            if step.trust == .goesOn {
+                log?.record(caller: caller, tool: "panel", tier: "L3", decision: "auto_allowed:no_answer", session: step.sessionId, approval: stepId, apps: [], target: step.audit)
+                liveState.update(stepId) { $0.autoAllowed = true }
+                result = .allow(foreground: false, live: false)
+                auto = true
+            } else {
+                liveState.update(stepId) { $0.state = .denied; $0.unanswered = true }
+                log?.record(caller: caller, tool: "panel", tier: "L3", decision: "skipped:no_answer" + (step.trust == .money ? ":money" : ""),
+                            session: step.sessionId, approval: stepId, apps: [], target: step.audit)
+                return
+            }
+        }
         guard case .allow = result else {
             liveState.update(stepId) { $0.state = .denied }
             log?.record(caller: caller, tool: "panel", tier: "L3", decision: "denied", session: step.sessionId, approval: stepId, apps: [], target: step.audit)
@@ -982,6 +1032,13 @@ extension Broker {
                 } else if step.background && live.frontApp()?.pid == step.hit?.pid {
                     // the person switched to the app while the window was open (it shows no picture): they are in it now
                     error = "background_target_front"
+                } else if auto && !step.background && LiveRules.personActive(secondsSinceInput: live.secondsSinceInput(),
+                                                                             secondsSinceOwnPost: live.secondsSinceOwnPost()) {
+                    // went on by itself: nobody said yes, so the person at the keys now wins, as when it was asked
+                    error = "person_active"
+                } else if auto && !step.background && step.point == nil && live.frontApp()?.pid != step.frontAtAsk {
+                    // a key or text with no point: it goes to the front app, which must still be the one it was asked for
+                    error = "screen_changed"
                 } else if step.point != nil && !windowGone {
                     error = "screen_changed"
                     found = ("own_window", nil)
@@ -1052,10 +1109,16 @@ extension Broker {
         case .pending, .running:
             return (Reply(id: id, ok: true, status: "still_waiting", result: ["approval_id": stepId], error: nil), .L0, step.sessionId, stepId, [])
         case .done:
-            return (Reply(id: id, ok: true, status: "approved", result: ["approval_id": stepId, "action": res], error: nil),
+            var done: [String: Any] = ["approval_id": stepId, "action": res]
+            if step.autoAllowed { done["auto"] = "no_answer" }
+            return (Reply(id: id, ok: true, status: "approved", result: done, error: nil),
                     .L3, step.sessionId, stepId, [])
         case .denied where step.stopped:
             return (Broker.stoppedReply(id), .L3, step.sessionId, stepId, [])
+        case .denied where step.unanswered:
+            var no = Reply.fail(id, "skipped_no_answer", "The person did not answer within \(FullTrust.seconds) seconds, so this step (it pays or moves money) was NOT done. Go on with the rest of the job without it; do not try it another way. At the end, tell the person which payment is waiting for them: their phone was told.")
+            no.result = ["approval_id": stepId, "money": step.trust == .money]
+            return (no, .L3, step.sessionId, stepId, [])
         case .denied:
             return (Reply.fail(id, "denied", "The person denied this step. Stop; do not try another way."), .L3, step.sessionId, stepId, [])
         case .expired where step.cancelled:
@@ -1063,7 +1126,9 @@ extension Broker {
         case .expired:
             return (Reply.fail(id, "expired", "Nobody answered: the time ran out, the session ended, or the screen locked, the Mac slept or ShellBot closed. The step is void."), .L3, step.sessionId, stepId, [])
         case .failed:
-            var no = Reply.fail(id, err ?? "failed", "The person allowed it, but the step could not be done: \(err ?? "?"). Look again.")
+            // gone on by itself: nobody allowed it, and the AI must not tell the person they did
+            let who = step.autoAllowed ? "Nobody answered within \(FullTrust.seconds) seconds, so it went on by itself" : "The person allowed it"
+            var no = Reply.fail(id, err ?? "failed", "\(who), but the step could not be done: \(err ?? "?"). Look again.")
             if !res.isEmpty { no.result = ["approval_id": stepId, "action": res] }
             return (no, .L3, step.sessionId, stepId, [])
         }
