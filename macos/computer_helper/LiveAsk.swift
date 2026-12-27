@@ -407,6 +407,14 @@ extension LiveRules {
         return false
     }
 
+    /// A browser's number box is an AXIncrementor and a field with suggestions an AXComboBox: Enter submits the form from
+    /// both, so a payment or card name on one counts too. A typed line break reaches this as keys "enter".
+    static func enterInValueBox(category: Category, keys: String?, focused: HitInfo?) -> Bool {
+        guard category == .browser, let f = focused, ["AXIncrementor", "AXComboBox"].contains(f.role),
+              f.subrole != "AXSearchField", !has(f.title, navigationFieldTitles) else { return false }
+        return CommitRules.isEnter(keys)
+    }
+
     /// Typing into a password field. Moving on from it (Tab, Enter, Escape, the arrows) is not typing.
     static func typesPassword(keys: String?, typed: String?, focused: HitInfo?) -> Bool {
         guard focused?.subrole == "AXSecureTextField" else { return false }
@@ -446,7 +454,7 @@ enum FullTrust {
 
     static let seconds = 10
     /// Money words full trust adds to GrantRules.moneyWords (a bid, a debit), and the names of a card's fields: Enter in one
-    /// of these, or in a field named with a money word, submits a payment.
+    /// of these, or in a field named with a money word, submits a payment (it asks in any free run).
     static let moreMoneyWords = ["下標", "扣繳", "扣款"]
     static let cardWords = ["卡號", "信用卡", "安全碼", "有效期限", "cvv", "cvc", "card number", "security code", "expiry", "expiration"]
     static func paysField(_ names: [String?]) -> Bool {
