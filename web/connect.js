@@ -305,6 +305,10 @@
       panel.querySelector('.cg-flag .toggle-switch').addEventListener('click', flipTeamSkills);
       panel.querySelector('.cg-left button').addEventListener('click', clearTeamSkills);
       panel.querySelector('.cg-ts-line').addEventListener('click', () => { C.tsOpen = !C.tsOpen; renderTS(); });
+      panel.querySelector('.cg-ts-list').addEventListener('click', e => {
+        const b = e.target.closest('button[data-ts]');
+        if (b && !C.tsBusy) updateDo(b.dataset.ts, Number(b.dataset.i));
+      });
       panel.querySelector('.cg-tu').addEventListener('click', e => {
         const b = e.target.closest('button');
         if (!b) return;
@@ -372,7 +376,8 @@
     await a.save_settings(json(s));
     await showList();
   }
-  // The team skill library's update check (api_connect.team_skills_updates): read only, it offers nothing to press.
+  // The team skill library's update check (api_connect.team_skills_updates), and the Update button on a row that has a
+  // newer one (api_connect.team_skills_update): it sends the row's two labels, shows what would change, writes on yes.
   let tsTimer = 0;
   async function loadTS(look, tries) {
     clearTimeout(tsTimer);
@@ -404,6 +409,70 @@
     if (x.archived) more.push(t('archived', '已封存'));
     return words + (more.length ? ' · ' + more.join(' · ') : '');
   }
+  const TS_NO = {
+    not_found: ['That copy is not there any more. Look again.', '找不到這一份了，請重新整理。'],
+    link: ['That folder is a link, or has one inside: ShellBot does not update it. Update it where it really is.', '這個資料夾是連結，或裡面有連結：ShellBot 不幫它更新，請到它真正的位置更新。'],
+    git: ['That folder is kept in git: ShellBot does not update it (its history would go into the backup). Update it with git.', '這個資料夾用 git 管理：ShellBot 不幫它更新（版本紀錄會跟著進備份），請用 git 更新。'],
+    not_newer: ['The library has nothing newer for it now.', 'skill 庫現在沒有比它新的版本。'],
+    other_folder: ['The library names this skill\'s folder differently: ShellBot does not update it, so as not to replace the wrong one.', 'skill 庫給這個 skill 的資料夾名稱不一樣：為了不蓋錯，ShellBot 不幫它更新。'],
+    missing: ['The library does not hand back every file of it (binary files, or a version waiting for approval): an update would lose them.', 'skill 庫沒有給齊它的檔案（二進位檔，或新版還在等核准）：更新會少檔，所以不更新。'],
+    path: ['A file name in the library\'s answer cannot be used here.', 'skill 庫給的檔名有這台不能用的。'],
+    binary: ['A file in the library\'s answer is not text: it would be broken here.', 'skill 庫給的檔案有不是文字的，寫下來會壞掉。'],
+    too_big: ['Too many files, or too large.', '檔案太多或太大。'],
+    answer: ['The library\'s answer does not match what it said a moment ago. Try again later.', 'skill 庫的回答跟剛才查到的不一致，請稍後再試。'],
+    changed: ['The folder changed after it was looked at. Look again.', '確認前資料夾又被改過，請重新檢查。'],
+    expired: ['That was a while ago. Look again.', '確認逾時了，請重新檢查。'],
+    other_disk: ['The backup folder is on another disk: ShellBot does not update it.', '備份資料夾在另一個磁碟，ShellBot 不幫它更新。'],
+    backup: ['ShellBot\'s backup folder is a link, or is in or around a skills folder: nothing was updated.', 'ShellBot 的備份資料夾是連結，或在 skill 資料夾裡面或外面包著它：沒有更新。'],
+    unreadable: ['Something in that folder cannot be read.', '這個資料夾裡有讀不到的東西。'],
+    busy: ['An update is already on its way.', '正在更新另一個，請稍等。'],
+    not_here: ['Updating from here is not on this computer yet.', '這台還不能從這裡更新。'],
+    not_connected: ['Connect the library first.', '請先連結 skill 庫。'],
+    auth: ['The library did not accept the saved key.', 'skill 庫不接受存著的金鑰。'],
+    library_no: ['The library did not hand it over.', 'skill 庫沒有給這個版本。'],
+    network: ['The library could not be reached.', '連不上 skill 庫。'],
+  };
+  async function updateDo(what, i) {
+    const x = what === 'plan' && C.ts ? (C.ts.items || [])[i] : null;
+    if (what === 'cancel') { C.tsPlan = null; renderTS(); call('team_skills_update', json({ do: 'cancel' })); return; }
+    C.tsBusy = true;
+    C.tsMsg = { key: x ? x.where + '\n' + x.folder : C.tsPlan && C.tsPlan.key, text: what === 'plan' ? t('Asking the library what would change…', '正在問 skill 庫會改哪些檔…') : t('Updating…', '更新中…') };
+    renderTS();
+    const r = await call('team_skills_update', json(what === 'plan' ? { do: 'plan', where: x.where, folder: x.folder } : { do: 'apply', plan: C.tsPlan && C.tsPlan.plan }));
+    const key = C.tsMsg.key;
+    C.tsBusy = false;
+    if (what === 'plan' && r && r.success) { C.tsPlan = Object.assign({ key }, r); C.tsMsg = null; }
+    else {
+      C.tsPlan = null;
+      const b = r && r.code === 'stuck' ? String(r.backup || '') : '';
+      const no = b ? [`The new copy could not be moved in, and the old one could not go back to its place: it is in ShellBot's backup folder, as ${b}.`,
+        `新的換不上去，舊的也搬不回原位：舊的在 ShellBot 備份資料夾裡的 ${b}。`] : TS_NO[r && r.code] || ['It did not work. Try again.', '沒有成功，請再試一次。'];
+      C.tsMsg = { key, text: r && r.success ? t(`Updated to v${r.version}. The old copy is in ShellBot's backup folder.`, `已更新到 v${r.version}，舊的整份放在 ShellBot 的備份資料夾。`) : t(no[0], no[1]) };
+    }
+    renderTS();
+    if (what === 'apply' && r && r.success) loadTS(true);
+  }
+  function tsFiles(list, more) {
+    const shown = (list || []).map(p => `<code>${esc(p)}</code>`).join('、');
+    return shown + (more > (list || []).length ? t(` and ${more - list.length} more`, ` 等 ${more} 個`) : '');
+  }
+  function tsPlanHtml(P) {
+    const parts = [`<p><b>${esc(t(`Update ${P.name || P.folder} (folder ${P.folder}, ${tsWhere(P.where)}) to v${P.version || '?'}?`, `把 ${P.name || P.folder}（資料夾 ${P.folder}，${tsWhere(P.where)}）更新到 v${P.version || '?'}？`))}</b></p>`,
+      `<p>${esc(t(`${P.changed} change, ${P.added} new, ${P.removed} only here, ${P.same} the same.`, `改 ${P.changed}、新增 ${P.added}、只有這台有 ${P.removed}、相同 ${P.same}。`))}</p>`];
+    if (P.changed) parts.push(`<p>${esc(t('Change:', '會改：'))} ${tsFiles(P.changed_files, P.changed)}</p>`);
+    if (P.added) parts.push(`<p>${esc(t('New:', '新增：'))} ${tsFiles(P.added_files, P.added)}</p>`);
+    if (P.removed) parts.push(`<p>${esc(t('Only here (they go into the backup with the old copy):', '只有這台有（跟舊的一起放進備份）：'))} ${tsFiles(P.removed_files, P.removed)}</p>`);
+    if (P.scripts) parts.push(`<p class="cg-ts-warn">${esc(t(`${P.scripts} scripts (those the library marks as programs are written as programs); ShellBot never runs them.`, `含腳本 ${P.scripts} 個（skill 庫標為可執行的會寫成可執行檔）；ShellBot 不會執行。`))}` +
+      (P.scripts_changed_count ? ` ${esc(t('New or changed this time:', '這次新增或改到的：'))} ${tsFiles(P.scripts_changed, P.scripts_changed_count)}` : '') + '</p>');
+    if (P.scripts_note) parts.push(`<p class="cg-ts-quote">${esc(t('The library on its scripts:', 'skill 庫對腳本的說明：'))} ${esc(P.scripts_note)}</p>`);
+    if (P.masked) parts.push(`<p class="cg-ts-warn">${esc(t('The library masked part of these (a key or an inside address); if the copy here has the real text, put it back after the update (the old copy is in the backup):', 'skill 庫遮掉了這些檔的一部分（帳密或內網位址）；這台那份如果有原文，更新後要自己補回（舊的在備份）：'))} ${tsFiles(P.masked_files, P.masked)}</p>`);
+    if (P.setup) parts.push(`<p>${esc(t('The library says it needs something set up to run: see it in the library.', 'skill 庫說它要另外準備執行環境，請到 skill 庫看說明。'))}</p>`);
+    const keep = P.backup_keep || 5;
+    parts.push(`<p class="cg-ts-note2">${esc(t(`ShellBot cannot tell a change made here from one made in the library, so every file that will differ is listed. The whole old folder goes into ShellBot's backup first; the last ${keep} backups of each skill are kept, older ones are removed.`, `ShellBot 分不出差異是在這台改的還是 skill 庫改的，所以每個會變的檔都列出來。舊的整個資料夾會先放進 ShellBot 的備份；每個 skill 留最近 ${keep} 份，更早的會刪掉。`))}</p>`);
+    parts.push(`<p><button type="button" class="cn-btn primary small" data-ts="apply"${C.tsBusy ? ' disabled' : ''}>${esc(t('Update', '確定更新'))}</button> ` +
+      `<button type="button" class="cn-btn ghost small" data-ts="cancel"${C.tsBusy ? ' disabled' : ''}>${esc(t('Cancel', '取消'))}</button></p>`);
+    return `<li class="cg-ts-plan" role="group">${parts.join('')}</li>`;
+  }
   function renderTS() {
     const box = panel && panel.querySelector('.cg-ts');
     if (!box) return;
@@ -426,9 +495,18 @@
     line.disabled = !(T.items || []).length;
     line.setAttribute('aria-expanded', String(open));
     list.hidden = !open;
-    list.innerHTML = open ? T.items.map(x => `<li data-state="${esc(x.state)}"><b>${esc(x.name || x.folder)}</b> <span class="cg-ts-where">${esc(tsWhere(x.where))}</span>` +
-      ` · <span class="cg-ts-state">${esc(tsState(x))}</span></li>`).join('') +
-      `<li class="cg-ts-note">${esc(t('Read only: updating is up to you, and an older version you keep is never pushed.', '只看不改：要不要更新由你決定，刻意留著的舊版不會被催。'))}</li>` : '';
+    const can = T.can_update !== false;
+    list.innerHTML = open ? T.items.map((x, i) => {
+      const key = x.where + '\n' + x.folder;
+      const btn = can && x.state === 'update' && !(C.tsPlan && C.tsPlan.key === key)
+        ? ` <button type="button" class="cn-link cg-ts-upd" data-ts="plan" data-i="${i}"${C.tsBusy ? ' disabled' : ''}>${esc(t('Update…', '更新…'))}</button>` : '';
+      return `<li data-state="${esc(x.state)}"><b>${esc(x.name || x.folder)}</b> <span class="cg-ts-where">${esc(tsWhere(x.where))}</span>` +
+        ` · <span class="cg-ts-state">${esc(tsState(x))}</span>${btn}</li>` +
+        (C.tsMsg && C.tsMsg.key === key ? `<li class="cg-ts-msg" role="status">${esc(C.tsMsg.text)}</li>` : '') +
+        (C.tsPlan && C.tsPlan.key === key ? tsPlanHtml(C.tsPlan) : '');
+    }).join('') +
+      `<li class="cg-ts-note">${esc(can ? t('Updating is up to you: a newer one has its button, it shows what would change first, and an older version you keep is never pushed.', '要不要更新由你決定：有新版的才有「更新」，會先列出要改哪些檔；刻意留著的舊版不會被催。')
+        : t('Updating from here is not on this computer yet: only what the library says is shown.', '這台還不能從這裡更新：只顯示 skill 庫怎麼說。'))}</li>` : '';
   }
   // The usage report (api_connect.team_skills_usage): off until its own button here; the box says what goes and shows it.
   async function loadTU() {

@@ -25,6 +25,7 @@ Every method answers a JSON string with `success`; a failure has a `code` and `m
 line or the state file: a pasted key goes straight to the system's key store.
 """
 
+import hmac
 import json
 import os
 import subprocess
@@ -37,6 +38,7 @@ import agent_status
 import bots
 import sf_lang
 import team_skills
+import team_skills_update
 import team_skills_usage
 import teamskills_upstream
 from api_host import main
@@ -353,7 +355,64 @@ class ConnectApiMixin:
         items = [{k: x.get(k) for k in team_skills.SHOWN if k != "id"} for x in st.get("items") or [] if isinstance(x, dict)]
         return _answer(success=True, on=on, running=bool(getattr(self, "_team_skills_busy", False)),
                        checked_at=st.get("checked_at") or 0, tried_at=st.get("tried_at") or 0,
-                       error=str(st.get("error") or ""), summary=team_skills.summary(items), items=items)
+                       error=str(st.get("error") or ""), summary=team_skills.summary(items), items=items,
+                       can_update=team_skills_update.SUPPORTED)
+
+    def team_skills_update(self, args: str = "") -> str:
+        """The Update button on one row of that list. {"do": "plan", "where", "folder"} (the row's two labels): ShellBot
+        finds that copy itself, asks the library and says what would change; nothing is written. {"do": "apply", "plan"}:
+        writes that plan, once. {"do": "cancel"}. Only the page reaches this: sfctl, the phone and the RPC do not name it
+        (team_skills_update.py says what decides each step)."""
+        a = _args(args)
+        do = str(a.get("do") or "")
+        if do == "cancel":
+            self._team_skills_plan = None
+            return _answer(success=True)
+        if do not in ("plan", "apply"):
+            return _answer(success=False, code="unknown")
+        if not team_skills_update.SUPPORTED:
+            return _answer(success=False, code="not_here")
+        lib_fp = self._team_skills_library() if self._team_skills_on() else ""      # reads the key store: not under the lock
+        if not lib_fp:
+            return _answer(success=False, code="not_connected")
+        with _LOCK:
+            if getattr(self, "_team_skills_update_busy", False):
+                return _answer(success=False, code="busy")
+            self._team_skills_update_busy = True
+        lib = None
+        try:
+            if do == "plan":
+                self._team_skills_plan = None
+                where = str(a.get("where") or "")
+                inside = self._team_skills_inside()
+                root, folder, meta = team_skills_update.find(self._team_skills_roots(), where, str(a.get("folder") or ""), inside)
+                address, token = teamskills_upstream.stored(self._connect().backend)
+                if not address or not token or team_skills.fingerprint(address) != lib_fp:
+                    return _answer(success=False, code="not_connected")
+                lib = teamskills_upstream.Library(address, token)
+                plan = team_skills_update.prepare(lib, where, root, folder, meta, lib_fp, base=inside.get(where))
+                self._team_skills_plan = plan
+                return _answer(success=True, **team_skills_update.shown(plan))
+            plan, self._team_skills_plan = getattr(self, "_team_skills_plan", None), None       # once, whatever happens
+            if not plan or not isinstance(a.get("plan"), str) or not hmac.compare_digest(plan["id"], a["plan"]):
+                return _answer(success=False, code="expired")
+            if plan["library"] != lib_fp:
+                return _answer(success=False, code="changed")
+            backup = team_skills_update.apply(plan, self._team_skills_backup_dir(), [r for _w, r in self._team_skills_roots()])
+            _dlog("connect", f"team skill updated: {plan['sid']} v{plan['version']} ({backup})")
+            self._team_skills_kick(page=True, force=True)
+            return _answer(success=True, done=True, name=plan["name"], version=plan["version"])
+        except team_skills_update.Refused as e:
+            return _answer(success=False, code=e.code, **({"backup": e.backup} if e.backup else {}))
+        except teamskills_upstream.UpstreamError as e:
+            return _answer(success=False, code={"auth": "auth", "rpc": "library_no"}.get(e.kind, "network"))
+        except Exception:
+            _swallow("team-skills:update")
+            return _answer(success=False, code="failed")
+        finally:
+            if lib is not None:
+                lib.close()
+            self._team_skills_update_busy = False
 
     def team_skills_usage(self, args: str = "") -> str:
         """The Connect page's usage report. {"do": "on" | "off" | "new_code"} are its buttons (an AI has no way here: sfctl
@@ -394,6 +453,10 @@ class ConnectApiMixin:
 
     def _team_skills_usage_path(self):
         return self._team_skills_path().parent / "team_skills_usage.json"
+
+    def _team_skills_backup_dir(self):
+        """Where the Update button puts the old copy: ShellBot's own folder, outside every skills folder."""
+        return self._team_skills_path().parent / "team_skills_backup"
 
     def _team_skills_store(self):
         return secrets.SecretStore(teamskills_upstream.SERVICE, self._connect().backend)
@@ -485,6 +548,10 @@ class ConnectApiMixin:
             return {}
         return st
 
+    def _team_skills_inside(self) -> dict:
+        """{label: folder} a skills folder must really be in to be updated: a bot's, in the bots' folder."""
+        return {label: bots.memory_root() for label, _r in self._team_skills_roots() if label.startswith("bot:")}
+
     def _team_skills_roots(self) -> list:
         """[(label, folder)]: each AI program's skills folder, then each bot's own. Labels, never paths, reach the page."""
         roots = [(p.parent.name.lstrip(".") or "skills", p) for p in bots.skill_roots()]
@@ -515,8 +582,9 @@ class ConnectApiMixin:
         except Exception:
             _swallow("team-skills:sync")
 
-    def _team_skills_kick(self, page: bool = False) -> bool:
-        """Start a check when one is due; switched off, forget what was kept. True when a check was started."""
+    def _team_skills_kick(self, page: bool = False, force: bool = False) -> bool:
+        """Start a check when one is due (`force`: now, after an update); switched off, forget what was kept. True when a
+        check was started."""
         path, on = self._team_skills_path(), self._team_skills_on()
         if not on:
             team_skills.forget(path)
@@ -531,7 +599,7 @@ class ConnectApiMixin:
             return False
         self._team_skills_usage_gone = False
         with _LOCK:
-            if getattr(self, "_team_skills_busy", False) or not team_skills.due(st, time.time(), page):
+            if getattr(self, "_team_skills_busy", False) or not (force or team_skills.due(st, time.time(), page)):
                 return False
             self._team_skills_busy = True
         threading.Thread(target=self._team_skills_run, daemon=True, name="team-skills").start()

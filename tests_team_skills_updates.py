@@ -253,7 +253,7 @@ for label, bad in (("tried_at a string", {"tried_at": "soon", "checked_at": 5, "
     check(f"  and the next check puts the file right", isinstance(got, dict) and got.get("checked_at") == now and ts.load(deep_state).get("items") == got["items"], got)
 deep_state.write_text(json.dumps({"tried_at": "soon", "items": [1, {"folder": "kept", "state": "latest"}], "library": "lib-a"}), encoding="utf-8")
 st = tried("load", lambda: ts.load(deep_state))
-check("a row that fits is kept while the rest is dropped", isinstance(st, dict) and st.get("items") == [{"folder": "kept", "state": "latest"}], st)
+check("a row that fits is kept while the rest is dropped", isinstance(st, dict) and [(x["folder"], x["state"]) for x in st.get("items") or []] == [("kept", "latest")], st)
 
 prev = ts.run(deep_state, [("claude", deep_root)], lambda items: [{"id": x["id"], "status": "up_to_date"} for x in items], now=now, library="lib-a")
 real_scan = ts.scan

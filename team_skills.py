@@ -1,7 +1,7 @@
 """team_skills — which installed skills came from the team skill library, and whether the library has something newer.
 
-Read only: nothing here installs, changes or reports anything. The update button and the use counts come later, each on
-its own (docs/connectors.md, "Team skill library").
+Read only: nothing here installs, changes or reports anything. The update button is team_skills_update.py, the use
+counts team_skills_usage.py (docs/connectors.md, "Team skill library").
 
   * `scan(roots)`: the skill folders that hold a `.skillhub.json` (the library writes one when a skill is installed).
     That file can be written by any AI on this computer, so it is read as untrusted: a small regular file that is not
@@ -27,7 +27,8 @@ its own (docs/connectors.md, "Team skill library").
   * `due(state, now, page)`: every CHECK_EVERY_S; with the Connect page open, again when the last try is PAGE_STALE_S old.
     A try that failed waits like one that worked, so a library that is down is not asked over and over.
 
-State is one JSON file (no key, no address, no path, no hash): what is shown of each copy (SHOWN), when it was asked,
+State is one JSON file (no key, no address, no path, no hash): what is shown of each copy (SHOWN; cleaned again when it
+is read back, `shown`), when it was asked,
 and which library answered (`library`: a fingerprint of its address, never the address). When the library cannot be
 reached, the last answer stays and says when it was. Another library's answer is never shown or kept. Switched off or
 not set up: `forget` removes the file, and nothing is asked.
@@ -213,11 +214,23 @@ def load(path: Path) -> dict:
     if not isinstance(data, dict):
         return {}
     out = {"tried_at": _when(data.get("tried_at")), "checked_at": _when(data.get("checked_at")),
-           "items": [x for x in data.get("items") if isinstance(x, dict)] if isinstance(data.get("items"), list) else []}
+           "items": [shown(x) for x in data.get("items")[:INSTALLED_MAX] if isinstance(x, dict)] if isinstance(data.get("items"), list) else []}
     for k in ("error", "library"):
         if isinstance(data.get(k), str):
             out[k] = data[k]
     return out
+
+
+def shown(x: dict) -> dict:
+    """One kept row as it may reach the page, cleaned again: the file is in a folder an AI can write, so what was cleaned
+    before it was written is not taken on trust when it is read back (a name, a folder, a state that is not one)."""
+    fresh = x.get("fresh") if x.get("fresh") in FRESH else ""
+    return {"id": _int(x.get("id")), "folder": _folder(x.get("folder")) if isinstance(x.get("folder"), str) else "",
+            "where": _folder(x.get("where")) if isinstance(x.get("where"), str) else "",
+            "state": x.get("state") if x.get("state") in STATES else "unknown", "name": _name(x.get("name")),
+            "latest_version": _int(x.get("latest_version")), "installed_version": _int(x.get("installed_version")),
+            "fresh": fresh, "fresh_on": x.get("fresh_on") if fresh and x.get("fresh_on") in ("this", "newest") else "",
+            "archived": x.get("archived") is True}
 
 
 def save(path: Path, state: dict) -> None:

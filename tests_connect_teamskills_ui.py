@@ -6,7 +6,8 @@ for every AI program and an in-memory key store. Made-up key, nothing real.
   1. the switch is on the page and off; the library is not listed; turning it on saves the setting and lists it
   2. the address can be seen as it is typed, the key cannot; a bad address says why and stays; the card names the host
   3. add, test, connected; turning the switch off takes the row away
-  4. connected, the switch row says which installed skills have something newer (read only), and opens to a list
+  4. connected, the switch row says which installed skills have something newer, and opens to a list
+     4c. the Update button: only on a copy with a newer one; it says what would change first; yes writes, cancel does not
      4b. the usage report: off, says what it would send before it can be turned on, shows what goes, turns off
   5. the switch is off and the key is still here
 WebKit, headless, zh-TW. Screenshots: qa-shots/connect-teamskills-*-zh.png. SKIP without playwright.
@@ -78,6 +79,9 @@ class Api(api_connect.ConnectApiMixin):
 
     def _team_skills_roots(self):
         return [("claude", self.home / "skills" / "claude"), ("bot:helper", self.home / "skills" / "helper")]
+
+    def _team_skills_inside(self):
+        return {"bot:helper": self.home / "skills"}         # this test's bots' folder
 
     def _team_skills_homes(self):
         return [self.home / "claude-home"]
@@ -188,7 +192,7 @@ def run(browser):
         d = api.home / "skills" / where / folder
         d.mkdir(parents=True, exist_ok=True)
         (d / ".skillhub.json").write_text(json.dumps({"source": "Example Library", **meta}), encoding="utf-8")
-    library.updates = {1: {"name": "Tidy notes", "status": "update_available", "latestVersion": 3},
+    library.updates = {1: {"name": "Tidy notes", "status": "update_available", "contentHash": "c" * 64, "latestVersion": 3},
                        3: {"name": "Old one", "status": "older_version", "latestVersion": 2, "installedVersion": 1, "fresh": {"status": "broken"}},
                        5: {"name": "Fine", "status": "up_to_date", "latestVersion": 4}}
     page.click('#settings-tabs-bar [data-tab="connect"]')
@@ -203,11 +207,56 @@ def run(browser):
     text = lst.inner_text()
     check("open: each copy, where it is, and what the library says", "Tidy notes" in text and "有新版：v3" in text and "bot helper" in text and "Claude Code" in text, text)
     check("an older one kept: both versions, never pushed; the newest one's trouble is said as the newest's", "裝的是 v1，最新是 v2" in text and "最新版 v2 被回報有問題" in text, text)
-    check("and it says it is read only", "只看不改" in text and not lst.locator("button").count(), text)
+    check("it says updating is up to the person; only a copy with a newer one has a button", "要不要更新由你決定" in text and "刻意留著的舊版不會被催" in text
+          and lst.locator('button[data-ts="plan"]').count() == 2 and lst.locator('li[data-state="older"] button, li[data-state="latest"] button').count() == 0, text)
     page.locator("#settings-panel-connect .cg-ts").scroll_into_view_if_needed()
     page.wait_for_timeout(300)
     page.screenshot(path=str(SHOTS / "connect-teamskills-updates-zh.png"), clip=page.locator("#settings-panel-connect .cg-flag").bounding_box())
     check("no key, address or path on the page", KEY not in page.content() and str(api.home) not in page.content())
+
+    print("4c. the Update button")
+    library.updates[1] = lambda x: {"name": "Tidy notes", "status": "up_to_date" if x.get("contentHash") == "c" * 64 else "update_available", "contentHash": "c" * 64, "latestVersion": 3}
+    library.installs = {1: {"installDir": "tidy-notes", "files": [
+        {"path": "SKILL.md", "content": "---\nname: tidy-notes\n---\n# Tidy notes v3\n"},
+        {"path": "scripts/tidy.sh", "content": "#!/bin/sh\necho tidy\n", "executable": True},
+        {"path": ".skillhub.json", "content": json.dumps({"source": "Example Library", "id": 1, "contentHash": "c" * 64, "version": 3})}],
+        "scriptsNote": "1 script; it reads files only"}}
+    mine = api.home / "skills" / "claude" / "tidy-notes"
+    theirs = api.home / "skills" / "helper" / "tidy-notes"
+    before = (theirs / ".skillhub.json").read_bytes()
+    lst.locator('li', has_text="Claude Code").filter(has_text="Tidy notes").locator('button[data-ts="plan"]').click()
+    plan = lst.locator(".cg-ts-plan")
+    plan.wait_for(state="visible", timeout=8000)
+    ptext = plan.inner_text()
+    check("pressed: it says what would change before anything is written", "更新到 v3" in ptext and "新增 2" in ptext and "SKILL.md" in ptext and "scripts/tidy.sh" in ptext
+          and not (mine / "SKILL.md").exists(), ptext)
+    check("  the scripts, that they are never run, and the library's own words on them", "含腳本 1 個" in ptext and "ShellBot 不會執行" in ptext and "1 script; it reads files only" in ptext, ptext)
+    check("  and that the old copy goes into a backup first, and how many each skill keeps", "舊的整個資料夾會先放進 ShellBot 的備份" in ptext and "每個 skill 留最近 5 份" in ptext, ptext)
+    check("  asked by labels: the library got the check, then the files once", library.called()[-2:] == ["check_updates", "install_skill"], library.called()[-3:])
+    check("  no key, address or path on the page", KEY not in page.content() and str(api.home) not in page.content() and library.url not in page.content())
+    plan.scroll_into_view_if_needed()
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(SHOTS / "connect-teamskills-update-plan-zh.png"), clip=page.locator("#settings-panel-connect .cg-flag").bounding_box())
+    plan.locator('button[data-ts="apply"]').click()
+    page.wait_for_function("(document.querySelector('#settings-panel-connect .cg-ts-msg') || {}).textContent?.includes('已更新到 v3')", timeout=8000)
+    check("yes: written, the other copy left alone", (mine / "SKILL.md").read_text(encoding="utf-8").endswith("# Tidy notes v3\n") and (theirs / ".skillhub.json").read_bytes() == before
+          and os.access(mine / "scripts" / "tidy.sh", os.X_OK))
+    page.wait_for_function("document.querySelector('#settings-panel-connect .cg-ts-line').textContent.includes('有新版 1')", timeout=10000)
+    check("  and the list, checked again at once, says it is the latest", "有新版 1" in line.inner_text(), line.inner_text())
+    page.screenshot(path=str(SHOTS / "connect-teamskills-update-done-zh.png"), clip=page.locator("#settings-panel-connect .cg-flag").bounding_box())
+    n = len(library.sent("install_skill"))
+    lst.locator('li', has_text="bot helper").filter(has_text="Tidy notes").locator('button[data-ts="plan"]').click()
+    plan.wait_for(state="visible", timeout=8000)
+    plan.locator('button[data-ts="cancel"]').click()
+    page.wait_for_function("!document.querySelector('#settings-panel-connect .cg-ts-plan')", timeout=5000)
+    check("cancel: the box goes, nothing written", (theirs / ".skillhub.json").read_bytes() == before and not (theirs / "SKILL.md").exists() and len(library.sent("install_skill")) == n + 1)
+    (theirs / ".git").mkdir()
+    lst.locator('li', has_text="bot helper").filter(has_text="Tidy notes").locator('button[data-ts="plan"]').click()
+    page.wait_for_function("(document.querySelector('#settings-panel-connect .cg-ts-msg') || {}).textContent?.includes('git')", timeout=8000)
+    msg = page.locator("#settings-panel-connect .cg-ts-msg").inner_text()
+    check("a copy kept in git: said so, nothing asked of the library, nothing written", "用 git 管理" in msg and len(library.sent("install_skill")) == n + 1
+          and (theirs / ".skillhub.json").read_bytes() == before, msg)
+    (theirs / ".git").rmdir()
 
     print("4b. the usage report")
     import time as _time
