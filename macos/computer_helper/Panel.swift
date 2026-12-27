@@ -124,7 +124,7 @@ struct PanelStrings: Equatable {
         webAppWarn: "This app does not let ShellBot read its buttons reliably, so its steps wait for you",
         freeHint: "Asked at every step? Next time you allow, leave \u{201C}%@\u{201D} ticked (sending, deleting, paying and terminals still ask)",
         fullBox: "Hand it all over to the AI (experimental)",
-        fullNote: "Nothing is asked step by step. Only deleting, closing, publishing, granting access, making a key or typing a password shows a window: if you do not answer in 10 seconds, it goes on. Paying or moving money waits for you: without an answer in 10 seconds that step is skipped and sent to your phone.",
+        fullNote: "Nothing is asked step by step. Only deleting, closing, publishing, granting access, making a key or typing a password shows a window: if you do not answer in 10 seconds, it goes on. Paying or moving money waits for you: without an answer in 10 seconds that step is skipped and sent to your phone. Sending is not asked: an AI misled by text in a page or a message can send without asking you.",
         fullGoesOn: "Hand it all over: without an answer this step goes on by itself in %d seconds. Deny to stop it.",
         fullMoneyWaits: "Hand it all over: this step pays or moves money. Without an answer in %d seconds it is skipped (not done) and sent to your phone.")
 
@@ -176,7 +176,7 @@ struct PanelStrings: Equatable {
         webAppWarn: "這個 App 的按鈕名稱讀不準，所以每一步都等你決定",
         freeHint: "每一步都要問？下次允許時讓「%@」保持勾選（傳送、刪除、付款、終端機仍會問）",
         fullBox: "全權交給 AI（實驗）",
-        fullNote: "不會一步一步問。只有刪除、關閉、發布、開權限、產生金鑰、打密碼會跳出視窗，10 秒內你沒回應就照做。付款、轉帳會等你：10 秒內沒回應，這一步就跳過不做，並通知你的手機。",
+        fullNote: "不會一步一步問。只有刪除、關閉、發布、開權限、產生金鑰、打密碼會跳出視窗，10 秒內你沒回應就照做。付款、轉帳會等你：10 秒內沒回應，這一步就跳過不做，並通知你的手機。送出不會再問：AI 若被網頁或訊息裡的文字誤導，會直接送出。",
         fullGoesOn: "全權交給 AI：你沒回應的話，這一步 %d 秒後自己繼續。要擋就按拒絕。",
         fullMoneyWaits: "全權交給 AI：這一步會付款或轉帳。%d 秒內沒回應就跳過不做，並通知你的手機。")
 
