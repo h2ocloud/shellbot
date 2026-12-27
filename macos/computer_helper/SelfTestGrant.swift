@@ -451,6 +451,8 @@ extension SelfTest {
         fake.pages = ["https://\(site)/form"]
         fake.focusedHit = HitInfo(role: "AXTextField", title: "Card number", pid: 505, bundleID: chrome)
         try asks(rig, c, fake, try step(rig, c, fake, "key", ["keys": "enter"]), "Enter in a card field on a listed site, send granted")
+        fake.focusedHit = HitInfo(role: "AXComboBox", title: "Card number", pid: 505, bundleID: chrome)
+        try asks(rig, c, fake, try step(rig, c, fake, "key", ["keys": "enter"]), "Enter in a card field with suggestions on a listed site, send granted")
         let (rs, fs) = try rigWith(GrantChoice(hours: 1, kinds: [.delete], sites: true), sites: "\(site)\n")
         fs.pages = ["https://\(site)/form"]
         fs.focusedHit = HitInfo(role: "AXTextField", title: "Name", pid: 505, bundleID: chrome)

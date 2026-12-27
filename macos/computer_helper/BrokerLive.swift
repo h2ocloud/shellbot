@@ -797,7 +797,8 @@ extension Broker {
             (grant != nil && GrantRules.textAfterBreak(typedByKeys), .textAfterBreak),
             // Enter (or a typed line break) in a payment or card field pays: it asks in every free run, no grant covers it,
             // and with full trust it waits and is skipped without an answer
-            (session.freeRun && LiveRules.enterSubmits(category: category, keys: keys, typed: typedByKeys, focused: focus)
+            (session.freeRun && (LiveRules.enterSubmits(category: category, keys: keys, typed: typedByKeys, focused: focus)
+                || LiveRules.enterInValueBox(category: category, keys: keys, focused: focus))
                 && FullTrust.paysField(focus?.names ?? []), .moneyTitle),
         ]
         for (yes, r) in facts where yes { reasons.insert(r) }

@@ -407,6 +407,14 @@ extension LiveRules {
         return false
     }
 
+    /// A browser's number box is an AXIncrementor and a field with suggestions an AXComboBox: Enter submits the form from
+    /// both, so a payment or card name on one counts too. A typed line break reaches this as keys "enter".
+    static func enterInValueBox(category: Category, keys: String?, focused: HitInfo?) -> Bool {
+        guard category == .browser, let f = focused, ["AXIncrementor", "AXComboBox"].contains(f.role),
+              f.subrole != "AXSearchField", !has(f.title, navigationFieldTitles) else { return false }
+        return CommitRules.isEnter(keys)
+    }
+
     /// Typing into a password field. Moving on from it (Tab, Enter, Escape, the arrows) is not typing.
     static func typesPassword(keys: String?, typed: String?, focused: HitInfo?) -> Bool {
         guard focused?.subrole == "AXSecureTextField" else { return false }

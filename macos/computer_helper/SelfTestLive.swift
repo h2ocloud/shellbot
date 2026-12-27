@@ -3129,6 +3129,15 @@ extension SelfTest {
         let partway = try enter("卡號", "type", ["text": "4111\n9"])
         try expect(partway.result?["if_no_answer"] as? String == "skipped", "a line break partway through the text in a card field: a payment too: \(partway.status)")
         if let id = partway.result?["approval_id"] as? String { rig.services.results[id]?(.deny) }
+        for (role, name, tool, args) in [("AXIncrementor", "付款金額", "key", ["keys": "return"] as [String: Any]),
+                                         ("AXComboBox", "Card number", "key", ["keys": "return"]),
+                                         ("AXIncrementor", "付款金額", "type", ["text": "100\n"])] {
+            _ = rig.lookSeq(callerIn(paneA))
+            fake.focusedHit = HitInfo(role: role, title: name, pid: 500, bundleID: "com.google.Chrome")
+            let box = rig.broker.handle(line: req(tool, args), caller: callerIn(paneA))
+            try expect(box.result?["if_no_answer"] as? String == "skipped", "\(tool) Enter in a \(role) named \(name): a payment: \(box.status)")
+            if let id = box.result?["approval_id"] as? String { rig.services.results[id]?(.deny) }
+        }
         let other = try enter("地址")
         try expect(other.status == "done", "the known limit: Enter in another field of the page runs: \(other.status)")
         // a plain free run asks (its window says paying asks); a grant never covers it
@@ -3151,6 +3160,11 @@ extension SelfTest {
         let plainPartway = plain.broker.handle(line: req("type", ["text": "4111\n9"]), caller: callerIn(paneA))
         try expect(plainPartway.status == "waiting_for_person", "a plain free run: a line break partway through the text in a card field asks: \(plainPartway.status)")
         if let id = plainPartway.result?["approval_id"] as? String { plain.services.results[id]?(.deny); _ = plain.settle(callerIn(paneA), id) }
+        _ = plain.lookSeq(callerIn(paneA))
+        f2.focusedHit = HitInfo(role: "AXComboBox", title: "卡號", pid: 500, bundleID: "com.google.Chrome")
+        let suggest = plain.broker.handle(line: req("key", ["keys": "return"]), caller: callerIn(paneA))
+        try expect(suggest.status == "waiting_for_person", "a plain free run: Enter in a card field with suggestions asks: \(suggest.status)")
+        if let id = suggest.result?["approval_id"] as? String { plain.services.results[id]?(.deny); _ = plain.settle(callerIn(paneA), id) }
         _ = plain.lookSeq(callerIn(paneA))
         f2.focusedHit = HitInfo(role: "AXTextField", title: "地址", pid: 500, bundleID: "com.google.Chrome")
         let addr = plain.broker.handle(line: req("key", ["keys": "return"]), caller: callerIn(paneA))
