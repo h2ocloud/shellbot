@@ -2954,6 +2954,11 @@ extension SelfTest {
                    && !PanelBoxes(foreground: false, live: false, free: true, full: false).fullAvailable, "offered only with live + free run")
         try expect(!PanelStrings.en.fullBox.isEmpty && !PanelStrings.zhHant.fullBox.isEmpty && PanelStrings.zhHant.fullMoneyWaits.contains("%d"),
                    "the box and the step lines have their words in both languages")
+        // the window does not promise more than it keeps: sending is not asked, and a payment is known only by its name or the AI's mark
+        for t in [PanelStrings.en.fullNote, PanelStrings.zhHant.fullNote] {
+            try expect((t.contains("Confirm") || t.contains("確認")) && (t.contains("misled") || t.contains("誤導")),
+                       "the note says what is not asked and what is not known to pay: \(t)")
+        }
     }
 
     static func testFullTrustSorting() throws {
