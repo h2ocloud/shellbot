@@ -24,6 +24,9 @@ protocol Services: AnyObject {
     func presentPanel(panelId: String, model: PanelModel, onResult: @escaping (PanelResult) -> Void,
                       onIgnored: @escaping (String) -> Void)
     func dismissPanel(panelId: String)
+    /// "Hand it all over": after `seconds`, a step's panel still open is closed as `.unanswered` (its onResult gets it).
+    /// Nothing when it was answered before.
+    func closeUnanswered(panelId: String, after seconds: TimeInterval)
     /// The internal sites list as text (GrantRules.parseSites), or nil when there is none. Read for each session window.
     func internalSitesText() -> String?
     /// The summary at a grant's end: a window that does not take the focus and stays until closed.
@@ -86,6 +89,15 @@ final class RealServices: Services {
             panels[panelId] = controller
             panelLock.unlock()
             controller.show()
+        }
+    }
+
+    func closeUnanswered(panelId: String, after seconds: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [self] in
+            panelLock.lock()
+            let c = panels[panelId]
+            panelLock.unlock()
+            c?.closeUnanswered()
         }
     }
 

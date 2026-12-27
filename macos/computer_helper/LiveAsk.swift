@@ -430,3 +430,39 @@ extension LiveRules {
         return CommitRules.isEnter(keys) && isScriptURL(head)
     }
 }
+
+
+/// "Hand it all over" (Session.fullTrust): what becomes of a step that would ask. Most run; a few show a panel that goes on by
+/// itself after `seconds`; one that pays or moves money shows a panel and is skipped after them.
+enum FullTrust {
+    enum Outcome: Equatable {
+        /// runs at once, no panel
+        case runs
+        /// a panel; without an answer in `seconds` the step goes on
+        case goesOn
+        /// a panel; without an answer in `seconds` the step is skipped (not done), and the person's phone is told
+        case money
+    }
+
+    static let seconds = 10
+
+    /// `names`: every name of the target (and of where a drag ends). `pays`: the AI said the step pays.
+    static func outcome(reasons: Set<AskReason>, names: [String?], pays: Bool = false) -> Outcome {
+        if pays || names.contains(where: { GrantRules.has($0, GrantRules.moneyWords) || CommitRules.hasWholeWord($0) }) { return .money }
+        if reasons.isEmpty { return .goesOn }       // it asks for something no reason names: not run unseen
+        return reasons.contains(where: pauses) ? .goesOn : .runs
+    }
+
+    /// Does this reason still show a panel? Every reason is named, no default: a new reason must say.
+    static func pauses(_ r: AskReason) -> Bool {
+        switch r {
+        case .deleteTitle, .deleteKey, .trashDrop, .permanent, .closeTitle, .closeKey, .quitKey, .closeButton, .closingOther,
+             .mixedTitle, .moneyTitle, .aiMarked, .publishTitle, .sharesTitle, .grantTitle, .makesKey, .password, .secret,
+             .consent, .scriptURL, .devTools:
+            return true
+        case .sendTitle, .sendKey, .mailSend, .webSend, .formEnter, .textAfterBreak, .powerTool, .paste, .otherKey,
+             .unverified, .unread, .cannotRead, .outside, .browserUnmeasured:
+            return false
+        }
+    }
+}

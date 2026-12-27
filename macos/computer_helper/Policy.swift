@@ -205,6 +205,11 @@ struct Session {
     /// "Don't ask each step" (experimental): that box was ticked too, for the time shown. Only with live and a
     /// verified AI. Steps that were asked only because of the app's kind then run; the irreversible ones still ask.
     var freeRun: Bool = false
+    /// "Hand it all over" (experimental): a box under "don't ask each step", never ticked unless the person ticks it, and only
+    /// with a free run. A step that would ask then runs, but for one that deletes, closes, publishes, grants, makes a key,
+    /// types a password or that the AI marked: its panel goes on by itself after FullTrust.seconds unless the person stops it;
+    /// and for one that pays or moves money: skipped after them unless the person allows it (FullTrust).
+    var fullTrust: Bool = false
     /// The grant ("hand it over") that covers kinds of important step in this session (Grant.swift).
     var grantId: String? = nil
     /// Started by that grant, without a window: only the program the grant was given to may use it.
@@ -255,7 +260,8 @@ enum Decision: Equatable {
 
 enum PanelOutcome: Equatable {
     /// `freeMinutes`: 0, or the minutes the person chose with "don't ask each step" ticked (one of Limits.freeRunMinutes).
-    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0, grant: GrantChoice? = nil, background: Bool = false)
+    case allow(foreground: Bool, live: Bool = false, freeMinutes: Int = 0, grant: GrantChoice? = nil, background: Bool = false,
+               fullTrust: Bool = false)
     case deny
 }
 
@@ -389,7 +395,7 @@ final class PolicyEngine {
             let session = Session(id: newID("s"), pane: pane, ai: ai, verified: verified, apps: apps, mode: .foreground,
                                   foregroundAllowed: true, startedAt: t,
                                   expiresAt: min(t + TimeInterval(GrantRules.sessionMinutes * 60), g.endsAt),
-                                  live: true, freeRun: true, grantId: g.id, byGrant: true, background: g.background)
+                                  live: true, freeRun: true, fullTrust: g.fullTrust, grantId: g.id, byGrant: true, background: g.background)
             sessions[pane] = session
             g.stats.sessions += 1
             grants[pane] = g
@@ -465,7 +471,7 @@ final class PolicyEngine {
             recordDenyLocked(approval, at: t)
             approvals[approvalId] = approval
             return nil
-        case .allow(let foregroundBox, let liveBox, let freeMinutes, let grantChoice, let backgroundBox):
+        case .allow(let foregroundBox, let liveBox, let freeMinutes, let grantChoice, let backgroundBox, let fullBox):
             // Live needs the AI to have asked and the person to have ticked the box; it brings the pointer with it.
             let live = liveBox && approval.liveAsked
             let foreground = foregroundBox || live
@@ -477,6 +483,8 @@ final class PolicyEngine {
                                   startedAt: t, expiresAt: t + (free ? TimeInterval(freeMinutes * 60) : limits.sessionTTL),
                                   live: live, freeRun: free)
             session.background = live && backgroundBox && approval.backgroundAsked
+            // "Hand it all over": only on top of "don't ask each step"
+            session.fullTrust = free && fullBox
             // "Hand it over": only from a window that offered it, with "don't ask each step" given, for one of the lengths.
             if free, approval.grantOffered, let choice = grantChoice, let binding = approval.binding, GrantRules.hours.contains(choice.hours) {
                 if let old = grants.removeValue(forKey: approval.pane) { endGrantLocked(old, reason: "replaced", at: t) }
@@ -485,6 +493,7 @@ final class PolicyEngine {
                               createdAt: t, endsAt: t + TimeInterval(choice.hours * 3600))
                 g.stats.sessions = 1
                 g.background = session.background
+                g.fullTrust = session.fullTrust
                 grants[approval.pane] = g
                 session.grantId = g.id
             }
