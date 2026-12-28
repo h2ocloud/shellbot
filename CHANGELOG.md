@@ -6,6 +6,43 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.77.0 (2026-12-29)
+
+### Added
+
+- **Operate this computer on Windows (experimental, off by default).** Until now only a Mac could let an AI tab operate
+  its apps; on Windows the section did not show. A Windows helper, `ShellBotComputer.exe`, now does what the Mac's does:
+  it reads a window's buttons and fields through UI Automation, takes the screen and reads its text, moves the mouse
+  and types, and asks in its own window before each session and before every important step (send, delete, pay, a
+  password). The AI gets the same tools, named `win_*`, in the MCP gateway and through `sfctl computer`. The helper is
+  built with the C# compiler that is part of Windows (`scripts/build_computer_helper.ps1`): nothing to install, no
+  administrator rights. It takes requests on a named pipe only this account can open, and tells who is asking from the
+  programs above the caller, up to ShellBot and the tab. Allow takes a click of the real mouse; the stop key is
+  Ctrl+Alt+Esc. Settings → Advanced shows the section with two steps, since Windows has no permissions to grant. For
+  the same reason the helper governs only what an AI does through these tools, not what other programs can do. Not on
+  Windows yet: handing it over for hours, the list of internal sites, and voice mode. Guide entry: "Operate this
+  computer". Tests: `tests_computer_upstream_win.py`, the helper's `--selftest`, and `tests_computer_win_live.py --run`,
+  which works a test window and Chrome on a real desktop (47 checks).
+
+  **Windows 也能「操作這台電腦」了（實驗性，預設關閉）。** 以前只有 Mac 能讓 AI 分頁操作 App，Windows 上看不到這一段設定。
+  現在 Windows 有自己的輔助程式 `ShellBotComputer.exe`，做的事跟 Mac 版一樣：用 UI Automation 讀視窗的按鈕和欄位、拍畫面並
+  辨識文字、動滑鼠和打字；每次 session 開始前、每個重要動作（送出、刪除、付款、輸入密碼）之前，都在自己的視窗問你。AI
+  拿到的工具相同，在 MCP gateway 和 `sfctl computer` 裡叫 `win_*`。輔助程式用 Windows 內建的 C# 編譯器建置
+  （`scripts/build_computer_helper.ps1`），不用安裝任何東西，也不用系統管理員權限。它只在這個帳號才打得開的 named pipe
+  上收要求，並從呼叫者往上一路查到 ShellBot 和分頁，判斷是誰在要求。「允許」只收真的滑鼠點擊，停止鍵是 Ctrl+Alt+Esc。
+  設定 →「進階」裡這一段只有兩步，因為 Windows 沒有權限要給；也因為這樣，輔助程式只管得到 AI 透過這些工具做的事，管不到
+  其他程式。Windows 版還沒有：一次交給 AI 好幾小時、內部網站清單、聲控模式。導覽：「操作這台電腦」。測試：
+  `tests_computer_upstream_win.py`、輔助程式的 `--selftest`，以及在真實桌面上操作測試視窗和 Chrome 的
+  `tests_computer_win_live.py --run`（47 項）。
+
+### Internal
+
+- **The Windows CI job builds the helper and runs its self-test and `tests_computer_upstream_win.py`.** The helper's
+  rules and the named pipe can only be checked on Windows, so they run there on every push.
+
+  **GitHub 的 Windows 測試會建置輔助程式，並跑它的自我測試和 `tests_computer_upstream_win.py`。** 輔助程式的規則和
+  named pipe 只能在 Windows 上驗證，所以每次推送都在那裡跑。
+
 ## v0.76.2 (2026-12-28)
 
 ### Fixes

@@ -6,7 +6,7 @@ and needs the person's click in its own window; nothing here grants or checks an
 
 Two things only:
   * `snapshot`: the state of the three steps (is the helper installed, is it running, does it hold the two
-    permissions). The helper's own `status` tool is asked once over its socket, with a 2 second limit, on a worker
+    permissions). On Windows there are no permissions to hold. The helper's own `status` tool is asked once over its socket, with a 2 second limit, on a worker
     thread. This module never starts the helper: it has no opener and never runs `open -a` on the app. A helper that is
     not running is reported as "not_running"; the first AI call that needs it starts it (computer_upstream does that).
     The helper's `status` is L0 and answers a caller outside a tab, so no session or approval is involved.
@@ -28,6 +28,8 @@ from pathlib import Path
 
 BUILD_CMD = "scripts/build_computer_helper.sh build/computer"
 APP_REL = "build/computer/ShellBot Computer.app"
+WIN_BUILD_CMD = "powershell -ExecutionPolicy Bypass -File scripts\\build_computer_helper.ps1"
+WIN_APP_REL = "build/computer/ShellBotComputer.exe"
 STATE_TIMEOUT_S = 2.0
 MAX_REPLY = 256 * 1024
 PANES = {
@@ -51,6 +53,10 @@ def _running_tests() -> bool:
 
 
 def _defaults():
+    """(where the helper listens, its app). On Windows the first is None: computer_upstream_win knows its pipe."""
+    if sys.platform == "win32":
+        import computer_upstream_win
+        return None, computer_upstream_win.DEFAULT_APP
     import computer_upstream
     return computer_upstream.default_socket(), computer_upstream.DEFAULT_APP
 
@@ -87,8 +93,7 @@ def voice(action: str, timeout: float = STATE_TIMEOUT_S, on: bool = None, switch
             return None
     else:
         args = {"action": action, "on": on} if action == "waiting" else {"action": action}
-    import computer_upstream
-    return ask(computer_upstream.default_socket(), "voice", args, timeout)
+    return ask(_defaults()[0], "voice", args, timeout)
 
 
 def _fx_flags() -> dict:
@@ -101,19 +106,34 @@ def _fx_flags() -> dict:
         return {"cursor": True, "screen": True}
 
 
-def ask(socket_path, tool: str, args: dict, timeout: float = STATE_TIMEOUT_S):
-    """One request to the helper, from ShellBot itself (not a tab): `status`, or `voice` (through voice()). Same answers
-    as ask_status. Never starts anything."""
+def _connect(socket_path, timeout: float):
+    """A connection to the helper. FileNotFoundError or ConnectionRefusedError when none is running."""
+    if sys.platform == "win32":
+        import computer_upstream_win
+        return computer_upstream_win.connect(socket_path, timeout=timeout)
     if not hasattr(socket, "AF_UNIX"):
-        return None
-    request = {"id": str(uuid.uuid4()), "tool": tool, "args": dict(args or {}), "fx": _fx_flags()}
+        raise FileNotFoundError("no such connection here")
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         s.settimeout(timeout)
-        try:
-            s.connect(str(socket_path))
-        except (FileNotFoundError, ConnectionRefusedError):
-            return None
+        s.connect(str(socket_path))
+    except BaseException:
+        s.close()
+        raise
+    return s
+
+
+def ask(socket_path, tool: str, args: dict, timeout: float = STATE_TIMEOUT_S):
+    """One request to the helper, from ShellBot itself (not a tab): `status`, or `voice` (through voice()). Same answers
+    as ask_status. Never starts anything."""
+    request = {"id": str(uuid.uuid4()), "tool": tool, "args": dict(args or {}), "fx": _fx_flags()}
+    try:
+        s = _connect(socket_path, timeout)
+    except (FileNotFoundError, ConnectionRefusedError):
+        return None
+    except OSError:
+        return {"ok": False}
+    try:
         s.sendall(json.dumps(request, separators=(",", ":")).encode("utf-8") + b"\n")
         buf = b""
         while b"\n" not in buf:
@@ -142,7 +162,9 @@ def snapshot(socket_path=None, app_path=None, platform=None, timeout: float = ST
     """The panel's state. `asker(socket_path, timeout)` is the status call (a test passes its own); the default socket is
     never used while tests run, as in computer_upstream."""
     platform = platform or sys.platform
-    out = {"ok": True, "supported": platform == "darwin", "installed": False, "build_cmd": BUILD_CMD, "app_rel": APP_REL,
+    win = platform == "win32"
+    out = {"ok": True, "supported": win or platform == "darwin", "installed": False,
+           "build_cmd": WIN_BUILD_CMD if win else BUILD_CMD, "app_rel": WIN_APP_REL if win else APP_REL,
            "helper": "not_running", "accessibility": None, "screen_recording": None, "stop_key_ok": None, "version": ""}
     if not out["supported"]:
         out["helper"] = "unsupported"

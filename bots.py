@@ -975,7 +975,7 @@ def persona_flag(cmd: str) -> str:
 
 
 def computer_note() -> str:
-    """The paragraph that teaches a pi bot `sfctl computer` ("" unless macOS and both computer switches are on)."""
+    """The paragraph that teaches a pi bot `sfctl computer` ("" unless both computer switches are on; macOS and Windows)."""
     try:
         import computer_upstream
         return computer_upstream.pi_note()

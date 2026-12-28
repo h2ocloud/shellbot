@@ -6,7 +6,8 @@ Connect page) and talks newline-delimited JSON-RPC 2.0 to it. Behind it sit "ups
 connected, reached with the login ShellBot keeps in the system key store. The first is GitHub's own remote
 MCP server (https://api.githubcopilot.com/mcp/, Streamable HTTP). Its tools come out with a `github_` prefix.
 A second one, `teamskills_upstream.TeamSkillsUpstream`, reads a team's own skill library (`teamskills_`, off by default).
-On macOS another one, `computer_upstream.MacUpstream`, carries the `mac_*` tools to the native helper.
+On macOS another one, `computer_upstream.MacUpstream`, carries the `mac_*` tools to the native helper; on Windows
+`computer_upstream_win.WinUpstream` does it with the `win_*` tools.
 
   * The token is read from the key store when the gateway starts (`connectors/secrets.py`, service "github",
     name "token"). It is never in an argument list, an environment, an AI program's settings file, a log or any
@@ -617,7 +618,7 @@ def _rpc_error(ident, code: int, message: str) -> dict:
 
 def build_gateway(backend=None, github_url: str = GITHUB_URL, settings: dict = None, opener=None, mac=None, team=None) -> Gateway:
     """The gateway as this computer is set up: the key store's token, config.json's settings. `mac`: an upstream
-    for operating this computer; None adds the real one on macOS (never while tests run), False adds none. `team`: the
+    for operating this computer; None adds the real one on macOS and Windows (never while tests run), False adds none. `team`: the
     team's skill library; None adds it when its switch is on, False adds none."""
     ups = [GithubUpstream(backend=backend, url=github_url, settings=settings, opener=opener)]
     if team is None:
@@ -625,11 +626,11 @@ def build_gateway(backend=None, github_url: str = GITHUB_URL, settings: dict = N
         team = teamskills_upstream.TeamSkillsUpstream(backend=backend, opener=opener) if teamskills_upstream.switched_on() else False
     if team:
         ups.append(team)
-    if mac is None and sys.platform == "darwin":
+    if mac is None and sys.platform in ("darwin", "win32"):
         import sf_config
         if not sf_config._running_tests():
-            from computer_upstream import MacUpstream
-            mac = MacUpstream()
+            import computer_upstream
+            mac = computer_upstream.this_computer()
     if mac:
         ups.append(mac)
     return Gateway(ups)

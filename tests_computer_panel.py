@@ -83,6 +83,9 @@ def boom(*a, **k):
 
 
 print("the state")
+r = cp.snapshot(socket_path="x", app_path=APP, platform="win32", asker=lambda s, t: {"ok": True, "result": {"accessibility": True, "screen_recording": True, "stop_key_ok": True, "version": "1"}})
+check("Windows: supported, its own build command and file, the helper's own words", r["supported"] and r["helper"] == "running" and r["stop_key_ok"] is True
+      and r["build_cmd"] == cp.WIN_BUILD_CMD and r["app_rel"] == cp.WIN_APP_REL, r)
 r = cp.snapshot(socket_path=os.path.join(TMP, "x.sock"), app_path=APP, platform="linux")
 check("not macOS: unsupported, nothing asked", r["supported"] is False and r["helper"] == "unsupported" and r["installed"] is False, r)
 r = cp.snapshot(socket_path=os.path.join(TMP, "x.sock"), app_path=NOAPP, platform="darwin", asker=boom)

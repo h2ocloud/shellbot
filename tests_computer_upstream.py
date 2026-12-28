@@ -755,7 +755,19 @@ b2.set("github", "token", fake.FAKE_TOKEN)
 real_platform, real_guard = sys.platform, sf_config._running_tests
 GITHUB_ONLY = ["github_list_issues", "github_get_me"]
 try:
-    for plat in ("win32", "linux"):
+    try:
+        sys.platform = "win32"
+        sf_config._running_tests = lambda: False
+        gw = mcp.build_gateway(backend=b2, github_url=fup2.url)
+    finally:
+        sys.platform, sf_config._running_tests = real_platform, real_guard
+    names = [t["name"] for t in gw.tools()]
+    init = gw.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]["instructions"]
+    check("test_mac_not_listed_off_macos: win32: the Windows tools stand there instead (tests_computer_upstream_win.py), nothing of the Mac's",
+          [x.name for x in gw.upstreams] == ["github", "win"] and "win_status" in names and not any(n.startswith("mac") for n in names)
+          and "mac_" not in init and "win_status" in init, (names, init))
+    gw.close()
+    for plat in ("linux",):
         try:
             sys.platform = plat
             sf_config._running_tests = lambda: False
@@ -794,11 +806,12 @@ fup2.stop()
 check("test_mac_not_listed_off_macos: the patches are put back", sys.platform == real_platform and sf_config._running_tests is real_guard)
 
 print("── sfctl computer")
+GUIDE_HERE = cu.this_computer().words(cu.AI_GUIDE)              # in this system's words
 code = None
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     code = cu.cli("help")
-check("computer help prints the guide and the doc path", code == 0 and cu.AI_GUIDE in buf.getvalue() and "computer-use-for-ai.md" in buf.getvalue())
+check("computer help prints the guide and the doc path", code == 0 and GUIDE_HERE in buf.getvalue() and "computer-use-for-ai.md" in buf.getvalue())
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     code = cu.cli("request", "", gateway=mcp.Gateway([up(settings=OFF)]))
@@ -811,7 +824,7 @@ out = json.loads(buf.getvalue())
 check("computer status while off: exit 0, the off text", code == 0 and out["ok"] and "turned off" in out["content"][0]["text"], buf.getvalue())
 env = {**os.environ, "SHELLFRAME_TESTS": "1", "SHELLFRAME_CONFIG_DIR": tempfile.mkdtemp(prefix="c-", dir=TMP), "PYTHONDONTWRITEBYTECODE": "1"}
 p = subprocess.run([sys.executable, str(HERE / "sfctl.py"), "computer", "help"], capture_output=True, text=True, timeout=60, env=env, stdin=subprocess.DEVNULL)
-check("the real sfctl: computer help prints the guide, exit 0", p.returncode == 0 and cu.AI_GUIDE in p.stdout, p.stdout[:200] + p.stderr[:300])
+check("the real sfctl: computer help prints the guide, exit 0", p.returncode == 0 and GUIDE_HERE in p.stdout, p.stdout[:200] + p.stderr[:300])
 p = subprocess.run([sys.executable, str(HERE / "sfctl.py"), "computer", "status"], capture_output=True, text=True, timeout=60, env=env, stdin=subprocess.DEVNULL)
 check("the real sfctl: computer status (feature off by default, no socket touched) answers with the off text",
       p.returncode == 0 and "turned off" in p.stdout, p.stdout[:300] + p.stderr[:300])

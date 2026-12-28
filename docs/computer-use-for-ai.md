@@ -1,7 +1,7 @@
 # Operating this computer: for AI programs and for people
 
 ShellBot can let an AI program in one of its tabs operate apps on this Mac: read a window, press a button, type
-text. It is macOS only, and it is off until the person turns it on in ShellBot → Settings → Advanced → Operate this
+text. Windows has the same with `win_*` tools; what differs there is under [Windows](#windows). It is off until the person turns it on in ShellBot → Settings → Advanced → Operate this
 computer. A small native helper app ("ShellBot Computer") does the work and makes every decision. The AI only asks.
 
 ## Turning it on (for people)
@@ -57,6 +57,32 @@ What the page tells the person, in plain words:
   the known gaps above, and an AI that was misled into following attack steps counts as one: it runs as the same account
   too. The real last line is the person's own click in the ShellBot Computer window, every time. A cover that is removed
   after the person read the window but before the click is not caught either.
+
+## Windows
+
+The tools, the arguments, the windows that ask, the time limits and the reasons a step waits for the person are the Mac's. Different:
+
+- **Names.** `win_status`, `win_look`, `win_click` ... Apps are named by their program file (`notepad.exe`, `chrome.exe`). Keys are Windows
+  keys (`ctrl+t`); a combination with the Windows key always asks. The stop key is Ctrl+Alt+Esc.
+- **The helper** is `build/computer/ShellBotComputer.exe`. `powershell -ExecutionPolicy Bypass -File scripts\build_computer_helper.ps1` builds it with the
+  compiler that is part of Windows: nothing to install, no administrator rights. There are no permissions to give, so the page has two steps.
+- **What it can promise.** Windows has no permission for the screen, the mouse or the keyboard: any program on the account can use them. The
+  helper governs what an AI does through these tools, not what a program could do by itself.
+- **Who is asking** is read from Windows: the process at the other end of the pipe, the programs above it up to this ShellBot's own
+  `main.py`, and the signature of the AI program (Claude Code, Codex, Grok, Antigravity; pi and opencode are a label only). From Git Bash run
+  `sfctl computer` by itself: behind a pipe or `timeout` the link to the tab is lost, and the answer is `not_in_tab`.
+- **Allow and the boxes take a click of the mouse on this PC only.** A click a program makes up does nothing there (Refuse takes any). A click through
+  remote-control software may count as made up.
+- **`elevated_app`**: Windows drops input to a program that runs as administrator. The person does that step.
+- **Typing with a Chinese, Japanese or Korean input method on**: the characters go straight to the field, past the input method. Windows' own
+  newer apps (Settings, Start and the like) do not take them that way; there Chinese text may wait in the input method: look before going on.
+- **Page buttons are read in Chrome** (measured). In other browsers every step asks.
+- **Not there yet**: handing it over for hours (standing grants), the list of internal sites, and voice mode.
+- The audit log and the helper's own errors are in `~/.config/shellframe/computer-use/` (`audit/`, `helper-errors.log`).
+
+For developers: `ShellBotComputer.exe --selftest` runs the rules without a window (the build does it). `tests_computer_win_live.py --run`, from an
+AI in a ShellBot tab, takes the mouse and keyboard for half a minute and works a test window and a Chrome with an empty profile.
+The word lists that decide what asks come from the Mac's source: change them there, then run `scripts/gen_computer_words.py`.
 
 ## The tools
 
