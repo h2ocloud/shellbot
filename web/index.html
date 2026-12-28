@@ -1706,6 +1706,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       connected: 'Connected',
       paused: 'Paused',
       notConnected: 'Not connected',
+      tgConnecting: 'Cannot reach Telegram, still trying',
       copied: 'Copied',
       tgMissingToken: 'Bot Token required',
       connectionFailed: 'Connection failed',
@@ -1886,6 +1887,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       connected: '已連線',
       paused: '已暫停',
       notConnected: '未連線',
+      tgConnecting: '連不到 Telegram，重試中',
       copied: '已複製',
       tgMissingToken: '請輸入 Bot Token',
       connectionFailed: '連線失敗',
@@ -6737,6 +6739,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         disconnectBtn.style.display = 'inline-block';
         document.getElementById('settings-bridge-how').hidden = true;
         document.getElementById('settings-bridge-open-warn').hidden = inForce.length > 0;
+      } else if (result.exists && result.connecting) {
+        statusEl.textContent = t('tgConnecting');
+        statusEl.style.color = '#e0af68';
+        connectBtn.style.display = 'none';
+        disconnectBtn.style.display = 'inline-block';
+        document.getElementById('settings-bridge-how').hidden = true;
+        document.getElementById('settings-bridge-open-warn').hidden = true;
       } else {
         statusEl.textContent = t('notConnected');
         statusEl.style.color = '#565f89';
@@ -7619,7 +7628,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
   $btnBridge.addEventListener('contextmenu', async (e) => {
     e.preventDefault();
-    if (bridgeState && bridgeState.active) {
+    if (bridgeState && (bridgeState.active || bridgeState.connecting)) {
       await pywebview.api.stop_bridge();
       bridgeState = null;
       updateBridgeButton();
