@@ -20,8 +20,8 @@ sfctl version
 ```
 
 ```
-OK ShellBot v0.76.0
-   version: 0.76.0
+OK ShellBot v0.77.0
+   version: 0.77.0
    experimental: {"experimental_a2a": true, "experimental_bots": true, "experimental_groups": true, "experimental_loops": false, "experimental_office": false}
 ```
 
@@ -979,6 +979,7 @@ Voice mode: when the person speaks to your tab through voice mode (messages tagg
 | `sfctl deliver judge <id> keep or skip "<reason>"` (§4.11): a suggestion for a candidate deliverable, asked for by the person's 「一鍵判讀」 button (one message to the first primary bot; the clean-up of duplicates and vanished files is done without you); the person applies the suggestions with 「照建議處理」 | 0.74.0 |
 | `sfctl pi-sync [--provider NAME ...] [--prune] [--dry-run] [--json]` (§4.13): rebuilds the model list of pi's `models.json` from each provider's gateway (the app need not be running); pi's model picker lists one row per (provider, id), key `provider/id`, and an older bare-id pin keeps working. No other new commands: `config.json` and the logs are private to the account (0600), the debug log rotates, and `sfctl list` and the other read-only commands no longer write a log line | 0.75.0 |
 | No new commands: a card's number in your reply (`#12`) shows the person what the card is about and opens it when clicked (desktop chat view); write the number as before. Operate this computer: the person may tick 「don't ask each step」 when allowing a session, so one Allow covers the job; steps that send, delete, pay, grant or type a password still ask (`sfctl computer help` or the `mac_*` guide says which) | 0.76.0 |
+| No new commands: operate this computer on Windows. The tools are the `mac_*` ones named `win_*` (`sfctl computer` is the same command on both; `sfctl computer help` prints the guide in Windows' words): apps are named by their program file (`notepad.exe`, `chrome.exe`), keys are Windows keys (`ctrl+t`; any combination with the Windows key asks), the stop key is Ctrl+Alt+Esc, and a program that runs as administrator cannot be operated (`elevated_app`). Off by default; not there yet on Windows: standing grants and voice mode | 0.77.0 |
 | `sfctl bots-clone [bot] [--task "…"]`: a clone of a bot, with a copy of its memory, working beside it (`experimental_bot_clones`, off by default; at most two per bot; only the person merges) | next |
 | No new commands: `sfctl call teamskills <tool>` and the `teamskills_…` tools (`experimental_team_skills`, off by default; §4.8): find, open and check the updates of skills in the team's own library; reading only | next |
 
