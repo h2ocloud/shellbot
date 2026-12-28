@@ -130,15 +130,20 @@ exec "{self.app / 'bin' / 'sf-codex'}" "$@"
         w.chmod(0o755)
         return counter
 
-    def run(self, *args, extra_env=None):
+    def run(self, *args, extra_env=None, tty=False):
         env = {
             "HOME": str(self.home),
             "PATH": f"{self.path_dir}:/usr/bin:/bin",
             "SF_CODEX_SYSTEM_ROOTS": f"{self.sys_a} {self.sys_b}",
             "SPARK_API_KEY": "unused-in-tests",
+            "SF_CODEX_LOG": str(self.root / "debug.log"),
+            "SF_CODEX_STALE_AGE": "0",          # the stand-in leftovers are made a moment ago
             **(extra_env or {}),
         }
-        p = subprocess.run([str(self.app / "bin" / "sf-codex"), *args], env=env,
+        argv = [str(self.app / "bin" / "sf-codex"), *args]
+        if tty:                                  # as in a tab: stdin, stdout and stderr a terminal
+            argv = ["/usr/bin/script", "-q", "/dev/null", *argv]
+        p = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=30)
         return p.returncode, p.stdout, p.stderr
 
@@ -154,7 +159,16 @@ exec "{self.app / 'bin' / 'sf-codex'}" "$@"
         line = next((l[4:] for l in out.splitlines() if l.startswith("ENV ")), "")
         return dict(part.split("=", 1) for part in line.split(" ") if "=" in part), out
 
+    def log(self):
+        f = self.root / "debug.log"
+        return f.read_text() if f.exists() else ""
+
     def close(self):
+        for d, _, _ in os.walk(self.root):     # folders a case made read-only, so they can go
+            try:
+                os.chmod(d, 0o755)
+            except OSError:
+                pass
         shutil.rmtree(self.root, ignore_errors=True)
 
 
@@ -315,6 +329,147 @@ echo "RAN fallback"
         _, out, err = box.run("nested")
         check("a sf-codex started inside a Codex that the last resort ran (Node wrapper) still runs",
               "NESTED rc=0 launched=1 codex-cli 0.179.0" in out, f"{out}\n{err}")
+    finally:
+        box.close()
+
+    print("a leftover that makes npm's update fail is moved aside (Codex still starts)")
+    # A real leftover is owned by root (an earlier `sudo npm install`); a test cannot make one,
+    # so a folder this user cannot write stands in: npm cannot remove either.
+    def leftover(folder, name=".codex-Ab12Cd34"):
+        d = folder / "@openai" / name
+        (d / "bin").mkdir(parents=True)
+        (d / "package.json").write_text('{"stand-in": true}')
+        d.chmod(0o555)
+        return d
+
+    box = Box()
+    try:
+        box.npm("0.175.0")
+        stale = leftover(box.npm_root)
+        scope = stale.parent
+        label, got, code, out = box.ran("--search", "two words")
+        moved = scope / ".stale-.codex-Ab12Cd34"
+        check("a leftover .codex-* in npm's root this user cannot remove is moved to .stale-.codex-* in the same folder",
+              not stale.exists() and moved.is_dir(), sorted(x.name for x in scope.iterdir()))
+        check("…with its contents, nothing deleted",
+              (moved / "package.json").is_file() and (moved / "package.json").read_text() == '{"stand-in": true}'
+              and (moved / "bin").is_dir())
+        check("…the installed copy is untouched", (scope / "codex").is_dir() and (box.npm_root / VENDOR).exists())
+        check("…one line in ShellBot's log says what moved, from where to where",
+              box.log().count("[sf-codex] moved npm's leftover") == 1 and str(stale) in box.log()
+              and ".stale-.codex-Ab12Cd34" in box.log(), box.log())
+        check("…Codex still runs, with its arguments, and stdout is Codex's alone",
+              label == "npm-root" and code == 0 and got == ["--search", "two words"] and "sf-codex" not in out.split("ENV")[0],
+              f"ran={label!r} args={got!r} exit={code}\n{out}")
+        _, _, err = box.run("--search")
+        check("…and the next start has nothing left to do (no second line)",
+              box.log().count("[sf-codex]") == 1 and err.strip() == "", box.log() + err)
+    finally:
+        box.close()
+    box = Box()
+    try:
+        box.npm("0.175.0")
+        older = box.npm_root / "@openai" / ".stale-.codex-Ab12Cd34"
+        older.mkdir(parents=True)
+        stale = leftover(box.npm_root)
+        box.run("--search")
+        others = sorted(x.name for x in (box.npm_root / "@openai").iterdir())
+        check("an earlier .stale-* of the same name is kept; this one gets its own name",
+              not stale.exists() and older.is_dir() and len([n for n in others if n.startswith(".stale-.codex-Ab12Cd34-")]) == 1,
+              others)
+    finally:
+        box.close()
+    box = Box()
+    try:
+        box.npm("0.175.0")
+        own = box.npm_root / "@openai" / ".codex-AbC123"
+        own.mkdir()                                  # this user's own: npm clears it itself
+        box.run("--search")
+        check("a leftover this user can remove is left for npm, and nothing is logged",
+              own.is_dir() and box.log() == "", box.log())
+    finally:
+        box.close()
+    box = Box()
+    try:
+        box.npm("0.175.0")
+        target = box.root / "elsewhere"
+        target.mkdir()
+        target.chmod(0o555)
+        link = box.npm_root / "@openai" / ".codex-Link01"
+        link.symlink_to(target)
+        other = box.npm_root / "@openai" / ".old-codex-Xyz"   # not npm's name
+        other.mkdir()
+        other.chmod(0o555)
+        box.run("--search")
+        check("a link named .codex-*, and any other name, are never moved",
+              link.is_symlink() and other.is_dir() and box.log() == "", box.log())
+    finally:
+        box.close()
+    box = Box()
+    try:
+        box.nvm("v22.0.0", "0.179.0")
+        box.npm("0.171.0")
+        stale = leftover(box.npm_root)
+        label, _, code, _ = box.ran("--search")
+        check("npm's root is cleared even when another (newer) copy runs: npm's update works there",
+              not stale.exists() and label == "nvm-v22.0.0" and code == 0, box.log())
+    finally:
+        box.close()
+    box = Box()
+    try:
+        box.nvm("v22.0.0", "0.179.0")
+        box.npm("0.171.0")
+        stale = leftover(box.home / ".nvm" / "versions" / "node" / "v22.0.0" / "lib" / "node_modules", ".codex-old")
+        box.run("--search")
+        check("a leftover outside npm's root is never moved (npm's update never goes there)",
+              stale.is_dir() and box.log() == "", box.log())
+    finally:
+        box.close()
+    if have_cc:
+        box = Box()
+        try:
+            box.npm("0.171.0")
+            box.native_on_path("0.179.0", "path-native")
+            stale = leftover(box.npm_root)
+            box.run("--search")
+            check("when the copy that runs is not npm's (its update does not use npm), nothing is moved",
+                  stale.is_dir() and box.log() == "", box.log())
+        finally:
+            box.close()
+    box = Box()
+    try:
+        box.npm("0.175.0")
+        stale = leftover(box.npm_root)
+        for age in ("", "abc", "9999999"):
+            box.run("--search", extra_env={"SF_CODEX_STALE_AGE": age})
+        check("a leftover renamed in the last ten minutes is left (a `sudo npm install` may be using it right now)",
+              stale.is_dir() and box.log() == "", box.log())
+    finally:
+        box.close()
+    box = Box()
+    try:
+        box.npm("0.175.0")
+        stale = leftover(box.npm_root)
+        (box.npm_root / "@openai").chmod(0o555)
+        label, _, code, out = box.ran("--search")
+        check("an @openai folder this user cannot write is left as it is; a background start logs nothing",
+              stale.is_dir() and box.log() == "" and label == "npm-root" and code == 0,
+              f"ran={label!r} exit={code}\n{box.log()}\n{out}")
+        code, out, _ = box.run("--search", tty=True)
+        check("…a start in a terminal logs the chown that fixes it, and Codex still runs",
+              stale.is_dir() and "will fail" in box.log() and "sudo chown -R" in box.log()
+              and "RAN npm-root" in out and code == 0, f"exit={code}\n{box.log()}\n{out}")
+    finally:
+        box.close()
+    box = Box()
+    try:
+        box.npm("0.175.0")
+        stale = leftover(box.npm_root)
+        box.run("--search", extra_env={"SF_CODEX_LOG": "", "SHELLFRAME_TESTS": "1"})
+        app_log = Path("/tmp/shellframe_debug.log")
+        in_app_log = app_log.exists() and str(box.root) in app_log.read_text(errors="replace")
+        check("a test run with no log chosen writes no log (never the app's)",
+              not stale.exists() and box.log() == "" and not in_app_log)
     finally:
         box.close()
 
