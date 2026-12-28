@@ -130,16 +130,20 @@ exec "{self.app / 'bin' / 'sf-codex'}" "$@"
         w.chmod(0o755)
         return counter
 
-    def run(self, *args, extra_env=None):
+    def run(self, *args, extra_env=None, tty=False):
         env = {
             "HOME": str(self.home),
             "PATH": f"{self.path_dir}:/usr/bin:/bin",
             "SF_CODEX_SYSTEM_ROOTS": f"{self.sys_a} {self.sys_b}",
             "SPARK_API_KEY": "unused-in-tests",
             "SF_CODEX_LOG": str(self.root / "debug.log"),
+            "SF_CODEX_STALE_AGE": "0",          # the stand-in leftovers are made a moment ago
             **(extra_env or {}),
         }
-        p = subprocess.run([str(self.app / "bin" / "sf-codex"), *args], env=env,
+        argv = [str(self.app / "bin" / "sf-codex"), *args]
+        if tty:                                  # as in a tab: stdin, stdout and stderr a terminal
+            argv = ["/usr/bin/script", "-q", "/dev/null", *argv]
+        p = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=30)
         return p.returncode, p.stdout, p.stderr
 
@@ -436,12 +440,25 @@ echo "RAN fallback"
     try:
         box.npm("0.175.0")
         stale = leftover(box.npm_root)
+        for age in ("", "abc", "9999999"):
+            box.run("--search", extra_env={"SF_CODEX_STALE_AGE": age})
+        check("a leftover renamed in the last ten minutes is left (a `sudo npm install` may be using it right now)",
+              stale.is_dir() and box.log() == "", box.log())
+    finally:
+        box.close()
+    box = Box()
+    try:
+        box.npm("0.175.0")
+        stale = leftover(box.npm_root)
         (box.npm_root / "@openai").chmod(0o555)
         label, _, code, out = box.ran("--search")
-        _, _, err = box.run("--search")
-        check("an @openai folder this user cannot write is left as it is, with the chown that fixes it logged",
+        check("an @openai folder this user cannot write is left as it is; a background start logs nothing",
+              stale.is_dir() and box.log() == "" and label == "npm-root" and code == 0,
+              f"ran={label!r} exit={code}\n{box.log()}\n{out}")
+        code, out, _ = box.run("--search", tty=True)
+        check("…a start in a terminal logs the chown that fixes it, and Codex still runs",
               stale.is_dir() and "will fail" in box.log() and "sudo chown -R" in box.log()
-              and "will fail" in err and label == "npm-root" and code == 0, f"ran={label!r} exit={code}\n{box.log()}\n{err}")
+              and "RAN npm-root" in out and code == 0, f"exit={code}\n{box.log()}\n{out}")
     finally:
         box.close()
     box = Box()

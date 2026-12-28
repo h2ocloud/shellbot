@@ -132,13 +132,21 @@ sf_codex_log() {
 # folder (.codex-X -> .stale-.codex-X). That needs no sudo (the folder is this
 # user's) and deletes nothing. Only that name, only in npm's @openai folder,
 # only a real folder (not a link) this user cannot remove; each move gets a
-# line in ShellBot's log. An @openai folder this user cannot write at all
-# (installed with sudo) is left as it is, with a line saying how to fix it.
+# line in ShellBot's log. A folder renamed in the last ten minutes
+# (SF_CODEX_STALE_AGE seconds) is left: it may be the copy a `sudo npm install`
+# running right now has moved aside, which it removes or moves back itself.
+# An @openai folder this user cannot write at all (installed with sudo) is left
+# as it is; a start in a terminal logs how to fix it (a background start, such
+# as the usage check, says nothing, so the log does not fill up).
 npm_clear_stale_staging() {
-  local scope="$1/@openai" p name target owner me
+  local scope="$1/@openai" p name target owner me now changed min_age
   [[ -d "$scope/codex" ]] || return 0    # npm keeps no Codex here: nothing to update
   me="$(id -un)"
+  min_age="${SF_CODEX_STALE_AGE:-600}"
+  [[ "$min_age" =~ ^[0-9]{1,6}$ ]] || min_age=600
+  now="$(date +%s)"
   if [[ ! -w "$scope" ]]; then
+    [[ -t 2 ]] || return 0
     sf_codex_log "Codex \"Update now\" will fail: ${scope} is not writable by ${me} (installed with sudo?); fix once: sudo chown -R ${me} '${scope}'"
     printf '%s\n' "sf-codex: Codex's \"Update now\" will fail: ${scope} is not writable by this user. Fix once: sudo chown -R ${me} '${scope}'" >&2
     return 0
@@ -149,6 +157,9 @@ npm_clear_stale_staging() {
        && [[ -z "$(find "$p" ! -user "$me" -print 2>/dev/null | head -n 1)" ]]; then
       continue                           # this user's own: npm removes it itself
     fi
+    changed="$(stat -f %c "$p" 2>/dev/null || echo "$now")"
+    [[ "$changed" =~ ^[0-9]+$ ]] || changed="$now"
+    (( now - changed >= 10#$min_age )) || continue   # an install may be using it right now
     name="${p##*/}"
     owner="$(stat -f %Su "$p" 2>/dev/null || echo '?')"
     target="$scope/.stale-$name"
