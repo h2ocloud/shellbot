@@ -6,6 +6,74 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.76.2 (2026-12-28)
+
+### Fixes
+
+- **Telegram no longer stays off for good after a network stall.** The Telegram bridge asked Telegram once when it
+  started (`getMe`), and any failure was reported as "Invalid bot token" and left the bridge off. When the network
+  stalled, the watchdog reloaded the bridge while the network was still down, so Telegram stayed off until the app was
+  restarted, and `sfctl reload` could not bring it back: it dropped a bridge that was not running instead of starting it.
+  Now only an answer from Telegram that rejects the token (a 4xx other than 429) counts as a bad token. After no answer,
+  a 5xx or a 429, the bridge stays in "connecting" and asks again, first after 5 seconds, then doubling the wait up to 5
+  minutes, until it gets through or is stopped. A reload counts a connecting bridge as running. With no bridge running it starts one from the saved
+  settings, as the launch does. Disconnect removes those settings, so a bridge you turned off stays off. Reported in
+  GitHub issue #23. Tests: `tests_tg_getme_retry.py` (30 of its 37 checks fail on v0.76.1).
+
+  **網路卡住後，Telegram 不會再一直停著。** Telegram bridge 啟動時只向 Telegram 確認一次（`getMe`），不管什麼原因失敗，都顯示
+  「Invalid bot token」，然後停住。網路卡住時，看門狗會在網路還沒恢復時就重新載入 bridge，於是 Telegram 一直停到 App 重開；
+  `sfctl reload` 也救不回，因為它遇到沒在跑的 bridge 是直接丟掉，不會啟動。現在只有 Telegram 明確拒絕 token（429 以外的 4xx）
+  才算 token 有問題。如果是沒有回應、5xx 或 429，bridge 會停在「重新連線中」繼續重試：第一次等 5 秒，之後每次加倍、最長 5 分鐘，
+  直到接通或被你停掉。重新載入時，重新連線中的 bridge 算是在跑；沒有 bridge 在跑時，會照存好的設定啟動，跟 App 啟動時一樣。
+  按過「斷線」就不會留下設定，所以你關掉的 bridge 會維持關著。來自 GitHub issue #23。測試：`tests_tg_getme_retry.py`（37 條中有 30 條在 v0.76.1 上會失敗）。
+
+- **A Telegram bridge that is still trying can be disconnected.** This goes with the retry above. Settings and the TG
+  button only knew a bridge that was connected: one still retrying would have shown "Not connected" with only Connect,
+  right-clicking TG would have done nothing, and it could have gone live by itself once the network came back, with no
+  way to call it off. Settings now shows "Cannot reach Telegram, still trying" with Disconnect, and right-clicking TG
+  also stops a connecting bridge; after that, neither the network coming back nor a reload brings it up. Tests: `tests_settings_ui.py`, `tests_tg_getme_retry.py`.
+
+  **還在重試的 Telegram bridge 可以中斷。** 這是配合上一條的重試。原本設定頁和 TG 按鈕只認得「已連上」的 bridge：重試中的 bridge
+  會顯示「未連線」、只有「連線」可按，TG 按鈕按右鍵也沒反應，網路一恢復它就自己連上，畫面上沒辦法叫停。現在設定頁顯示
+  「連不到 Telegram，重試中」並提供「斷線」，在 TG 按鈕上按右鍵也能停掉重新連線中的 bridge；停掉之後，網路恢復或重新載入都不會
+  再把它叫起來。測試：`tests_settings_ui.py`、`tests_tg_getme_retry.py`。
+
+- **A Telegram bot token with a space or an invisible character is refused at once.** Such a token fails before the
+  request is sent, so Telegram never answers it with a 4xx, and the error message could repeat the whole token. With the
+  retry above, it would have been taken for a network problem and retried for good, writing the token to the bridge log
+  each time. The token is now refused before `getMe`, with a message that does not contain it. Tests: `tests_tg_getme_retry.py`.
+
+  **Telegram bot token 含空白或看不見的字元時，會立刻被拒。** 這種 token 在請求送出前就會失敗，Telegram 不會回 4xx，
+  錯誤訊息還可能把整個 token 印出來。如果配上前面的重試，它會被當成網路問題一直重試，每次都把 token 寫進 bridge 的 log。
+  現在呼叫 `getMe` 之前就直接拒絕，訊息裡不帶 token。
+  測試：`tests_tg_getme_retry.py`。
+
+- **Codex's "Update now" works again on a computer with an old npm leftover.** Codex updates itself with
+  `npm install -g @openai/codex`, and npm first moves the installed copy to a fixed hidden name in its global `@openai`
+  folder. A leftover of that name owned by root (from an earlier `sudo npm install`) made every update fail with a
+  permission error: Codex quit, the tab ended, and the update prompt came back on every start. When the Codex that runs
+  is an npm package, ShellBot's launcher now renames such a leftover in that folder (one this user cannot remove) to
+  `.stale-.codex-*` next to it. It needs no sudo, deletes nothing, leaves links and other names alone, skips a folder
+  renamed in the last ten minutes (an install that is running right now), and writes one line to ShellBot's log for
+  each move. If the `@openai` folder itself is not writable by you, this does not help; a start from a terminal prints the command
+  that fixes it. Tests: `tests_sf_codex_launcher.py`.
+
+  **電腦上有 npm 舊殘留時，Codex 的「Update now」又能用了。** Codex 用 `npm install -g @openai/codex` 更新自己，npm 會先把已安裝的
+  那一份改名，挪到全域 `@openai` 資料夾裡一個固定的隱藏名稱。如果那個名稱已經被一份 root 擁有的殘留占住（以前 `sudo npm install`
+  留下的），每次更新都會因為權限不足而失敗：Codex 結束、分頁跟著關閉，下次啟動又跳出更新提示。現在只要執行的是 npm 版的 Codex，
+  ShellBot 的啟動程式就會把那個資料夾裡目前使用者刪不掉的這類殘留，就地改名成 `.stale-.codex-*`。不需要 sudo、不刪任何東西，
+  連結和其他名稱都不動；10 分鐘內剛改過名的也先不動（可能有安裝正在進行）；每移走一個，就在 ShellBot 的 log 記一行。如果 `@openai` 資料夾本身你就不能寫，這次修正幫不上；從終端機啟動時會印出修復指令。測試：`tests_sf_codex_launcher.py`。
+
+### Internal
+
+- **Docs: Plaud reading has been tried with a real account.** `docs/connectors.md` said the real server and a real
+  Plaud account had never been run. Reading real recordings through `sfctl call plaud` has now been tried on an
+  account connected with ShellBot's steps. Sending a recording for transcription is still not one of the tools and
+  takes signing in to Plaud's own web app.
+
+  **文件：Plaud 讀取已用真帳號試過。** `docs/connectors.md` 原本寫著沒有用真的伺服器和真的 Plaud 帳號跑過。現在已經用照 ShellBot
+  步驟連好的帳號，透過 `sfctl call plaud` 讀到真實的錄音。把錄音送去轉寫仍然不在工具範圍內，要登入 Plaud 自己的網頁操作。
+
 ## v0.76.1 (2026-12-28)
 
 ### Fixes
