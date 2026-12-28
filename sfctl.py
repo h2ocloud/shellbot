@@ -933,8 +933,8 @@ def build_parser():
     p_call.add_argument("tool", nargs="?", default="", help="The tool's own name (list_issues), with or without the service prefix")
     p_call.add_argument("--args", dest="call_args", default="", help="The tool's arguments as one JSON object")
     p_call.add_argument("--list", dest="call_list", action="store_true", help="List the tools that can be called")
-    p_comp = sub.add_parser("computer", help="Operate this computer (macOS): computer help prints the guide for AI programs; "
-                                             "computer <tool> [--args '{json}'] is call mac <tool>")
+    p_comp = sub.add_parser("computer", help="Operate this computer (macOS, Windows): computer help prints the guide for AI programs; "
+                                             "computer <tool> [--args '{json}'] is call mac <tool> (call win <tool> on Windows)")
     p_comp.add_argument("tool", nargs="?", default="", help="help, status, request, wait, stop or apps")
     p_comp.add_argument("--args", dest="computer_args", default="", help="The tool's arguments as one JSON object")
     p_voice = sub.add_parser("voice", help="Voice mode (macOS): voice off turns it and the microphone off when the person asks; "

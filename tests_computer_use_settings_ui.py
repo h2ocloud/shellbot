@@ -174,12 +174,26 @@ def run(browser, base, engine):
     page.close()
 
     print(f"{tag} not a Mac: no row, no section, even with the flag set")
-    for plat in ("Win32", "Linux x86_64"):
+    for plat in ("Linux x86_64",):
         page = new_page(browser, errors, platform=plat, settings={"experimental_computer_use": True})
         start(page, base)
         open_advanced(page)
         check(f"{plat}: no row and no section, no call", page.evaluate("!document.getElementById('sfcu-flag') && !document.getElementById('sfcu-panel')")
               and calls(page, "computer_panel_state") == 0)
+        page.close()
+
+    print(f"{tag} Windows: the same section without the permissions, with the win_* names")
+    for state, want in ((dict(READY, accessibility=True, screen_recording=True), "準備好"), (dict(READY, installed=False, helper="not_running", build_cmd="powershell build"), "先完成步驟 1"),
+                        (dict(READY, stop_key_ok=False), "Ctrl+Alt+Esc 被別的程式占用")):
+        page = new_page(browser, errors, platform="Win32", state=state, settings={"experimental_computer_use": True, "computer_use": {"enabled": True}})
+        start(page, base)
+        open_advanced(page)
+        page.wait_for_function("window.__calls.filter(c => c === 'computer_panel_state').length >= 1", timeout=5000)
+        page.wait_for_timeout(200)
+        text = page.inner_text("#sfcu-panel")
+        check(f"Windows: {want}", want in text and page.evaluate("document.querySelectorAll('#sfcu-panel .sfcu-step').length") == 2
+              and not page.evaluate("!!document.querySelector('#sfcu-panel [data-pane], #sfcu-panel [data-act=grant]')")
+              and "win_status" in text and "mac_" not in text and "Option" not in text and "macOS" not in text and "tmux" not in text, text)
         page.close()
 
     # ── the flag switch ───────────────────────────────────────────────────

@@ -42,7 +42,7 @@ class ComputerApiMixin:
         try:
             import computer_shots
             import computer_upstream
-            computer_shots.start_sweeper(lambda: computer_upstream.MacUpstream().enabled(), also=computer_upstream.close_left_pages)
+            computer_shots.start_sweeper(lambda: computer_upstream.this_computer().enabled(), also=computer_upstream.close_left_pages)
         except Exception:
             _swallow("computer:shots_sweeper")
 

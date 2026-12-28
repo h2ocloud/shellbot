@@ -688,8 +688,8 @@
         "zh": "操作這台電腦"
       },
       "body": {
-        "en": "Mac only. An AI tab can ask to operate apps here, live while you watch. You allow each session. Tick “Hand it all over” and only deleting-type steps pop up (they go on after 10 s); payments wait (skipped, phone told). Ctrl+Option+Esc stops. Off by default.",
-        "zh": "只有 Mac 有。讓 AI 分頁可以要求操作這台 Mac 上的 App；「即時畫面」讓它在你看著時看整個畫面、用滑鼠和鍵盤，指標會發光、螢幕邊緣有光框（可分別關掉）。每次 session 都由你允許，重要動作會再問你；Chrome 以外的瀏覽器每一步都問。勾「全權交給 AI」就不逐步問：刪除這類 10 秒沒回應照做，付款等你、沒回應就跳過並通知手機。按 Ctrl+Option+Esc 停止。預設關閉。"
+        "en": "Mac and Windows. An AI tab can ask to operate apps here while you watch. You allow each session. “Hand it all over”: only deleting-type steps pop up (go on after 10 s), payments wait, then skip. Stop: Ctrl+Option+Esc (Windows Ctrl+Alt+Esc). Off by default.",
+        "zh": "Mac 和 Windows 都有。讓 AI 分頁可以要求操作這台電腦上的 App；「即時畫面」讓它在你看著時看整個畫面、用滑鼠和鍵盤，指標會發光、螢幕邊緣有光框（可分別關掉）。每次 session 都由你允許，重要動作會再問你；Chrome 以外的瀏覽器每一步都問。勾「全權交給 AI」就不逐步問：刪除這類 10 秒沒回應照做，付款等你、沒回應就跳過並通知手機。按 Ctrl+Option+Esc（Windows 是 Ctrl+Alt+Esc）停止。預設關閉。"
       }
     },
     {
