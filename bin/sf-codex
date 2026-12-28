@@ -109,6 +109,63 @@ version_newer() {
   return 1
 }
 
+# One line in ShellBot's log (the app's debug log; SF_CODEX_LOG to choose
+# another file). A test run (SHELLFRAME_TESTS) without SF_CODEX_LOG writes none,
+# so its lines never land in the log of the ShellBot running on that computer.
+sf_codex_log() {
+  local log="${SF_CODEX_LOG:-}"
+  if [[ -z "$log" ]]; then
+    [[ -n "${SHELLFRAME_TESTS:-}" ]] && return 0
+    log=/tmp/shellframe_debug.log
+  fi
+  printf '%s [sf-codex] %s\n' "$(date +%H:%M:%S).000" "$*" >> "$log" 2>/dev/null || true
+}
+
+# Codex's "Update now" runs `npm install -g @openai/codex`, which works in npm's
+# global root whichever copy is running. npm first moves the installed copy
+# aside to a fixed hidden name next to it (@openai/.codex-XXXXXXXX) and removes
+# that afterwards. A leftover of that name this user cannot remove (an earlier
+# `sudo npm install` leaves it owned by root) makes every update fail with
+# EACCES: "Update now" changes nothing, Codex quits, and the prompt is back on
+# the next start. Codex takes the whole screen as it starts, so a message here
+# goes unseen: move such a leftover out of npm's way instead, in the same
+# folder (.codex-X -> .stale-.codex-X). That needs no sudo (the folder is this
+# user's) and deletes nothing. Only that name, only in npm's @openai folder,
+# only a real folder (not a link) this user cannot remove; each move gets a
+# line in ShellBot's log. An @openai folder this user cannot write at all
+# (installed with sudo) is left as it is, with a line saying how to fix it.
+npm_clear_stale_staging() {
+  local scope="$1/@openai" p name target owner me
+  [[ -d "$scope/codex" ]] || return 0    # npm keeps no Codex here: nothing to update
+  me="$(id -un)"
+  if [[ ! -w "$scope" ]]; then
+    sf_codex_log "Codex \"Update now\" will fail: ${scope} is not writable by ${me} (installed with sudo?); fix once: sudo chown -R ${me} '${scope}'"
+    printf '%s\n' "sf-codex: Codex's \"Update now\" will fail: ${scope} is not writable by this user. Fix once: sudo chown -R ${me} '${scope}'" >&2
+    return 0
+  fi
+  for p in "$scope"/.codex-*; do
+    [[ -d "$p" && ! -L "$p" ]] || continue
+    if [[ -O "$p" && -w "$p" ]] \
+       && [[ -z "$(find "$p" ! -user "$me" -print 2>/dev/null | head -n 1)" ]]; then
+      continue                           # this user's own: npm removes it itself
+    fi
+    name="${p##*/}"
+    owner="$(stat -f %Su "$p" 2>/dev/null || echo '?')"
+    target="$scope/.stale-$name"
+    [[ -e "$target" ]] && target="$scope/.stale-$name-$(date +%Y%m%d%H%M%S)-$$"
+    [[ -e "$target" ]] && continue
+    mv -n -- "$p" "$target" 2>/dev/null || true
+    if [[ ! -e "$p" && -d "$target" ]]; then
+      sf_codex_log "moved npm's leftover ${p} (owner ${owner}) to ${target##*/} so Codex's \"Update now\" can work; nothing deleted"
+      printf '%s\n' "sf-codex: moved npm's leftover ${name} (owner ${owner}) aside to ${target##*/} so Codex's \"Update now\" can work; nothing was deleted." >&2
+    elif [[ -e "$p" ]]; then
+      sf_codex_log "Codex \"Update now\" will fail: could not move npm's leftover ${p} (owner ${owner}); fix once: mv '${p}' '${target}'"
+      printf '%s\n' "sf-codex: Codex's \"Update now\" will fail: could not move ${p} (owner ${owner}). Fix once: mv '${p}' '${target}'" >&2
+    fi                                   # else another start moved it first
+  done
+  return 0
+}
+
 best=""
 best_version=""
 for bin in "${candidates[@]}"; do
@@ -128,6 +185,9 @@ if [[ -n "$best" ]]; then
     unset CODEX_MANAGED_BY_BUN CODEX_MANAGED_BY_PNPM CODEX_MANAGED_BY_VITE_PLUS
     export CODEX_MANAGED_BY_NPM=1
     export CODEX_MANAGED_PACKAGE_ROOT="$package_root"
+    if [[ -n "${npm_root:-}" ]]; then
+      npm_clear_stale_staging "$npm_root" || true
+    fi
   fi
   # A real Codex binary cannot call this launcher back; leave the guard out of
   # its environment so a sf-codex started from inside a Codex session still runs.
