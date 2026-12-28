@@ -335,7 +335,7 @@ echo "RAN fallback"
     print("a leftover that makes npm's update fail is moved aside (Codex still starts)")
     # A real leftover is owned by root (an earlier `sudo npm install`); a test cannot make one,
     # so a folder this user cannot write stands in: npm cannot remove either.
-    def leftover(folder, name=".codex-F5zY6NgI"):
+    def leftover(folder, name=".codex-Ab12Cd34"):
         d = folder / "@openai" / name
         (d / "bin").mkdir(parents=True)
         (d / "package.json").write_text('{"stand-in": true}')
@@ -348,7 +348,7 @@ echo "RAN fallback"
         stale = leftover(box.npm_root)
         scope = stale.parent
         label, got, code, out = box.ran("--search", "two words")
-        moved = scope / ".stale-.codex-F5zY6NgI"
+        moved = scope / ".stale-.codex-Ab12Cd34"
         check("a leftover .codex-* in npm's root this user cannot remove is moved to .stale-.codex-* in the same folder",
               not stale.exists() and moved.is_dir(), sorted(x.name for x in scope.iterdir()))
         check("…with its contents, nothing deleted",
@@ -357,7 +357,7 @@ echo "RAN fallback"
         check("…the installed copy is untouched", (scope / "codex").is_dir() and (box.npm_root / VENDOR).exists())
         check("…one line in ShellBot's log says what moved, from where to where",
               box.log().count("[sf-codex] moved npm's leftover") == 1 and str(stale) in box.log()
-              and ".stale-.codex-F5zY6NgI" in box.log(), box.log())
+              and ".stale-.codex-Ab12Cd34" in box.log(), box.log())
         check("…Codex still runs, with its arguments, and stdout is Codex's alone",
               label == "npm-root" and code == 0 and got == ["--search", "two words"] and "sf-codex" not in out.split("ENV")[0],
               f"ran={label!r} args={got!r} exit={code}\n{out}")
@@ -369,13 +369,13 @@ echo "RAN fallback"
     box = Box()
     try:
         box.npm("0.175.0")
-        older = box.npm_root / "@openai" / ".stale-.codex-F5zY6NgI"
+        older = box.npm_root / "@openai" / ".stale-.codex-Ab12Cd34"
         older.mkdir(parents=True)
         stale = leftover(box.npm_root)
         box.run("--search")
         others = sorted(x.name for x in (box.npm_root / "@openai").iterdir())
         check("an earlier .stale-* of the same name is kept; this one gets its own name",
-              not stale.exists() and older.is_dir() and len([n for n in others if n.startswith(".stale-.codex-F5zY6NgI-")]) == 1,
+              not stale.exists() and older.is_dir() and len([n for n in others if n.startswith(".stale-.codex-Ab12Cd34-")]) == 1,
               others)
     finally:
         box.close()
