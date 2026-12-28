@@ -6,6 +6,192 @@
 > 撰寫規範見 [`docs/changelog-guide.md`](docs/changelog-guide.md)，
 > 由 `tests_changelog_format.py` 強制檢查。
 
+## v0.76.1 (2026-12-28)
+
+### Fixes
+
+- **Operate this computer: with "Don't ask each step", Enter in a payment or card field now asks first.** In v0.76.0, with that box ticked, it asked before Enter only in a message box or on a button named for sending, so Enter in a card number or amount
+  field could submit a form unasked. The helper now reads the focused field's names (label, accessibility name,
+  placeholder): in a browser, Enter or a typed line break in a field named for payment, an amount or a card asks every time,
+  also in a number box and in a field with a suggestion list. "Hand it over" never covers it. Tests:
+  `tests_computer_helper.py` (self-tests `testFullTrustPaymentFields`, `testBrowserSites`,
+  `testFullTrustGrantSessions`).
+
+  **操作這台電腦：勾了「不逐步問」，在付款或卡號欄按 Enter，現在會先問你。** v0.76.0 勾了「不逐步問」時，只有在留言框、或名稱是送出的按鈕上按 Enter
+  才先問，所以在卡號或金額欄按 Enter，表單可能不問就送出。現在輔助程式會讀游標所在欄位的名稱（標籤、輔助名稱、提示字）：在瀏覽器裡，
+  名稱看得出是付款、金額或卡號的欄位，按 Enter 或打進換行，每次都會先問；數字欄位和有建議清單的欄位也算。就算用了「交辦」，這一步也照問。
+  測試：`tests_computer_helper.py`（自測 `testFullTrustPaymentFields`、`testBrowserSites`、`testFullTrustGrantSessions`）。
+
+- **Operate this computer: the AI is no longer told "the person said no" when nobody did.** A request cancelled by a screen
+  lock, sleep or the end of its session, and a step the AI's own `mac_stop` withdrew, came back to the AI as a
+  refusal, so it could give up or report a decision that was never made. They now come back as `expired` (with
+  `"cancelled": true` when the AI ended it), and the text says nobody answered. A stop by the person (the stop key or the
+  banner's Stop) is still a refusal, for a waiting step too. Tests: `tests_computer_helper.py`,
+  `tests_computer_upstream.py`.
+
+  **操作這台電腦：沒人回答時，AI 不會再收到「使用者拒絕」。** 因為鎖螢幕、睡眠或這段操作結束而作廢的請求，以及 AI 自己用 `mac_stop`
+  收回的步驟，以前回給 AI 的都是「拒絕」，AI 可能因此放棄，或回報一個其實沒人做過的決定。現在回的是 `expired`（AI 自己結束的另帶
+  `"cancelled": true`），文字寫明沒人回答。使用者按停止鍵或橫幅的「停止」，仍然算拒絕，等待中的步驟也一樣。測試：`tests_computer_helper.py`、
+  `tests_computer_upstream.py`。
+
+- **`sfctl relaunch --if-idle` no longer cuts work still running in the background.** A Claude Code tab that had
+  finished its turn but still had a background shell, a monitor or a subagent running counted as idle, so the relaunch
+  ended that work. The background is now read first, and such a tab is not idle; `--force` relaunches anyway, for work
+  its owner says may be cut. Tests: `tests_relaunch_if_idle.py`.
+
+  **`sfctl relaunch --if-idle` 不會再切斷還在背景跑的工作。** Claude Code 分頁這一輪做完了、背景卻還有 shell、監看程式或子代理（subagent）在跑時，以前被當成閒置，
+  一重開那些工作就斷了。現在會先檢查背景有沒有工作在跑，有的話不算閒置；那些工作的主人說可以中斷時，用 `--force` 照樣能重開。測試：`tests_relaunch_if_idle.py`。
+
+- **A busy computer no longer resets A2A reply connections.** The reply endpoint keeps at most 16 connections and
+  answers one more with 503, but its listen queue was Python's default of 5: when the computer was busy, connections
+  beyond the queue were reset by the system before the endpoint saw them. The queue now holds twice the cap. Tests:
+  `tests_a2a_reply.py`.
+
+  **電腦很忙時，A2A 回覆連線不會再被重設。** 接收回覆的服務最多收 16 條連線，再多就回 503；但排隊等候的名額用的是 Python 預設的 5 個，電腦忙的時候，
+  排不進去的連線，服務還沒看到就被系統重設了。現在排隊名額是連線上限的兩倍。測試：`tests_a2a_reply.py`。
+
+- **The office drops to its idle frame rate again.** With the office open, the page sends its objects every 3 seconds,
+  and the ops board's TV woke the office on each of them, so it drew at 20 fps all the time, with the ops board on or
+  off. Now
+  only the TV appearing, going away or changing level wakes it; new numbers are drawn at the idle rate (5 fps). Tests:
+  `tests_office_ops_ui.py`.
+
+  **辦公室又會降到閒置的畫面更新率。** 辦公室開著時，頁面每 3 秒更新一次裡面的物件，維運電視每次都把畫面叫醒，所以不論維運戰情開或關，
+  都一直以每秒 20 張在畫。現在只有電視出現、消失或換燈號才叫醒；只是數字變了，就照閒置時的速度（每秒 5 張）畫。測試：`tests_office_ops_ui.py`。
+
+- **"Judge for me" on possible deliverables gives away less of a path.** A path whose folder names had spaces,
+  brackets, clause marks or 32 characters or more, or that was glued to a word, was not shortened to `~/…` or to the
+  file's name before it went to the AI. Such paths are now shortened, and a sentence that names a path outside the home
+  folder is not sent at all: only the file's name goes. Tests: `tests_deliverables_judge.py`.
+
+  **「一鍵判讀」交付物時，送給 AI 的路徑資訊更少。** 以前資料夾名稱有空白、括號、逗號句號這類標點，或長達 32 字以上，或路徑跟文字黏在一起時，送給 AI 之前沒縮成
+  `~/…` 或檔名。現在會縮；提到家目錄以外路徑的句子整句不送，只送檔名。測試：`tests_deliverables_judge.py`。
+
+- **`sfctl` runs again where `python3` is the system Python 3.9.** `sfctl` runs on whatever `python3` a computer has,
+  and on a Mac without Homebrew that is the system Python 3.9. There `sfctl call` (for example `sfctl call plaud`)
+  stopped with a TypeError: some modules wrote type annotations as `X | None`, which Python before 3.10 evaluates when
+  a function is defined. These annotations are no longer evaluated when a module loads (`from __future__ import
+  annotations`, or the annotation quoted in a module with a dataclass). Tests: `tests_py39_annotations.py` (where a
+  Python older than 3.10 is installed, it also imports what `sfctl call` goes through with it).
+
+  **在系統 Python 3.9 上又能跑 `sfctl`。** `sfctl` 用電腦上的 `python3` 執行，沒裝 Homebrew 的 Mac 用的是系統內建的 Python 3.9。
+  在那裡 `sfctl call`（例如 `sfctl call plaud`）會因 TypeError 停掉：有些模組的型別註記寫成 `X | None`，3.10 以前的 Python
+  在定義函式時就會求值。現在這些註記在模組載入時不再求值（加 `from __future__ import annotations`；有 dataclass 的模組改成把註記加引號）。
+  測試：`tests_py39_annotations.py`（電腦上裝有 3.10 以前的 Python 時，也會用它實際載入 `sfctl call` 經過的模組）。
+
+### Added
+
+- **Operate this computer: "Hand it all over to the AI" (experimental, unticked unless you tick it).** A box in the
+  Allow window for a live session with "Don't ask each step". With it nothing is asked step by step: a step that
+  deletes, closes, publishes, grants access, makes a key or types a password shows a window and goes on after
+  10 seconds without an answer; a step that can be seen to pay or move money waits, and without an answer in 10 seconds
+  it is skipped (not done) and your phone is told. If you are using the mouse or keyboard when a countdown ends, the step
+  is not done by itself and the AI is told you are at the computer. The window
+  says the limits: the apps listed no longer limit it (other apps and terminal commands run, deletes included), sending
+  is not asked, and a button whose name cannot be read or does not show it pays (a plain "Confirm") may run. Guide entry:
+  "Operate this computer". Tests: `tests_computer_helper.py` (self-tests `testFullTrust*`), `tests_computer_upstream.py`.
+
+  **操作這台電腦：「全權交給 AI」（實驗性，不勾就不會開）。** 即時操作的允許視窗勾了「不逐步問」時，會多一個選項可以勾。勾了就不再逐步問：
+  刪除、關閉、發布、授予權限、產生金鑰、打密碼這類步驟會跳出視窗，10 秒內沒回應就照做；看得出是付款或轉帳的步驟會等你，
+  10 秒內沒回應就跳過不做，並通知你的手機。倒數結束時你正在用滑鼠或鍵盤，這一步就不會自己做，AI 會收到「你正在用電腦」。視窗會寫明限度：不再只限視窗裡列的 App
+  （其他 App 和終端機指令都會直接做，包括刪除）、送出不會再問、按鈕讀不到名稱或名稱看不出是付款（例如只寫「確認」）時可能直接做。
+  導覽：「操作這台電腦」。測試：`tests_computer_helper.py`（自測 `testFullTrust*`）、`tests_computer_upstream.py`。
+
+- **Operate this computer: hand a job over for a few hours.** In the Allow window of a live session with named apps and
+  "Don't ask each step", you can tick "Hand it over": for 1, 2, 4 or 8 hours the same tab gets new sessions on those
+  apps without the window, and the kinds of step you tick (send, delete, publish; none is ticked to start) run without
+  asking, in a browser only on the sites you list. Paying, granting access, keys and passwords, terminals and AI apps
+  are never handed over. The grant lives only in the helper's memory and is bound to that tab; it ends on time, on the
+  stop key, the banner's Stop, a screen lock or sleep, or when ShellBot quits. A badge and the red banner show it while
+  it runs, and a summary of what ran under it is left on screen. Guide entry: "Operate this computer"; details:
+  `docs/computer-use-for-ai.md`. Tests: `tests_computer_helper.py` (self-tests in `SelfTestGrant.swift`),
+  `tests_computer_upstream.py`.
+
+  **操作這台電腦：交辦幾個小時。** 即時操作的允許視窗在指名了 App、勾了「不逐步問」時，可以勾「交辦」：1、2、4 或 8 小時內，
+  同一個分頁再要求這些 App 不再跳視窗，你勾的步驟類別（送出、刪除、對外發布，預設都不勾）不問就做；在瀏覽器裡只限你列出的網站。
+  付款、授予權限、金鑰和密碼、終端機和 AI 類 App 永遠不能交辦。這份授權只存在輔助程式的記憶體裡，只給那個分頁用；到時間、按停止鍵、
+  橫幅的「停止」、鎖螢幕或睡眠、ShellBot 結束都會收回。進行中會有標記和紅色橫幅，結束後畫面上會留一份摘要，寫出靠這份授權做了哪些事。
+  導覽：「操作這台電腦」；細節：`docs/computer-use-for-ai.md`。測試：`tests_computer_helper.py`（`SelfTestGrant.swift` 的自測）、
+  `tests_computer_upstream.py`。
+
+- **Operate this computer: work in the background.** An AI can ask to work only through a named app's own interface
+  elements: no pointer, no keys, nothing brought to the front and no picture of the screen. You can untick it in the
+  Allow window, and it stops when that app comes to the front. A background look can also ask only for the kind of field
+  that has the focus (`focus_only`). Tests: `tests_computer_helper.py`, `tests_computer_upstream.py`.
+
+  **操作這台電腦：在背景操作。** AI 可以要求只操作指名 App 自己的按鈕、欄位等介面元素：不動指標、不按鍵、不把視窗叫到前面、也不拍畫面。
+  允許視窗裡可以取消勾選；那個 App 被切到最前面時就停。在背景讀畫面內容時，也可以只問游標所在的是哪一種欄位（`focus_only`）。
+  測試：`tests_computer_helper.py`、`tests_computer_upstream.py`。
+
+- **A team skill library (experimental, off by default).** If your team runs its own skill library, turn it on in
+  Settings → Connect with its address and your key: the AI tabs can look skills up there, and the row lists the
+  installed skills that have a newer version. Update shows which files would change before it writes anything, and
+  keeps a backup of each skill it replaces. A usage report to the library (which skills were used, how often, by which AI
+  program, model and bot; never the conversation) stays off until its own button is pressed. Guide entry: "Team skill library"; details: `docs/connectors.md`. Tests:
+  `tests_teamskills.py`, `tests_connect_teamskills_ui.py`, `tests_team_skills_update.py`, `tests_team_skills_updates.py`,
+  `tests_team_skills_usage.py`.
+
+  **團隊 skill 庫（實驗性，預設關閉）。** 團隊有自己的 skill 庫的話，到「設定 → 連結」打開，填入網址和你的金鑰：AI 分頁就能去那裡查 skill，
+  同一列也會列出已安裝的 skill 哪些有新版。「更新」會先列出要改哪些檔，你確定了才寫入，換掉的每個 skill 都留一份備份。回報使用情形給 skill 庫
+  （用了哪些 skill、幾次、哪個 AI 程式、模型和 bot，不含對話內容）要另外按它自己的按鈕才會開。導覽：「團隊 skill 庫」；細節：`docs/connectors.md`。
+  測試：`tests_teamskills.py`、`tests_connect_teamskills_ui.py`、`tests_team_skills_update.py`、`tests_team_skills_updates.py`、
+  `tests_team_skills_usage.py`。
+
+- **A skill machine in the office lobby.** An upright arcade machine (or the Skills button at the bottom right) is
+  where the team's shared skills will show; the list itself comes in a later version, also with a library connected.
+  For now it says honestly whether a team skill library is connected (once it is, the AI tabs can look skills up
+  there), instead of an empty list. Guide entry: "Skill machine". Tests: `tests_office_arcade.py`,
+  `tests_office_objects_ui.py`.
+
+  **辦公室大廳的技能機。** 一台直立遊戲機（或右下角的「技能」鈕），之後會在這裡列出團隊共用的 skill；清單要等之後的版本才有，
+  接上團隊 skill 庫也一樣。現在它會照實說有沒有接上團隊 skill 庫（接上後 AI 分頁就能去那裡查 skill），而不是給一張空清單。
+  導覽：「技能機」。測試：`tests_office_arcade.py`、`tests_office_objects_ui.py`。
+
+- **Clones of a bot (experimental, off by default).** When one bot has too much to do, make a clone of it: the same
+  job and a copy of its memory, in a tab of its own (at most two per bot). A clone starts a new conversation with the
+  same command its original runs, so it is allowed what the original is and no more. Later, Merge on its row lists what
+  it learned that the original does not have; the ticked lines go to the original as a separate file, never into its
+  `MEMORY.md`, and Undo puts the memory back. Guide entry: "Clones of a bot"; details: `docs/bots.md`. Tests:
+  `tests_bot_clones.py`, `tests_bot_clones_ui.py`.
+
+  **Bot 分身（實驗性，預設關閉）。** 某個 bot 事情太多時，開一個分身：同樣的執掌、一份它的記憶，在自己的分頁做事（每個 bot 最多兩個）。
+  分身用和本尊一樣的指令開一段新對話，權限跟本尊一樣、不會更多。之後按分身那列的「合併」，會列出它比本尊多記的內容；你勾選的幾行，
+  會另外存成一個檔案交給本尊，不會直接寫進本尊的 `MEMORY.md`，「復原」可以把記憶放回去。導覽：「Bot 分身」；細節：`docs/bots.md`。
+  測試：`tests_bot_clones.py`、`tests_bot_clones_ui.py`。
+
+- **The board: clear old questions in one go, and see how many are really waiting.** On the table's Waiting for you sheet each
+  question has a Not needed pick, and the bar above fills it into the empty boxes of questions asked 3, 7 or 14 or more
+  days ago, or all; nothing closes until you send, and Take back empties them again. The sheet's count is now the real
+  number of questions waiting. A bot can mark a question urgent (`sfctl task add --decision --urgent`), and the bulk
+  pick never fills it. Guide entry: "Clear old questions". Tests: `tests_board_skip_ui.py`, `tests_board_table.py`,
+  `tests_api_tasks.py`, `tests_task_tidy.py`.
+
+  **看板：舊題目可以一次清掉，頁籤數字是真正在等你的題數。** 表格的「等你決定」分頁，每題都有「不用管」快選；上方那一列可以把問了 3、7、14 天以上
+  （或全部）的題目裡還空著的格子，一次填上「不用管」；按「送出」才會關掉，「收回」可以清回空白。頁籤上的數字改成真正在等你的題數。
+  bot 可以把題目標成緊急（`sfctl task add --decision --urgent`），一次填的「不用管」不會填到它。導覽：「清掉舊題目」。
+  測試：`tests_board_skip_ui.py`、`tests_board_table.py`、`tests_api_tasks.py`、`tests_task_tidy.py`。
+
+- **`sfctl call plaud` for a schedule outside the tabs.** A script run by a schedule (not from an AI tab) can read the
+  connected Plaud account's recordings, notes and transcripts with `sfctl call plaud <tool>`, read only and without
+  seeing the sign-in. It runs with an environment of its own and is refused from inside a tab. Details:
+  `docs/connectors.md`. Tests: `tests_plaud_call.py`.
+
+  **分頁外的排程也能用 `sfctl call plaud`。** 排程跑的腳本（不是 AI 分頁）可以用 `sfctl call plaud <工具>` 讀已連結 Plaud 帳號的錄音、
+  筆記和逐字稿，只能讀，也看不到登入資料。它用自己獨立的一套環境變數執行；在分頁裡呼叫會被拒絕。細節：`docs/connectors.md`。
+  測試：`tests_plaud_call.py`。
+
+### Internal
+
+- Three test checks no longer fail on a busy machine: `tests_office_narrow.py` waits for the bar to re-fit instead of
+  a fixed 350 ms; `tests_office_ops_ui.py` measures the idle rate again when a late refresh woke the office (an office
+  that never goes idle still fails); `tests_computer_helper.py` accepts that the helper answers and closes before a
+  too-long line is all sent. The computer helper's build script compiles the grant files. The AI docs list 0.76.0.
+
+  三項測試在電腦忙的時候不再誤判失敗：`tests_office_narrow.py` 改成等工具列重新排好，不再固定等 350 毫秒；`tests_office_ops_ui.py`
+  在資料晚到叫醒辦公室時重量一次閒置速率（真的停不下來仍會判失敗）；`tests_computer_helper.py` 容許輔助程式在過長的一行還沒送完時，
+  就先回覆並關閉連線。輔助程式的建置腳本納入交辦的檔案。
+  給 AI 看的說明文件補上 0.76.0。
+
 ## v0.76.0 (2026-12-25)
 
 ### Added

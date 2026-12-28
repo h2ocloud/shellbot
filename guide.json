@@ -139,7 +139,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.75.6",
+      "since": "0.76.1",
       "flag": "experimental_bot_clones",
       "open": "settings:bots",
       "title": {
@@ -438,7 +438,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.75.6",
+      "since": "0.76.1",
       "title": {
         "en": "Clear old questions",
         "zh": "清掉舊題目"
@@ -531,7 +531,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.75.6",
+      "since": "0.76.1",
       "flag": "experimental_office",
       "title": {
         "en": "Skill machine",
@@ -680,7 +680,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.75.6",
+      "since": "0.76.1",
       "flag": "experimental_computer_use",
       "open": "settings:advanced",
       "title": {
@@ -773,7 +773,7 @@
       "surfaces": [
         "desktop"
       ],
-      "since": "0.75.6",
+      "since": "0.76.1",
       "flag": "experimental_team_skills",
       "open": "settings:connect",
       "title": {
