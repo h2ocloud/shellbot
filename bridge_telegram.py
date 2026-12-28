@@ -565,7 +565,7 @@ def get_user_prompt_paths() -> list[str]:
     return [str(p).strip() for p in raw if str(p or "").strip()]
 
 
-def load_user_instructions(max_chars: int | None = None) -> str:
+def load_user_instructions(max_chars: "int | None" = None) -> str:  # quoted: sfctl may run on Python 3.9
     chunks: list[str] = []
     for raw_path in get_user_prompt_paths():
         try:

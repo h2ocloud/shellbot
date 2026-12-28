@@ -7,6 +7,7 @@ Mac: WKWebView + pty.fork()
 Windows: Edge WebView2 + subprocess
 """
 
+from __future__ import annotations
 import atexit
 import codecs
 import copy
