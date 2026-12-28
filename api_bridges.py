@@ -86,9 +86,11 @@ class BridgesApiMixin:
                                     saved.get("prefix_enabled") is not False,
                                     "", announce=False,
                                     if_idle=True)
-            ok = json.loads(res).get("success") if isinstance(res, str) else False
-            main._dlog("bridge", f"autostart {'ok' if ok else 'failed'} (UI-independent)")
-            if ok:
+            st = json.loads(res) if isinstance(res, str) else {}
+            ok = bool(st.get("success"))
+            waiting = bool(st.get("connecting"))   # no network yet: the bridge keeps asking and connects by itself
+            main._dlog("bridge", f"autostart {'ok' if ok else ('connecting, retrying' if waiting else 'failed')} (UI-independent)")
+            if ok or waiting:
                 self._sync_bridge_sessions()
         except Exception as e:
             main._dlog("bridge", f"autostart failed: {e}")
@@ -110,7 +112,8 @@ class BridgesApiMixin:
         `initial_prompt` keeps its place among the arguments and is ignored: Settings →
         Telegram's System Prompt, typed into the first tab 3 s after Connect, was retired."""
         with self._bridge_lock:
-            if if_idle and self.bridge and getattr(self.bridge, "active", False):
+            # a bridge asking getMe again (no network at its start) is kept too: it connects by itself
+            if if_idle and self.bridge and (getattr(self.bridge, "active", False) or getattr(self.bridge, "connecting", False)):
                 return json.dumps({"success": True, "kept": True, **self.bridge.get_status()})
             return self._start_bridge_locked(bot_token, allowed_users_json, prefix_enabled, announce)
 

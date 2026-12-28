@@ -4503,7 +4503,8 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
             saved_default_active = None
             saved_slot_state = {}
             if self.bridge:
-                was_active = self.bridge.active
+                # a bridge still asking getMe again (the network was down at its start) is running too
+                was_active = bool(self.bridge.active or getattr(self.bridge, 'connecting', False))
                 old_config = self.bridge.config
                 saved_offset = self.bridge._offset
                 saved_user_active = dict(getattr(self.bridge, '_user_active', {}) or {})
@@ -4577,6 +4578,15 @@ class Api(HistoryApiMixin, SchedulesApiMixin,
                 return json.dumps({"success": True, "message": "Bridge reloaded and restarted", **self.bridge.get_status()})
             else:
                 self.bridge = None
+                # Not running, but Telegram is set up (a start that failed for good, issue #23): start it from the
+                # saved settings, as the app does at launch. Disconnect removes them, so a bridge turned off stays off.
+                saved = (load_config() or {}).get("bridge") or {}
+                if saved.get("bot_token"):
+                    res = json.loads(self._start_bridge_locked(saved["bot_token"],
+                                                               json.dumps(saved.get("allowed_users") or []),
+                                                               saved.get("prefix_enabled") is not False, False))
+                    return json.dumps({**res, "success": bool(res.get("success") or res.get("connecting")),
+                                       "message": "Bridge was not running: started from the saved settings"})
                 return json.dumps({"success": True, "message": "Bridge module reloaded (bridge was not running)"})
         except Exception as e:
             import traceback

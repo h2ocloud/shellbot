@@ -244,6 +244,7 @@ window.SF_JA = {
   "Next": "次へ",
   "Back": "戻る",
   "Skip": "スキップ",
+  "Cannot reach Telegram, still trying": "Telegram に接続できません。再試行中です",
   "Done": "完了",
   "Group name": "グループ名",
   "Add / update": "追加／更新",

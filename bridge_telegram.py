@@ -383,6 +383,24 @@ def tg_api(token: str, method: str, data=None, timeout: float = 35) -> dict:
         return {"ok": False, "description": str(e)}
 
 
+# getMe at start: a failure of the network is tried again, 5 s doubling to 5 min, until it works or the bridge is stopped.
+GETME_RETRY_FIRST_S = 5.0
+GETME_RETRY_MAX_S = 300.0
+
+
+def getme_failure_is_lasting(result: dict) -> bool:
+    """A getMe that failed for the token itself (HTTP 401, 404, any other 4xx but 429), not for the network.
+
+    tg_api says "HTTP <code>: ..." for an answer from Telegram and the exception's own words for no answer (a timeout,
+    no route, a DNS failure): only the first, with a 4xx code other than 429 (too many requests), will not get better
+    by asking again. A 5xx, a 429 and no answer at all are tried again."""
+    m = re.match(r"HTTP (\d{3})\b", str((result or {}).get("description") or ""))
+    if not m:
+        return False
+    code = int(m.group(1))
+    return 400 <= code < 500 and code != 429
+
+
 _DEFAULT_USER_PROMPT_PATHS = ["~/.claude/CLAUDE.md"]
 
 _TG_PROMPT_BASE = (
@@ -842,6 +860,10 @@ class TelegramBridge(BridgeBase):
         self.bot_info = {}
         self._thread = None
         self._stop_event = threading.Event()
+        # getMe did not get through at start (the network): a thread asks again until it does or stop() (issue #23)
+        self.connecting = False
+        self._connect_thread = None
+        self._start_lock = threading.Lock()   # going live after a retry and stop() do not cross
         self._on_reload = on_reload
         self._on_close_session = on_close_session
         self._on_restart = on_restart
@@ -1168,7 +1190,13 @@ class TelegramBridge(BridgeBase):
 
 
     def start(self):
-        if self.active:
+        """Connect: getMe, then the poll, flush, dispatch and watchdog threads.
+
+        A getMe that fails for the token (getme_failure_is_lasting) is an error and the bridge stays off. One that fails
+        for the network leaves it `connecting`: a thread asks again, 5 s doubling to 5 min, and goes on as below once it
+        gets through, or ends when the bridge is stopped. Before, one failed getMe stopped the bridge for good: a watchdog
+        self-reload during a network stall left Telegram down until the app was restarted (issue #23)."""
+        if self.active or self.connecting:
             return
 
         self._load_rate_limit_seen()
@@ -1176,17 +1204,62 @@ class TelegramBridge(BridgeBase):
         if not self.config.allowed_users:
             _blog("allowed_users is empty: every Telegram user is refused until someone pairs with /start <code>")
 
-        result = tg_api(self.config.bot_token, "getMe")
-        if not result.get("ok"):
+        self._stop_event.clear()
+        token = self.config.bot_token
+        if not token.isascii() or any(c.isspace() or not c.isprintable() for c in token):
+            self._emit_status({"state": "error", "message": "Invalid bot token: it has a space or a character that cannot be in a token"})
+            return
+        result = tg_api(token, "getMe")
+        if result.get("ok"):
+            with self._start_lock:
+                if self._stop_event.is_set():
+                    return
+                self._mark_live(result.get("result") or {})
+            self._go_live()
+            return
+        if getme_failure_is_lasting(result):
             self._emit_status({"state": "error", "message": f"Invalid bot token: {result.get('description', 'unknown')}"})
             return
+        why = str(result.get("description") or "unknown")[:200]
+        _blog(f"[start] getMe did not get through ({why}): trying again in {GETME_RETRY_FIRST_S:.0f}s\n")
+        self.connecting = True
+        self._emit_status({"state": "connecting", "message": f"Telegram cannot be reached ({why}); trying again"})
+        self._connect_thread = threading.Thread(target=self._connect_retry_loop, daemon=True)
+        self._connect_thread.start()
 
-        self.bot_info = result.get("result", {})
+    def _connect_retry_loop(self):
+        """Ask getMe again until it gets through (then go live) or the bridge is stopped; a token failure ends it."""
+        delay = GETME_RETRY_FIRST_S
+        while not self._stop_event.wait(delay):
+            result = tg_api(self.config.bot_token, "getMe")
+            if result.get("ok"):
+                with self._start_lock:
+                    if self._stop_event.is_set():
+                        return
+                    self.connecting = False
+                    self._mark_live(result.get("result") or {})
+                _blog("[start] getMe got through: connected\n")
+                self._go_live()
+                return
+            if getme_failure_is_lasting(result):
+                with self._start_lock:
+                    if self._stop_event.is_set():
+                        return
+                    self.connecting = False
+                self._emit_status({"state": "error", "message": f"Invalid bot token: {result.get('description', 'unknown')}"})
+                return
+            delay = min(delay * 2, GETME_RETRY_MAX_S)
+            _blog(f"[start] getMe still not through ({str(result.get('description') or '')[:120]}): next try in {delay:.0f}s\n")
+
+    def _mark_live(self, bot_info: dict):
+        """Under _start_lock: the bridge is running from here on, so a stop() after this point stops it."""
+        self.bot_info = bot_info
         self.connected = True
         self.active = True
         self.paused = False
-        self._stop_event.clear()
 
+    def _go_live(self):
+        """After _mark_live, outside the lock (network calls): commands, the threads, the status and the greeting."""
         self._set_bot_commands()
 
         self._thread = threading.Thread(target=self._poll_loop, daemon=True)
@@ -1201,13 +1274,17 @@ class TelegramBridge(BridgeBase):
         self._watchdog_thread = threading.Thread(target=self._watchdog_loop, daemon=True)
         self._watchdog_thread.start()
 
+        if self._stop_event.is_set():
+            return
         self._emit_status({"state": "connected", "bot": self.bot_info.get("username", "")})
 
         bridge_home.announce_start(self)
 
     def stop(self):
-        self.active = False
-        self._stop_event.set()
+        with self._start_lock:
+            self.active = False
+            self.connecting = False
+            self._stop_event.set()
         self.connected = False
         self._persist_pending_updates()
         if self._thread and self._thread.is_alive() and threading.current_thread() is not self._thread:
@@ -5945,7 +6022,9 @@ class TelegramBridge(BridgeBase):
     def get_status(self) -> dict:
         return {
             "bridge_id": self.bridge_id,
-            "state": "paused" if self.paused else ("connected" if self.connected else "stopped"),
+            "state": "paused" if self.paused else ("connected" if self.connected else
+                                                    ("connecting" if getattr(self, "connecting", False) else "stopped")),
+            "connecting": bool(getattr(self, "connecting", False)),
             "bot": self.bot_info.get("username", ""),
             "bot_name": self.bot_info.get("first_name", ""),
             "paused": self.paused,

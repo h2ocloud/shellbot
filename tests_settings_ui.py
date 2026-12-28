@@ -394,6 +394,20 @@ def run(browser, engine):
           all(words) and len(lis) == 4 and f"「{words[0]}」" in lis[1] and f"「{words[1]}」" in lis[2] and f"「{words[2]}」" in lis[2] and f"「{words[3]}」" in lis[3], (words, lis))
     check("no page errors (ja)", not errors, errors)
     page.close()
+    for lang, words in (("zh-TW", "連不到 Telegram，重試中"), ("ja", "Telegram に接続できません。再試行中です")):
+        page, errors = open_page(browser, lang=lang)
+        page.evaluate("window.__tgStatus = {exists: true, active: false, connecting: true}")
+        open_settings(page, "bridge")
+        page.wait_for_timeout(400)
+        st = page.evaluate("""() => ({text: document.getElementById('settings-bridge-status').textContent,
+          off: getComputedStyle(document.getElementById('btn-settings-bridge-disconnect')).display !== 'none',
+          on: getComputedStyle(document.getElementById('btn-settings-bridge-connect')).display !== 'none'})""")
+        check(f"Telegram still trying to connect ({lang}): says so, and offers Disconnect, not Connect",
+              st["text"] == words and st["off"] and not st["on"], st)
+        if lang == "zh-TW":
+            page.locator("#modal-settings .modal").screenshot(path=str(SHOTS / "ux-telegram-connecting-zh.png"))
+        check(f"no page errors (connecting, {lang})", not errors, errors)
+        page.close()
     page, errors = open_page(browser)
     page.evaluate("window.__tgStatus = {exists: true, active: true, bot: 'demo_bot'}")
     open_settings(page, "bridge")
