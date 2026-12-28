@@ -16,6 +16,7 @@ Never raises: failures become a friendly message so a slash command can't
 crash a tab, and every "no data" says *why* rather than guessing a number.
 """
 
+from __future__ import annotations
 import base64
 import glob
 import json

@@ -2,6 +2,7 @@
 
 Pure formatting for usage_probe and the accounts panel; no credentials, no I/O.
 """
+from __future__ import annotations
 import sf_lang
 
 _ENTERPRISE_PLANS = {"team", "business", "enterprise", "edu"}

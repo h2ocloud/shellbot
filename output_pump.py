@@ -22,6 +22,7 @@ comes back, sees it was replaced and ends without handing anything on. At most M
 replacements per loop an hour; past that it is only said.
 """
 
+from __future__ import annotations
 import faulthandler
 import json
 import sys

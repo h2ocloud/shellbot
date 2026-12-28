@@ -5,6 +5,7 @@ hook 事件驅動的精確狀態、狀態 hook 安裝開關、定期狀態監看
 行為與搬家前相同（僅搬家）；main.py 的全域經 api_host 的 late-bound `main` 取得。
 """
 
+from __future__ import annotations
 import json
 import os
 import subprocess
