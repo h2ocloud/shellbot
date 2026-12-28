@@ -1205,7 +1205,11 @@ class TelegramBridge(BridgeBase):
             _blog("allowed_users is empty: every Telegram user is refused until someone pairs with /start <code>")
 
         self._stop_event.clear()
-        result = tg_api(self.config.bot_token, "getMe")
+        token = self.config.bot_token
+        if not token.isascii() or any(c.isspace() or not c.isprintable() for c in token):
+            self._emit_status({"state": "error", "message": "Invalid bot token: it has a space or a character that cannot be in a token"})
+            return
+        result = tg_api(token, "getMe")
         if result.get("ok"):
             with self._start_lock:
                 if self._stop_event.is_set():

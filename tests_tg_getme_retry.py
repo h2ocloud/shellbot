@@ -292,6 +292,18 @@ api._autostart_bridge()
 check("the autostart with no network yet still adds the tabs to the bridge", api.bridge is not None
       and api.bridge.connecting and synced == [1], f"synced {synced}")
 
+for label, junk in (("a space", "123456:demo not-real"), ("a line break", "123456:demo\nnot-real"),
+                    ("a zero-width space", "123456:demo\u200bnot-real")):
+    net = Net([{"ok": False, "description": f"URL can't contain control characters. '/bot{junk}/getMe'"}])
+    b, statuses = make_bridge(net)
+    b.config.bot_token = junk
+    b.start()
+    check(f"a token with {label}: refused at once, never asked, not retried",
+          net.getme == 0 and not b.connecting and not b.active and statuses and statuses[-1].get("state") == "error",
+          f"calls {net.getme}")
+    check(f"a token with {label}: not repeated in the message", not any("not-real" in str(x) for x in statuses))
+    b.stop()
+
 print(f"\nResults: {passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "FAILED")
 sys.exit(1 if failed else 0)
