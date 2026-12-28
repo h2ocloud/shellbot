@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "reviewed_for": "0.76",
+  "reviewed_for": "0.77",
   "tours": {
     "first_run": [
       "new-tab",
@@ -30,6 +30,7 @@
   },
   "no_guide": {},
   "added_without_guide": {
+    "0.77.0": "Operate this computer on Windows is the same switch in Settings → Advanced that the computer-use entry points at; that entry now says it is on Mac and Windows and gives the Windows stop key.",
     "0.75.1": "command-line only (sfctl config-history)",
     "0.74.0": "「一鍵判讀」 and 「照建議處理」 sit in the Maybe-deliverables group the deliverables entry points at, and that entry now describes them; the restart fix has nothing on screen.",
     "0.71.2": "The Tailscale install and connect guide sits at the top of the panel under the Even Realities switch, which the even-agent entry points at and now mentions.",

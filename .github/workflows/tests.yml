@@ -60,3 +60,11 @@ jobs:
           python tests_tab_delivery.py
           python tests_codex_models.py
           python tests_win_icon.py
+      # Windows PowerShell 5.1, not pwsh: the build turns UI Automation's type library into an assembly with .NET Framework.
+      - name: Operate this computer, the helper (build and self-test)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_computer_helper.ps1
+      - name: Operate this computer, the win_* tools
+        env:
+          SHELLFRAME_TESTS: "1"
+          PYTHONIOENCODING: utf-8
+        run: python tests_computer_upstream_win.py
