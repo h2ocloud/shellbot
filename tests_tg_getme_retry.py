@@ -292,6 +292,25 @@ api._autostart_bridge()
 check("the autostart with no network yet still adds the tabs to the bridge", api.bridge is not None
       and api.bridge.connecting and synced == [1], f"synced {synced}")
 
+# Offline at the start, the person presses Disconnect, the network comes back: the bridge must stay
+# off, and a reload (sfctl reload, the watchdog) must not bring it back from the saved settings.
+store = json.loads(json.dumps(SAVED))
+api = fresh_api(SAVED)
+_main.load_config = lambda: json.loads(json.dumps(store))
+_main.save_config = lambda cfg: (store.clear(), store.update(json.loads(json.dumps(cfg))))
+FakeBridge.start_state = "connecting"
+api._sync_bridge_sessions = lambda: None
+api._autostart_bridge()
+connecting = api.bridge
+stopped = json.loads(api.stop_bridge())
+check("Disconnect while still trying to reach Telegram stops that bridge and forgets its settings",
+      connecting is not None and connecting.stopped and not connecting.connecting and api.bridge is None
+      and stopped.get("success") is True and "bridge" not in store, f"{stopped} saved={sorted(store)}")
+FakeBridge.start_state = "connected"            # the network is back
+res = json.loads(api.hot_reload_bridge())
+check("…and a reload afterwards brings nothing up", api.bridge is None and len(FakeBridge.made) == 1, res)
+_main.save_config = lambda cfg: None
+
 for label, junk in (("a space", "123456:demo not-real"), ("a line break", "123456:demo\nnot-real"),
                     ("a zero-width space", "123456:demo\u200bnot-real")):
     net = Net([{"ok": False, "description": f"URL can't contain control characters. '/bot{junk}/getMe'"}])
